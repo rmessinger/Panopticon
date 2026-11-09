@@ -36,12 +36,13 @@ internal static class ObjectDerivedWaypoints
                 continue;
             }
 
+            var legacyPosition = mapObject.LegacyPosition;
             waypoints.Add(new Waypoint(
                 $"{StableIdPrefix}{waypoints.Count}",
                 name,
-                new MapQuantity(mapObject.Position.X, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineXy),
-                new MapQuantity(mapObject.Position.Y, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineXy),
-                new MapQuantity(mapObject.Position.Z, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineZ)));
+                new MapQuantity(legacyPosition.X, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineXy),
+                new MapQuantity(legacyPosition.Y, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineXy),
+                new MapQuantity(legacyPosition.Z, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineZ)));
         }
 
         return waypoints;
