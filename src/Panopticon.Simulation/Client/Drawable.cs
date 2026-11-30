@@ -647,13 +647,16 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     /// Frobenius norm of those two columns. Hence every contact's XY lies within rho * F of the
     /// centre, and the margin covers rounding.
     /// </summary>
-    private static bool TryGetTyreFootprint(ModelInstance instance, WheelTyreModel tyres, in Matrix4x4 matrix, out Vector2 centre, out double radius)
+    internal static bool TryGetTyreFootprint(ModelInstance instance, WheelTyreModel tyres, in Matrix4x4 matrix, out Vector2 centre, out double radius)
     {
         var bones = instance.RelativeBoneTransforms;
         var reach = 0f;
 
-        foreach (var tyre in tyres.Tyres)
+        // An index loop: a foreach over the interface would box an enumerator on every call.
+        for (var index = 0; index < tyres.Tyres.Count; index++)
         {
+            var tyre = tyres.Tyres[index];
+
             if (tyre.BoneIndex < 0 || tyre.BoneIndex >= bones.Length)
             {
                 centre = default;

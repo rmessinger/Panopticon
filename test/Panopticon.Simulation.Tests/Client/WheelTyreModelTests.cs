@@ -106,6 +106,50 @@ public sealed class WheelTyreModelTests
         });
     }
 
+    [GameFact(SageGame.CncGenerals)]
+    public void Footprint_AllocatesNothingPerCall()
+    {
+        WithLoadedGame(game =>
+        {
+            var drawable = StartDrawable(game, DozerDefinitionName);
+            var instance = FirstW3dModelInstance(drawable);
+            Assert.NotNull(instance);
+
+            _ = new WheelContactPoints().TryGetContacts(instance!, game.AssetStore.LoadContext, new Vector3[4]);
+            var tyres = WheelTyreModel.TryGetCached(instance!.Model);
+            Assert.NotNull(tyres);
+
+            var pose = Matrix4x4.CreateRotationZ(MathF.PI / 2f) * Matrix4x4.CreateTranslation(550f, 150f, 5f);
+            AssertFootprintAllocatesNothing(instance, tyres!, pose, expected: true);
+
+            // A tyre bound to a bone the instance does not have makes the footprint fail on its first tyre.
+            var outOfRange = new WheelTyreModel([new WheelTyreModel.TyreMesh(1000, [Vector3.Zero], new WheelTyreModel.TyreBound(Vector3.Zero, 1f))]);
+            AssertFootprintAllocatesNothing(instance, outOfRange, pose, expected: false);
+        });
+    }
+
+    /// <summary>Warms the footprint, then asserts that 10,000 calls allocate no managed memory on this thread.</summary>
+    private static void AssertFootprintAllocatesNothing(ModelInstance instance, WheelTyreModel tyres, in Matrix4x4 pose, bool expected)
+    {
+        for (var warm = 0; warm < 1000; warm++)
+        {
+            _ = Drawable.TryGetTyreFootprint(instance, tyres, pose, out _, out _);
+        }
+
+        var result = false;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (var call = 0; call < 10000; call++)
+        {
+            result = Drawable.TryGetTyreFootprint(instance, tyres, pose, out _, out _);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(expected, result);
+        Assert.Equal(0L, allocated);
+    }
+
     private static void AssertBoundsEnclose(Game game, string definitionName, int? expectedTyres)
     {
         var drawable = StartDrawable(game, definitionName);

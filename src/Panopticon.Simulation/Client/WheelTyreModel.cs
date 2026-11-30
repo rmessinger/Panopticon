@@ -28,7 +28,7 @@ internal sealed class WheelTyreModel
 
     private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
-    private WheelTyreModel(IReadOnlyList<TyreMesh> tyres)
+    internal WheelTyreModel(IReadOnlyList<TyreMesh> tyres)
     {
         Tyres = tyres;
     }
