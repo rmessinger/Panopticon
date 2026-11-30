@@ -66,6 +66,23 @@ public sealed class TerrainLogic : IPersistableObject
     internal bool HasBridgeCorridors => _bridgeCorridors.Count > 0;
 
     /// <summary>
+    /// True when some registered corridor could give a tyre inside the world-XY disc a positive
+    /// pose weight. False when no corridor is registered. See BridgeCorridor.CanAffectFootprint.
+    /// </summary>
+    internal bool CanReachBridgeCorridorPose(in Vector2 centre, double radius)
+    {
+        foreach (var corridor in _bridgeCorridors)
+        {
+            if (corridor.CanAffectFootprint(centre, radius))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Movement-only bridge roadway height at the XY point across every registered
     /// generated bridge, or null when no generated bridge roadway covers the point.
     /// Multi-level roadways (the Concrete model carries a upper roadway plus buried

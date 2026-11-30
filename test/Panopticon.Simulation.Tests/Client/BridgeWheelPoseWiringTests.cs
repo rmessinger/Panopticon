@@ -46,6 +46,14 @@ public sealed class BridgeWheelPoseWiringTests
 
     private const string CrusaderDefinitionName = "AmericaTankCrusader";
 
+    /// <summary>Lateral centre of TestCorridor's band: the band is x in [510, 590].</summary>
+    private const float BandCentreX = 550f;
+
+    /// <summary>Reference spot for the tyre offsets, on the bridge line, inside the along-route toes.</summary>
+    private const float ReferenceX = 550f;
+
+    private const float ReferenceY = 150f;
+
     [GameFact(SageGame.CncGenerals)]
     public void NoCorridor_SkipsThePoseWork()
     {
@@ -95,11 +103,16 @@ public sealed class BridgeWheelPoseWiringTests
         {
             var without = ParkVehicle(game, DozerDefinitionName, 1500f, 1500f);
 
+            // A no-corridor render never reaches the tyre cache, so import the model here: the
+            // gate only skips models it has bounds for.
+            PosedContacts(game, without);
+
             game.LoadMap(package, [], GameType.SinglePlayer);
             game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
             var with = ParkVehicle(game, DozerDefinitionName, 1500f, 1500f);
 
             Assert.Equal(without.BodyMatrix, with.BodyMatrix);
+            Assert.Equal(0, Evaluations(with));
         });
     }
 
@@ -146,6 +159,124 @@ public sealed class BridgeWheelPoseWiringTests
         });
     }
 
+    [GameFact(SageGame.CncGenerals)]
+    public void TyreInsideBandWithBodyOutside_GetsThePose()
+    {
+        WithGame((game, package) =>
+        {
+            const float bodyX = BandCentreX + 50f;
+            var offsets = ReferenceTyreOffsets(game, yaw: 0f);
+
+            // The body centre is 50 units from the band (edge at 40), but the nearest tyre is inside.
+            Assert.True(offsets.Min(offset => MathF.Abs(bodyX - BandCentreX + offset.X)) <= 40f);
+
+            var without = ParkVehicle(game, DozerDefinitionName, bodyX, ReferenceY);
+
+            game.LoadMap(package, [], GameType.SinglePlayer);
+            game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
+            var with = ParkVehicle(game, DozerDefinitionName, bodyX, ReferenceY);
+
+            Assert.NotEqual(without.BodyMatrix, with.BodyMatrix);
+            Assert.True(Evaluations(with) > 0);
+        });
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void TyreInsideBlendZone_GetsAPartialPose()
+    {
+        WithGame((game, package) =>
+        {
+            // Place the nearest tyre 20 units past the band edge: half of the 40-unit blend.
+            var offsets = ReferenceTyreOffsets(game, yaw: 0f);
+            var bodyX = BandCentreX + 60f - offsets.Min(offset => offset.X);
+
+            var without = ParkVehicle(game, DozerDefinitionName, bodyX, ReferenceY);
+
+            game.LoadMap(package, [], GameType.SinglePlayer);
+            game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
+
+            var samples = offsets.Select(offset => new Vector2(bodyX + offset.X, ReferenceY + offset.Y)).ToArray();
+            var weight = game.TerrainLogic.GetBridgeCorridorPoseWeight(samples);
+            Assert.True(weight > 0f && weight < 1f, $"blend weight {weight} must be strictly between 0 and 1.");
+
+            var with = ParkVehicle(game, DozerDefinitionName, bodyX, ReferenceY);
+
+            Assert.NotEqual(without.BodyMatrix, with.BodyMatrix);
+            Assert.True(Evaluations(with) > 0);
+        });
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void YawedDozer_PoseAppliesOnlyWhenATyreReachesTheBand()
+    {
+        WithGame((game, package) =>
+        {
+            const float yaw = MathF.PI / 2f;
+            var offsets = ReferenceTyreOffsets(game, yaw);
+
+            // The tyre with the largest X offset sits 5 units inside the band edge.
+            var enteringBodyX = BandCentreX + 35f - offsets.Max(offset => offset.X);
+
+            // The body is 200 units past the band: no tyre and no blend zone can reach it.
+            const float farBodyX = BandCentreX + 200f;
+
+            var enteringWithout = ParkVehicle(game, DozerDefinitionName, enteringBodyX, ReferenceY, yaw);
+            var farWithout = ParkVehicle(game, DozerDefinitionName, farBodyX, ReferenceY, yaw);
+
+            game.LoadMap(package, [], GameType.SinglePlayer);
+            game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
+
+            var entering = ParkVehicle(game, DozerDefinitionName, enteringBodyX, ReferenceY, yaw);
+            Assert.NotEqual(enteringWithout.BodyMatrix, entering.BodyMatrix);
+            Assert.True(Evaluations(entering) > 0);
+
+            var far = ParkVehicle(game, DozerDefinitionName, farBodyX, ReferenceY, yaw);
+            Assert.Equal(farWithout.BodyMatrix, far.BodyMatrix);
+            Assert.Equal(0, Evaluations(far));
+        });
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void TwoFarDozersOfOneModel_ShareOneImportAndSkipThePose()
+    {
+        WithGame((game, package) =>
+        {
+            var warm = ParkVehicle(game, DozerDefinitionName, 1500f, 1500f);
+            PosedContacts(game, warm);
+
+            game.LoadMap(package, [], GameType.SinglePlayer);
+            game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
+
+            var first = ParkVehicle(game, DozerDefinitionName, 1500f, 1500f);
+            var second = ParkVehicle(game, DozerDefinitionName, 1600f, 1500f);
+
+            Assert.Equal(0, Evaluations(first));
+            Assert.Equal(0, Evaluations(second));
+
+            var firstModel = FirstW3dModelInstance(first.Drawable)!.Model;
+            var secondModel = FirstW3dModelInstance(second.Drawable)!.Model;
+            var entry = WheelTyreModel.TryGetCached(firstModel);
+
+            Assert.NotNull(entry);
+            Assert.Same(entry, WheelTyreModel.TryGetCached(secondModel));
+        });
+    }
+
+    /// <summary>Tyre contacts of a dozer parked at the reference spot with no corridor, relative to that spot.</summary>
+    private static Vector3[] ReferenceTyreOffsets(Game game, float yaw)
+    {
+        var reference = ParkVehicle(game, DozerDefinitionName, ReferenceX, ReferenceY, yaw);
+
+        return PosedContacts(game, reference)
+            .Select(world => world - new Vector3(ReferenceX, ReferenceY, 0f))
+            .ToArray();
+    }
+
+    private static int Evaluations(ParkedVehicle vehicle)
+    {
+        return Assert.IsType<Drawable>(vehicle.Drawable.Client).CorridorTyrePoseEvaluations;
+    }
+
     /// <summary>The pose corridor: the bridge line rectangle with 40-unit blend margins.</summary>
     private static BridgeCorridor TestCorridor()
     {
@@ -187,7 +318,7 @@ public sealed class BridgeWheelPoseWiringTests
 
     private sealed record ParkedVehicle(GameObject Drawable, Matrix4x4 BodyMatrix);
 
-    private static ParkedVehicle ParkVehicle(Game game, string definitionName, float x, float y)
+    private static ParkedVehicle ParkVehicle(Game game, string definitionName, float x, float y, float yaw = 0f)
     {
         var player = game.Scene3D.LocalPlayer ?? game.Scene3D.Players[0];
         player.DisableAI();
@@ -198,6 +329,11 @@ public sealed class BridgeWheelPoseWiringTests
         var drawable = game.Scene3D.GameObjects.CreateObject(definition!, player);
         var startZ = game.TerrainLogic.GetGroundHeight(x, y);
         drawable.SetTranslation(new Vector3(x, y, startZ));
+
+        if (yaw != 0f)
+        {
+            drawable.SetOrientation(yaw);
+        }
 
         game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
         game.StartRun();

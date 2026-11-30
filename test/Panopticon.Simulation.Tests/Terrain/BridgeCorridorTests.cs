@@ -161,6 +161,154 @@ public sealed class BridgeCorridorTests
         Assert.Equal(1f, logic.GetBridgeCorridorPoseWeight([new Vector2(0f, 530f)]));
     }
 
+    [Fact]
+    public void CanAffectFootprint_CentreInsideIsTrue()
+    {
+        var corridor = CreateCorridor();
+
+        Assert.True(corridor.CanAffectFootprint(new Vector2(0f, 0f), 1));
+        Assert.True(corridor.CanAffectFootprint(new Vector2(0f, 150f), 0));
+    }
+
+    [Fact]
+    public void CanAffectFootprint_FarAlongOrAcrossIsFalse()
+    {
+        var corridor = CreateCorridor();
+
+        Assert.False(corridor.CanAffectFootprint(new Vector2(0f, 500f), 1));
+        Assert.False(corridor.CanAffectFootprint(new Vector2(500f, 50f), 1));
+    }
+
+    [Fact]
+    public void CanAffectFootprint_BlendOnOneAxisButOutsideOtherIsFalse()
+    {
+        var corridor = CreateCorridor();
+
+        // Along is 14 from the toe (inside the 30 blend), across is 59 from the band (outside it).
+        Assert.False(corridor.CanAffectFootprint(new Vector2(100f, 215f), 1));
+    }
+
+    [Fact]
+    public void CanAffectFootprint_JustInsideAndJustOutsideTheBlend()
+    {
+        var corridor = CreateCorridor();
+
+        Assert.True(corridor.CanAffectFootprint(new Vector2(0f, 229.9f), 0));
+        Assert.False(corridor.CanAffectFootprint(new Vector2(0f, 230f), 0));
+    }
+
+    [Fact]
+    public void CanAffectFootprint_ZeroBlendNeedsOverlapOnBothAxes()
+    {
+        var corridor = CreateCorridor(0);
+
+        Assert.True(corridor.CanAffectFootprint(new Vector2(0f, 200f), 0));
+        Assert.False(corridor.CanAffectFootprint(new Vector2(0f, 200.5f), 0));
+        Assert.False(corridor.CanAffectFootprint(new Vector2(100f, 50f), 0));
+    }
+
+    [Fact]
+    public void CanAffectFootprint_DiagonalRouteJudgesByRouteFrame()
+    {
+        // Route from (0, 0) to (100, 100), band 40 either side. The probe points lie at lateral 60 and 80 but
+        // their axis-aligned coordinates are not the route's, so the route frame must decide.
+        var diagonal = new BridgeCorridor(new BridgeRoute(new Vector2(0f, 0f), new Vector2(100f, 100f)), -40, 40, 0, 150, 30);
+
+        // Lateral 60 (20 past the band, inside the 30 blend).
+        Assert.True(diagonal.CanAffectFootprint(new Vector2(92.4f, 7.6f), 0));
+
+        // Lateral 80 (40 past the band, outside the blend).
+        Assert.False(diagonal.CanAffectFootprint(new Vector2(106.6f, -6.6f), 0));
+    }
+
+    [Fact]
+    public void CanAffectFootprint_CentreOutsideTheBandDependsOnTheRadius()
+    {
+        var corridor = CreateCorridor();
+
+        Assert.False(corridor.CanAffectFootprint(new Vector2(0f, 240f), 0));
+        Assert.False(corridor.CanAffectFootprint(new Vector2(0f, 240f), 5));
+        Assert.True(corridor.CanAffectFootprint(new Vector2(0f, 240f), 45));
+    }
+
+    [Fact]
+    public void CanAffectFootprint_UnknownInputsNeverReject()
+    {
+        var corridor = CreateCorridor();
+
+        Assert.True(corridor.CanAffectFootprint(new Vector2(0f, 240f), -1));
+        Assert.True(corridor.CanAffectFootprint(new Vector2(0f, 240f), double.NaN));
+        Assert.True(corridor.CanAffectFootprint(new Vector2(float.NaN, 0f), 1));
+        Assert.True(corridor.CanAffectFootprint(new Vector2(float.PositiveInfinity, 0f), 1));
+    }
+
+    [Fact]
+    public void CanAffectFootprint_FalseMeansNoSampleSetInsideHasWeight()
+    {
+        var random = new Random(20261130);
+        var diagonalRoute = new BridgeRoute(new Vector2(0f, 0f), new Vector2(100f, 100f));
+        var corridors = new[]
+        {
+            new BridgeCorridor(diagonalRoute, -40, 40, 0, 150, 0),
+            new BridgeCorridor(diagonalRoute, -40, 40, 0, 150, 40),
+            new BridgeCorridor(Route, -40, 40, -200, 200, 0),
+            new BridgeCorridor(Route, -40, 40, -200, 200, 40),
+        };
+        var radii = new double[] { 0, 5, 20, 60 };
+        var reachableDiscs = 0;
+        var positiveSets = 0;
+        var violations = 0;
+
+        foreach (var corridor in corridors)
+        {
+            for (var x = -300f; x <= 300f; x += 25f)
+            {
+                for (var y = -300f; y <= 300f; y += 25f)
+                {
+                    foreach (var radius in radii)
+                    {
+                        var centre = new Vector2(x, y);
+                        var reachable = corridor.CanAffectFootprint(centre, radius);
+                        reachableDiscs += reachable ? 1 : 0;
+
+                        for (var trial = 0; trial < 200; trial++)
+                        {
+                            var samples = new Vector2[4];
+
+                            for (var index = 0; index < samples.Length; index++)
+                            {
+                                var angle = random.NextDouble() * Math.Tau;
+                                var distance = radius * Math.Sqrt(random.NextDouble());
+                                samples[index] = centre + new Vector2((float)(distance * Math.Cos(angle)), (float)(distance * Math.Sin(angle)));
+                            }
+
+                            var weight = corridor.PoseWeight(samples);
+
+                            if (!reachable && weight != 0f)
+                            {
+                                violations++;
+                            }
+
+                            if (weight > 0f)
+                            {
+                                positiveSets++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Assert.Equal(0, violations);
+
+        // Positive controls: the sweep must include reachable discs and weighted sample sets.
+        Assert.True(reachableDiscs > 0);
+        Assert.True(positiveSets > 0);
+        var control = CreateCorridor();
+        Assert.Equal(0.5, (double)control.PoseWeight([new Vector2(0f, 215f)]), Tolerance);
+        Assert.True(control.CanAffectFootprint(new Vector2(0f, 215f), 0));
+    }
+
     private static void AssertWeightsMatch(TerrainLogic logic, BridgeCorridor corridor)
     {
         foreach (var samples in new[]

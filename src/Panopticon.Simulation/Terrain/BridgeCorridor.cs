@@ -80,6 +80,31 @@ public sealed record BridgeCorridor
         return (float)(SmoothStep(EdgeFactor(dS)) * SmoothStep(EdgeFactor(dN)));
     }
 
+    /// <summary>
+    /// False only when no sample set inside the world-XY disc (centre, radius) can have a
+    /// PoseWeight above 0, so the caller may skip computing those samples. Proof: a sample inside
+    /// the disc has route coordinates s in [s0 - radius, s0 + radius] and n in [n0 - radius,
+    /// n0 + radius], where (s0, n0) = Route.Project(centre), because Along and Lateral are unit
+    /// vectors. The gap of a sample set to the band is never smaller than the gap of any
+    /// interval containing it, so dS and dN computed on those intervals bound the true gaps from
+    /// below. PoseWeight is 0 once a gap reaches BlendDistance (or exceeds 0 when BlendDistance
+    /// is 0), so the test rejects only when a bound already gives weight 0. Unknown inputs
+    /// (negative or NaN radius, non-finite centre) never reject.
+    /// </summary>
+    public bool CanAffectFootprint(in Vector2 centre, double radius)
+    {
+        if (!(radius >= 0) || !float.IsFinite(centre.X) || !float.IsFinite(centre.Y))
+        {
+            return true;
+        }
+
+        var (s0, n0) = Route.Project(centre);
+        var dS = ExtentGap(s0 - radius, s0 + radius, ToeStartS, ToeEndS);
+        var dN = ExtentGap(n0 - radius, n0 + radius, LateralMin, LateralMax);
+
+        return BlendDistance > 0 ? dS < BlendDistance && dN < BlendDistance : dS == 0 && dN == 0;
+    }
+
     private double ExtentGap(double min, double max, double bandMin, double bandMax)
     {
         if (min <= bandMax && max >= bandMin)

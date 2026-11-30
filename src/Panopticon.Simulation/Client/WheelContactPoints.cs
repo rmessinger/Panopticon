@@ -1,12 +1,8 @@
 #nullable enable
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using Panopticon.Content;
-using Panopticon.Content.Importing;
-using Panopticon.Content.Importing.W3d;
 using Panopticon.Content.Loaders;
 using Panopticon.Graphics;
 
@@ -16,12 +12,13 @@ namespace Panopticon.Client;
 /// Four tyre contact points of a drawable's model, in the model instance's space (after bone
 /// animation, before the object's world matrix): the points the measured tyre fit used. Render
 /// only; nothing here reads or writes logic state. Vehicles without exactly four tyres (tracked,
-/// motorcycles, six-wheel trucks) get no result and keep the existing pose. One instance belongs
-/// to one drawable and caches its CPU-imported tyre meshes per model.
+/// motorcycles, six-wheel trucks) get no result and keep the existing pose. The imported tyre
+/// meshes are shared by every drawable of a model through <see cref="WheelTyreModel"/>.
 /// </summary>
 internal sealed class WheelContactPoints
 {
-    private const int TyreCount = 4;
+    /// <summary>Tyres per vehicle that the four-contact pose fits.</summary>
+    internal const int TyreCount = 4;
 
     /// <summary>Vertices within this height of the tyre's lowest instance-space vertex form its contact band.</summary>
     private const float ContactBandHeight = 0.5f;
@@ -32,15 +29,6 @@ internal sealed class WheelContactPoints
 
     /// <summary>Largest distance from the spanning line at which four contacts still count as collinear.</summary>
     private const float CollinearTolerance = 1e-2f;
-
-    private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
-
-    private Model? _resolvedFor;
-
-    private IReadOnlyList<TyreMesh> _tyres = [];
-
-    // A failed import is permanent for this drawable: later calls return no contacts without retrying.
-    private bool _importFailed;
 
     /// <summary>
     /// Writes the four tyre contacts (first four entries of <paramref name="contacts"/>) and returns true,
@@ -56,7 +44,7 @@ internal sealed class WheelContactPoints
             return false;
         }
 
-        var tyres = TyresFor(modelInstance.Model, loadContext);
+        var tyres = WheelTyreModel.GetOrImport(modelInstance.Model, loadContext).Tyres;
 
         if (tyres.Count != TyreCount)
         {
@@ -82,84 +70,7 @@ internal sealed class WheelContactPoints
         return true;
     }
 
-    private IReadOnlyList<TyreMesh> TyresFor(Model model, AssetLoadContext loadContext)
-    {
-        if (_importFailed)
-        {
-            return [];
-        }
-
-        if (ReferenceEquals(_resolvedFor, model))
-        {
-            return _tyres;
-        }
-
-        var imported = ImportModel(model, loadContext);
-
-        if (imported == null)
-        {
-            _importFailed = true;
-            _tyres = [];
-            return _tyres;
-        }
-
-        _tyres = SelectTyres(model, imported);
-        _resolvedFor = model;
-        return _tyres;
-    }
-
-    private static ImportedModel? ImportModel(Model model, AssetLoadContext loadContext)
-    {
-        try
-        {
-            var importer = new W3dModelImporter(PathResolvers.W3d);
-            return importer.ImportModel(model.Name, new AssetImportContext(loadContext.FileSystem, loadContext.Language));
-        }
-        catch (Exception exception)
-        {
-            Logger.Warn(exception, $"Wheel contacts: CPU import failed for '{model.Name}'; this drawable keeps its pose.");
-            return null;
-        }
-    }
-
-    private static List<TyreMesh> SelectTyres(Model model, ImportedModel imported)
-    {
-        var tyres = new List<TyreMesh>();
-
-        for (var index = 0; index < model.SubObjects.Length; index++)
-        {
-            var subObject = model.SubObjects[index];
-
-            if (subObject.RenderObject is not ModelMesh mesh || mesh.Skinned || mesh.Hidden)
-            {
-                continue;
-            }
-
-            if (!subObject.FullName.Contains("TIRE", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            // Imported sub-objects align with Model.SubObjects by index (see Bridge.cs).
-            if (index >= imported.SubObjects.Count || imported.SubObjects[index].RenderObject is not ImportedMesh importedMesh)
-            {
-                continue;
-            }
-
-            var positions = new Vector3[importedMesh.Vertices.Count];
-
-            for (var vertex = 0; vertex < positions.Length; vertex++)
-            {
-                positions[vertex] = importedMesh.Vertices[vertex].Position;
-            }
-
-            tyres.Add(new TyreMesh(subObject.Bone?.Index ?? 0, positions));
-        }
-
-        return tyres;
-    }
-
-    private static bool TryContact(ModelInstance modelInstance, TyreMesh tyre, out Vector3 contact)
+    private static bool TryContact(ModelInstance modelInstance, WheelTyreModel.TyreMesh tyre, out Vector3 contact)
     {
         contact = default;
 
@@ -236,6 +147,4 @@ internal sealed class WheelContactPoints
         var maxOffset = points.Max(point => Vector3.Cross(point - points[farthestA], direction).Length());
         return maxOffset >= CollinearTolerance;
     }
-
-    private sealed record TyreMesh(int BoneIndex, Vector3[] Vertices);
 }
