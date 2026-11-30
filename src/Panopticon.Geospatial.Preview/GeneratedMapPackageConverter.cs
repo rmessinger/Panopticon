@@ -996,15 +996,7 @@ public static class GeneratedMapPackageConverter
             ChunkLayout.SampleSpacingGameUnits,
             lines);
 
-        var changed = 0;
-
-        foreach (var target in targets)
-        {
-            if (WriteLatticeHeight(chunks, latticeWidth, latticeHeight, target.X, target.Y, target.Height))
-            {
-                changed++;
-            }
-        }
+        var changed = ApplyBridgeLandingTargets(chunks, latticeWidth, latticeHeight, targets);
 
         if (changed > 0)
         {
@@ -1016,53 +1008,79 @@ public static class GeneratedMapPackageConverter
         return changed;
     }
 
-    private static bool WriteLatticeHeight(
+    private static int ApplyBridgeLandingTargets(
         List<Chunk> chunks,
         int latticeWidth,
         int latticeHeight,
-        int latticeX,
-        int latticeY,
-        double value)
+        IReadOnlyList<Panopticon.Terrain.BridgeLandingBand.Target> targets)
     {
-        var elevation = Panopticon.Terrain.BridgeLandingBand.ToElevation(value);
-
-        // Off-grid-range targets keep the original height instead of poisoning conversion.
-        if (elevation is null)
+        if (targets.Count == 0)
         {
-            return false;
+            return 0;
         }
 
-        var quantized = (float)(elevation.Value * Panopticon.Terrain.BridgeLandingBand.ElevationStep);
+        // Copy each affected chunk's height array at most once and commit only dirty chunks
+        // so batched writes preserve per-target change semantics without per-target copies.
+        var workingCopies = new float[]?[chunks.Count];
+        var dirty = new bool[chunks.Count];
+        var changed = 0;
 
-        var changed = false;
+        foreach (var target in targets)
+        {
+            var elevation = Panopticon.Terrain.BridgeLandingBand.ToElevation(target.Height);
 
-        // Core copies and the neighbouring chunks' apron copies all carry this lattice point.
+            // Off-grid-range targets keep the original height instead of poisoning conversion.
+            if (elevation is null)
+            {
+                continue;
+            }
+
+            var quantized = (float)(elevation.Value * Panopticon.Terrain.BridgeLandingBand.ElevationStep);
+            var targetChanged = false;
+
+            // Core copies and the neighbouring chunks' apron copies all carry this lattice point.
+            for (var chunkIndex = 0; chunkIndex < chunks.Count; chunkIndex++)
+            {
+                var chunk = chunks[chunkIndex];
+                var originX = chunk.Key.Cx * ChunkLayout.IntervalsPerChunk;
+                var originY = chunk.Key.Cy * ChunkLayout.IntervalsPerChunk;
+                var coreWidth = Math.Min(ChunkLayout.PointsPerChunkAxis, latticeWidth - originX);
+                var coreHeight = Math.Min(ChunkLayout.PointsPerChunkAxis, latticeHeight - originY);
+                var column = target.X - originX + 1;
+                var row = target.Y - originY + 1;
+
+                if (column < 0 || column > coreWidth + 1 || row < 0 || row > coreHeight + 1)
+                {
+                    continue;
+                }
+
+                var index = (row * (coreWidth + 2)) + column;
+                var samples = workingCopies[chunkIndex] ??= chunk.Heights.Samples.ToArray();
+
+                if (samples[index] == quantized)
+                {
+                    continue;
+                }
+
+                samples[index] = quantized;
+                dirty[chunkIndex] = true;
+                targetChanged = true;
+            }
+
+            if (targetChanged)
+            {
+                changed++;
+            }
+        }
+
         for (var chunkIndex = 0; chunkIndex < chunks.Count; chunkIndex++)
         {
-            var chunk = chunks[chunkIndex];
-            var originX = chunk.Key.Cx * ChunkLayout.IntervalsPerChunk;
-            var originY = chunk.Key.Cy * ChunkLayout.IntervalsPerChunk;
-            var coreWidth = Math.Min(ChunkLayout.PointsPerChunkAxis, latticeWidth - originX);
-            var coreHeight = Math.Min(ChunkLayout.PointsPerChunkAxis, latticeHeight - originY);
-            var column = latticeX - originX + 1;
-            var row = latticeY - originY + 1;
-
-            if (column < 0 || column > coreWidth + 1 || row < 0 || row > coreHeight + 1)
+            if (!dirty[chunkIndex])
             {
                 continue;
             }
 
-            var index = (row * (coreWidth + 2)) + column;
-
-            if (chunk.Heights.Samples[index] == quantized)
-            {
-                continue;
-            }
-
-            var samples = chunk.Heights.Samples.ToArray();
-            samples[index] = quantized;
-            chunks[chunkIndex] = chunk with { Heights = new HeightLayer(samples) };
-            changed = true;
+            chunks[chunkIndex] = chunks[chunkIndex] with { Heights = new HeightLayer(workingCopies[chunkIndex]!) };
         }
 
         return changed;

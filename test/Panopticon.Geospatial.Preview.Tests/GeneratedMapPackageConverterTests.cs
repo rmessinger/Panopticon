@@ -1928,6 +1928,87 @@ public sealed class GeneratedMapPackageConverterTests
             placed => placed.LegacyProperties.ContainsKey(Panopticon.Terrain.GeneratedBridgePathHandoff.Key));
     }
 
+    [Fact]
+    public void BridgeRules_LandingAcrossChunkSeam_UpdatesCoreAndApronConsistently()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var features = new[] { PreviewPayloadFixture.Annotation("bridge-seam", BridgeLine(1000d, 640d, 1260d, 640d)) }.ToList();
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+        var rules = new[] { new BridgeRule("vectors", "ConcreteOneLane") };
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap(), bridgeRules: rules);
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        Assert.Contains(
+            result.Diagnostics,
+            diagnostic => diagnostic.StartsWith(GeneratedMapPackageDiagnosticCodes.BridgeLandingGrading + ":", StringComparison.Ordinal));
+
+        var latticeWidth = (reader.Metadata.Grid.ChunksX * ChunkLayout.IntervalsPerChunk) + 1;
+        var model = new PackageReader(target).Read();
+        var endDeckZ = PreviewPayloadFixture.ResidentGridHeight(PreviewPayloadFixture.GlobalHeight(126, 64)) + 6.5d;
+
+        // Lattice x=127..129 cross the chunk seam at x=128 and appear in both chunk (0,0) and chunk (1,0).
+        foreach (var latticeX in new[] { 127, 128, 129 })
+        {
+            var expected = LandingExpectedHeight(latticeX, 64, 1260d, 640d, 1d, 0d, endDeckZ);
+
+            Assert.NotEqual(PreviewPayloadFixture.ResidentGridHeight(PreviewPayloadFixture.GlobalHeight(latticeX, 64)), expected);
+            Assert.Equal(expected, ReloadedLatticeHeight(model, latticeWidth, latticeX, 64));
+            Assert.Equal(expected, ChunkLatticeSample(model, 0, 0, latticeX, 64));
+            Assert.Equal(expected, ChunkLatticeSample(model, 1, 0, latticeX, 64));
+        }
+
+        static float ChunkLatticeSample(MapInterchange packageModel, int cx, int cy, int latticeX, int latticeY)
+        {
+            var chunk = Assert.Single(packageModel.Layout.Chunks, candidate => candidate.Key.Cx == cx && candidate.Key.Cy == cy);
+            var originX = cx * ChunkLayout.IntervalsPerChunk;
+            var originY = cy * ChunkLayout.IntervalsPerChunk;
+            var coreWidth = Math.Min(ChunkLayout.PointsPerChunkAxis, packageModel.Layout.LatticeWidth - originX);
+
+            return chunk.Heights.Samples[((latticeY - originY + 1) * (coreWidth + 2)) + (latticeX - originX + 1)];
+        }
+    }
+
+    [Fact]
+    public void BridgeRules_OverlappingLandings_ApplyLastWriteWinsFromPreGradingHeights()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var features = new[]
+        {
+            PreviewPayloadFixture.Annotation("bridge-first", BridgeLine(200d, 640d, 900d, 640d)),
+            PreviewPayloadFixture.Annotation("bridge-second", BridgeLine(160d, 400d, 160d, 610d)),
+        }.ToList();
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+        var rules = new[] { new BridgeRule("vectors", "ConcreteOneLane") };
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap(), bridgeRules: rules);
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        Assert.Contains(
+            result.Diagnostics,
+            diagnostic => diagnostic.StartsWith(GeneratedMapPackageDiagnosticCodes.BridgeLandingGrading + ":", StringComparison.Ordinal));
+
+        var latticeWidth = (reader.Metadata.Grid.ChunksX * ChunkLayout.IntervalsPerChunk) + 1;
+        var model = new PackageReader(target).Read();
+        var firstStartDeckZ = PreviewPayloadFixture.ResidentGridHeight(PreviewPayloadFixture.GlobalHeight(20, 64)) + 6.5d;
+        var secondEndDeckZ = PreviewPayloadFixture.ResidentGridHeight(PreviewPayloadFixture.GlobalHeight(16, 61)) + 6.5d;
+
+        // Cell (18, 64) lies in both landings; the second bridge's target (from pre-grading heights) wins.
+        var firstExpectedAtShared = LandingExpectedHeight(18, 64, 200d, 640d, -1d, 0d, firstStartDeckZ);
+        var secondExpectedAtShared = LandingExpectedHeight(18, 64, 160d, 610d, 0d, 1d, secondEndDeckZ);
+        Assert.NotEqual(firstExpectedAtShared, secondExpectedAtShared);
+        Assert.Equal(secondExpectedAtShared, ReloadedLatticeHeight(model, latticeWidth, 18, 64));
+
+        // Cell (19, 66) lies only in the first bridge's landing and retains the first bridge's height.
+        Assert.Equal(
+            LandingExpectedHeight(19, 66, 200d, 640d, -1d, 0d, firstStartDeckZ),
+            ReloadedLatticeHeight(model, latticeWidth, 19, 66));
+    }
+
     /// <summary>
     /// Spec mirror of the landing grading: smoothstep blend from the quantized payload
     /// height toward (deck - 1) over 40 game units outward, clamped into the
