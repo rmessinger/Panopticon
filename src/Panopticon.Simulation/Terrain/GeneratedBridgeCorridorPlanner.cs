@@ -117,9 +117,11 @@ internal static class GeneratedBridgeCorridorPlanner
         var westEdges = new Dictionary<int, (double N, double Target)>();
         var eastEdges = new Dictionary<int, (double N, double Target)>();
 
-        for (var i = 0; i < heightMap.Width; i++)
+        var bandRange = LatticeRange(heightMap, route, approachStart.ToeS - h, approachEnd.ToeS + h, lateralMin, lateralMax);
+
+        for (var i = bandRange.IMin; i <= bandRange.IMax; i++)
         {
-            for (var j = 0; j < heightMap.Height; j++)
+            for (var j = bandRange.JMin; j <= bandRange.JMax; j++)
             {
                 var position = heightMap.GetPosition(i, j);
                 var (s, n) = route.Project(position.X, position.Y);
@@ -153,10 +155,11 @@ internal static class GeneratedBridgeCorridorPlanner
         var shoulderReach = (ShoulderColumns * step) + h;
         var toeStartS = approachStart.ToeS;
         var toeEndS = approachEnd.ToeS;
+        var shoulderRange = LatticeRange(heightMap, route, toeStartS - h, toeEndS + h, lateralMin - shoulderReach, lateralMax + shoulderReach);
 
-        for (var i = 0; i < heightMap.Width; i++)
+        for (var i = shoulderRange.IMin; i <= shoulderRange.IMax; i++)
         {
-            for (var j = 0; j < heightMap.Height; j++)
+            for (var j = shoulderRange.JMin; j <= shoulderRange.JMax; j++)
             {
                 var position = heightMap.GetPosition(i, j);
                 var (s, n) = route.Project(position.X, position.Y);
@@ -345,6 +348,44 @@ internal static class GeneratedBridgeCorridorPlanner
         region = GeneratedBridgeCorridorRegion.Flush;
 
         return false;
+    }
+
+    /// <summary>
+    /// Inclusive lattice index ranges covering the world-XY bounding box of a route rectangle. Route projection
+    /// is affine, so the four corners give the exact box for any rotation; one lattice step of slack on each side
+    /// keeps every lattice point the rectangle can contain inside the scan.
+    /// </summary>
+    private static (int IMin, int IMax, int JMin, int JMax) LatticeRange(HeightMap heightMap, BridgeRoute route, double sMin, double sMax, double nMin, double nMax)
+    {
+        var minX = double.PositiveInfinity;
+        var minY = double.PositiveInfinity;
+        var maxX = double.NegativeInfinity;
+        var maxY = double.NegativeInfinity;
+
+        foreach (var (s, n) in new[] { (sMin, nMin), (sMin, nMax), (sMax, nMin), (sMax, nMax) })
+        {
+            var corner = route.ToWorld(s, n, 0d);
+            minX = Math.Min(minX, corner.X);
+            minY = Math.Min(minY, corner.Y);
+            maxX = Math.Max(maxX, corner.X);
+            maxY = Math.Max(maxY, corner.Y);
+        }
+
+        var origin = heightMap.GetPosition(0, 0);
+        var scale = (double)HeightMap.HorizontalScale;
+        var (iMin, iMax) = LatticeAxisRange(minX, maxX, origin.X, scale, heightMap.Width);
+        var (jMin, jMax) = LatticeAxisRange(minY, maxY, origin.Y, scale, heightMap.Height);
+
+        return (iMin, iMax, jMin, jMax);
+    }
+
+    private static (int Min, int Max) LatticeAxisRange(double low, double high, double origin, double scale, int count)
+    {
+        const double margin = 1e-3d;
+        var first = Math.Floor(((low - origin) / scale) - margin) - 1d;
+        var last = Math.Ceiling(((high - origin) / scale) + margin) + 1d;
+
+        return ((int)Math.Min(Math.Max(first, 0d), count), (int)Math.Max(Math.Min(last, count - 1d), -1d));
     }
 
     private static double NativeCentreHeight(HeightMap heightMap, BridgeRoute route, double s)
