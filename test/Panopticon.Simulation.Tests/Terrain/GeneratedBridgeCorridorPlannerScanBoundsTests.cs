@@ -17,6 +17,7 @@ namespace Panopticon.Tests.Terrain;
 /// <summary>
 /// Synthetic-map characterization of the corridor planner. Membership is checked by brute force over the
 /// lattice; golden summaries pin the plan and the applied elevations so that bounded scans must reproduce them.
+/// Routes use Pythagorean directions and integer arithmetic only, so the goldens do not depend on libm.
 /// </summary>
 public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHelper output)
 {
@@ -27,6 +28,12 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
     private const double HalfWidth = 15d;
 
     private const double HalfRouteLength = 400d;
+
+    private const int SweepLayoutCount = 256;
+
+    private const int SweepMapCount = 4;
+
+    private const uint SweepSeed = 0x2545F491u;
 
     private static readonly string AxisGolden = string.Join('\n', new[]
     {
@@ -41,43 +48,43 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         "named shoulder (104,99) (104,99) Shoulder 1080.592375",
     });
 
-    private static readonly string Rotated30Golden = string.Join('\n', new[]
+    private static readonly string Diagonal34Golden = string.Join('\n', new[]
     {
-        "fingerprint=4E0700E61050E5168844B7C976D3492C8670EFF1942E7A2C3803606697F6F925",
-        "targets=2238 Flush=20 Bench=40 Approach=368 UnderDeckCut=386 Shoulder=1424",
-        "toeStartS=-410 toeEndS=1210 lateral=[-25,25] datum=1079.53125",
-        "first=(28,59) Approach 1032.762939453125 last=(172,135) Shoulder 1124.9872454614438",
-        "named flush (64,79) (64,79) Flush 1080.801279296875",
+        "fingerprint=F8F91C05D8F007487D80ACF95A9FDC3E9AB18A2B55E760BE6B6C36630B877BF2",
+        "targets=2136 Flush=20 Bench=40 Approach=325 UnderDeckCut=385 Shoulder=1366",
+        "toeStartS=-370 toeEndS=1160 lateral=[-25,25] datum=1079.9609375",
+        "first=(51,39) Approach 1037.78926128606 last=(150,156) Shoulder 1121.4544637144804",
+        "named flush (75,67) (75,67) Flush 1081.4509375",
+        "named under-deck (99,99) (99,99) UnderDeckCut 1078.9809375",
+        "named bench (74,65) (74,65) Bench 1079.9609375",
+        "named approach (54,39) (54,39) Approach 1039.4647684946904",
+        "named shoulder (103,96) (103,96) Shoulder 1079.296875",
+    });
+
+    private static readonly string Steep512Golden = string.Join('\n', new[]
+    {
+        "fingerprint=58AEE46333732909A5085E2A49143F8951341A972DF063C98157DBA00B6516D7",
+        "targets=1960 Flush=20 Bench=40 Approach=260 UnderDeckCut=385 Shoulder=1255",
+        "toeStartS=-300 toeEndS=1099.9999389648438 lateral=[-25,25] datum=1079.53125",
+        "first=(70,35) Approach 1046.0997314453125 last=(132,161) Shoulder 1113.8501835949157",
+        "named flush (84,62) (84,62) Flush 1081.2013037109375",
         "named under-deck (99,99) (99,99) UnderDeckCut 1078.55125",
-        "named bench (63,78) (63,78) Bench 1079.53125",
-        "named approach (31,60) (31,60) Approach 1034.632951666679",
-        "named shoulder (102,95) (102,95) Shoulder 1078.5078125",
+        "named bench (83,60) (83,60) Bench 1079.53125",
+        "named approach (73,36) (73,36) Approach 1048.065940862492",
+        "named shoulder (104,97) (104,97) Shoulder 1080.3814375",
     });
 
-    private static readonly string Rotated73Golden = string.Join('\n', new[]
+    private static readonly string Steep512OffsetGolden = string.Join('\n', new[]
     {
-        "fingerprint=81809BD234D1C7FBAAE1785A355A0715F58325646C00CAD8F6E999F62B831FB1",
-        "targets=1899 Flush=18 Bench=40 Approach=235 UnderDeckCut=387 Shoulder=1219",
-        "toeStartS=-280 toeEndS=1069.9999389648438 lateral=[-25,25] datum=1079.7265625",
-        "first=(77,35) Approach 1050.008728927538 last=(125,161) Shoulder 1110.8777909194168",
-        "named flush (87,61) (87,61) Flush 1081.456552734375",
-        "named under-deck (99,99) (99,99) UnderDeckCut 1078.7465625",
-        "named bench (87,59) (87,59) Bench 1079.7265625",
-        "named approach (80,36) (80,36) Approach 1052.1056573345988",
-        "named shoulder (104,98) (104,98) Shoulder 1080.811125",
-    });
-
-    private static readonly string Rotated73OffsetGolden = string.Join('\n', new[]
-    {
-        "fingerprint=CB4775CF49A725230728CE7D8B94E85EE3609A6C3368BCB3815EDD13F875A708",
-        "targets=1899 Flush=18 Bench=40 Approach=235 UnderDeckCut=387 Shoulder=1219",
-        "toeStartS=-280 toeEndS=1069.9999389648438 lateral=[-25,25] datum=1086.875",
-        "first=(86,44) Approach 1056.9590198127873 last=(134,170) Shoulder 1117.9416778245381",
-        "named flush (96,70) (96,70) Flush 1088.7850439453125",
-        "named under-deck (108,108) (108,108) UnderDeckCut 1085.895",
-        "named bench (96,68) (96,68) Bench 1086.875",
-        "named approach (89,45) (89,45) Approach 1059.1452477264065",
-        "named shoulder (113,107) (113,107) Shoulder 1087.88925",
+        "fingerprint=65A9926BFC4AABAF4F1D710AFC9431D82AE73E8FC9AA8D4F3B0159D651010FE2",
+        "targets=1960 Flush=20 Bench=40 Approach=260 UnderDeckCut=385 Shoulder=1255",
+        "toeStartS=-300 toeEndS=1099.9999389648438 lateral=[-25,25] datum=1086.796875",
+        "first=(79,44) Approach 1053.252197265625 last=(141,170) Shoulder 1121.6200972472461",
+        "named flush (93,71) (93,71) Flush 1088.6468603515625",
+        "named under-deck (108,108) (108,108) UnderDeckCut 1085.816875",
+        "named bench (92,69) (92,69) Bench 1086.796875",
+        "named approach (82,45) (82,45) Approach 1055.3632906239684",
+        "named shoulder (113,106) (113,106) Shoulder 1087.483",
     });
 
     private static readonly string EdgeGolden = string.Join('\n', new[]
@@ -95,9 +102,13 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
 
     private static readonly string EdgeApplyGolden = "apply=(189,67,198,131,558) elevations=8CF421AABAD9F34143F74A556D6CF96EFC6188A51D3F732D1ED6B702FF811FA2";
 
-    private static readonly string TwoApplyGolden = "apply=(26,41,172,158,3442) elevations=028D21E381E810D7EDA1A63D66DDD03D3B26CBD6D1B17C446D8F041C22075A4A";
+    private static readonly string TwoApplyGolden = "apply=(48,36,150,161,3265) elevations=6C0FE6C13C9F625EFA9A2843262C358AD49C081A6821E9DD6BD0415706A1B422";
 
-    private static readonly string ThreeApplyGolden = "apply=(26,41,172,173,4575) elevations=0A1F0DBD88E7A2A960918B22F6A29BB742C8D3C95DB08B3119D975A4E3BD987D";
+    private static readonly string ThreeApplyGolden = "apply=(48,36,150,173,4211) elevations=3B07FD67BABAB0A5E4DC17DA72A0CB0C6475103E0D93D367630C70F791F09CE6";
+
+    private static readonly string SweepGolden = "C794AF6CB04C08AC58FE4C0B479D7F8DF20D56598F0D5B5A77A0B9182B7613DF";
+
+    private const int SweepSupportedGolden = 145;
 
     [Fact]
     public void AxisAlignedRoute_PlanMatchesTheWholeLatticeOutput()
@@ -112,25 +123,25 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
     }
 
     [Fact]
-    public void Rotated30Route_PlanMatchesTheWholeLatticeOutput()
+    public void Diagonal34Route_PlanMatchesTheWholeLatticeOutput()
     {
         var heightMap = CreateMap();
-        var plan = PlanOrFail(heightMap, RotatedRoute(30d), HalfWidth);
+        var plan = PlanOrFail(heightMap, PythagoreanRoute(3, 4, 5), HalfWidth);
 
-        Report("rotated30", plan);
+        Report("diagonal34", plan);
         AssertMembership(heightMap, plan);
-        Assert.Equal(Rotated30Golden, Summarize(plan));
+        Assert.Equal(Diagonal34Golden, Summarize(plan));
     }
 
     [Fact]
-    public void Rotated73Route_PlanMatchesTheWholeLatticeOutput()
+    public void Steep512Route_PlanMatchesTheWholeLatticeOutput()
     {
         var heightMap = CreateMap();
-        var plan = PlanOrFail(heightMap, RotatedRoute(73d), HalfWidth);
+        var plan = PlanOrFail(heightMap, PythagoreanRoute(5, 12, 13), HalfWidth);
 
-        Report("rotated73", plan);
+        Report("steep512", plan);
         AssertMembership(heightMap, plan);
-        Assert.Equal(Rotated73Golden, Summarize(plan));
+        Assert.Equal(Steep512Golden, Summarize(plan));
     }
 
     [Fact]
@@ -159,9 +170,9 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         var plans = new[]
         {
             PlanOrFail(heightMap, new BridgeRoute(new Vector2(990f, 590f), new Vector2(990f, 1390f)), HalfWidth),
-            PlanOrFail(heightMap, RotatedRoute(30d), HalfWidth),
+            PlanOrFail(heightMap, PythagoreanRoute(3, 4, 5), HalfWidth),
         };
-        var expected = new[] { AxisGolden, Rotated30Golden };
+        var expected = new[] { AxisGolden, Diagonal34Golden };
 
         for (var k = 0; k < plans.Length; k++)
         {
@@ -182,10 +193,10 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         var plans = new[]
         {
             PlanOrFail(heightMap, new BridgeRoute(new Vector2(990f, 590f), new Vector2(990f, 1390f)), HalfWidth),
-            PlanOrFail(heightMap, RotatedRoute(30d), HalfWidth),
-            PlanOrFail(heightMap, RotatedRoute(73d, 1080d, 1080d), HalfWidth),
+            PlanOrFail(heightMap, PythagoreanRoute(3, 4, 5), HalfWidth),
+            PlanOrFail(heightMap, PythagoreanRoute(5, 12, 13, 1080d, 1080d), HalfWidth),
         };
-        var expected = new[] { AxisGolden, Rotated30Golden, Rotated73OffsetGolden };
+        var expected = new[] { AxisGolden, Diagonal34Golden, Steep512OffsetGolden };
 
         for (var k = 0; k < plans.Length; k++)
         {
@@ -197,6 +208,48 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         var result = GeneratedBridgeCorridorPlanner.Apply(heightMap, plans);
         ReportApply("three", heightMap, result);
         Assert.Equal(ThreeApplyGolden, SummarizeApply(heightMap, result));
+    }
+
+    [Fact]
+    public void SeededSweep_OutcomesAndAppliedElevationsMatchTheGolden()
+    {
+        var random = new DeterministicRandom(SweepSeed);
+        var text = new StringBuilder();
+        var supported = 0;
+        var layoutsPerMap = SweepLayoutCount / SweepMapCount;
+
+        for (var map = 0; map < SweepMapCount; map++)
+        {
+            var heightMap = CreateSweepMap(map);
+            var plans = new List<GeneratedBridgeCorridorPlan>();
+
+            for (var k = 0; k < layoutsPerMap; k++)
+            {
+                var route = RandomRoute(random);
+                var halfWidth = random.Next(10, 40);
+                var plan = GeneratedBridgeCorridorPlanner.TryPlan(heightMap, LayoutFor(heightMap, route, halfWidth), out var reason);
+
+                if (plan == null)
+                {
+                    text.Append(FormattableString.Invariant($"null {reason}\n"));
+                    continue;
+                }
+
+                supported++;
+                AssertMembership(heightMap, plan);
+                text.Append("plan ").Append(Fingerprint(plan)).Append('\n');
+                plans.Add(plan);
+            }
+
+            var result = GeneratedBridgeCorridorPlanner.Apply(heightMap, plans);
+            text.Append(SummarizeApply(heightMap, result)).Append('\n');
+        }
+
+        var digest = Hash(text.ToString());
+        output.WriteLine(FormattableString.Invariant($"sweep layouts={SweepLayoutCount} supported={supported} golden={digest}"));
+
+        Assert.Equal(SweepSupportedGolden, supported);
+        Assert.Equal(SweepGolden, digest);
     }
 
     [Fact]
@@ -231,15 +284,60 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         return new HeightMap(HeightMapData.Create16Bit(0, elevations));
     }
 
-    private static BridgeRoute RotatedRoute(double degrees, double centreX = CorridorCentre, double centreY = CorridorCentre)
+    private static HeightMap CreateSweepMap(int kind)
     {
-        var radians = degrees * Math.PI / 180d;
-        var dx = Math.Cos(radians) * HalfRouteLength;
-        var dy = Math.Sin(radians) * HalfRouteLength;
+        var elevations = new ushort[SamplesPerAxis, SamplesPerAxis];
+
+        for (var i = 0; i < SamplesPerAxis; i++)
+        {
+            for (var j = 0; j < SamplesPerAxis; j++)
+            {
+                var height = kind switch
+                {
+                    0 => 1000d + (4d * (i / 20)) + (2d * (j / 25)),
+                    1 => 1000d + (0.5d * i) + (0.3d * j) + (0.05d * (((i * 37) + (j * 91)) % 17)),
+                    2 => 1000d + (0.4d * Math.Abs((i % 40) - 20)),
+                    _ => 1000d + (0.2d * ((i + j) % 30)),
+                };
+                elevations[i, j] = (ushort)Math.Round(height / BridgeLandingBand.ElevationStep, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        return new HeightMap(HeightMapData.Create16Bit(0, elevations));
+    }
+
+    private static BridgeRoute RandomRoute(DeterministicRandom random)
+    {
+        int dx;
+        int dy;
+
+        do
+        {
+            dx = random.Next(-29, 29);
+            dy = random.Next(-29, 29);
+        }
+        while (dx == 0 && dy == 0);
+
+        var length = Math.Sqrt((dx * dx) + (dy * dy));
+        var deckLength = random.Next(200, 900);
+        var startX = random.Next(0, 1990);
+        var startY = random.Next(0, 1990);
+        var scale = deckLength / length;
 
         return new BridgeRoute(
-            new Vector2((float)(centreX - dx), (float)(centreY - dy)),
-            new Vector2((float)(centreX + dx), (float)(centreY + dy)));
+            new Vector2(startX, startY),
+            new Vector2((float)(startX + (dx * scale)), (float)(startY + (dy * scale))));
+    }
+
+    private static BridgeRoute PythagoreanRoute(int dx, int dy, int hypotenuse, double centreX = CorridorCentre, double centreY = CorridorCentre)
+    {
+        var scale = HalfRouteLength / hypotenuse;
+        var offsetX = dx * scale;
+        var offsetY = dy * scale;
+
+        return new BridgeRoute(
+            new Vector2((float)(centreX - offsetX), (float)(centreY - offsetY)),
+            new Vector2((float)(centreX + offsetX), (float)(centreY + offsetY)));
     }
 
     private static GeneratedBridgeLayout LayoutFor(HeightMap heightMap, BridgeRoute route, double halfWidth)
@@ -471,4 +569,23 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
     private static string Bits(double value) => BitConverter.DoubleToInt64Bits(value).ToString("x16", CultureInfo.InvariantCulture);
 
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    /// <summary>
+    /// xorshift32 with integer arithmetic only, so the sweep layouts are identical on every platform.
+    /// </summary>
+    private sealed class DeterministicRandom(uint seed)
+    {
+        private uint _state = seed;
+
+        public int Next(int minInclusive, int maxInclusive)
+        {
+            _state ^= _state << 13;
+            _state ^= _state >> 17;
+            _state ^= _state << 5;
+
+            var span = (uint)(maxInclusive - minInclusive + 1);
+
+            return minInclusive + (int)(_state % span);
+        }
+    }
 }
