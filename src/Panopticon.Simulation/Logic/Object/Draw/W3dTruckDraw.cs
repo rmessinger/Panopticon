@@ -12,6 +12,10 @@ public sealed class W3dTruckDraw : W3dModelDraw
 
     private readonly (string name, bool affectedBySteering)[] _boneList;
 
+    private float _tireRollDegrees;
+
+    internal float TireRollDegrees => _tireRollDegrees;
+
     internal W3dTruckDraw(W3dTruckDrawModuleData data, Drawable drawable, IGameEngine gameEngine)
         : base(data, drawable, gameEngine)
     {
@@ -42,8 +46,16 @@ public sealed class W3dTruckDraw : W3dModelDraw
     {
         base.Update(gameTime);
 
-        // Rotating wheels
-        var roll = _data.TireRotationMultiplier * GameObject.Speed * gameTime.TotalTime.Milliseconds;
+        // The roll derives from the logic-side forward-travel odometer, which accumulates once
+        // per authoritative tick where movement is applied; this only reads the total, so render
+        // cadence, turning, and reversal cannot change the phase.
+        var physics = GameObject?.FindBehavior<PhysicsBehavior>();
+        if (physics != null)
+        {
+            _tireRollDegrees = _data.TireRotationMultiplier * physics.ForwardTravelDistance;
+        }
+
+        var roll = _tireRollDegrees;
 
         foreach (var (boneName, affectedBySteering) in _boneList)
         {
