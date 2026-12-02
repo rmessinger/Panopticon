@@ -95,6 +95,28 @@ public sealed class EditorMap
         };
     }
 
+    /// <summary>
+    /// Materializes an H3 map package as a new dirty, unsaved document: FilePath is null and
+    /// IsPackage and IsDirty are true, so the first save goes through SaveAsPackage or SaveAs.
+    /// Package content is read fully into memory; the directory may be deleted afterwards.
+    /// Generated-only package members are retained in the package context and re-emitted by
+    /// SaveAsPackage.
+    /// </summary>
+    public static EditorMap OpenPackageAsUnsaved(string packageDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packageDirectory);
+
+        var result = MapPackageConverter.OpenPackageWithRetainedGeneratedContent(packageDirectory);
+
+        return new EditorMap(result.MapFile, filePath: null, isPackage: true)
+        {
+            IsDirty = true,
+            MapIniContent = result.MapIniContent,
+            MapStrContent = result.MapStrContent,
+            PackageContext = result.Context,
+        };
+    }
+
     /// <summary>Saves the map to disk at the current FilePath.</summary>
     public void Save()
     {
@@ -139,6 +161,11 @@ public sealed class EditorMap
     /// <summary>Saves the map to a new legacy .map path and updates FilePath.</summary>
     public void SaveAs(string filePath)
     {
+        if (PackageContext?.Generated is not null)
+        {
+            throw new InvalidOperationException("Cannot save an imported generated map as a legacy .map file: it would drop the retained generated layers (materials, masks, imagery, vectors, buildings). Use SaveAsPackage.");
+        }
+
         FilePath = filePath;
         IsPackage = false;
         Save();

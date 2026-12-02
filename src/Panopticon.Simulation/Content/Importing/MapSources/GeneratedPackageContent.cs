@@ -1,0 +1,340 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Panopticon.Content.Importing.Maps;
+using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Data.Map;
+
+namespace Panopticon.Content.Importing.MapSources;
+
+/// <summary>
+/// Generated-only package members retained with an explicitly imported document so SavePackage
+/// can re-emit them; ordinary package opens do not retain them.
+/// </summary>
+public sealed class GeneratedPackageContent
+{
+    private const double LatticeSpacingGameUnits = 10;
+
+    private const string Remedy = "Undo the conflicting edit or re-import; Save As Package is refused so retained generated layers are neither dropped nor written stale.";
+
+    private GeneratedPackageContent(
+        int latticeWidth,
+        int latticeHeight,
+        int border,
+        IReadOnlyDictionary<ChunkKey, Chunk> chunks,
+        GeospatialTransform? geospatialTransform,
+        MapNodataPolicy nodataPolicy,
+        BlendModel blend,
+        VectorLayerSet? vectorLayers,
+        BuildingLayerSet? buildings,
+        ushort[,]? tilesAtOpen,
+        bool[,]? impassabilityAtOpen,
+        ushort[,] elevationsAtOpen)
+    {
+        LatticeWidth = latticeWidth;
+        LatticeHeight = latticeHeight;
+        Border = border;
+        Chunks = chunks;
+        GeospatialTransform = geospatialTransform;
+        NodataPolicy = nodataPolicy;
+        Blend = blend;
+        VectorLayers = vectorLayers;
+        Buildings = buildings;
+        TilesAtOpen = tilesAtOpen;
+        ImpassabilityAtOpen = impassabilityAtOpen;
+        ElevationsAtOpen = elevationsAtOpen;
+    }
+
+    public int LatticeWidth { get; }
+
+    public int LatticeHeight { get; }
+
+    public int Border { get; }
+
+    /// <summary>Defensive copy keyed by chunk grid position; each entry carries the captured Materials, Masks, and Imagery layers. Heights are never re-emitted.</summary>
+    public IReadOnlyDictionary<ChunkKey, Chunk> Chunks { get; }
+
+    public GeospatialTransform? GeospatialTransform { get; }
+
+    public MapNodataPolicy NodataPolicy { get; }
+
+    public BlendModel Blend { get; }
+
+    public VectorLayerSet? VectorLayers { get; }
+
+    public BuildingLayerSet? Buildings { get; }
+
+    /// <summary>Editor texture tiles at capture; null when the document carried none.</summary>
+    public ushort[,]? TilesAtOpen { get; }
+
+    /// <summary>Editor impassability at capture; null when the document carried none.</summary>
+    public bool[,]? ImpassabilityAtOpen { get; }
+
+    /// <summary>Editor elevations at capture; retained buildings are seated on these.</summary>
+    public ushort[,] ElevationsAtOpen { get; }
+
+    /// <summary>
+    /// Captures the generated-only members of an interchange and the editor's tile, impassability,
+    /// and elevation state so a later save can detect conflicting edits.
+    /// </summary>
+    public static GeneratedPackageContent Capture(MapInterchange interchange, MapFile mapFile)
+    {
+        ArgumentNullException.ThrowIfNull(interchange);
+        ArgumentNullException.ThrowIfNull(mapFile);
+
+        var heights = mapFile.HeightMapData;
+        var blendTileData = mapFile.BlendTileData;
+        var chunks = interchange.Layout.Chunks.ToDictionary(
+            chunk => chunk.Key,
+            chunk => new Chunk(chunk.Key, chunk.Heights, chunk.Materials, chunk.Masks, chunk.Imagery));
+
+        return new GeneratedPackageContent(
+            (int)heights.Width,
+            (int)heights.Height,
+            (int)heights.BorderWidth,
+            new Dictionary<ChunkKey, Chunk>(chunks),
+            interchange.Layout.GeospatialTransform,
+            interchange.Layout.NodataPolicy,
+            interchange.Blend,
+            interchange.VectorLayers,
+            interchange.Buildings,
+            CopyOrNull(blendTileData?.Tiles),
+            CopyOrNull(blendTileData?.Impassability),
+            Copy(heights.Elevations));
+    }
+
+    /// <summary>
+    /// Returns every conflict between the current document and the captured state; empty when the
+    /// save can re-emit the retained generated layers without writing them stale.
+    /// </summary>
+    public IReadOnlyList<MapInterchangeDiagnostic> ValidateSave(MapFile mapFile)
+    {
+        ArgumentNullException.ThrowIfNull(mapFile);
+
+        var diagnostics = new List<MapInterchangeDiagnostic>();
+        var heights = mapFile.HeightMapData;
+        var latticeWidth = (int)heights.Width;
+        var latticeHeight = (int)heights.Height;
+        var border = (int)heights.BorderWidth;
+        var chunksX = ChunksFor(latticeWidth);
+        var chunksY = ChunksFor(latticeHeight);
+        var expectedChunkCount = chunksX * chunksY;
+
+        if (latticeWidth != LatticeWidth || latticeHeight != LatticeHeight || border != Border)
+        {
+            diagnostics.Add(new MapInterchangeDiagnostic(
+                MapPackageDiagnostic.RetainedLatticeMismatch,
+                $"Retained generated layers were captured for a {LatticeWidth} x {LatticeHeight} lattice with border {Border}, but the document now carries {latticeWidth} x {latticeHeight} points with border {border}. {Remedy}"));
+        }
+
+        var missingChunkKeys = 0;
+        ChunkKey firstMissingChunkKey = default;
+
+        for (var cy = 0; cy < chunksY; cy++)
+        {
+            for (var cx = 0; cx < chunksX; cx++)
+            {
+                var key = new ChunkKey(cx, cy);
+
+                if (!Chunks.ContainsKey(key))
+                {
+                    missingChunkKeys++;
+
+                    if (missingChunkKeys == 1)
+                    {
+                        firstMissingChunkKey = key;
+                    }
+                }
+            }
+        }
+
+        if (missingChunkKeys > 0)
+        {
+            diagnostics.Add(new MapInterchangeDiagnostic(
+                MapPackageDiagnostic.RetainedChunkInventory,
+                $"Retained generated chunks are missing {missingChunkKeys} of the {expectedChunkCount} rebuilt lattice chunks, first at ({firstMissingChunkKey.Cx}, {firstMissingChunkKey.Cy}). {Remedy}"));
+        }
+        else if (Chunks.Count > expectedChunkCount)
+        {
+            diagnostics.Add(new MapInterchangeDiagnostic(
+                MapPackageDiagnostic.RetainedChunkInventory,
+                $"Retained generated chunks hold {Chunks.Count} entries where the rebuilt lattice has {expectedChunkCount}; {Chunks.Count - expectedChunkCount} would never be re-emitted. {Remedy}"));
+        }
+
+        var tiles = mapFile.BlendTileData?.Tiles;
+
+        if (Differ(tiles, TilesAtOpen, out var differingTiles, out var firstDifferingTile))
+        {
+            diagnostics.Add(new MapInterchangeDiagnostic(
+                MapPackageDiagnostic.RetainedMaterialsConflict,
+                $"Retained chunk materials correspond to the editor's texture tiles; {differingTiles} tile cell(s) differ from the captured state (first at ({firstDifferingTile.I}, {firstDifferingTile.J})). {Remedy}"));
+        }
+
+        var impassability = mapFile.BlendTileData?.Impassability;
+
+        if (Differ(impassability, ImpassabilityAtOpen, out var differingImpassability, out var firstDifferingImpassability))
+        {
+            diagnostics.Add(new MapInterchangeDiagnostic(
+                MapPackageDiagnostic.RetainedMasksConflict,
+                $"Retained chunk masks carry the captured impassability; {differingImpassability} impassability cell(s) differ from the captured state (first at ({firstDifferingImpassability.I}, {firstDifferingImpassability.J})). {Remedy}"));
+        }
+
+        if (Buildings is { } buildings)
+        {
+            ValidateBuildingSeating(mapFile, buildings, diagnostics);
+        }
+
+        return diagnostics;
+    }
+
+    /// <summary>
+    /// Restores the retained generated layers onto a rebuilt interchange; call only after
+    /// ValidateSave returned empty. Rebuilt heights are kept.
+    /// </summary>
+    public MapInterchange ApplyTo(MapInterchange rebuilt)
+    {
+        ArgumentNullException.ThrowIfNull(rebuilt);
+
+        var restoredChunks = new List<Chunk>(rebuilt.Layout.Chunks.Count);
+
+        foreach (var chunk in rebuilt.Layout.Chunks)
+        {
+            var retained = Chunks[chunk.Key];
+            restoredChunks.Add(chunk with { Materials = retained.Materials, Masks = retained.Masks, Imagery = retained.Imagery });
+        }
+
+        return rebuilt with
+        {
+            Layout = rebuilt.Layout with
+            {
+                GeospatialTransform = GeospatialTransform!,
+                NodataPolicy = NodataPolicy,
+                Chunks = restoredChunks,
+            },
+            Blend = Blend,
+            VectorLayers = VectorLayers,
+            Buildings = Buildings,
+        };
+    }
+
+    private void ValidateBuildingSeating(MapFile mapFile, BuildingLayerSet buildings, List<MapInterchangeDiagnostic> diagnostics)
+    {
+        var elevations = mapFile.HeightMapData.Elevations;
+        var latticeWidth = (int)mapFile.HeightMapData.Width;
+        var latticeHeight = (int)mapFile.HeightMapData.Height;
+        var border = (int)mapFile.HeightMapData.BorderWidth;
+
+        foreach (var building in buildings.Buildings)
+        {
+            foreach (var part in building.Parts)
+            {
+                if (part.Footprint is not VectorPolygonGeometry polygon || polygon.OuterRing.Positions.Count == 0)
+                {
+                    diagnostics.Add(new MapInterchangeDiagnostic(
+                        MapPackageDiagnostic.RetainedBuildingsHeightConflict,
+                        $"Building '{building.FeatureId}' part '{part.PartStableId}' carries a footprint that is not a polygon with at least one ring. {Remedy}"));
+
+                    continue;
+                }
+
+                var minX = double.PositiveInfinity;
+                var minY = double.PositiveInfinity;
+                var maxX = double.NegativeInfinity;
+                var maxY = double.NegativeInfinity;
+
+                foreach (var position in polygon.OuterRing.Positions)
+                {
+                    minX = Math.Min(minX, position.X);
+                    minY = Math.Min(minY, position.Y);
+                    maxX = Math.Max(maxX, position.X);
+                    maxY = Math.Max(maxY, position.Y);
+                }
+
+                var iMin = Math.Clamp((int)Math.Floor(minX / LatticeSpacingGameUnits) + border - 1, 0, latticeWidth - 1);
+                var iMax = Math.Clamp((int)Math.Ceiling(maxX / LatticeSpacingGameUnits) + border + 1, 0, latticeWidth - 1);
+                var jMin = Math.Clamp((int)Math.Floor(minY / LatticeSpacingGameUnits) + border - 1, 0, latticeHeight - 1);
+                var jMax = Math.Clamp((int)Math.Ceiling(maxY / LatticeSpacingGameUnits) + border + 1, 0, latticeHeight - 1);
+
+                // The snapshot can be smaller when a lattice-resize conflict already fired; cells
+                // outside the snapshot are new and not comparable, so the box clamps to both.
+                var iLimit = Math.Min(iMax, ElevationsAtOpen.GetLength(0) - 1);
+                var jLimit = Math.Min(jMax, ElevationsAtOpen.GetLength(1) - 1);
+                var differingCells = 0;
+                (int I, int J)? firstDiffering = null;
+
+                for (var j = jMin; j <= jLimit; j++)
+                {
+                    for (var i = iMin; i <= iLimit; i++)
+                    {
+                        if (elevations[i, j] != ElevationsAtOpen[i, j])
+                        {
+                            differingCells++;
+                            firstDiffering ??= (i, j);
+                        }
+                    }
+                }
+
+                if (firstDiffering is { } firstIndex)
+                {
+                    diagnostics.Add(new MapInterchangeDiagnostic(
+                        MapPackageDiagnostic.RetainedBuildingsHeightConflict,
+                        $"Building '{building.FeatureId}' part '{part.PartStableId}' sits on {differingCells} edited lattice cell(s), first at ({firstIndex.I}, {firstIndex.J}); buildings are seated on the heights present at import. {Remedy}"));
+                }
+            }
+        }
+    }
+
+    private static int ChunksFor(int latticePoints) => (latticePoints - 1 + MapChunkGeometry.IntervalsPerChunkAxis - 1) / MapChunkGeometry.IntervalsPerChunkAxis;
+
+    private static bool Differ<T>(T[,]? current, T[,]? snapshot, out int differingCells, out (int I, int J) firstDiffering)
+    {
+        differingCells = 0;
+        firstDiffering = (0, 0);
+
+        if (current is null || snapshot is null)
+        {
+            if (current is null && snapshot is null)
+            {
+                return false;
+            }
+
+            differingCells = (current ?? snapshot)!.Length;
+            return true;
+        }
+
+        if (current.GetLength(0) != snapshot.GetLength(0) || current.GetLength(1) != snapshot.GetLength(1))
+        {
+            differingCells = current.Length + snapshot.Length;
+            return true;
+        }
+
+        var width = current.GetLength(0);
+        var height = current.GetLength(1);
+
+        for (var j = 0; j < height; j++)
+        {
+            for (var i = 0; i < width; i++)
+            {
+                if (!EqualityComparer<T>.Default.Equals(current[i, j], snapshot[i, j]))
+                {
+                    differingCells++;
+
+                    if (differingCells == 1)
+                    {
+                        firstDiffering = (i, j);
+                    }
+                }
+            }
+        }
+
+        return differingCells > 0;
+    }
+
+    private static ushort[,] Copy(ushort[,] source) => (ushort[,])source.Clone();
+
+    private static ushort[,]? CopyOrNull(ushort[,]? source) => source is null ? null : (ushort[,])source.Clone();
+
+    private static bool[,]? CopyOrNull(bool[,]? source) => source is null ? null : (bool[,])source.Clone();
+}

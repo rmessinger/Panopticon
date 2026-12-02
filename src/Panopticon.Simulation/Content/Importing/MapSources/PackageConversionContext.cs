@@ -21,4 +21,7 @@ public sealed class PackageConversionContext
     public IReadOnlyList<AssetReference>? ObjectTypesByIndex { get; init; }
 
     public IReadOnlyDictionary<string, AssetReference>? ObjectTypesByName { get; init; }
+
+    /// <summary>Generated-only package members retained with an explicitly imported document; null for ordinary opens.</summary>
+    public GeneratedPackageContent? Generated { get; init; }
 }
