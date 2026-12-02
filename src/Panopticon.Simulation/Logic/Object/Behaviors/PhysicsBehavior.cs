@@ -2145,7 +2145,7 @@ public class PhysicsBehaviorModuleData : UpdateModuleData
 
 // Presentation-only odometer for cosmetic consumers such as wheel roll: accumulates the
 // forward component (projected on the passed yaw) of each applied logic-tick displacement.
-// Unwrapped by design; consumers read it modulo 360 degrees. Never persisted, and never
+// Unwrapped by design; consumers take it modulo a full turn. Never persisted, and never
 // fed spawn, teleport, or scripted repositioning because those paths apply no movement.
 internal sealed class ForwardTravelOdometer
 {

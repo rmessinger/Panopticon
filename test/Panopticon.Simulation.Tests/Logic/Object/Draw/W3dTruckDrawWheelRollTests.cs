@@ -123,4 +123,25 @@ public sealed class W3dTruckDrawWheelRollTests
             odometer.Distance < afterArc,
             $"reversal ticks must reduce the distance: after arc {afterArc:F3}, final {odometer.Distance:F3}.");
     }
+
+    [Fact]
+    public void TireRollQuaternion_PositiveRollMovesTopOfTireForward()
+    {
+        // Model space: +X forward, +Z up, +Y the axle. A forward roll carries the top of the
+        // tire toward +X, the same axis and sign as the engine's Rotate_Y.
+        var top = Vector3.Transform(Vector3.UnitZ, W3dTruckDraw.TireRollQuaternion(2f));
+
+        Assert.InRange(top.X, MathF.Sin(2f) - 1e-6f, MathF.Sin(2f) + 1e-6f);
+        Assert.InRange(top.Z, MathF.Cos(2f) - 1e-6f, MathF.Cos(2f) + 1e-6f);
+        Assert.Equal(0f, top.Y, 6);
+    }
+
+    [Fact]
+    public void TireRollQuaternion_NegativeRollMovesTopOfTireBackward()
+    {
+        var top = Vector3.Transform(Vector3.UnitZ, W3dTruckDraw.TireRollQuaternion(-2f));
+
+        Assert.True(top.X < 0f, $"reverse roll moved the tire top forward: {top}.");
+        Assert.InRange(top.Z, MathF.Cos(2f) - 1e-6f, MathF.Cos(2f) + 1e-6f);
+    }
 }

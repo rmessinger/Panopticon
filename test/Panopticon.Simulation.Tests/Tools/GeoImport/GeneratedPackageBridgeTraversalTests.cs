@@ -34,6 +34,7 @@ using Panopticon.Tests;
 using Panopticon.Tests.Data;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats.Gif;
+using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
 using GameObject = Panopticon.Logic.Object.GameObject;
 using MapInterchange = Panopticon.Content.Importing.Maps.MapInterchange;
@@ -1045,72 +1046,74 @@ public sealed class GeneratedPackageBridgeTraversalTests
             }
 
             Assert.NotNull(truckDraw);
+            var multiplier = truckDraw.TireRotationMultiplier;
             var instanceBefore = truckDraw.ActiveModelInstanceOrNull;
-            var boneNames = instanceBefore?.Model.BoneHierarchy.Bones.Select(bone => bone.Name).ToArray() ?? Array.Empty<string>();
+            Assert.NotNull(instanceBefore);
+            var boneNames = instanceBefore!.Model.BoneHierarchy.Bones.Select(bone => bone.Name).ToArray();
             var boneRotationsBefore = boneNames
                 .Select(name => truckDraw.FindBoneInstance(name)?.AnimatedOffset.Rotation ?? Quaternion.Identity)
                 .ToArray();
+            var (apothem, circumradius) = MeasureTireRadii(instanceBefore!, game);
+            Console.WriteLine(
+                $"r3-g10 wheel-roll: measured tire radii apothem {apothem:F4}, circumradius {circumradius:F4}; " +
+                $"TireRotationMultiplier {multiplier:F4} rad per world unit.");
+            Assert.InRange(apothem, 3.30f, 3.35f);
+            Assert.InRange(circumradius, 3.58f, 3.62f);
+
+            // Independent reading of the roll: the tire bones' animated quaternions, never the
+            // W3dTruckDraw property.
+            var roll = new TireBoneRollTracker(truckDraw, "TIRE01", "TIRE02", "TIRE03", "TIRE04");
 
             player.SelectUnits([dozer]);
             new OrderProcessor(game).Process([Order.CreateMoveOrder(
                 game.Scene3D.GetPlayerIndex(player),
                 new Vector3(550f, 1100f, 0f))]);
 
+            // The bridge landing starts at Y 300 and the gorge band is Y 610-670, so the ground leg
+            // is raw terrain and the deck leg is the span above the gorge.
+            const float GroundMaxY = 240f;
+            var groundLeg = new TravelLeg("ground (raw terrain)");
+            var deckLeg = new TravelLeg("bridge deck (gorge band)");
+            var brakingLeg = new TravelLeg("braking window");
             var previous = dozer.Translation;
-            var previousRoll = truckDraw.TireRollDegrees;
-            var groundDistance = 0f;
-            var groundRoll = 0f;
-            var gorgeDistance = 0f;
-            var gorgeRoll = 0f;
-            var totalDistance = 0f;
+            var previousRoll = roll.Radians;
             var totalFrames = 0;
-            var previousGorgeRoll = float.NegativeInfinity;
             var finished = false;
             var brakingWindowStarted = false;
-            var brakingStartRoll = 0f;
-            var brakingTravel = 0f;
 
             for (; totalFrames < 6000; totalFrames++)
             {
                 game.Update(Array.Empty<InputMessage>());
                 RenderDozerFrame(game, dozer);
+                roll.Sample();
                 var position = dozer.Translation;
-                var yaw = dozer.Yaw;
+                var rollStep = roll.Radians - previousRoll;
                 var displacement = position - previous;
-                var signedDistance = (displacement.X * MathF.Cos(yaw)) + (displacement.Y * MathF.Sin(yaw));
-                var roll = truckDraw.TireRollDegrees;
-                var rollDelta = roll - previousRoll;
-                totalDistance += signedDistance;
-
-                // Braking window: once Y >= 1050 the dozer is braking/coasting into the goal.
-                // Test-side signed travel from here through the settle loop is compared against
-                // the odometer-derived roll delta after the settle loop.
-                if (!brakingWindowStarted && position.Y >= 1050f)
-                {
-                    brakingWindowStarted = true;
-                    brakingStartRoll = roll;
-                }
 
                 if (brakingWindowStarted)
                 {
-                    brakingTravel += signedDistance;
+                    brakingLeg.Add(displacement, dozer.Yaw, rollStep);
                 }
 
-                if (position.Y < GorgeMinY)
+                if (position.Y < GroundMaxY)
                 {
-                    groundDistance += signedDistance;
-                    groundRoll += rollDelta;
+                    Assert.Null(game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(position.X, position.Y));
+                    groundLeg.Add(displacement, dozer.Yaw, rollStep);
                 }
-                else if (position.Y > GorgeMinY && position.Y < GorgeMaxY)
+                else if (position.Y >= GorgeMinY && position.Y < GorgeMaxY)
                 {
-                    Assert.True(rollDelta >= -0.01f, $"wheel roll decreased in gorge by {rollDelta:F3} degrees.");
-                    previousGorgeRoll = roll;
-                    gorgeDistance += signedDistance;
-                    gorgeRoll += rollDelta;
+                    Assert.True(rollStep >= -1e-3f, $"tire roll decreased on the deck by {rollStep:F4} rad.");
+                    Assert.NotNull(game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(position.X, position.Y));
+                    deckLeg.Add(displacement, dozer.Yaw, rollStep);
                 }
 
                 previous = position;
-                previousRoll = roll;
+                previousRoll = roll.Radians;
+                if (!brakingWindowStarted && position.Y >= 1050f)
+                {
+                    brakingWindowStarted = true;
+                }
+
                 if (position.Y >= 1098f)
                 {
                     finished = true;
@@ -1120,15 +1123,9 @@ public sealed class GeneratedPackageBridgeTraversalTests
             }
 
             Assert.True(finished, $"dozer did not arrive, final y={dozer.Translation.Y:F1}.");
-            var arrivalRoll = truckDraw.TireRollDegrees;
-            Console.WriteLine(
-                $"r3-g9 wheel-roll: frames {totalFrames}, total distance {totalDistance:F2}, total roll {arrivalRoll:F2}, " +
-                $"ground distance {groundDistance:F2}, ground roll {groundRoll:F2}, ground ratio {groundRoll / groundDistance:F3}, " +
-                $"gorge distance {gorgeDistance:F2}, gorge roll {gorgeRoll:F2}");
-            Assert.True(groundRoll > 20f, $"ground roll {groundRoll:F2} must exceed 20 degrees.");
-            Assert.InRange(groundRoll / groundDistance, 0.08f, 0.35f);
-            Assert.True(gorgeRoll > 5f, $"gorge roll {gorgeRoll:F2} must exceed 5 degrees.");
-            Assert.True(previousGorgeRoll > float.NegativeInfinity);
+            groundLeg.AssertEngineRate(multiplier, apothem, circumradius, 0.05f);
+            deckLeg.AssertEngineRate(multiplier, apothem, circumradius, 0.05f);
+            Assert.InRange((circumradius * deckLeg.RollRadians) / deckLeg.ContactTravel, 0.65f, 0.80f);
 
             // The dozer coasts after the arrival tick, so wait for per-frame displacement to stay
             // under 0.01 for 15 consecutive frames before sampling the settled roll.
@@ -1139,48 +1136,36 @@ public sealed class GeneratedPackageBridgeTraversalTests
             {
                 game.Update(Array.Empty<InputMessage>());
                 RenderDozerFrame(game, dozer);
+                roll.Sample();
                 settleFrames++;
 
                 var settlePosition = dozer.Translation;
-                var settleDelta = settlePosition - lastSettlePosition;
-                if (brakingWindowStarted)
-                {
-                    var settleSigned = (settleDelta.X * MathF.Cos(dozer.Yaw)) + (settleDelta.Y * MathF.Sin(dozer.Yaw));
-                    brakingTravel += settleSigned;
-                }
-
-                stillFrames = settleDelta.Length() < 0.01f ? stillFrames + 1 : 0;
+                brakingLeg.Add(settlePosition - lastSettlePosition, dozer.Yaw, roll.Radians - previousRoll);
+                previousRoll = roll.Radians;
+                stillFrames = (settlePosition - lastSettlePosition).Length() < 0.01f ? stillFrames + 1 : 0;
                 lastSettlePosition = settlePosition;
             }
 
             Assert.True(stillFrames >= 15, $"dozer did not settle within 900 frames; last position {lastSettlePosition}.");
-            var settledRoll = truckDraw.TireRollDegrees;
-            var finalRoll = settledRoll;
-
-            Assert.True(brakingTravel > 3f, "braking window must exercise real coasting travel.");
-            var brakingRollDelta = settledRoll - brakingStartRoll;
-            Console.WriteLine($"r3-g9 wheel-roll: braking window travel {brakingTravel:F2} roll delta {brakingRollDelta:F2}.");
-            // Fails against the pre-fix code by roughly brakingTravel x TireRotationMultiplier:
-            // the braking snap was applied by a direct SetTranslation the odometer never saw.
-            // 0.2 is the dozer's actual TireRotationMultiplier, confirmed by the 0.200 ground ratio.
-            Assert.True(
-                MathF.Abs(brakingRollDelta - (0.2f * brakingTravel)) < 0.75f,
-                $"braking roll delta {brakingRollDelta:F2} vs expected {0.2f * brakingTravel:F2} over travel {brakingTravel:F2}: braking travel leaked from the odometer.");
+            Assert.True(brakingLeg.ForwardTravel > 3f, "braking window must exercise real coasting travel.");
+            brakingLeg.AssertEngineRate(multiplier, apothem, circumradius, 0.05f);
+            var settledRoll = roll.Radians;
 
             for (var frame = 0; frame < 30; frame++)
             {
                 game.Update(Array.Empty<InputMessage>());
                 RenderDozerFrame(game, dozer);
+                roll.Sample();
             }
 
-            var stoppedRollChange = MathF.Abs(truckDraw.TireRollDegrees - settledRoll);
+            var stoppedRollChange = MathF.Abs(roll.Radians - settledRoll);
             Console.WriteLine(
-                $"r3-g9 wheel-roll: frames {totalFrames}, total distance {totalDistance:F2}, total roll {settledRoll:F2}, " +
-                $"ground distance {groundDistance:F2}, ground roll {groundRoll:F2}, ground ratio {groundRoll / groundDistance:F3}, " +
-                $"gorge distance {gorgeDistance:F2}, gorge roll {gorgeRoll:F2}, settle frames {settleFrames}, stopped change {stoppedRollChange:F4}.");
-            Assert.True(stoppedRollChange < 0.01f, $"stopped roll changed by {stoppedRollChange:F4} degrees.");
+                $"r3-g10 wheel-roll: frames {totalFrames}, total roll {settledRoll:F3} rad, stopped change {stoppedRollChange:F6} rad, " +
+                $"settle frames {settleFrames}, bone angle minus draw module value {roll.Radians - truckDraw.TireRollRadians:F5} rad.");
+            Assert.True(stoppedRollChange < 1e-4f, $"stopped roll changed by {stoppedRollChange:F6} rad.");
             Assert.True(totalFrames > 30, $"run lasted only {totalFrames} frames.");
-            Assert.True(settledRoll > 60f, $"total roll {settledRoll:F2} must exceed 60 degrees.");
+            Assert.True(settledRoll > 100f, $"total roll {settledRoll:F2} rad must exceed 100.");
+            Assert.InRange(MathF.Abs(roll.Radians - truckDraw.TireRollRadians), 0f, 1e-2f);
 
             var instanceAfter = truckDraw.ActiveModelInstanceOrNull;
             var rotatedBones = new List<string>();
@@ -1194,40 +1179,44 @@ public sealed class GeneratedPackageBridgeTraversalTests
             }
 
             Console.WriteLine(
-                $"r3-g9 wheel-roll: model instance same {ReferenceEquals(instanceBefore, instanceAfter)}, bones with changed rotation {rotatedBones.Count} of {boneNames.Length}: {string.Join(",", rotatedBones)}.");
-            Assert.True(rotatedBones.Count > 0, $"no bone rotation changed across {boneNames.Length} bones after travel (roll {truckDraw.TireRollDegrees:F2}).");
+                $"r3-g10 wheel-roll: model instance same {ReferenceEquals(instanceBefore, instanceAfter)}, bone instance swaps seen by the tracker {roll.InstanceSwaps}, " +
+                $"bones with changed rotation {rotatedBones.Count} of {boneNames.Length}: {string.Join(",", rotatedBones)}.");
+            Assert.Contains("TIRE01", rotatedBones);
+            Assert.Contains("TIRE02", rotatedBones);
+            Assert.Contains("TIRE03", rotatedBones);
+            Assert.Contains("TIRE04", rotatedBones);
 
-            var interleavedBefore = truckDraw.TireRollDegrees;
+            var interleavedBefore = roll.Radians;
             for (var render = 0; render < 5; render++)
             {
                 RenderDozerFrame(game, dozer);
             }
 
-            var interleavedChange = MathF.Abs(truckDraw.TireRollDegrees - interleavedBefore);
-            Console.WriteLine($"r3-g9 wheel-roll: interleaved render change {interleavedChange:F4} over 5 renders without logic advance.");
-            Assert.True(interleavedChange < 0.01f, $"roll changed by {interleavedChange:F4} degrees on repeated renders without logic advance.");
+            roll.Sample();
+            var interleavedChange = MathF.Abs(roll.Radians - interleavedBefore);
+            Console.WriteLine($"r3-g10 wheel-roll: interleaved render change {interleavedChange:F6} rad over 5 renders without logic advance.");
+            Assert.True(interleavedChange < 1e-5f, $"roll changed by {interleavedChange:F6} rad on repeated renders without logic advance.");
 
-            var teleportBefore = truckDraw.TireRollDegrees;
+            var teleportBefore = roll.Radians;
             dozer.SetTranslation(new Vector3(200f, 150f, game.TerrainLogic.GetGroundHeight(200f, 150f)));
             for (var frame = 0; frame < 10; frame++)
             {
                 game.Update(Array.Empty<InputMessage>());
                 RenderDozerFrame(game, dozer);
+                roll.Sample();
             }
 
-            var teleportChange = MathF.Abs(truckDraw.TireRollDegrees - teleportBefore);
-            Console.WriteLine($"r3-g9 wheel-roll: teleport roll change {teleportChange:F4} after SetTranslation to (200, 150).");
-            Assert.True(teleportChange < 0.25f, $"teleport produced synthetic roll change {teleportChange:F4} degrees.");
+            var teleportChange = MathF.Abs(roll.Radians - teleportBefore);
+            Console.WriteLine($"r3-g10 wheel-roll: teleport roll change {teleportChange:F6} rad after SetTranslation to (200, 150).");
+            Assert.True(teleportChange < 1e-3f, $"teleport produced synthetic roll change {teleportChange:F6} rad.");
 
-            // Turning legs with a cadence contrast: phase now comes from the logic-side odometer,
-            // so rendering every frame (leg A) or every 10th frame (leg B) must not change the
-            // roll-per-distance ratio.
+            // Turning legs with a cadence contrast: leg A renders every frame, leg B every 10th, so
+            // the bone quaternion is refreshed sparsely; both must still satisfy the engine rate.
             const float LegATargetX = 450f;
             const float LegATargetY = 400f;
-            var legADistance = 0f;
-            var legARoll = 0f;
+            var legA = new TravelLeg("turning leg A (render every frame)");
             var legAPrevious = dozer.Translation;
-            var legAPreviousRoll = truckDraw.TireRollDegrees;
+            var legAPreviousRoll = roll.Radians;
             var legAFrames = 0;
             var legAStillFrames = 0;
             var legALastPosition = legAPrevious;
@@ -1242,17 +1231,14 @@ public sealed class GeneratedPackageBridgeTraversalTests
             {
                 game.Update(Array.Empty<InputMessage>());
                 RenderDozerFrame(game, dozer);
+                roll.Sample();
 
                 var position = dozer.Translation;
-                legADistance += (position - legAPrevious).Length();
-                var roll = truckDraw.TireRollDegrees;
-                legARoll += roll - legAPreviousRoll;
-                legAPreviousRoll = roll;
+                legA.Add(position - legAPrevious, dozer.Yaw, roll.Radians - legAPreviousRoll);
+                legAPreviousRoll = roll.Radians;
                 legAPrevious = position;
-
                 legAStillFrames = (position - legALastPosition).Length() < 0.01f ? legAStillFrames + 1 : 0;
                 legALastPosition = position;
-
                 var remaining = new Vector3(LegATargetX - position.X, LegATargetY - position.Y, 0f).Length();
                 if (remaining <= 15f || legAStillFrames >= 15)
                 {
@@ -1263,18 +1249,14 @@ public sealed class GeneratedPackageBridgeTraversalTests
             }
 
             Assert.True(legAFinished, $"turning leg A did not finish within 3000 frames; last position {legAPrevious}.");
-            var legARatio = legARoll / legADistance;
-            Console.WriteLine(
-                $"r3-g9 wheel-roll: turning leg A (render every frame): frames {legAFrames}, distance {legADistance:F2}, roll delta {legARoll:F2}, ratio {legARatio:F3}.");
-            Assert.True(legARoll > 20f, $"turning leg A roll delta {legARoll:F2} must exceed 20 degrees.");
-            Assert.InRange(legARatio, 0.08f, 0.35f);
+            legA.AssertEngineRate(multiplier, apothem, circumradius, 0.10f);
+            Assert.InRange(MathF.Abs(roll.Radians - truckDraw.TireRollRadians), 0f, 1e-2f);
 
             const float LegBTargetX = 200f;
             const float LegBTargetY = 150f;
-            var legBDistance = 0f;
-            var legBRoll = 0f;
+            var legB = new TravelLeg("turning leg B (render every 10th frame)");
             var legBPrevious = dozer.Translation;
-            var legBPreviousRoll = truckDraw.TireRollDegrees;
+            var legBPreviousRoll = roll.Radians;
             var legBFrames = 0;
             var legBStillFrames = 0;
             var legBLastPosition = legBPrevious;
@@ -1293,16 +1275,13 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     RenderDozerFrame(game, dozer);
                 }
 
+                roll.Sample();
                 var position = dozer.Translation;
-                legBDistance += (position - legBPrevious).Length();
-                var roll = truckDraw.TireRollDegrees;
-                legBRoll += roll - legBPreviousRoll;
-                legBPreviousRoll = roll;
+                legB.Add(position - legBPrevious, dozer.Yaw, roll.Radians - legBPreviousRoll);
+                legBPreviousRoll = roll.Radians;
                 legBPrevious = position;
-
                 legBStillFrames = (position - legBLastPosition).Length() < 0.01f ? legBStillFrames + 1 : 0;
                 legBLastPosition = position;
-
                 var remaining = new Vector3(LegBTargetX - position.X, LegBTargetY - position.Y, 0f).Length();
                 if (remaining <= 15f || legBStillFrames >= 15)
                 {
@@ -1313,21 +1292,17 @@ public sealed class GeneratedPackageBridgeTraversalTests
             }
 
             Assert.True(legBFinished, $"turning leg B did not finish within 3000 frames; last position {legBPrevious}.");
-            var legBRatio = legBRoll / legBDistance;
-            Console.WriteLine(
-                $"r3-g9 wheel-roll: turning leg B (render every 10th frame): frames {legBFrames}, distance {legBDistance:F2}, roll delta {legBRoll:F2}, ratio {legBRatio:F3}.");
-            Assert.True(legBRoll > 20f, $"turning leg B roll delta {legBRoll:F2} must exceed 20 degrees.");
-            Assert.InRange(legBRatio, 0.08f, 0.35f);
-            Assert.True(
-                MathF.Abs(legARatio - legBRatio) < 0.05f,
-                $"render cadence changed the roll ratio: leg A {legARatio:F3} vs leg B {legBRatio:F3}.");
+            RenderDozerFrame(game, dozer);
+            roll.Sample();
+            legB.AssertEngineRate(multiplier, apothem, circumradius, 0.10f);
+            Assert.InRange(MathF.Abs(roll.Radians - truckDraw.TireRollRadians), 0f, 1e-2f);
 
-            // Reverse probe: order toward a point behind the current yaw; no assertion on the
-            // outcome, the printed delta records whether the dozer reversed or turned around.
+            // Reverse probe: no assertion on the outcome (the dozer turns around instead of
+            // reversing); the printed delta records the signed phase change in radians.
             var reverseStart = dozer.Translation;
             var reverseTarget = reverseStart
                 - (new Vector3(MathF.Cos(dozer.Yaw), MathF.Sin(dozer.Yaw), 0f) * 60f);
-            var reverseRollBefore = truckDraw.TireRollDegrees;
+            var reverseRollBefore = roll.Radians;
             var probeFrames = 0;
             var probeStillFrames = 0;
             var probeLastPosition = reverseStart;
@@ -1341,6 +1316,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
             {
                 game.Update(Array.Empty<InputMessage>());
                 RenderDozerFrame(game, dozer);
+                roll.Sample();
                 probeFrames++;
 
                 var position = dozer.Translation;
@@ -1348,9 +1324,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 probeLastPosition = position;
             }
 
-            var reversePhaseDelta = truckDraw.TireRollDegrees - reverseRollBefore;
             Console.WriteLine(
-                $"r3-g9 wheel-roll: reverse-order phase delta {reversePhaseDelta:F2} (negative means genuine reverse, positive means turned and drove forward).");
+                $"r3-g10 wheel-roll: reverse-order phase delta {roll.Radians - reverseRollBefore:F3} rad (negative means genuine reverse, positive means turned and drove forward).");
         }
         finally
         {
@@ -1428,7 +1403,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 Assert.True(physics != null, "dozer has no PhysicsBehavior; odometer seam cannot be probed.");
 
                 var startTranslation = dozer.Translation;
-                var rollBeforePull = truckDraw.TireRollDegrees;
+                var rollBeforePull = truckDraw.TireRollRadians;
 
                 // Impulse pull: one direct body force along the dozer's yaw. This is the landed
                 // impulse pattern (force = deltaVelocity * Mass, per-frame force scaled by the
@@ -1462,14 +1437,14 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 var finalTranslation = dozer.Translation;
                 var projectedTravel = ((finalTranslation.X - startTranslation.X) * forward.X)
                     + ((finalTranslation.Y - startTranslation.Y) * forward.Y);
-                var pullRoll = truckDraw.TireRollDegrees;
-                var expectedRoll = 0.2f * projectedTravel;
+                var pullRoll = truckDraw.TireRollRadians;
+                var expectedRoll = truckDraw.TireRotationMultiplier * projectedTravel;
                 Console.WriteLine(
-                    $"r3-g9 wheel-roll: bepu impulse pull travel {projectedTravel:F2} roll {pullRoll:F2} expected {expectedRoll:F2}.");
+                    $"r3-g10 wheel-roll: bepu impulse pull travel {projectedTravel:F2} roll {pullRoll:F3} rad expected {expectedRoll:F3} rad.");
                 Assert.True(
                     projectedTravel > 10f,
                     $"Bepu impulse pull moved the body only {projectedTravel:F2} units (start {startTranslation}, final {finalTranslation}); the body did not genuinely move.");
-                Assert.True(pullRoll > 2f, $"Bepu impulse pull roll {pullRoll:F2} must exceed 2 degrees.");
+                Assert.True(pullRoll > 2f, $"Bepu impulse pull roll {pullRoll:F3} rad must exceed 2 radians (travel exceeds 10 units).");
                 Assert.True(
                     pullRoll >= rollBeforePull,
                     $"Bepu impulse pull roll regressed: before {rollBeforePull:F2}, after {pullRoll:F2}.");
@@ -1478,18 +1453,19 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 // multiplier times the actual accepted translation. Double counting would read
                 // ~2x; the pre-fix missing Bepu Add site would read ~0; both fail here.
                 Assert.True(
-                    MathF.Abs(pullRoll - expectedRoll) <= MathF.Max(0.75f, 0.15f * MathF.Abs(expectedRoll)),
-                    $"Bepu odometer mismatch: roll {pullRoll:F2} vs expected {expectedRoll:F2} over travel {projectedTravel:F2}.");
+                    MathF.Abs(pullRoll - expectedRoll) <= MathF.Max(0.75f * MathF.PI / 180f, 0.15f * MathF.Abs(expectedRoll)),
+                    $"Bepu odometer mismatch: roll {pullRoll:F3} rad vs expected {expectedRoll:F3} rad over travel {projectedTravel:F2}.");
 
                 // External push: SetTranslation lands in UpdateBepu's relocation branch, which
                 // must not feed the odometer, and must not leak roll into the next zero-motion
                 // sync either.
                 var pushFrom = dozer.Translation;
-                var rollBeforePush = truckDraw.TireRollDegrees;
+                var rollBeforePush = truckDraw.TireRollRadians;
                 dozer.SetTranslation(new Vector3(
                     pushFrom.X + 80f,
                     pushFrom.Y,
                     game.TerrainLogic.GetGroundHeight(pushFrom.X + 80f, pushFrom.Y)));
+                var pushedTo = dozer.Translation;
 
                 float rollAfterFirst = 0f;
                 float rollAfterLast = 0f;
@@ -1499,20 +1475,30 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     RenderDozerFrame(game, dozer);
                     if (frame == 0)
                     {
-                        rollAfterFirst = truckDraw.TireRollDegrees;
+                        rollAfterFirst = truckDraw.TireRollRadians;
                     }
                     else if (frame == 9)
                     {
-                        rollAfterLast = truckDraw.TireRollDegrees;
+                        rollAfterLast = truckDraw.TireRollRadians;
                     }
                 }
 
                 var pushRollChangeFirst = MathF.Abs(rollAfterFirst - rollBeforePush);
                 var pushRollChangeLast = MathF.Abs(rollAfterLast - rollBeforePush);
+
+                // Residual coasting after the pull keeps the body drifting a fraction of a unit per
+                // frame; any roll must be explained by that real travel, never by the 80-unit relocation.
+                var drift = dozer.Translation - pushedTo;
+                var driftTravel = (drift.X * forward.X) + (drift.Y * forward.Y);
+                var driftRoll = truckDraw.TireRotationMultiplier * driftTravel;
                 Console.WriteLine(
-                    $"r3-g9 wheel-roll: bepu external push (+80 X) roll change after frame 1 {pushRollChangeFirst:F4}, after frame 10 {pushRollChangeLast:F4}.");
-                Assert.True(pushRollChangeFirst < 0.25f, $"Bepu external push produced roll change {pushRollChangeFirst:F4} degrees on the first frame.");
-                Assert.True(pushRollChangeLast < 0.25f, $"Bepu external push produced roll change {pushRollChangeLast:F4} degrees by the tenth frame.");
+                    $"r3-g10 wheel-roll: bepu external push (+80 X) roll change after frame 1 {pushRollChangeFirst:F4} rad, after frame 10 {pushRollChangeLast:F4} rad; " +
+                    $"post-push drift travel {driftTravel:F4} (expected roll {driftRoll:F4} rad).");
+                Assert.True(pushRollChangeFirst < 1e-3f, $"Bepu external push produced roll change {pushRollChangeFirst:F4} rad on the first frame.");
+                Assert.True(MathF.Abs(driftTravel) < 1f, $"the body traveled {driftTravel:F2} units on its own after the push; the 80-unit relocation must not become travel.");
+                Assert.True(
+                    MathF.Abs(pushRollChangeLast - driftRoll) <= 1e-3f + (0.15f * MathF.Abs(driftRoll)),
+                    $"post-push roll change {pushRollChangeLast:F4} rad is not explained by the real drift travel {driftTravel:F4} (expected {driftRoll:F4} rad).");
             }
             finally
             {
@@ -1523,6 +1509,306 @@ public sealed class GeneratedPackageBridgeTraversalTests
         {
         }
     }
+
+    /// <summary>
+    /// Wheel-roll evidence capture at one rendered frame per logic tick: raw ground (Y 200-260) and the
+    /// bridge deck above the gorge (Y 610-670). Each window keeps unedited PNG frames, a radians trace
+    /// (draw module value and tire bone angle), and a GIF whose frame delays average one logic tick, so
+    /// playback is real time. At the engine rate the dozer tire turns about 0.2 rad (11.5 degrees) per
+    /// tick, well under the 36 degree half-period of the five hub lug nuts, so their rotation cannot
+    /// alias; the tread lugs (16 around, 22.5 degrees apart) do alias and are not evidence. Output goes
+    /// to PANOPTICON_WHEEL_ROLL_CAPTURE_DIR when set, else under the scratch root; nothing is published.
+    /// </summary>
+    [GameFact(SageGame.CncGenerals)]
+    public void DozerWheelRoll_CaptureOneTickPerFrame_GroundAndBridge()
+    {
+        var scratchRoot = NewScratchRoot();
+        try
+        {
+            var payloadDir = StagePayload(Path.Combine(scratchRoot, "payload"));
+            var package = Path.Combine(scratchRoot, "package");
+            Convert(payloadDir, package, withRules: true);
+            var userRoot = Path.Combine(scratchRoot, "user");
+            Directory.CreateDirectory(userRoot);
+            var stamp = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+            var captureRoot = System.Environment.GetEnvironmentVariable("PANOPTICON_WHEEL_ROLL_CAPTURE_DIR") is { Length: > 0 } captureDir
+                ? Path.Combine(captureDir, "capture-" + stamp)
+                : Path.Combine(scratchRoot, "capture");
+            Directory.CreateDirectory(captureRoot);
+
+            using var game = new Game(
+                InstalledFilesTestData.GetInstallation(SageGame.CncGenerals),
+                preferredBackend: null,
+                new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userRoot },
+                window: null);
+            game.LoadMap(package, [], GameType.SinglePlayer);
+            Assert.NotEmpty(game.Scene3D.Bridges);
+            FeedTerrainPhysicsChunks(game);
+
+            var player = game.Scene3D.LocalPlayer ?? game.Scene3D.Players[0];
+            player.DisableAI();
+            var definition = game.AssetStore.ObjectDefinitions.GetByName(DozerDefinitionName);
+            Assert.NotNull(definition);
+            var dozer = game.Scene3D.GameObjects.CreateObject(definition!, player);
+            dozer.SetTranslation(new Vector3(550f, 150f, game.TerrainLogic.GetGroundHeight(550f, 150f)));
+            // Face the +Y target from the start so the ground window is a straight drive with the
+            // left side of the vehicle square to the world-axis camera.
+            dozer.SetOrientation(MathF.PI / 2f);
+            game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
+            game.StartRun();
+            game.EnableFixedLogicTimestep();
+            while (game.Scene2D.WndWindowManager.OpenWindowCount > 0)
+            {
+                game.Scene2D.WndWindowManager.PopWindow();
+            }
+
+            var drawable = Assert.IsType<Drawable>(dozer.Client);
+            W3dTruckDraw? truckDraw = null;
+            foreach (var module in drawable.DrawModules)
+            {
+                if (module is W3dTruckDraw wheelDraw)
+                {
+                    truckDraw = wheelDraw;
+                    break;
+                }
+            }
+
+            Assert.NotNull(truckDraw);
+            var multiplier = truckDraw.TireRotationMultiplier;
+            var resolver = new WheelContactPoints();
+            var windows = new[]
+            {
+                new CaptureWindow("ground", 200f, 260f),
+                new CaptureWindow("bridge", GorgeMinY, GorgeMaxY),
+            };
+
+            player.SelectUnits([dozer]);
+            new OrderProcessor(game).Process([Order.CreateMoveOrder(
+                game.Scene3D.GetPlayerIndex(player),
+                new Vector3(550f, 1100f, 0f))]);
+
+            // World-axis follow camera on the vehicle's left side (view along +X, deck long axis +Y
+            // runs across the frame, front of the dozer at image-left).
+            var totalFrames = 0;
+            var previous = dozer.Translation;
+            TireBoneRollTracker? roll = null;
+            var activeWindow = -1;
+            while (totalFrames < 3000)
+            {
+                game.Update(Array.Empty<InputMessage>());
+                totalFrames++;
+                var position = dozer.Translation;
+                var index = Array.FindIndex(windows, window => position.Y >= window.MinY && position.Y < window.MaxY);
+                if (index < 0)
+                {
+                    previous = position;
+                    if (windows[1].Frames.Count > 0 && position.Y >= 800f)
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (index != activeWindow)
+                {
+                    activeWindow = index;
+                    roll = new TireBoneRollTracker(truckDraw, "TIRE01", "TIRE02", "TIRE03", "TIRE04");
+                    Directory.CreateDirectory(Path.Combine(captureRoot, windows[index].FramesDirectory));
+                }
+
+                var window = windows[index];
+                var eye = position + new Vector3(-42f, -10f, 15f);
+                var look = position + new Vector3(0f, 0f, -2f);
+                game.Scene3D.Camera.SetLookAt(eye, look, Vector3.UnitZ);
+                game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
+                game.Render();
+                var pngPath = Path.Combine(captureRoot, window.FramesDirectory, $"{window.Name}-{window.Frames.Count:000}-f{totalFrames:0000}.png");
+                FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, pngPath);
+                window.Frames.Add(pngPath);
+                roll!.Sample();
+
+                var displacement = position - previous;
+                var stepTravel = (displacement.X * MathF.Cos(dozer.Yaw)) + (displacement.Y * MathF.Sin(dozer.Yaw));
+                var terrainZ = game.TerrainLogic.HeightMap.GetHeight(position.X, position.Y);
+                var surfaceZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(position.X, position.Y);
+                var gaps = new float[4];
+                var contactsOnDeck = 0;
+                if (window.Name == "bridge")
+                {
+                    var instance = truckDraw.ActiveModelInstanceOrNull;
+                    var localContacts = new Vector3[4];
+                    Assert.True(resolver.TryGetContacts(instance, game.AssetStore.LoadContext, localContacts), $"bridge: tire contacts failed to resolve at logic frame {game.GameLogic.CurrentFrame}.");
+                    for (var i = 0; i < 4; i++)
+                    {
+                        var contact = instance != null ? Vector3.Transform(localContacts[i], instance.GetWorldMatrix()) : localContacts[i];
+                        var contactSurface = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(contact.X, contact.Y);
+                        gaps[i] = contactSurface != null ? contact.Z - contactSurface.Value : float.NaN;
+                        if (contactSurface != null && MathF.Abs(gaps[i]) <= 3.0f)
+                        {
+                            contactsOnDeck++;
+                        }
+                    }
+                }
+
+                var onDeck = window.Name != "bridge" || contactsOnDeck >= 3;
+                var boneRadians = roll!.Radians;
+                window.Rows.Add(new CaptureRow(
+                    LogicFrame: (int)game.GameLogic.CurrentFrame.Value,
+                    RollRadians: truckDraw.TireRollRadians,
+                    BoneRadians: boneRadians,
+                    Yaw: dozer.Yaw,
+                    Position: position,
+                    TerrainZ: terrainZ,
+                    SurfaceZ: surfaceZ,
+                    OnDeck: onDeck,
+                    Gaps: gaps,
+                    Eye: eye,
+                    Look: look,
+                    StepRadians: window.Rows.Count > 0 ? boneRadians - window.Rows[^1].BoneRadians : 0f,
+                    StepTravel: stepTravel));
+                previous = position;
+            }
+
+            Assert.True(windows[1].Rows.Count > 0, "the dozer never reached the bridge window.");
+            static string F(float value) => value.ToString("F3", CultureInfo.InvariantCulture);
+            static string G(float value) => float.IsNaN(value) ? string.Empty : value.ToString("F2", CultureInfo.InvariantCulture);
+            foreach (var window in windows)
+            {
+                var rows = window.Rows;
+                Assert.True(rows.Count >= 50, $"{window.Name}: captured {rows.Count} ticks; the window needs at least 50.");
+                for (var i = 1; i < rows.Count; i++)
+                {
+                    Assert.Equal(rows[i - 1].LogicFrame + 1, rows[i].LogicFrame);
+                    Assert.True(MathF.Abs(rows[i].StepRadians) < 0.5f, $"{window.Name}: tick step {rows[i].StepRadians:F3} rad at logic frame {rows[i].LogicFrame} exceeds the 0.5 rad alias margin of the five-lug hub.");
+                }
+
+                var travel = rows.Sum(row => row.StepTravel);
+                var boneRoll = rows[^1].BoneRadians - rows[0].BoneRadians;
+                var expected = multiplier * travel;
+                Assert.InRange(boneRoll, expected * 0.97f, expected * 1.03f);
+                var onDeckRows = rows.Count(row => row.OnDeck);
+                if (window.Name == "bridge")
+                {
+                    Assert.True((double)onDeckRows / rows.Count >= 0.90, $"bridge: on deck {onDeckRows}/{rows.Count}; support needs at least 90 percent.");
+                    var deckAboveTerrain = rows.Select(row => row.SurfaceZ!.Value - row.TerrainZ).OrderBy(value => value).ToList();
+                    var median = deckAboveTerrain[deckAboveTerrain.Count / 2];
+                    Assert.True(median > 5f, $"bridge: median deck above terrain {median:F2}; support needs more than 5.");
+                }
+                else
+                {
+                    Assert.All(rows, row => Assert.Null(row.SurfaceZ));
+                    Assert.All(rows, row => Assert.InRange(MathF.Abs(row.Position.Z - row.TerrainZ), 0f, 2.5f));
+                }
+
+                var csv = new List<string>
+                {
+                    "window_frame,logic_frame,roll_rad,tire01_bone_rad,yaw,tx,ty,tz,terrain_z,surface_z,on_deck,c0_gap,c1_gap,c2_gap,c3_gap,eye_x,eye_y,eye_z,look_x,look_y,look_z,step_rad,step_travel",
+                };
+                for (var i = 0; i < rows.Count; i++)
+                {
+                    var row = rows[i];
+                    csv.Add(string.Join(",", new[]
+                    {
+                        i.ToString(CultureInfo.InvariantCulture),
+                        row.LogicFrame.ToString(CultureInfo.InvariantCulture),
+                        F(row.RollRadians),
+                        F(row.BoneRadians),
+                        row.Yaw.ToString("F4", CultureInfo.InvariantCulture),
+                        F(row.Position.X),
+                        F(row.Position.Y),
+                        F(row.Position.Z),
+                        F(row.TerrainZ),
+                        row.SurfaceZ?.ToString("F2", CultureInfo.InvariantCulture) ?? string.Empty,
+                        row.OnDeck ? "1" : "0",
+                        G(row.Gaps[0]),
+                        G(row.Gaps[1]),
+                        G(row.Gaps[2]),
+                        G(row.Gaps[3]),
+                        F(row.Eye.X),
+                        F(row.Eye.Y),
+                        F(row.Eye.Z),
+                        F(row.Look.X),
+                        F(row.Look.Y),
+                        F(row.Look.Z),
+                        row.StepRadians.ToString("F5", CultureInfo.InvariantCulture),
+                        row.StepTravel.ToString("F4", CultureInfo.InvariantCulture),
+                    }));
+                }
+
+                File.WriteAllLines(Path.Combine(captureRoot, $"{window.Name}-trace.csv"), csv);
+                var gifPath = Path.Combine(captureRoot, $"dozer-wheel-roll-{window.Name}-{stamp}.gif");
+                using (var master = Image.Load<Rgba32>(window.Frames[0]))
+                {
+                    for (var index = 1; index < window.Frames.Count; index++)
+                    {
+                        using var next = Image.Load<Rgba32>(window.Frames[index]);
+                        master.Frames.AddFrame(next.Frames.RootFrame);
+                    }
+
+                    // Delays of 3, 3, 4 centiseconds average 33.3 ms: one logic tick at 30 Hz, so playback is real time.
+                    for (var index = 0; index < master.Frames.Count; index++)
+                    {
+                        master.Frames[index].Metadata.GetGifMetadata().FrameDelay = index % 3 == 2 ? 4 : 3;
+                    }
+
+                    master.SaveAsGif(gifPath);
+                }
+
+                using var verify = Image.Load(gifPath);
+                Assert.Equal(window.Frames.Count, verify.Frames.Count);
+                var ticks = rows.Count - 1;
+                Console.WriteLine(
+                    $"r3-g10 wheel-roll: {window.Name} GIF {verify.Frames.Count} frames 960x720, one logic tick per frame, delays 3/3/4 cs (33.3 ms average = one tick at 30 Hz): " +
+                    $"{verify.Frames.Count * 33.33 / 1000:F2} s playback for {ticks} ticks = {ticks / 30f:F2} s logic; travel {travel:F2}, tire bone roll {boneRoll:F3} rad " +
+                    $"({boneRoll * 180f / MathF.PI:F1} deg, {boneRoll / ticks:F4} rad per tick), " +
+                    (window.Name == "bridge" ? $"on deck {onDeckRows}/{rows.Count}" : $"raw ground, no bridge surface ({rows.Count}/{rows.Count})") +
+                    $" -> {gifPath} ({new FileInfo(gifPath).Length} bytes); " +
+                    $"frames {Path.Combine(captureRoot, window.FramesDirectory)}, trace {Path.Combine(captureRoot, $"{window.Name}-trace.csv")}");
+            }
+        }
+        finally
+        {
+        }
+    }
+
+    /// <summary>One capture window along the dozer route: every logic tick inside it is rendered and traced.</summary>
+    private sealed class CaptureWindow
+    {
+        internal CaptureWindow(string name, float minY, float maxY)
+        {
+            Name = name;
+            MinY = minY;
+            MaxY = maxY;
+        }
+
+        internal string Name { get; }
+
+        internal float MinY { get; }
+
+        internal float MaxY { get; }
+
+        internal string FramesDirectory => Name + "-frames";
+
+        internal List<string> Frames { get; } = [];
+
+        internal List<CaptureRow> Rows { get; } = [];
+    }
+
+    private sealed record CaptureRow(
+        int LogicFrame,
+        float RollRadians,
+        float BoneRadians,
+        float Yaw,
+        Vector3 Position,
+        float TerrainZ,
+        float? SurfaceZ,
+        bool OnDeck,
+        float[] Gaps,
+        Vector3 Eye,
+        Vector3 Look,
+        float StepRadians,
+        float StepTravel);
 
     [GameFact(SageGame.CncGenerals)]
     public void DozerCrossing_CaptureTwoAngles_TraceAndGifFrames()
@@ -1837,6 +2123,184 @@ public sealed class GeneratedPackageBridgeTraversalTests
             $"legacy-map vehicle Z {position.Z:F2} vs raw terrain {terrainZ:F2} at ({position.X:F1}, {position.Y:F1}); legacy behavior changed.");
         Console.WriteLine(
             $"r3-g8 legacy vehicle near bridge: Z {position.Z.ToString("F2", CultureInfo.InvariantCulture)} vs terrain {terrainZ.ToString("F2", CultureInfo.InvariantCulture)} (raw behavior kept)");
+    }
+
+    /// <summary>
+    /// Tire radii in world units from the imported tire vertices (bone-local space, +Y axle): the
+    /// farthest vertex from the axle, and the nearest tire face (the closest edge plane of the vertex
+    /// ring; for the dozer's octagonal tire that is the flat that meets the ground).
+    /// </summary>
+    private static (float Apothem, float Circumradius) MeasureTireRadii(ModelInstance instance, Game game)
+    {
+        var tyres = WheelTyreModel.GetOrImport(instance.Model, game.AssetStore.LoadContext).Tyres;
+        Assert.Equal(WheelContactPoints.TyreCount, tyres.Count);
+        var apothem = float.MaxValue;
+        var circumradius = 0f;
+        foreach (var tyre in tyres)
+        {
+            var ring = tyre.Vertices
+                .Select(vertex => (Angle: MathF.Atan2(vertex.Z, vertex.X), Point: new Vector2(vertex.X, vertex.Z)))
+                .OrderBy(entry => entry.Angle)
+                .Select(entry => entry.Point)
+                .ToArray();
+            Assert.True(ring.Length >= 3, $"tire ring has {ring.Length} vertices.");
+            for (var index = 0; index < ring.Length; index++)
+            {
+                var current = ring[index];
+                var next = ring[(index + 1) % ring.Length];
+                var edge = next - current;
+                circumradius = MathF.Max(circumradius, current.Length());
+                if (edge.LengthSquared() < 1e-6f)
+                {
+                    continue;
+                }
+
+                // Distance from the axle (origin) to the line through two neighboring corners.
+                apothem = MathF.Min(apothem, MathF.Abs((current.X * edge.Y) - (current.Y * edge.X)) / edge.Length());
+            }
+        }
+
+        return (apothem, circumradius);
+    }
+
+    /// <summary>
+    /// Independent roll reading: the tire bones' animated quaternions about the +Y axle, unwrapped
+    /// frame by frame (one logic frame stays far below pi), never the W3dTruckDraw property.
+    /// </summary>
+    private sealed class TireBoneRollTracker
+    {
+        private const float FullTurn = 2f * MathF.PI;
+
+        private readonly W3dTruckDraw _truckDraw;
+        private readonly string[] _boneNames;
+        private readonly float[] _unwrapped;
+        private ModelInstance _lastInstance;
+        private bool _primed;
+
+        internal TireBoneRollTracker(W3dTruckDraw truckDraw, params string[] boneNames)
+        {
+            _truckDraw = truckDraw;
+            _boneNames = boneNames;
+            _unwrapped = new float[boneNames.Length];
+            _lastInstance = truckDraw.ActiveModelInstanceOrNull;
+        }
+
+        /// <summary>Unwrapped roll of the first tire bone in radians since construction.</summary>
+        internal float Radians => _unwrapped[0];
+
+        /// <summary>Model instance swaps seen while sampling; each re-primes the wrapped readings.</summary>
+        internal int InstanceSwaps { get; private set; }
+
+        internal void Sample()
+        {
+            var instance = _truckDraw.ActiveModelInstanceOrNull;
+            var swapped = !ReferenceEquals(instance, _lastInstance);
+            if (swapped)
+            {
+                _lastInstance = instance;
+                InstanceSwaps++;
+            }
+
+            for (var i = 0; i < _boneNames.Length; i++)
+            {
+                // A swapped model instance starts its bones at the live phase; carry the accumulated
+                // angle through the swap instead of reading the fresh instance on this frame.
+                if (_primed && !swapped)
+                {
+                    var current = WrapToPi(TireBoneAngleRadians(_truckDraw, _boneNames[i]));
+                    var delta = current - WrapToPi(_unwrapped[i]);
+                    if (delta > MathF.PI)
+                    {
+                        delta -= FullTurn;
+                    }
+                    else if (delta <= -MathF.PI)
+                    {
+                        delta += FullTurn;
+                    }
+
+                    _unwrapped[i] += delta;
+                }
+                else if (!_primed)
+                {
+                    // The first sample primes at the live phase, so a tracker created mid-route
+                    // (the capture test) does not count the absolute wrapped phase as a tick step.
+                    _unwrapped[i] = WrapToPi(TireBoneAngleRadians(_truckDraw, _boneNames[i]));
+                }
+            }
+
+            _primed = true;
+            Assert.True(_unwrapped.Max() - _unwrapped.Min() < 1e-3f, $"tire bones disagree: {string.Join(", ", _unwrapped.Select(v => v.ToString("F3")))}.");
+        }
+
+        private static float TireBoneAngleRadians(W3dTruckDraw truckDraw, string boneName)
+        {
+            var rotation = truckDraw.FindBoneInstance(boneName)?.AnimatedOffset.Rotation ?? Quaternion.Identity;
+            return WrapToPi(2f * MathF.Atan2(rotation.Y, rotation.W));
+        }
+
+        private static float WrapToPi(float angle)
+        {
+            var wrapped = angle % FullTurn;
+            if (wrapped > MathF.PI)
+            {
+                wrapped -= FullTurn;
+            }
+            else if (wrapped <= -MathF.PI)
+            {
+                wrapped += FullTurn;
+            }
+
+            return wrapped;
+        }
+    }
+
+    /// <summary>
+    /// Test-side travel over one region: forward projection on the yaw at each tick and contact-plane
+    /// length, with the tire bone roll observed over the same frames.
+    /// </summary>
+    private sealed class TravelLeg
+    {
+        private readonly string _name;
+        private float _rollRadians;
+
+        internal TravelLeg(string name)
+        {
+            _name = name;
+        }
+
+        internal float ForwardTravel { get; private set; }
+
+        internal float ContactTravel { get; private set; }
+
+        internal float RollRadians => _rollRadians;
+
+        internal void Add(Vector3 displacement, float yaw, float rollStep)
+        {
+            var signed = (displacement.X * MathF.Cos(yaw)) + (displacement.Y * MathF.Sin(yaw));
+            ForwardTravel += signed;
+            ContactTravel += displacement.Length() * MathF.Sign(signed);
+            _rollRadians += rollStep;
+        }
+
+        /// <summary>
+        /// Engine relation: tire roll equals TireRotationMultiplier x forward travel. The multiplier
+        /// is the authored global constant, not no-slip, so measured radius x angle over contact-plane
+        /// travel also stays near the apothem and circumradius multiples of the multiplier.
+        /// </summary>
+        internal void AssertEngineRate(float multiplier, float apothem, float circumradius, float tolerance)
+        {
+            Assert.True(ForwardTravel > 10f, $"{_name}: forward travel {ForwardTravel:F2} must exceed 10.");
+            var expected = multiplier * ForwardTravel;
+            Assert.InRange(RollRadians, expected * (1f - tolerance), expected * (1f + tolerance));
+            var apothemRatio = (apothem * RollRadians) / ContactTravel;
+            var circumradiusRatio = (circumradius * RollRadians) / ContactTravel;
+            Assert.InRange(apothemRatio, multiplier * apothem * (1f - tolerance), multiplier * apothem * (1f + tolerance));
+            Assert.InRange(circumradiusRatio, multiplier * circumradius * (1f - tolerance), multiplier * circumradius * (1f + tolerance));
+            Console.WriteLine(
+                $"{_name}: forward {ForwardTravel:F2}, contact {ContactTravel:F2}, roll {RollRadians:F3} rad, " +
+                $"roll/forward {RollRadians / ForwardTravel:F4} (engine {multiplier:F4}), radius x angle / contact: " +
+                $"apothem {apothemRatio:F3}, circumradius {circumradiusRatio:F3} (no-slip would be 1.0).");
+        }
     }
 
     private static void RenderDozerFrame(Game game, GameObject dozer)
