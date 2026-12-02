@@ -1810,6 +1810,442 @@ public sealed class GeneratedPackageBridgeTraversalTests
         float StepRadians,
         float StepTravel);
 
+    /// <summary>
+    /// Matched control/fix capture of the corridor tyre pose: the same dozer route runs twice in one
+    /// process (legacy posed-vertex contacts versus the new rest envelope), one rendered frame per
+    /// logic tick, on the graded landing and on the bridge deck. Per tick the render-only chassis
+    /// lift (rendered model origin minus logic translation), the virtual envelope gap (support
+    /// probe, NOT the spinning mesh) and the visible mesh corner depth (lowest posed tyre vertex)
+    /// are recorded separately. Nothing is published.
+    /// </summary>
+    [GameFact(SageGame.CncGenerals)]
+    public void DozerWheelRoll_PoseEnvelope_ControlVsFix_TraceAndGif()
+    {
+        var scratchRoot = NewScratchRoot();
+        var previousEnvelope = WheelContactPoints.RestEnvelopeEnabled;
+
+        try
+        {
+            var payloadDir = StagePayload(Path.Combine(scratchRoot, "payload"));
+            var package = Path.Combine(scratchRoot, "package");
+            Convert(payloadDir, package, withRules: true);
+            var stamp = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+            var captureRoot = System.Environment.GetEnvironmentVariable("PANOPTICON_WHEEL_ROLL_CAPTURE_DIR") is { Length: > 0 } captureDir
+                ? Path.Combine(captureDir, "pose-compare-" + stamp)
+                : Path.Combine(scratchRoot, "pose-compare");
+            Directory.CreateDirectory(captureRoot);
+
+            var summaries = new List<string>();
+            var routeHashes = new Dictionary<string, string>();
+            var captures = new List<(CaptureWindow Window, List<PoseRow> Rows, string CsvPath, string GifPath)>();
+
+            static string F(float value) => value.ToString("F3", CultureInfo.InvariantCulture);
+
+            void Log(string line)
+            {
+                Console.WriteLine(line);
+                summaries.Add(line);
+            }
+
+            foreach (var (mode, envelopeEnabled) in new[] { ("control", false), ("fix", true) })
+            {
+                WheelContactPoints.RestEnvelopeEnabled = envelopeEnabled;
+                Log($"r3-g10 pose-compare: mode {mode}, RestEnvelopeEnabled={envelopeEnabled}");
+                var userRoot = Path.Combine(scratchRoot, "user-" + mode);
+                Directory.CreateDirectory(userRoot);
+                var windows = new[]
+                {
+                    new CaptureWindow("landing-" + mode, 200f, 260f),
+                    new CaptureWindow("deck-" + mode, GorgeMinY, GorgeMaxY),
+                };
+                var rows = windows.ToDictionary(window => window.Name, _ => new List<PoseRow>());
+
+                using var game = new Game(
+                    InstalledFilesTestData.GetInstallation(SageGame.CncGenerals),
+                    preferredBackend: null,
+                    new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userRoot },
+                    window: null);
+                game.LoadMap(package, [], GameType.SinglePlayer);
+                Assert.NotEmpty(game.Scene3D.Bridges);
+                FeedTerrainPhysicsChunks(game);
+
+                var player = game.Scene3D.LocalPlayer ?? game.Scene3D.Players[0];
+                player.DisableAI();
+                var definition = game.AssetStore.ObjectDefinitions.GetByName(DozerDefinitionName);
+                Assert.NotNull(definition);
+                var dozer = game.Scene3D.GameObjects.CreateObject(definition!, player);
+                dozer.SetTranslation(new Vector3(550f, 150f, game.TerrainLogic.GetGroundHeight(550f, 150f)));
+                dozer.SetOrientation(MathF.PI / 2f);
+                game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
+                game.StartRun();
+                game.EnableFixedLogicTimestep();
+                while (game.Scene2D.WndWindowManager.OpenWindowCount > 0)
+                {
+                    game.Scene2D.WndWindowManager.PopWindow();
+                }
+
+                var drawable = Assert.IsType<Drawable>(dozer.Client);
+                W3dTruckDraw? truckDraw = null;
+                foreach (var module in drawable.DrawModules)
+                {
+                    if (module is W3dTruckDraw wheelDraw)
+                    {
+                        truckDraw = wheelDraw;
+                        break;
+                    }
+                }
+
+                Assert.NotNull(truckDraw);
+
+                // Support under any world point: the generated bridge deck when present, else raw terrain.
+                var heightMap = game.TerrainLogic.HeightMap;
+                float Support(float x, float y) =>
+                    MathF.Max(heightMap.GetHeight(x, y), game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(x, y) ?? float.NegativeInfinity);
+
+                player.SelectUnits([dozer]);
+                new OrderProcessor(game).Process([Order.CreateMoveOrder(
+                    game.Scene3D.GetPlayerIndex(player),
+                    new Vector3(550f, 1100f, 0f))]);
+
+                var totalFrames = 0;
+                var previous = dozer.Translation;
+                TireBoneRollTracker? roll = null;
+                var activeWindow = -1;
+                (float Apothem, float Circumradius)? radii = null;
+                while (totalFrames < 3000)
+                {
+                    game.Update(Array.Empty<InputMessage>());
+                    totalFrames++;
+                    var position = dozer.Translation;
+                    var index = Array.FindIndex(windows, window => position.Y >= window.MinY && position.Y < window.MaxY);
+                    if (index < 0)
+                    {
+                        previous = position;
+                        if (windows[1].Frames.Count > 0 && position.Y >= 800f)
+                        {
+                            break;
+                        }
+
+                        continue;
+                    }
+
+                    if (index != activeWindow)
+                    {
+                        activeWindow = index;
+                        roll = new TireBoneRollTracker(truckDraw, "TIRE01", "TIRE02", "TIRE03", "TIRE04");
+                        Directory.CreateDirectory(Path.Combine(captureRoot, windows[index].FramesDirectory));
+                    }
+
+                    var window = windows[index];
+                    var eye = position + new Vector3(-42f, -10f, 15f);
+                    var look = position + new Vector3(0f, 0f, -2f);
+                    game.Scene3D.Camera.SetLookAt(eye, look, Vector3.UnitZ);
+                    game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
+                    game.Render();
+                    var pngPath = Path.Combine(captureRoot, window.FramesDirectory, $"{window.Name}-{window.Frames.Count:000}-f{totalFrames:0000}.png");
+                    FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, pngPath);
+                    window.Frames.Add(pngPath);
+                    roll!.Sample();
+
+                    var instance = truckDraw.ActiveModelInstanceOrNull;
+                    Assert.True(instance != null, $"{window.Name}: no active model instance at logic frame {game.GameLogic.CurrentFrame}.");
+                    radii ??= MeasureTireRadii(instance!, game);
+                    var world = instance!.GetWorldMatrix();
+                    var origin = world.Translation;
+                    var entry = WheelTyreModel.GetOrImport(instance.Model, game.AssetStore.LoadContext);
+                    var restContacts = entry.RestContacts;
+                    Assert.True(
+                        restContacts is { Length: WheelContactPoints.TyreCount },
+                        $"{window.Name}: the dozer model imported without a four-tyre rest envelope (rest contacts {restContacts?.Length ?? -1}).");
+
+                    var displacement = position - previous;
+                    var stepTravel = (displacement.X * MathF.Cos(dozer.Yaw)) + (displacement.Y * MathF.Sin(dozer.Yaw));
+                    var envelopeGaps = new float[WheelContactPoints.TyreCount];
+                    var meshCornerDepths = new float[WheelContactPoints.TyreCount];
+                    for (var tyreIndex = 0; tyreIndex < WheelContactPoints.TyreCount; tyreIndex++)
+                    {
+                        var tyre = entry.Tyres[tyreIndex];
+
+                        // Virtual support probe: the rest envelope contact, invariant to wheel roll.
+                        var envelopeWorld = Vector3.Transform(restContacts![tyreIndex], world);
+                        envelopeGaps[tyreIndex] = envelopeWorld.Z - Support(envelopeWorld.X, envelopeWorld.Y);
+
+                        // Visible mesh corner: lowest posed tyre vertex, which dips below the envelope
+                        // plane at corner-down phases; recorded, never merged with the probe above.
+                        var bone = instance.RelativeBoneTransforms[tyre.BoneIndex];
+                        var lowestZ = float.MaxValue;
+                        var lowestX = 0f;
+                        var lowestY = 0f;
+                        foreach (var vertex in tyre.Vertices)
+                        {
+                            var worldVertex = Vector3.Transform(Vector3.Transform(vertex, bone), world);
+                            if (worldVertex.Z < lowestZ)
+                            {
+                                lowestZ = worldVertex.Z;
+                                lowestX = worldVertex.X;
+                                lowestY = worldVertex.Y;
+                            }
+                        }
+
+                        meshCornerDepths[tyreIndex] = lowestZ - Support(lowestX, lowestY);
+                    }
+
+                    rows[window.Name].Add(new PoseRow(
+                        WindowFrame: window.Frames.Count - 1,
+                        LogicFrame: (int)game.GameLogic.CurrentFrame.Value,
+                        RollRadians: truckDraw.TireRollRadians,
+                        BoneRadians: roll!.Radians,
+                        Yaw: dozer.Yaw,
+                        Position: position,
+                        TerrainZ: heightMap.GetHeight(position.X, position.Y),
+                        SurfaceZ: game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(position.X, position.Y),
+                        LiftX: origin.X - position.X,
+                        LiftY: origin.Y - position.Y,
+                        LiftZ: origin.Z - position.Z,
+                        EnvelopeGaps: envelopeGaps,
+                        MeshCornerDepths: meshCornerDepths,
+                        Eye: eye,
+                        Look: look,
+                        StepTravel: stepTravel));
+                    previous = position;
+                }
+
+                if (radii != null)
+                {
+                    Log(
+                        $"r3-g10 pose-compare: {mode} tire radii apothem {radii.Value.Apothem:F3}, circumradius {radii.Value.Circumradius:F3}, "
+                        + $"corner dip {radii.Value.Circumradius - radii.Value.Apothem:F3} (octagonal tire corner-down depth).");
+                }
+
+                foreach (var window in windows)
+                {
+                    var windowRows = rows[window.Name];
+                    Assert.True(windowRows.Count >= 50, $"{window.Name}: captured {windowRows.Count} ticks; the window needs at least 50.");
+                    for (var i = 1; i < windowRows.Count; i++)
+                    {
+                        Assert.Equal(windowRows[i - 1].LogicFrame + 1, windowRows[i].LogicFrame);
+                    }
+
+                    var csv = new List<string>
+                    {
+                        "window_frame,logic_frame,roll_rad,tire01_bone_rad,yaw,tx,ty,tz,terrain_z,surface_z,lift_x,lift_y,lift_z,env_gap_0,env_gap_1,env_gap_2,env_gap_3,mesh_corner_0,mesh_corner_1,mesh_corner_2,mesh_corner_3,eye_x,eye_y,eye_z,look_x,look_y,look_z,step_travel",
+                    };
+                    for (var i = 0; i < windowRows.Count; i++)
+                    {
+                        var row = windowRows[i];
+                        csv.Add(string.Join(",", new[]
+                        {
+                            i.ToString(CultureInfo.InvariantCulture),
+                            row.LogicFrame.ToString(CultureInfo.InvariantCulture),
+                            F(row.RollRadians),
+                            F(row.BoneRadians),
+                            row.Yaw.ToString("F4", CultureInfo.InvariantCulture),
+                            F(row.Position.X),
+                            F(row.Position.Y),
+                            F(row.Position.Z),
+                            F(row.TerrainZ),
+                            row.SurfaceZ?.ToString("F2", CultureInfo.InvariantCulture) ?? string.Empty,
+                            F(row.LiftX),
+                            F(row.LiftY),
+                            F(row.LiftZ),
+                            F(row.EnvelopeGaps[0]),
+                            F(row.EnvelopeGaps[1]),
+                            F(row.EnvelopeGaps[2]),
+                            F(row.EnvelopeGaps[3]),
+                            F(row.MeshCornerDepths[0]),
+                            F(row.MeshCornerDepths[1]),
+                            F(row.MeshCornerDepths[2]),
+                            F(row.MeshCornerDepths[3]),
+                            F(row.Eye.X),
+                            F(row.Eye.Y),
+                            F(row.Eye.Z),
+                            F(row.Look.X),
+                            F(row.Look.Y),
+                            F(row.Look.Z),
+                            row.StepTravel.ToString("F4", CultureInfo.InvariantCulture),
+                        }));
+                    }
+
+                    var csvPath = Path.Combine(captureRoot, $"pose-{window.Name}-trace.csv");
+                    File.WriteAllLines(csvPath, csv);
+                    var gifPath = Path.Combine(captureRoot, $"pose-{window.Name}-{stamp}.gif");
+                    using (var master = Image.Load<Rgba32>(window.Frames[0]))
+                    {
+                        for (var index = 1; index < window.Frames.Count; index++)
+                        {
+                            using var next = Image.Load<Rgba32>(window.Frames[index]);
+                            master.Frames.AddFrame(next.Frames.RootFrame);
+                        }
+
+                        // Delays of 3, 3, 4 centiseconds average 33.3 ms: one logic tick at 30 Hz, so playback is real time.
+                        for (var index = 0; index < master.Frames.Count; index++)
+                        {
+                            master.Frames[index].Metadata.GetGifMetadata().FrameDelay = index % 3 == 2 ? 4 : 3;
+                        }
+
+                        master.SaveAsGif(gifPath);
+                    }
+
+                    using var verify = Image.Load(gifPath);
+                    Assert.Equal(window.Frames.Count, verify.Frames.Count);
+
+                    var liftZ = windowRows.Select(row => row.LiftZ).ToArray();
+                    var liftMin = liftZ.Min();
+                    var liftMax = liftZ.Max();
+                    var gaps = windowRows.SelectMany(row => row.EnvelopeGaps).ToArray();
+                    var mesh = windowRows.SelectMany(row => row.MeshCornerDepths).ToArray();
+                    var rollPerTick = (windowRows[^1].RollRadians - windowRows[0].RollRadians) / (windowRows.Count - 1);
+                    Log(
+                        $"r3-g10 pose-compare: {window.Name}: rows {windowRows.Count}, lift_z min {liftMin:F3} max {liftMax:F3} range {liftMax - liftMin:F3}, " +
+                        $"detrended osc max {DetrendedOscillationMax(liftZ):F3}, env gap min {gaps.Min():F3} max {gaps.Max():F3}, " +
+                        $"mesh corner min {mesh.Min():F3} max {mesh.Max():F3}, tz min {windowRows.Min(row => row.Position.Z):F3} max {windowRows.Max(row => row.Position.Z):F3}, " +
+                        $"roll per tick {rollPerTick:F4} rad");
+                    Log(
+                        $"r3-g10 pose-compare: {window.Name} GIF {verify.Frames.Count} frames 960x720, delays 3/3/4 cs -> {gifPath} ({new FileInfo(gifPath).Length} bytes), " +
+                        $"csv {csvPath}, route {RouteHash(windowRows)}");
+
+                    routeHashes[window.Name] = RouteHash(windowRows);
+                    captures.Add((window, windowRows, csvPath, gifPath));
+                }
+            }
+
+            // Route identity: the toggle may change only the render-only pose, never the route,
+            // the logic Z or the roll phase.
+            var byName = captures.ToDictionary(capture => capture.Window.Name, capture => capture.Rows);
+            foreach (var kind in new[] { "landing", "deck" })
+            {
+                var control = byName[kind + "-control"];
+                var fix = byName[kind + "-fix"];
+                Assert.Equal(control.Count, fix.Count);
+                var maxTx = 0f;
+                var maxTy = 0f;
+                var maxTz = 0f;
+                var maxRoll = 0f;
+                for (var i = 0; i < control.Count; i++)
+                {
+                    maxTx = MathF.Max(maxTx, MathF.Abs(control[i].Position.X - fix[i].Position.X));
+                    maxTy = MathF.Max(maxTy, MathF.Abs(control[i].Position.Y - fix[i].Position.Y));
+                    maxTz = MathF.Max(maxTz, MathF.Abs(control[i].Position.Z - fix[i].Position.Z));
+                    maxRoll = MathF.Max(maxRoll, MathF.Abs(control[i].RollRadians - fix[i].RollRadians));
+                }
+
+                Assert.True(
+                    maxTx <= 1e-3f && maxTy <= 1e-3f && maxTz <= 1e-3f && maxRoll <= 1e-3f,
+                    $"control vs fix {kind}: route divergence exceeds 1e-3: tx {maxTx:F6}, ty {maxTy:F6}, tz {maxTz:F6}, roll_rad {maxRoll:F6}.");
+                Log(
+                    $"r3-g10 pose-compare: control vs fix {kind}: rows {control.Count}={fix.Count}, max |d tx| {maxTx:F6}, max |d ty| {maxTy:F6}, "
+                    + $"max |d tz| {maxTz:F6}, max |d roll_rad| {maxRoll:F6}");
+            }
+
+            // Documented behavior gate: the control mode (posed spinning contacts) oscillates the
+            // render-only lift; the fix (rest envelope) is invariant to roll within tolerance.
+            var controlDeck = byName["deck-control"];
+            var fixDeck = byName["deck-fix"];
+            var controlDeckRange = controlDeck.Max(row => row.LiftZ) - controlDeck.Min(row => row.LiftZ);
+            var fixDeckRange = fixDeck.Max(row => row.LiftZ) - fixDeck.Min(row => row.LiftZ);
+            Assert.True(controlDeckRange >= 0.15f, $"control deck: lift_z range {controlDeckRange:F4} is below the documented red floor 0.15.");
+            Assert.True(fixDeckRange <= 0.005f, $"fix deck: lift_z range {fixDeckRange:F5} is above the fix ceiling 0.005.");
+            var controlLandingOsc = DetrendedOscillationMax(byName["landing-control"].Select(row => row.LiftZ).ToArray());
+            var fixLandingOsc = DetrendedOscillationMax(byName["landing-fix"].Select(row => row.LiftZ).ToArray());
+            Assert.True(controlLandingOsc >= 0.08f, $"control landing: detrended lift oscillation {controlLandingOsc:F4} is below the documented red floor 0.08.");
+            Assert.True(fixLandingOsc <= 0.02f, $"fix landing: detrended lift oscillation {fixLandingOsc:F4} is above the fix ceiling 0.02.");
+
+            // The visible octagonal corners dip about 0.274 below the envelope plane at corner-down
+            // phases; this records that dip, it does not hide it.
+            foreach (var row in fixDeck)
+            {
+                for (var i = 0; i < WheelContactPoints.TyreCount; i++)
+                {
+                    Assert.InRange(row.EnvelopeGaps[i], -0.01f, 0.05f);
+                    Assert.InRange(row.MeshCornerDepths[i], -0.32f, 0.05f);
+                }
+            }
+
+            var manifest = new List<string>
+            {
+                "test=GeneratedPackageBridgeTraversalTests.DozerWheelRoll_PoseEnvelope_ControlVsFix_TraceAndGif",
+                "stamp=" + stamp,
+                "toggle control RestEnvelopeEnabled=False",
+                "toggle fix RestEnvelopeEnabled=True",
+                "toggle restored RestEnvelopeEnabled=" + previousEnvelope,
+            };
+            foreach (var capture in captures)
+            {
+                manifest.Add("sha256 " + Sha256Hex(capture.GifPath) + " " + Path.GetFileName(capture.GifPath));
+                manifest.Add("sha256 " + Sha256Hex(capture.CsvPath) + " " + Path.GetFileName(capture.CsvPath));
+            }
+
+            foreach (var pair in routeHashes)
+            {
+                manifest.Add("route-hash " + pair.Key + " " + pair.Value);
+            }
+
+            manifest.AddRange(summaries);
+            var manifestPath = Path.Combine(captureRoot, "manifest.txt");
+            File.WriteAllLines(manifestPath, manifest);
+            Log($"r3-g10 pose-compare: manifest -> {manifestPath}");
+        }
+        finally
+        {
+            WheelContactPoints.RestEnvelopeEnabled = previousEnvelope;
+        }
+    }
+
+    private sealed record PoseRow(
+        int WindowFrame,
+        int LogicFrame,
+        float RollRadians,
+        float BoneRadians,
+        float Yaw,
+        Vector3 Position,
+        float TerrainZ,
+        float? SurfaceZ,
+        float LiftX,
+        float LiftY,
+        float LiftZ,
+        float[] EnvelopeGaps,
+        float[] MeshCornerDepths,
+        Vector3 Eye,
+        Vector3 Look,
+        float StepTravel);
+
+    /// <summary>
+    /// Max |value - centered 5-row moving average| over the series; the window clamps at the series
+    /// edges, so interior rows detrend against exactly five samples.
+    /// </summary>
+    private static float DetrendedOscillationMax(float[] values)
+    {
+        var max = 0f;
+        for (var i = 0; i < values.Length; i++)
+        {
+            var lo = Math.Max(0, i - 2);
+            var hi = Math.Min(values.Length - 1, i + 2);
+            var average = 0f;
+            for (var j = lo; j <= hi; j++)
+            {
+                average += values[j];
+            }
+
+            average /= hi - lo + 1;
+            max = MathF.Max(max, MathF.Abs(values[i] - average));
+        }
+
+        return max;
+    }
+
+    /// <summary>SHA-256 over the route columns logic_frame,tx,ty,tz,roll_rad (one line per row), hex.</summary>
+    private static string RouteHash(IReadOnlyList<PoseRow> rows)
+    {
+        var text = string.Join(
+            "\n",
+            rows.Select(row => string.Create(
+                CultureInfo.InvariantCulture,
+                $"{row.LogicFrame},{row.Position.X:F3},{row.Position.Y:F3},{row.Position.Z:F3},{row.RollRadians:F3}")));
+        return System.Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+    }
+
+    private static string Sha256Hex(string path) => System.Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+
     [GameFact(SageGame.CncGenerals)]
     public void DozerCrossing_CaptureTwoAngles_TraceAndGifFrames()
     {

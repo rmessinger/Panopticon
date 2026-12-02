@@ -9,11 +9,12 @@ using Panopticon.Graphics;
 namespace Panopticon.Client;
 
 /// <summary>
-/// Four tyre contact points of a drawable's model, in the model instance's space (after bone
-/// animation, before the object's world matrix): the points the measured tyre fit used. Render
-/// only; nothing here reads or writes logic state. Vehicles without exactly four tyres (tracked,
-/// motorcycles, six-wheel trucks) get no result and keep the existing pose. The imported tyre
-/// meshes are shared by every drawable of a model through <see cref="WheelTyreModel"/>.
+/// Four tyre contact points of a drawable's model, in the model instance's space: each tyre's
+/// computed rest envelope (a point below the hub at the rest contact depth), never the spinning
+/// mesh contact, so the pose lift is invariant to wheel roll. Render only; nothing here reads or
+/// writes logic state. Vehicles without exactly four tyres (tracked, motorcycles, six-wheel trucks)
+/// get no result and keep the existing pose. The imported tyre meshes are shared by every drawable
+/// of a model through <see cref="WheelTyreModel"/>.
 /// </summary>
 internal sealed class WheelContactPoints
 {
@@ -31,6 +32,12 @@ internal sealed class WheelContactPoints
     private const float CollinearTolerance = 1e-2f;
 
     /// <summary>
+    /// Falsification toggle for the rest envelope: false resolves contacts from the posed, spinning
+    /// vertices exactly as before the envelope existed. Test-only; always true in shipped builds.
+    /// </summary>
+    internal static bool RestEnvelopeEnabled = true;
+
+    /// <summary>
     /// Writes the four tyre contacts (first four entries of <paramref name="contacts"/>) and returns true,
     /// or returns false and writes nothing when the model has no valid set of exactly four tyres.
     /// </summary>
@@ -44,7 +51,8 @@ internal sealed class WheelContactPoints
             return false;
         }
 
-        var tyres = WheelTyreModel.GetOrImport(modelInstance.Model, loadContext).Tyres;
+        var entry = WheelTyreModel.GetOrImport(modelInstance.Model, loadContext);
+        var tyres = entry.Tyres;
 
         if (tyres.Count != TyreCount)
         {
@@ -52,12 +60,20 @@ internal sealed class WheelContactPoints
         }
 
         var points = new Vector3[TyreCount];
+        var restContacts = RestEnvelopeEnabled ? entry.RestContacts : null;
 
-        for (var index = 0; index < TyreCount; index++)
+        if (restContacts != null)
         {
-            if (!TryContact(modelInstance, tyres[index], out points[index]))
+            restContacts.CopyTo(points, 0);
+        }
+        else
+        {
+            for (var index = 0; index < TyreCount; index++)
             {
-                return false;
+                if (!TryContact(modelInstance, tyres[index], out points[index]))
+                {
+                    return false;
+                }
             }
         }
 
@@ -81,18 +97,31 @@ internal sealed class WheelContactPoints
 
         var transform = modelInstance.RelativeBoneTransforms[tyre.BoneIndex];
         var posed = new Vector3[tyre.Vertices.Length];
-        var lowest = float.MaxValue;
 
         for (var index = 0; index < posed.Length; index++)
         {
             posed[index] = Vector3.Transform(tyre.Vertices[index], transform);
-            lowest = MathF.Min(lowest, posed[index].Z);
+        }
+
+        return TryGetLowestBandContact(posed, out contact);
+    }
+
+    /// <summary>Mean of the posed vertices within <see cref="ContactBandHeight"/> of the lowest one; false below <see cref="MinimumBandVertices"/>.</summary>
+    internal static bool TryGetLowestBandContact(ReadOnlySpan<Vector3> posedVertices, out Vector3 contact)
+    {
+        contact = default;
+
+        var lowest = float.MaxValue;
+
+        foreach (var vertex in posedVertices)
+        {
+            lowest = MathF.Min(lowest, vertex.Z);
         }
 
         var sum = Vector3.Zero;
         var count = 0;
 
-        foreach (var vertex in posed)
+        foreach (var vertex in posedVertices)
         {
             if (vertex.Z <= lowest + ContactBandHeight)
             {
