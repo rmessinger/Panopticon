@@ -168,6 +168,12 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
 
     private DrawableLocomotorInfo? _locomotorInfo;
 
+    private WheelContactPoints? _wheelContacts;
+    private readonly Vector3[] _wheelPoseContacts = new Vector3[4];
+    private readonly Vector3[] _wheelPoseWorld = new Vector3[4];
+    private readonly Vector3[] _wheelPoseSupports = new Vector3[4];
+    private readonly Vector2[] _wheelPoseSamples = new Vector2[4];
+
     private StealthLookType _stealthLook;
 
     private uint _flashCount;
@@ -519,7 +525,173 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
                 * Matrix4x4.CreateRotationY(info.TotalPitch)
                 * Matrix4x4.CreateTranslation(0, 0, info.TotalZ)
                 * matrix;
+
+            if (GameObject.AIUpdate?.CurrentLocomotor?.Appearance == LocomotorAppearance.FourWheels)
+            {
+                ApplyBridgeWheelPose(ref matrix);
+            }
         }
+    }
+
+    /// <summary>
+    /// Falsification toggle for the corridor tyre pose: false keeps every vehicle's pose exactly
+    /// as before the corridor pose existed. Test-only; always true in shipped builds.
+    /// </summary>
+    internal static bool BridgeWheelPoseEnabled = true;
+
+    /// <summary>
+    /// Render-only tyre pose for four-wheel vehicles on generated-bridge corridors: the
+    /// body's current tyre plane is rotated onto the support under the four tyres and
+    /// lifted clear of it, eased in and out by the corridor weight. Nothing here reads or
+    /// writes logic state; no corridor, no four-tyre model or a zero weight leaves the
+    /// pose exactly as before.
+    /// </summary>
+    private void ApplyBridgeWheelPose(ref Matrix4x4 matrix)
+    {
+        if (!BridgeWheelPoseEnabled)
+        {
+            return;
+        }
+
+        var terrainLogic = _gameEngine.Game.TerrainLogic;
+
+        if (!terrainLogic.HasBridgeCorridors)
+        {
+            return;
+        }
+
+        // The first W3dModelDraw whose active instance exists carries the body mesh; a
+        // drawable with none keeps its existing pose.
+        ModelInstance? instance = null;
+
+        foreach (var drawModule in DrawModules)
+        {
+            if (drawModule is W3dModelDraw candidate && candidate.ActiveModelInstanceOrNull != null)
+            {
+                instance = candidate.ActiveModelInstanceOrNull;
+                break;
+            }
+        }
+
+        if (instance == null)
+        {
+            return;
+        }
+
+        // Gate before any tyre lookup, import or allocation. A model that has never been imported
+        // has no bounds yet and falls through, which imports it.
+        if (WheelTyreModel.TryGetCached(instance.Model) is { } cached)
+        {
+            // TryGetContacts can only succeed with exactly four tyres, so other models keep their pose.
+            if (cached.Tyres.Count != WheelContactPoints.TyreCount)
+            {
+                return;
+            }
+
+            if (TryGetTyreFootprint(instance, cached, matrix, out var footprintCentre, out var footprintRadius) && !terrainLogic.CanReachBridgeCorridorPose(footprintCentre, footprintRadius))
+            {
+                return;
+            }
+        }
+
+        _wheelContacts ??= new WheelContactPoints();
+        CorridorTyrePoseEvaluations++;
+
+        if (!_wheelContacts.TryGetContacts(instance, _gameEngine.AssetLoadContext, _wheelPoseContacts))
+        {
+            return;
+        }
+
+        var position = Translation;
+        var referenceZ = position.Z + 5f;
+
+        for (var index = 0; index < _wheelPoseContacts.Length; index++)
+        {
+            _wheelPoseWorld[index] = Vector3.Transform(_wheelPoseContacts[index], matrix);
+            _wheelPoseSamples[index] = new Vector2(_wheelPoseWorld[index].X, _wheelPoseWorld[index].Y);
+            _wheelPoseSupports[index] = new Vector3(_wheelPoseWorld[index].X, _wheelPoseWorld[index].Y, SampleSupport(terrainLogic, _wheelPoseWorld[index].X, _wheelPoseWorld[index].Y, referenceZ));
+        }
+
+        var weight = terrainLogic.GetBridgeCorridorPoseWeight(_wheelPoseSamples);
+
+        if (weight <= 0f)
+        {
+            return;
+        }
+
+        if (BridgeWheelPose.TrySolve(_wheelPoseWorld, _wheelPoseSupports, position, weight, out var adjustment))
+        {
+            matrix *= adjustment;
+        }
+    }
+
+    /// <summary>Test observation: counts how often the corridor tyre pose reaches the contact resolver. Not read by rendering.</summary>
+    internal int CorridorTyrePoseEvaluations { get; private set; }
+
+    /// <summary>
+    /// Rounding slack added to the tyre footprint radius, in world units. The footprint bound is exact in
+    /// real arithmetic; this absorbs the float error of the transforms that the bound is evaluated with.
+    /// </summary>
+    private const double WheelFootprintRoundingMargin = 1e-2;
+
+    /// <summary>
+    /// Conservative world-XY disc (centre, radius) that contains the four posed tyre contacts. Returns
+    /// false when a tyre has no valid bone or any value is not finite; the caller then does not gate.
+    /// Proof: a tyre vertex v lies within its bound sphere (c, r). Its posed position v*B satisfies
+    /// |v*B - c*B| = |(v - c)*B3| <= r * ||B3||_F, since the translation cancels and the Frobenius
+    /// norm bounds the operator norm of the 3x3 part B3. So every posed vertex lies within
+    /// |c*B| + r * ||B3||_F of the instance origin, and rho, the largest of these values over the
+    /// tyres, bounds the norm of every contact (a mean of posed vertices). The world contact is
+    /// contact * M, and its XY depends on the contact only through the first two columns of M3, so by
+    /// Cauchy-Schwarz its XY distance from (M41, M42) is at most |contact| * F, where F is the
+    /// Frobenius norm of those two columns. Hence every contact's XY lies within rho * F of the
+    /// centre, and the margin covers rounding.
+    /// </summary>
+    internal static bool TryGetTyreFootprint(ModelInstance instance, WheelTyreModel tyres, in Matrix4x4 matrix, out Vector2 centre, out double radius)
+    {
+        var bones = instance.RelativeBoneTransforms;
+        var reach = 0f;
+
+        // An index loop: a foreach over the interface would box an enumerator on every call.
+        for (var index = 0; index < tyres.Tyres.Count; index++)
+        {
+            var tyre = tyres.Tyres[index];
+
+            if (tyre.BoneIndex < 0 || tyre.BoneIndex >= bones.Length)
+            {
+                centre = default;
+                radius = 0d;
+                return false;
+            }
+
+            var bone = bones[tyre.BoneIndex];
+            var posedCentre = Vector3.Transform(tyre.Bound.Centre, bone);
+            reach = MathF.Max(reach, posedCentre.Length() + (tyre.Bound.Radius * BoneLinearFrobenius(bone)));
+        }
+
+        centre = new Vector2(matrix.M41, matrix.M42);
+        radius = (reach * PoseLinearColumnsFrobenius(matrix)) + WheelFootprintRoundingMargin;
+
+        return float.IsFinite(centre.X) && float.IsFinite(centre.Y) && double.IsFinite(radius);
+    }
+
+    /// <summary>Frobenius norm of the upper-left 3x3 of a bone matrix.</summary>
+    private static float BoneLinearFrobenius(in Matrix4x4 m)
+    {
+        return MathF.Sqrt((m.M11 * m.M11) + (m.M12 * m.M12) + (m.M13 * m.M13) + (m.M21 * m.M21) + (m.M22 * m.M22) + (m.M23 * m.M23) + (m.M31 * m.M31) + (m.M32 * m.M32) + (m.M33 * m.M33));
+    }
+
+    /// <summary>Frobenius norm of the first two columns of the upper-left 3x3 of a pose matrix (the columns that set world X and Y).</summary>
+    private static float PoseLinearColumnsFrobenius(in Matrix4x4 m)
+    {
+        return MathF.Sqrt((m.M11 * m.M11) + (m.M21 * m.M21) + (m.M31 * m.M31) + (m.M12 * m.M12) + (m.M22 * m.M22) + (m.M32 * m.M32));
+    }
+
+    private static float SampleSupport(Panopticon.Terrain.TerrainLogic terrainLogic, float x, float y, float referenceZ)
+    {
+        var height = terrainLogic.HeightMap.GetHeight(x, y);
+
+        return terrainLogic.GetGeneratedBridgeSurfaceHeight(x, y, referenceZ) is { } deck ? MathF.Max(height, deck) : height;
     }
 
     private bool CalculatePhysicsTransform(out PhysicsTransformInfo info)
