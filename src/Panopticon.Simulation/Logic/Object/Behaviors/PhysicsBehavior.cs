@@ -113,6 +113,25 @@ public class PhysicsBehavior : UpdateModule, ICollideModule
     private readonly Vector3 _bepuHalfExtents;
     private readonly Vector3 _bepuBodyOffset;
 
+    // Presentation-only travel odometer for cosmetic consumers (wheel roll); accumulated at
+    // the two points where continuous movement is applied each logic tick, never persisted.
+    private readonly ForwardTravelOdometer _forwardTravel = new();
+
+    /// <summary>
+    /// Forward travel accumulated from this body's applied logic-tick displacements, each
+    /// projected on the current yaw. Spawn, teleport, and scripted repositioning never apply
+    /// continuous movement here, so they add nothing by construction; render code only reads.
+    /// </summary>
+    internal float ForwardTravelDistance => _forwardTravel.Distance;
+
+    /// <summary>
+    /// Feeds an externally applied movement delta (e.g. the locomotor's braking snap) into the
+    /// odometer. Safe to call before PhysicsBehavior.Update: the legacy path captures prevPos
+    /// after this, so its own per-tick delta excludes it; the Bepu path sees the resulting
+    /// position mismatch and takes the relocation branch, which adds nothing.
+    /// </summary>
+    internal void AddForwardTravel(Vector3 appliedDisplacement, float yawRadians) => _forwardTravel.Add(appliedDisplacement, yawRadians);
+
     internal bool OrientsToFlightPath => _moduleData.OrientToFlightPath;
 
     protected override UpdateOrder UpdateOrder => UpdateOrder.Order1;
@@ -562,6 +581,8 @@ public class PhysicsBehavior : UpdateModule, ICollideModule
                 obj.SetTransformMatrix(mtx);
             }
 
+            _forwardTravel.Add(GameObject.Translation - prevPos, GameObject.Yaw);
+
             if (d.OrientToFlightPath || _orientToVelocityRequested)
             {
                 OrientToVelocity();
@@ -717,6 +738,8 @@ public class PhysicsBehavior : UpdateModule, ICollideModule
             }
 
             obj.SetTransformMatrix(pose);
+
+            _forwardTravel.Add(pose.Translation - _bepuSyncedPosition, obj.Yaw);
         }
 
         _bepuSyncedPosition = obj.Translation;
@@ -2117,5 +2140,19 @@ public class PhysicsBehaviorModuleData : UpdateModuleData
     private static float ParseHeightToSpeed(IniParser parser)
     {
         return HeightToSpeed(parser, parser.ParseFloat());
+    }
+}
+
+// Presentation-only odometer for cosmetic consumers such as wheel roll: accumulates the
+// forward component (projected on the passed yaw) of each applied logic-tick displacement.
+// Unwrapped by design; consumers read it modulo 360 degrees. Never persisted, and never
+// fed spawn, teleport, or scripted repositioning because those paths apply no movement.
+internal sealed class ForwardTravelOdometer
+{
+    internal float Distance { get; private set; }
+
+    internal void Add(Vector3 appliedDisplacement, float yawRadians)
+    {
+        Distance += (appliedDisplacement.X * MathF.Cos(yawRadians)) + (appliedDisplacement.Y * MathF.Sin(yawRadians));
     }
 }

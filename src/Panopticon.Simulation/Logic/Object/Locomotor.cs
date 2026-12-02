@@ -583,6 +583,11 @@ public sealed class Locomotor : IPersistableObject
                 }
             }
 
+            // Braking travel is applied here directly (bypassing physics velocity integration),
+            // so feed it into the presentation odometer; physics never sees this XY delta
+            // (legacy: prevPos is captured after this, braking skips XY integration; Bepu:
+            // the relocation branch adds nothing).
+            physics.AddForwardTravel(pos - obj.Translation, obj.Yaw);
             obj.SetTranslation(pos);
         }
     }
