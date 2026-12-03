@@ -15,10 +15,10 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Panopticon.Geospatial;
+using Panopticon.Graphics;
 using Panopticon.Tools.WorldBuilder.Avalonia.Views;
 using Panopticon.Tools.WorldBuilder.Core;
 using Panopticon.Tools.WorldBuilder.GeospatialImport;
-using Panopticon.Graphics;
 
 namespace Panopticon.Tools.WorldBuilder.Avalonia.Services;
 
