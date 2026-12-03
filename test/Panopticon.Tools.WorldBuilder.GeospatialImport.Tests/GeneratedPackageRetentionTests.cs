@@ -2,12 +2,7 @@ using System.Numerics;
 using System.Text.Json.Nodes;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
-using Panopticon.Geospatial;
-using Panopticon.Geospatial.Payload;
-using Panopticon.Geospatial.Pipeline;
-using Panopticon.Geospatial.Preview;
 using Panopticon.Tools.WorldBuilder.Core;
-using Panopticon.Tools.WorldBuilder.GeospatialImport;
 using Xunit.Abstractions;
 
 namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
@@ -56,9 +51,9 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     [Fact]
     public void SaveAsPackage_AfterTempCleanup_ReemitsEveryGeneratedMember_IdenticalAssetHashes()
     {
-        var reference = ReferencePackage();
+        var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
         var tempRoot = Path.Combine(_scratchRoot, "temp");
-        var document = ImportDocument(_fixture, tempRoot).Document!;
+        var document = GeneratedPackageParity.ImportDocument(_fixture, tempRoot).Document!;
         Assert.False(Directory.Exists(tempRoot));
 
         var saved = Path.Combine(_scratchRoot, "saved");
@@ -75,16 +70,16 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
 
         var referenceGeneratedKeys = PackageAssetHashes.KeysWithPrefix(referenceHashes, PackageAssetHashes.GeneratedOnlyPrefixes);
         Assert.Equal(referenceGeneratedKeys, PackageAssetHashes.KeysWithPrefix(savedHashes, PackageAssetHashes.GeneratedOnlyPrefixes));
-        AssertSameHashes(referenceHashes, savedHashes, referenceGeneratedKeys, "generated-only");
+        GeneratedPackageParity.AssertSameHashes(referenceHashes, savedHashes, referenceGeneratedKeys, "generated-only");
 
-        AssertRetainedMembers(referenceHashes, savedHashes, "retained");
+        GeneratedPackageParity.AssertRetainedMembers(referenceHashes, savedHashes, "retained");
     }
 
     [Fact]
     public void SaveAsPackage_AfterTempCleanup_FreshPackageReaderCarriesTypedPayload()
     {
-        var reference = ReferencePackage();
-        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
         var saved = Path.Combine(_scratchRoot, "saved");
         document.SaveAsPackage(saved);
 
@@ -139,8 +134,8 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     [Fact]
     public void SaveAsPackage_AfterCompatibleEdit_KeepsRetainedMembersAndTheEdit()
     {
-        var reference = ReferencePackage();
-        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
         var border = (int)document.MapFile.HeightMapData.BorderWidth;
         var cellI = 30 + border;
         var cellJ = 30 + border;
@@ -154,7 +149,7 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         var reopened = EditorMap.OpenPackage(saved);
         Assert.Equal(newValue, reopened.MapFile.HeightMapData.Elevations[cellI, cellJ]);
         MapEquality.AssertSameMap(EditorMap.OpenPackage(reference), reopened, (cellI, cellJ));
-        AssertGeneratedMembersIdentical(reference, saved);
+        GeneratedPackageParity.AssertGeneratedMembersIdentical(reference, saved);
         Assert.Equal(2, new PackageReader(saved).Read().Buildings!.Buildings.Count);
 
         var savedWaypoints = new PackageReader(saved).Read().Waypoints;
@@ -167,12 +162,12 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     [Fact]
     public void ConflictingEdits_ThrowBeforeTouchingTarget_SentinelUnchanged()
     {
-        ReferencePackage();
+        GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
         var destination = Path.Combine(_scratchRoot, "dest");
         Directory.CreateDirectory(destination);
         File.WriteAllText(Path.Combine(destination, "keep.txt"), "sentinel");
 
-        var materialsDocument = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp-materials")).Document!;
+        var materialsDocument = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp-materials")).Document!;
         var border = (int)materialsDocument.MapFile.HeightMapData.BorderWidth;
         var tiles = materialsDocument.MapFile.BlendTileData.Tiles;
         var tileValue = tiles[5 + border, 5 + border];
@@ -180,13 +175,13 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         materialsDocument.MarkDirty();
         AssertConflictingSaveRefused(materialsDocument, destination, MapPackageDiagnostic.RetainedMaterialsConflict);
 
-        var masksDocument = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp-masks")).Document!;
+        var masksDocument = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp-masks")).Document!;
         var impassability = masksDocument.MapFile.BlendTileData.Impassability;
         impassability[6 + border, 6 + border] = !impassability[6 + border, 6 + border];
         masksDocument.MarkDirty();
         AssertConflictingSaveRefused(masksDocument, destination, MapPackageDiagnostic.RetainedMasksConflict);
 
-        var heightsDocument = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp-heights")).Document!;
+        var heightsDocument = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp-heights")).Document!;
         var conflictingI = 15 + border;
         var conflictingJ = 12 + border;
         var oldValue = heightsDocument.MapFile.HeightMapData.Elevations[conflictingI, conflictingJ];
@@ -198,8 +193,8 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     [Fact]
     public void Undo_AfterConflictingEdit_RestoresSaveabilityWithFullRetention()
     {
-        var reference = ReferencePackage();
-        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
         var border = (int)document.MapFile.HeightMapData.BorderWidth;
         var conflictingI = 15 + border;
         var conflictingJ = 12 + border;
@@ -213,14 +208,14 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         var restored = Path.Combine(_scratchRoot, "restored");
         document.SaveAsPackage(restored);
 
-        AssertGeneratedMembersIdentical(reference, restored);
+        GeneratedPackageParity.AssertGeneratedMembersIdentical(reference, restored);
         MapEquality.AssertSameMap(EditorMap.OpenPackage(restored), EditorMap.OpenPackage(reference));
     }
 
     [Fact]
     public void LegacySaveAs_IsRefusedForImportedGeneratedDocument()
     {
-        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
         var legacyPath = Path.Combine(_scratchRoot, "legacy.map");
 
         Assert.Throws<InvalidOperationException>(() => document.SaveAs(legacyPath));
@@ -233,8 +228,8 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     [Fact]
     public void RepeatSaves_ProduceIdenticalPackages_NoLoss()
     {
-        var reference = ReferencePackage();
-        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
         var saved1 = Path.Combine(_scratchRoot, "saved-1");
         var saved2 = Path.Combine(_scratchRoot, "saved-2");
         document.SaveAsPackage(saved1);
@@ -251,8 +246,8 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
             : $"manifest.json differs between repeat saves: {manifestSaved1} vs {manifestSaved2}");
 
         AssertRepeatSaveHashes(referenceHashes, saved1Hashes, saved2Hashes, PackageAssetHashes.GeneratedOnlyPrefixes, "generated-only");
-        AssertRetainedMembers(referenceHashes, saved1Hashes, "retained saved-1");
-        AssertRetainedMembers(referenceHashes, saved2Hashes, "retained saved-2");
+        GeneratedPackageParity.AssertRetainedMembers(referenceHashes, saved1Hashes, "retained saved-1");
+        GeneratedPackageParity.AssertRetainedMembers(referenceHashes, saved2Hashes, "retained saved-2");
         Assert.Equal(
             saved1Hashes[PackageAssetHashes.SidesListRetainedKey],
             saved2Hashes[PackageAssetHashes.SidesListRetainedKey]);
@@ -261,7 +256,7 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     [Fact]
     public void OrdinaryOpenAndSave_RemainUnchangedByRetention()
     {
-        var reference = ReferencePackage();
+        var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
 
         var ordinary = EditorMap.OpenPackage(reference);
         Assert.Null(ordinary.PackageContext?.Generated);
@@ -280,7 +275,7 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
             ordinaryWaypoints is null || ordinaryWaypoints.Waypoints.Count == 0,
             "the ordinary save of the reference package must carry no waypoints.");
 
-        var importDocument = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp-import")).Document!;
+        var importDocument = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp-import")).Document!;
         var importSaved = Path.Combine(_scratchRoot, "import-saved");
         importDocument.SaveAsPackage(importSaved);
 
@@ -293,14 +288,14 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     [Fact]
     public void SaveAsPackage_ReemitsTheMappedWaypoints_OfTheImportedPackage()
     {
-        var reference = ReferencePackage();
+        var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
         var referenceWaypoints = new PackageReader(reference).Read().Waypoints;
         Assert.NotNull(referenceWaypoints);
         Assert.Equal(
             new[] { "Player_1_Start", "Player_2_Start" },
             referenceWaypoints.Waypoints.Select(waypoint => waypoint.Name).ToArray());
 
-        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
         var saved = Path.Combine(_scratchRoot, "saved");
         document.SaveAsPackage(saved);
 
@@ -328,7 +323,7 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     [Fact]
     public void EditorAuthoredWaypoint_CoexistsWithRetainedMappedWaypoints()
     {
-        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
         document.MapFile.ObjectsList.AddObject(
             Panopticon.Scripting.Waypoint.CreateWaypointMapObject(EditorWaypointPosition(document), 1, "Editor_Wp"));
         document.MarkDirty();
@@ -354,12 +349,12 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     [Fact]
     public void EditorWaypointNamedLikeARetainedWaypoint_IsRefusedBeforeWriting()
     {
-        ReferencePackage();
+        GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
         var destination = Path.Combine(_scratchRoot, "dest");
         Directory.CreateDirectory(destination);
         File.WriteAllText(Path.Combine(destination, "keep.txt"), "sentinel");
 
-        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
         document.MapFile.ObjectsList.AddObject(
             Panopticon.Scripting.Waypoint.CreateWaypointMapObject(EditorWaypointPosition(document), 1, "Player_1_Start"));
         document.MarkDirty();
@@ -394,43 +389,6 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
             0);
     }
 
-    private string ReferencePackage()
-    {
-        var payloadDirectory = Path.Combine(_scratchRoot, "payload");
-        var import = GeospatialImporter.Run(_fixture.ManifestPath, payloadDirectory);
-        Assert.True(
-            import.Success,
-            string.Join(Environment.NewLine, import.Diagnostics.Select(diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));
-
-        var openBag = new GeoDiagnosticBag();
-        using var reader = GeneratedMapPayloadReader.Open(payloadDirectory, openBag);
-        Assert.NotNull(reader);
-
-        var conversion = GeneratedMapPackageConverter.Convert(
-            reader,
-            "WbImport",
-            Path.Combine(_scratchRoot, "reference-package"),
-            TestTextureMap.Default,
-            null);
-        Assert.True(conversion.Success, string.Join(Environment.NewLine, conversion.Diagnostics));
-
-        return conversion.PackageRoot!;
-    }
-
-    private static WorldBuilderGeospatialImportResult ImportDocument(GeneratedImportProjectFixture fixture, string tempRoot)
-    {
-        var result = WorldBuilderGeospatialImporter.Run(
-            new(fixture.ManifestPath, "WbImport", TestTextureMap.Default),
-            tempRoot,
-            EditorMap.OpenPackageAsUnsaved);
-
-        Assert.True(
-            result.Success,
-            string.Join(Environment.NewLine, result.Diagnostics.Select(diagnostic => diagnostic.ToString())));
-
-        return result;
-    }
-
     private static void AssertConflictingSaveRefused(EditorMap document, string destination, string expectedCode)
     {
         var exception = Assert.Throws<MapImportException>(() => document.SaveAsPackage(destination));
@@ -438,35 +396,6 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         Assert.Equal("sentinel", File.ReadAllText(Path.Combine(destination, "keep.txt")));
         Assert.Single(Directory.GetFileSystemEntries(destination));
         Assert.True(document.IsDirty);
-    }
-
-    private static void AssertGeneratedMembersIdentical(string referencePackage, string savedPackage)
-    {
-        var referenceHashes = PackageAssetHashes.Compute(referencePackage);
-        var savedHashes = PackageAssetHashes.Compute(savedPackage);
-        var referenceKeys = PackageAssetHashes.KeysWithPrefix(referenceHashes, PackageAssetHashes.GeneratedOnlyPrefixes);
-        Assert.Equal(referenceKeys, PackageAssetHashes.KeysWithPrefix(savedHashes, PackageAssetHashes.GeneratedOnlyPrefixes));
-        AssertSameHashes(referenceHashes, savedHashes, referenceKeys, "generated-only");
-    }
-
-    // Pins pre-existing H6 behavior, not retention: MapFile.FromInterchange materializes the
-    // default SidesList when a package carries none (src/Panopticon.Simulation/Data/Map/MapFile.cs,
-    // SidesList.CreateSkirmish([])) and LegacyMapPackageImporter.ResolveRetainedSections serializes
-    // a typed component that has no same-name retained section
-    // (src/Panopticon.Simulation/Content/Importing/MapSources/Package/LegacyMapPackageImporter.cs),
-    // so every package save re-emits retained/SidesList.bin on top of the reference set.
-    private static void AssertRetainedMembers(
-        IReadOnlyDictionary<string, string> referenceHashes,
-        IReadOnlyDictionary<string, string> savedHashes,
-        string label)
-    {
-        var referenceRetainedKeys = PackageAssetHashes.KeysWithPrefix(referenceHashes, PackageAssetHashes.LegacyRetainedPrefix);
-        var savedRetainedKeys = PackageAssetHashes.KeysWithPrefix(savedHashes, PackageAssetHashes.LegacyRetainedPrefix);
-
-        AssertSameHashes(referenceHashes, savedHashes, referenceRetainedKeys, label);
-        Assert.Equal(
-            referenceRetainedKeys.Append(PackageAssetHashes.SidesListRetainedKey).OrderBy(key => key, StringComparer.Ordinal),
-            savedRetainedKeys);
     }
 
     private static void AssertRepeatSaveHashes(
@@ -479,24 +408,8 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         var referenceKeys = PackageAssetHashes.KeysWithPrefix(referenceHashes, prefixes);
         Assert.Equal(referenceKeys, PackageAssetHashes.KeysWithPrefix(saved1Hashes, prefixes));
         Assert.Equal(referenceKeys, PackageAssetHashes.KeysWithPrefix(saved2Hashes, prefixes));
-        AssertSameHashes(referenceHashes, saved1Hashes, referenceKeys, $"{label} saved-1");
-        AssertSameHashes(referenceHashes, saved2Hashes, referenceKeys, $"{label} saved-2");
-    }
-
-    private static void AssertSameHashes(
-        IReadOnlyDictionary<string, string> referenceHashes,
-        IReadOnlyDictionary<string, string> savedHashes,
-        IReadOnlyList<string> keys,
-        string label)
-    {
-        Assert.True(keys.Count > 0, $"No '{label}' package members were found.");
-
-        foreach (var key in keys)
-        {
-            Assert.True(
-                savedHashes.TryGetValue(key, out var savedHash) && savedHash == referenceHashes[key],
-                $"'{label}' member '{key}' differs: reference {referenceHashes[key]}, saved {savedHashes.GetValueOrDefault(key, "<missing>")}.");
-        }
+        GeneratedPackageParity.AssertSameHashes(referenceHashes, saved1Hashes, referenceKeys, $"{label} saved-1");
+        GeneratedPackageParity.AssertSameHashes(referenceHashes, saved2Hashes, referenceKeys, $"{label} saved-2");
     }
 
     private static string HeightsParity(IReadOnlyDictionary<string, string> referenceHashes, IReadOnlyDictionary<string, string> savedHashes)
