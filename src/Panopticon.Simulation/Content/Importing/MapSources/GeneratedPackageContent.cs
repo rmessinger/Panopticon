@@ -11,11 +11,15 @@ namespace Panopticon.Content.Importing.MapSources;
 
 /// <summary>
 /// Generated-only package members retained with an explicitly imported document so SavePackage
-/// can re-emit them; ordinary package opens do not retain them.
+/// can re-emit them: chunk materials, masks, and imagery, geospatial transform, nodata policy,
+/// blend, vector layers, buildings, and the mapped waypoints the editor does not materialize;
+/// ordinary package opens do not retain them.
 /// </summary>
 public sealed class GeneratedPackageContent
 {
     private const double LatticeSpacingGameUnits = 10;
+
+    private const string WaypointNameProperty = "waypointName";
 
     private const string Remedy = "Undo the conflicting edit or re-import; Save As Package is refused so retained generated layers are neither dropped nor written stale.";
 
@@ -29,6 +33,7 @@ public sealed class GeneratedPackageContent
         BlendModel blend,
         VectorLayerSet? vectorLayers,
         BuildingLayerSet? buildings,
+        WaypointSet? waypoints,
         ushort[,]? tilesAtOpen,
         bool[,]? impassabilityAtOpen,
         ushort[,] elevationsAtOpen)
@@ -42,6 +47,7 @@ public sealed class GeneratedPackageContent
         Blend = blend;
         VectorLayers = vectorLayers;
         Buildings = buildings;
+        Waypoints = waypoints;
         TilesAtOpen = tilesAtOpen;
         ImpassabilityAtOpen = impassabilityAtOpen;
         ElevationsAtOpen = elevationsAtOpen;
@@ -65,6 +71,9 @@ public sealed class GeneratedPackageContent
     public VectorLayerSet? VectorLayers { get; }
 
     public BuildingLayerSet? Buildings { get; }
+
+    /// <summary>Mapped waypoints the package carries that the editor does not materialize, re-emitted by a retained save.</summary>
+    public WaypointSet? Waypoints { get; }
 
     /// <summary>Editor texture tiles at capture; null when the document carried none.</summary>
     public ushort[,]? TilesAtOpen { get; }
@@ -100,6 +109,7 @@ public sealed class GeneratedPackageContent
             interchange.Blend,
             interchange.VectorLayers,
             interchange.Buildings,
+            interchange.Waypoints,
             CopyOrNull(blendTileData?.Tiles),
             CopyOrNull(blendTileData?.Impassability),
             Copy(heights.Elevations));
@@ -181,6 +191,30 @@ public sealed class GeneratedPackageContent
                 $"Retained chunk masks carry the captured impassability; {differingImpassability} impassability cell(s) differ from the captured state (first at ({firstDifferingImpassability.I}, {firstDifferingImpassability.J})). {Remedy}"));
         }
 
+        // Editor waypoint names come from ObjectsList exactly the way LegacyMapReader.BuildWaypoints
+        // reads them; a name collision would make a retained save re-emit two different waypoints
+        // under one name.
+        if (Waypoints is { } retainedWaypoints)
+        {
+            foreach (var mapObject in mapFile.ObjectsList?.Objects ?? [])
+            {
+                if (mapObject.TypeName != Panopticon.Scripting.Waypoint.ObjectTypeName ||
+                    mapObject.Properties.GetPropOrNull(WaypointNameProperty)?.Value is not string waypointName)
+                {
+                    continue;
+                }
+
+                if (retainedWaypoints.Waypoints.Any(waypoint => waypoint.Name == waypointName))
+                {
+                    diagnostics.Add(new MapInterchangeDiagnostic(
+                        MapPackageDiagnostic.RetainedWaypointsConflict,
+                        $"The document carries an editor waypoint object named '{waypointName}', which collides with a retained mapped waypoint of the imported package. {Remedy}"));
+
+                    break;
+                }
+            }
+        }
+
         if (Buildings is { } buildings)
         {
             ValidateBuildingSeating(mapFile, buildings, diagnostics);
@@ -216,7 +250,30 @@ public sealed class GeneratedPackageContent
             Blend = Blend,
             VectorLayers = VectorLayers,
             Buildings = Buildings,
+            Waypoints = MergeWaypoints(rebuilt.Waypoints, Waypoints),
         };
+    }
+
+    /// <summary>
+    /// Rebuilt editor-authored waypoints keep their order and positional IDs first, then every
+    /// retained mapped waypoint; null when neither side carries waypoints.
+    /// </summary>
+    private static WaypointSet? MergeWaypoints(WaypointSet? rebuilt, WaypointSet? retained)
+    {
+        if (retained is null)
+        {
+            return rebuilt;
+        }
+
+        if (rebuilt is null)
+        {
+            return retained;
+        }
+
+        var waypoints = new List<Waypoint>(rebuilt.Waypoints.Count + retained.Waypoints.Count);
+        waypoints.AddRange(rebuilt.Waypoints);
+        waypoints.AddRange(retained.Waypoints);
+        return new WaypointSet(waypoints);
     }
 
     private void ValidateBuildingSeating(MapFile mapFile, BuildingLayerSet buildings, List<MapInterchangeDiagnostic> diagnostics)

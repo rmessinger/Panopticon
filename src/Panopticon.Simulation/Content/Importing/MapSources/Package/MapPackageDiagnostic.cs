@@ -90,5 +90,8 @@ public sealed record MapPackageDiagnostic(string Code, string Message)
     /// <summary>Heights under a retained building footprint changed since capture; buildings would go stale.</summary>
     public const string RetainedBuildingsHeightConflict = "retained-buildings-height-conflict";
 
+    /// <summary>An editor waypoint object is named like a retained mapped waypoint; re-emitting both would collide.</summary>
+    public const string RetainedWaypointsConflict = "retained-waypoints-conflict";
+
     public override string ToString() => $"{Code}: {Message}";
 }

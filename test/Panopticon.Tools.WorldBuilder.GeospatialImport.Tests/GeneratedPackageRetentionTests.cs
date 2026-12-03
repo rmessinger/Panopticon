@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json.Nodes;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
@@ -155,6 +156,12 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         MapEquality.AssertSameMap(EditorMap.OpenPackage(reference), reopened, (cellI, cellJ));
         AssertGeneratedMembersIdentical(reference, saved);
         Assert.Equal(2, new PackageReader(saved).Read().Buildings!.Buildings.Count);
+
+        var savedWaypoints = new PackageReader(saved).Read().Waypoints;
+        Assert.NotNull(savedWaypoints);
+        Assert.Equal(
+            new[] { "Player_1_Start", "Player_2_Start" },
+            savedWaypoints.Waypoints.Select(waypoint => waypoint.Name).ToArray());
     }
 
     [Fact]
@@ -266,6 +273,13 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         Assert.DoesNotContain(hashes.Keys, key => PackageAssetHashes.GeneratedOnlyPrefixes.Any(key.StartsWith));
         Assert.False(ordinary.IsDirty);
 
+        // H6 boundary: the ordinary save still drops the package-only waypoints; retention
+        // must not reach this path.
+        var ordinaryWaypoints = new PackageReader(ordinarySaved).Read().Waypoints;
+        Assert.True(
+            ordinaryWaypoints is null || ordinaryWaypoints.Waypoints.Count == 0,
+            "the ordinary save of the reference package must carry no waypoints.");
+
         var importDocument = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp-import")).Document!;
         var importSaved = Path.Combine(_scratchRoot, "import-saved");
         importDocument.SaveAsPackage(importSaved);
@@ -274,6 +288,110 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         Assert.Equal(
             PackageAssetHashes.KeysWithPrefix(importHashes, PackageAssetHashes.LegacyRetainedPrefix),
             PackageAssetHashes.KeysWithPrefix(hashes, PackageAssetHashes.LegacyRetainedPrefix));
+    }
+
+    [Fact]
+    public void SaveAsPackage_ReemitsTheMappedWaypoints_OfTheImportedPackage()
+    {
+        var reference = ReferencePackage();
+        var referenceWaypoints = new PackageReader(reference).Read().Waypoints;
+        Assert.NotNull(referenceWaypoints);
+        Assert.Equal(
+            new[] { "Player_1_Start", "Player_2_Start" },
+            referenceWaypoints.Waypoints.Select(waypoint => waypoint.Name).ToArray());
+
+        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        var saved = Path.Combine(_scratchRoot, "saved");
+        document.SaveAsPackage(saved);
+
+        var savedWaypoints = new PackageReader(saved).Read().Waypoints;
+        Assert.NotNull(savedWaypoints);
+        Assert.Equal(referenceWaypoints.Waypoints.Count, savedWaypoints.Waypoints.Count);
+
+        for (var index = 0; index < referenceWaypoints.Waypoints.Count; index++)
+        {
+            Assert.Equal(referenceWaypoints.Waypoints[index].StableId, savedWaypoints.Waypoints[index].StableId);
+            Assert.Equal(referenceWaypoints.Waypoints[index].Name, savedWaypoints.Waypoints[index].Name);
+            Assert.Equal(referenceWaypoints.Waypoints[index].X, savedWaypoints.Waypoints[index].X);
+            Assert.Equal(referenceWaypoints.Waypoints[index].Y, savedWaypoints.Waypoints[index].Y);
+        }
+
+        var referenceManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(reference, "manifest.json")));
+        var savedManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(saved, "manifest.json")));
+        Assert.NotNull(referenceManifest);
+        Assert.NotNull(savedManifest);
+        Assert.True(
+            JsonNode.DeepEquals(referenceManifest["waypoints"], savedManifest["waypoints"]),
+            "manifest waypoints differ.");
+    }
+
+    [Fact]
+    public void EditorAuthoredWaypoint_CoexistsWithRetainedMappedWaypoints()
+    {
+        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        document.MapFile.ObjectsList.AddObject(
+            Panopticon.Scripting.Waypoint.CreateWaypointMapObject(EditorWaypointPosition(document), 1, "Editor_Wp"));
+        document.MarkDirty();
+
+        var saved = Path.Combine(_scratchRoot, "saved");
+        document.SaveAsPackage(saved);
+
+        var savedWaypoints = new PackageReader(saved).Read().Waypoints;
+        Assert.NotNull(savedWaypoints);
+        Assert.Equal(3, savedWaypoints.Waypoints.Count);
+        Assert.Equal("Editor_Wp", savedWaypoints.Waypoints[0].Name);
+        Assert.Equal("Player_1_Start", savedWaypoints.Waypoints[1].Name);
+        Assert.Equal("Player_2_Start", savedWaypoints.Waypoints[2].Name);
+
+        var reopened = EditorMap.OpenPackage(saved);
+        Assert.Contains(
+            reopened.MapFile.ObjectsList.Objects,
+            mapObject => mapObject.TypeName == Panopticon.Scripting.Waypoint.ObjectTypeName
+                && mapObject.Properties.GetPropOrNull("waypointName")?.Value is string waypointName
+                && waypointName == "Editor_Wp");
+    }
+
+    [Fact]
+    public void EditorWaypointNamedLikeARetainedWaypoint_IsRefusedBeforeWriting()
+    {
+        ReferencePackage();
+        var destination = Path.Combine(_scratchRoot, "dest");
+        Directory.CreateDirectory(destination);
+        File.WriteAllText(Path.Combine(destination, "keep.txt"), "sentinel");
+
+        var document = ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp")).Document!;
+        document.MapFile.ObjectsList.AddObject(
+            Panopticon.Scripting.Waypoint.CreateWaypointMapObject(EditorWaypointPosition(document), 1, "Player_1_Start"));
+        document.MarkDirty();
+
+        var exception = Assert.Throws<MapImportException>(() => document.SaveAsPackage(destination));
+        Assert.Contains(exception.Diagnostics, diagnostic => diagnostic.Code == MapPackageDiagnostic.RetainedWaypointsConflict);
+        Assert.Equal("sentinel", File.ReadAllText(Path.Combine(destination, "keep.txt")));
+        Assert.Single(Directory.GetFileSystemEntries(destination));
+
+        document.MapFile.ObjectsList.RemoveObject(
+            document.MapFile.ObjectsList.Objects.Single(mapObject => mapObject.TypeName == Panopticon.Scripting.Waypoint.ObjectTypeName));
+        document.SaveAsPackage(destination);
+
+        var savedWaypoints = new PackageReader(destination).Read().Waypoints;
+        Assert.NotNull(savedWaypoints);
+        Assert.Equal(
+            new[] { "Player_1_Start", "Player_2_Start" },
+            savedWaypoints.Waypoints.Select(waypoint => waypoint.Name).ToArray());
+    }
+
+    private static Vector3 EditorWaypointPosition(EditorMap document)
+    {
+        // World coordinates are playable-relative per HeightMap.GetPosition
+        // ((sample - border) * HorizontalScale); 50% along the diagonal keeps the probe
+        // waypoint clear of the mapped start waypoints and inside the map.
+        var borderWidth = document.MapFile.HeightMapData.BorderWidth;
+        var playableWidth = document.MapFile.HeightMapData.Width - borderWidth * 2 - 1;
+        var playableHeight = document.MapFile.HeightMapData.Height - borderWidth * 2 - 1;
+        return new Vector3(
+            (uint)Math.Round(0.5 * playableWidth) * Panopticon.Terrain.HeightMap.HorizontalScale,
+            (uint)Math.Round(0.5 * playableHeight) * Panopticon.Terrain.HeightMap.HorizontalScale,
+            0);
     }
 
     private string ReferencePackage()
