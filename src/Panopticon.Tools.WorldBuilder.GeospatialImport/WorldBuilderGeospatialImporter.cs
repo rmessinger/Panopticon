@@ -14,8 +14,11 @@ namespace Panopticon.Tools.WorldBuilder.GeospatialImport;
 /// Bridge from a local geospatial import manifest to a dirty unsaved package EditorMap.
 /// Each run imports the manifest into a temporary payload directory, converts the payload
 /// into a temporary H3 package directory, and opens that package; both temporary
-/// directories are removed on success and on failure. The method never takes or mutates a
-/// live EditorMap and is not cancellable by design.
+/// directories are removed on success, on failure, and on cancellation. The method takes
+/// no EditorMap and observes the cancellation token at stage starts, on both sides of the
+/// conversion and the package open, and inside the importer and converter chunk loops, so
+/// cancellation is cooperative; a cancelled run yields a cancelled result with no document
+/// and the temporary root removed unless removal itself failed.
 /// </summary>
 public static class WorldBuilderGeospatialImporter
 {
@@ -24,13 +27,14 @@ public static class WorldBuilderGeospatialImporter
 
     private static readonly Regex ConverterCodePrefix = new("^([A-Za-z][A-Za-z0-9-]*): ", RegexOptions.Compiled);
 
-    public static WorldBuilderGeospatialImportResult Run(WorldBuilderGeospatialImportOptions options)
+    /// <summary>Runs the pipeline in a fresh temporary root; the token and progress are optional.</summary>
+    public static WorldBuilderGeospatialImportResult Run(WorldBuilderGeospatialImportOptions options, CancellationToken cancellationToken = default, IProgress<GeospatialImportProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(options);
 
         var tempRoot = Path.Combine(Path.GetTempPath(), "panopticon-worldbuilder-import-" + Guid.NewGuid().ToString("N"));
 
-        return Run(options, tempRoot, EditorMap.OpenPackageAsUnsaved);
+        return Run(options, tempRoot, EditorMap.OpenPackageAsUnsaved, DefaultPayloadOpener, cancellationToken, progress);
     }
 
     /// <summary>
@@ -40,24 +44,60 @@ public static class WorldBuilderGeospatialImporter
     /// </summary>
     internal static WorldBuilderGeospatialImportResult Run(WorldBuilderGeospatialImportOptions options, string tempRoot, Func<string, EditorMap> packageOpener)
     {
+        return Run(options, tempRoot, packageOpener, DefaultPayloadOpener, CancellationToken.None, null);
+    }
+
+    /// <summary>
+    /// Runs the pipeline with the test seams plus cancellation and progress. The token is
+    /// observed before the temporary root is created, at every stage start, on both sides
+    /// of the conversion and the package open, and through the importer's own checks, so a
+    /// cancellation is attributable to the stage where it was seen. The result is
+    /// constructed exactly once after the finally block removed the temporary directories,
+    /// so cleanup diagnostics are included.
+    /// </summary>
+    internal static WorldBuilderGeospatialImportResult Run(
+        WorldBuilderGeospatialImportOptions options,
+        string tempRoot,
+        Func<string, EditorMap> packageOpener,
+        Func<string, GeoDiagnosticBag, CancellationToken, IGeneratedMapPayloadReader?> payloadOpener,
+        CancellationToken cancellationToken,
+        IProgress<GeospatialImportProgress>? progress)
+    {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(packageOpener);
+        ArgumentNullException.ThrowIfNull(payloadOpener);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.ManifestPath);
 
         var payloadDirectory = Path.Combine(tempRoot, "payload");
         var packageDirectory = Path.Combine(tempRoot, "package");
-        Directory.CreateDirectory(tempRoot);
 
         var blockingDiagnostics = new List<GeospatialImportDiagnostic>();
         var importDiagnostics = new List<GeoDiagnostic>();
         var packageOpenDiagnostics = new List<MapInterchangeDiagnostic>();
+        var cleanupDiagnostics = new List<GeospatialImportDiagnostic>();
         var limitations = new List<string>();
         EditorMap? document = null;
         GeneratedMapPayloadReport? report = null;
+        GeospatialImportProgressStage? cancelledAt = null;
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            // Nothing was created, so the terminal notification reports a clean cancellation.
+            return Finish(
+                progress,
+                cleanupDiagnostics,
+                WorldBuilderGeospatialImportResult.CreateCancelled(
+                    null, options.ManifestPath, importDiagnostics, packageOpenDiagnostics, cleanupDiagnostics));
+        }
+
+        Directory.CreateDirectory(tempRoot);
+
+        var stageProgress = new StageProgress(progress);
 
         try
         {
-            var import = GeospatialImporter.Run(options.ManifestPath, payloadDirectory);
+            var import = GeospatialImporter.Run(
+                options.ManifestPath, payloadDirectory, new GeoImportOptions(), cancellationToken, stageProgress);
 
             importDiagnostics.AddRange(import.Diagnostics);
             report = import.Report;
@@ -68,8 +108,11 @@ public static class WorldBuilderGeospatialImporter
             }
             else
             {
+                stageProgress.Begin(GeospatialImportProgressStage.Convert);
+                cancellationToken.ThrowIfCancellationRequested();
+
                 var bag = new GeoDiagnosticBag();
-                var reader = GeneratedMapPayloadReader.Open(import.PayloadPath!, bag);
+                var reader = payloadOpener(import.PayloadPath!, bag, cancellationToken);
 
                 importDiagnostics.AddRange(bag.Items);
 
@@ -85,7 +128,8 @@ public static class WorldBuilderGeospatialImporter
                             ? Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(import.PayloadPath!)))
                             : options.MapName;
                         var conversion = GeneratedMapPackageConverter.Convert(
-                            reader, mapName, packageDirectory, options.TextureMap, options.SkirmishSlots);
+                            reader, mapName, packageDirectory, options.TextureMap, options.SkirmishSlots, null, cancellationToken);
+                        cancellationToken.ThrowIfCancellationRequested();
 
                         if (!conversion.Success || conversion.PackageRoot is null)
                         {
@@ -99,6 +143,9 @@ public static class WorldBuilderGeospatialImporter
                             limitations.AddRange(conversion.Limitations);
                             limitations.Add(RetentionNotice);
 
+                            stageProgress.Begin(GeospatialImportProgressStage.OpenPackage);
+                            cancellationToken.ThrowIfCancellationRequested();
+
                             try
                             {
                                 document = packageOpener(conversion.PackageRoot);
@@ -107,19 +154,73 @@ public static class WorldBuilderGeospatialImporter
                             {
                                 AddPackageOpenFailure(ex, conversion.PackageRoot, packageOpenDiagnostics, blockingDiagnostics);
                             }
+
+                            // A document produced by a cancelled run is discarded below.
+                            cancellationToken.ThrowIfCancellationRequested();
                         }
                     }
                 }
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            cancelledAt = stageProgress.Current;
+        }
         finally
         {
-            TryDeleteTempRoot(tempRoot, blockingDiagnostics);
+            TryDeleteTempRoot(tempRoot, cleanupDiagnostics);
         }
 
-        return document is null
-            ? WorldBuilderGeospatialImportResult.Failed(blockingDiagnostics, importDiagnostics, packageOpenDiagnostics)
-            : WorldBuilderGeospatialImportResult.Succeeded(document, importDiagnostics, limitations, report, blockingDiagnostics);
+        if (blockingDiagnostics.Count == 0)
+        {
+            // The commit boundary: this check and the terminal notification decide the
+            // outcome; a cancellation observed after it is late and cannot change the result.
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                cancelledAt ??= stageProgress.Current;
+                document = null;
+            }
+        }
+
+        var result = cancelledAt is not null
+            ? WorldBuilderGeospatialImportResult.CreateCancelled(
+                cancelledAt, options.ManifestPath, importDiagnostics, packageOpenDiagnostics, cleanupDiagnostics)
+            : document is null
+                ? WorldBuilderGeospatialImportResult.Failed(
+                    blockingDiagnostics.Concat(cleanupDiagnostics).ToArray(), importDiagnostics, packageOpenDiagnostics)
+                : WorldBuilderGeospatialImportResult.Succeeded(document, importDiagnostics, limitations, report, cleanupDiagnostics);
+
+        return Finish(progress, cleanupDiagnostics, result);
+    }
+
+    /// <summary>Opens the default payload reader; cancellation propagates from the reader.</summary>
+    private static IGeneratedMapPayloadReader? DefaultPayloadOpener(string payloadPath, GeoDiagnosticBag diagnostics, CancellationToken cancellationToken)
+    {
+        return GeneratedMapPayloadReader.Open(payloadPath, diagnostics, null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Posts the single terminal notification, only when cleanup removed every temporary
+    /// path; surviving paths are reported through the cleanup diagnostics instead, so no
+    /// clean completion or cancellation is claimed.
+    /// </summary>
+    private static WorldBuilderGeospatialImportResult Finish(
+        IProgress<GeospatialImportProgress>? progress,
+        IReadOnlyList<GeospatialImportDiagnostic> cleanupDiagnostics,
+        WorldBuilderGeospatialImportResult result)
+    {
+        if (cleanupDiagnostics.Count == 0)
+        {
+            progress?.Report(new GeospatialImportProgress(
+                result.Cancelled ? result.CancelledAt : null,
+                result.Cancelled ? GeospatialImportProgressKind.Cancelled : GeospatialImportProgressKind.Completed));
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -305,5 +406,34 @@ public static class WorldBuilderGeospatialImporter
                 GeospatialImportDiagnosticCodes.CleanupFailed,
                 $"Temporary directory '{path}' was not removed: {message}",
                 path));
+    }
+
+    /// <summary>
+    /// Records the current stage so a later cancellation is attributable to it, and posts
+    /// each stage start to the consumer when one is attached; without a consumer the stage
+    /// is still recorded.
+    /// </summary>
+    private sealed class StageProgress(IProgress<GeospatialImportProgress>? progress) : IProgress<GeoImportProgress>
+    {
+        /// <summary>The stage currently running; a cancellation observed now belongs to it.</summary>
+        public GeospatialImportProgressStage? Current { get; private set; }
+
+        public void Report(GeoImportProgress stage)
+        {
+            Begin(stage switch
+            {
+                GeoImportProgress.ReadSources => GeospatialImportProgressStage.ReadSources,
+                GeoImportProgress.GenerateChunks => GeospatialImportProgressStage.GenerateChunks,
+                GeoImportProgress.WritePayload => GeospatialImportProgressStage.WritePayload,
+                _ => throw new ArgumentOutOfRangeException(nameof(stage), stage, "Undefined importer stage."),
+            });
+        }
+
+        /// <summary>Records and reports a stage start before its work begins.</summary>
+        public void Begin(GeospatialImportProgressStage stage)
+        {
+            Current = stage;
+            progress?.Report(new GeospatialImportProgress(stage, GeospatialImportProgressKind.StageStarted));
+        }
     }
 }

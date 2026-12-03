@@ -658,7 +658,18 @@ Entry point: `WorldBuilderGeospatialImporter.Run` takes a `WorldBuilderGeospatia
 2. `GeneratedMapPackageConverter.Convert` writes an H3 package into a temporary package directory.
 3. `EditorMap.OpenPackageAsUnsaved` opens the package.
 
-The temporary root is removed on success and on failure. The method takes no `EditorMap` and is not cancellable by design.
+The temporary root is removed on success and on failure. The method takes no `EditorMap`.
+
+Cancellation and progress: `Run` takes a `CancellationToken` and an optional
+`IProgress<GeospatialImportProgress>`. It posts five stage-start notifications in order
+(read sources, generate chunks, write payload, convert, open package), then one terminal
+notification (`Completed` or `Cancelled`) only after the temporary root was removed; when
+removal leaves surviving paths, no terminal notification is posted and the result reports
+the surviving paths. The token is checked after each notification, on both sides of the
+conversion and the package open, and inside the importer and converter chunk loops, so
+cancellation is cooperative. The terminal notification and the returned result are the
+commit boundary; a later cancel is ignored. Delivery order to a consumer depends on the
+`IProgress` implementation.
 
 Result: `WorldBuilderGeospatialImportResult` carries the document, typed stage diagnostics (`Manifest`, `Import`, `Conversion`, `PackageOpen`, `Cleanup`), every importer diagnostic, the import report, converter limitations, and the cleanup outcome. A blocking diagnostic at any stage returns no document. A failed removal is reported as a `Cleanup` diagnostic.
 

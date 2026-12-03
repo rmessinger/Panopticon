@@ -17,4 +17,7 @@ public static class GeospatialImportDiagnosticCodes
 
     /// <summary>A temporary directory could not be removed.</summary>
     public const string CleanupFailed = "WB-GEO-IMPORT-005";
+
+    /// <summary>Cancellation observed at a stage check; no document was produced.</summary>
+    public const string Cancelled = "WB-GEO-IMPORT-006";
 }

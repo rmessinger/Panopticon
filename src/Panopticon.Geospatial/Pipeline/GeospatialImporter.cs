@@ -37,10 +37,27 @@ public static class GeospatialImporter
         GeoImportOptions options,
         CancellationToken cancellationToken = default)
     {
+        return Run(manifestPath, outputDirectory, options, cancellationToken, progress: null);
+    }
+
+    /// <summary>
+    /// Observes <paramref name="progress"/> with stage-start notifications only: each
+    /// value is posted before the stage's work begins, not after it completes. A throwing
+    /// progress implementation propagates as an unexpected exception after the writer's
+    /// cleanup. <see cref="GeneratedMapPayloadWriter.TryCommit"/> stays the critical
+    /// rename and is not preceded by a new check beyond the existing ones.
+    /// </summary>
+    public static GeoImportResult Run(
+        string manifestPath,
+        string outputDirectory,
+        GeoImportOptions options,
+        CancellationToken cancellationToken,
+        IProgress<GeoImportProgress>? progress)
+    {
         ArgumentNullException.ThrowIfNull(options);
 
         var diagnostics = new GeoDiagnosticBag();
-        var outcome = RunStaged(manifestPath, outputDirectory, options, diagnostics, cancellationToken);
+        var outcome = RunStaged(manifestPath, outputDirectory, options, diagnostics, cancellationToken, progress);
 
         // Constructed exactly once, after disposal completed the runtime diagnostics.
         return new GeoImportResult(
@@ -56,12 +73,14 @@ public static class GeospatialImporter
         string outputDirectory,
         GeoImportOptions options,
         GeoDiagnosticBag diagnostics,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<GeoImportProgress>? progress)
     {
         GeneratedMapPayloadWriter? writer = null;
 
         try
         {
+            progress?.Report(GeoImportProgress.ReadSources);
             cancellationToken.ThrowIfCancellationRequested();
 
             var sources = ImportSourceLoader.Load(manifestPath, diagnostics, options.Limits, cancellationToken);
@@ -92,6 +111,9 @@ public static class GeospatialImporter
                 return ImportRunOutcome.Failed;
             }
 
+            progress?.Report(GeoImportProgress.GenerateChunks);
+            cancellationToken.ThrowIfCancellationRequested();
+
             var output = ImportChunkGeneration.Run(
                 plan, writer.StagedFiles, writer.StageDirectory, diagnostics, options.Limits, cancellationToken);
 
@@ -99,6 +121,9 @@ public static class GeospatialImporter
             {
                 return ImportRunOutcome.Failed;
             }
+
+            progress?.Report(GeoImportProgress.WritePayload);
+            cancellationToken.ThrowIfCancellationRequested();
 
             var payloadSha256Hex = writer.WriteMetadata(output.Metadata, cancellationToken);
 
