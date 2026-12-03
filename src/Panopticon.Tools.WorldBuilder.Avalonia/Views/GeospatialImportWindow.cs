@@ -75,7 +75,7 @@ public sealed class GeospatialImportWindow : WbDialog
     private readonly Image _terrainImage = PreviewImage();
     private readonly Image _imageryImage = PreviewImage();
     private readonly TextBlock _waypointHint = Hint(
-        "Package-only waypoints are not shown in the editor and are not re-emitted by Save As Package.");
+        "Mapped package waypoints are not shown in the editor; Save As Package of the imported document re-emits them unchanged.");
     private readonly TextBlock _imageryEmptyText = new()
     {
         Text = "No imagery in this package",

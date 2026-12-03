@@ -25,8 +25,9 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 /// driven by pointer events with explicit world positions, edit-only undo and redo, a
 /// second save of that same instance, reopen equality, stable supported generated assets,
 /// waypoint identity on the edited final package, 300 fixed logic frames of real Game
-/// play with package and scene invariants, and byte identity of an open document across
-/// an actually cancelled import.
+/// play with package and scene invariants, and byte identity of the open retained
+/// instance across an actually cancelled import (its serialization equals the saved
+/// package).
 /// </summary>
 [Collection(WorldBuilderGeospatialImportSerialCollection.Name)]
 public sealed class WbImportRoundtripProofTests : IDisposable
@@ -222,15 +223,28 @@ public sealed class WbImportRoundtripProofTests : IDisposable
     {
         var record = Roundtrip(_scratchRoot);
 
+        // The open document is the retained edited instance itself, not an ordinary reopen:
+        // clean after the second save, still carrying the retained generated content, with
+        // the two redone edits on its undo stack. Its serialization is the full package and
+        // can be compared with the saved package on disk.
+        var document = record.Document;
         var vm = new EditorViewModel();
-        var existing = EditorMap.OpenPackage(record.PackageFinalPath);
-        vm.CurrentMap = existing;
+        vm.CurrentMap = document;
         vm.StatusMessage = "Opened package";
         var reportBefore = vm.ImportReport;
+        var canUndoBefore = vm.CanUndo;
+        Assert.False(document.IsDirty);
+        Assert.NotNull(document.PackageContext?.Generated);
+        Assert.True(canUndoBefore);
 
         var snapshotADirectory = Path.Combine(_scratchRoot, "snapshot-a");
-        MapPackageConverter.SavePackage(existing.MapFile, snapshotADirectory, existing.MapIniContent, existing.MapStrContent, existing.PackageContext);
+        MapPackageConverter.SavePackage(document.MapFile, snapshotADirectory, document.MapIniContent, document.MapStrContent, document.PackageContext);
         var hashesA = PackageAssetHashes.Compute(snapshotADirectory);
+        var savedHashes = PackageAssetHashes.Compute(record.PackageFinalPath);
+        var snapshotKeys = hashesA.Keys.OrderBy(key => key, StringComparer.Ordinal).ToList();
+        Assert.Equal(savedHashes.Keys.OrderBy(key => key, StringComparer.Ordinal).ToList(), snapshotKeys);
+        GeneratedPackageParity.AssertSameHashes(savedHashes, hashesA, snapshotKeys, "serialized retained document vs saved package");
+        _output.WriteLine($"snapshot a: {snapshotKeys.Count} files, hash-identical to the saved package.");
 
         // An actually cancelled import: the token is cancelled when the GenerateChunks stage
         // starts, through the same full internal overload the dialog drives.
@@ -256,25 +270,26 @@ public sealed class WbImportRoundtripProofTests : IDisposable
         Assert.Equal(GeospatialImportProgressStage.GenerateChunks, result.CancelledAt);
         Assert.False(Directory.Exists(tempRoot));
 
-        // The dialog semantics for a cancelled outcome: only the status changes.
+        // The dialog semantics for a cancelled outcome: only the status changes; the
+        // retained instance keeps its undo history, its retention, and its report.
         vm.StatusMessage = "Import cancelled: the current map was kept.";
-        Assert.True(ReferenceEquals(vm.CurrentMap, existing));
-        Assert.False(existing.IsDirty);
-        Assert.False(vm.CanUndo);
+        Assert.True(ReferenceEquals(vm.CurrentMap, document));
+        Assert.False(document.IsDirty);
+        Assert.Equal(canUndoBefore, vm.CanUndo);
+        Assert.NotNull(document.PackageContext?.Generated);
         Assert.True(ReferenceEquals(reportBefore, vm.ImportReport), "the cancelled import changed the attached report.");
 
         var snapshotBDirectory = Path.Combine(_scratchRoot, "snapshot-b");
-        MapPackageConverter.SavePackage(existing.MapFile, snapshotBDirectory, existing.MapIniContent, existing.MapStrContent, existing.PackageContext);
+        MapPackageConverter.SavePackage(document.MapFile, snapshotBDirectory, document.MapIniContent, document.MapStrContent, document.PackageContext);
         var hashesB = PackageAssetHashes.Compute(snapshotBDirectory);
 
-        var keys = hashesA.Keys.OrderBy(key => key, StringComparer.Ordinal).ToList();
-        Assert.Equal(keys, hashesB.Keys.OrderBy(key => key, StringComparer.Ordinal).ToList());
-        GeneratedPackageParity.AssertSameHashes(hashesA, hashesB, keys, "open document across cancelled import");
+        Assert.Equal(snapshotKeys, hashesB.Keys.OrderBy(key => key, StringComparer.Ordinal).ToList());
+        GeneratedPackageParity.AssertSameHashes(hashesA, hashesB, snapshotKeys, "open retained document across cancelled import");
         Assert.True(
             File.ReadAllBytes(Path.Combine(snapshotADirectory, "manifest.json"))
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(snapshotBDirectory, "manifest.json"))),
             "manifest.json bytes differ across the cancelled import.");
-        _output.WriteLine($"cancelled import: {keys.Count} files byte-identical across snapshots a and b.");
+        _output.WriteLine($"cancelled import: {snapshotKeys.Count} files byte-identical across snapshots a and b.");
     }
 
     /// <summary>

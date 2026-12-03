@@ -458,7 +458,75 @@ internal static partial class WbImportCapture
                 $"Dirty: {imported.IsDirty}",
                 $"RetentionOnInstance: {retentionOnInstance}");
 
-            // j. Fresh reopen through Reload Saved Package: a new instance carries the edits;
+            // j. Cancellation byte identity with the retained edited instance active: its
+            // serialization is the full package and must equal the saved package on disk.
+            var snapshotADirectory = Path.Combine(outputDirectory, "snapshot-a");
+            MapPackageConverter.SavePackage(
+                imported.MapFile, snapshotADirectory, imported.MapIniContent, imported.MapStrContent, imported.PackageContext);
+            var hashesA = ComputePackageHashes(snapshotADirectory);
+            var savedPackageHashes = ComputePackageHashes(packageDirectory);
+            var snapshotMatchesSavedPackage = hashesA.Count == savedPackageHashes.Count
+                && !savedPackageHashes.Except(hashesA).Any();
+            if (!snapshotMatchesSavedPackage)
+            {
+                throw new InvalidOperationException(
+                    "The retained document's serialization does not equal the saved package: "
+                    + $"snapshot {hashesA.Count} files, saved package {savedPackageHashes.Count} files.");
+            }
+
+            var cancelDialog = window.CreateImportDialog();
+            Task? cancelDrive = null;
+            cancelDialog.Opened += (_, _) => cancelDrive = DriveCancelAsync(cancelDialog);
+            cancelDialog.ApplyOptions(manifestPath, "WbRoundtripCancel", texturesPath, null);
+            await cancelDialog.ShowDialog(window);
+            await cancelDrive!;
+            await window.ApplyAcceptedImportAsync(cancelDialog);
+
+            const string ExpectedCancelStatus = "Import cancelled: the current map was kept.";
+            var cancelOutcome = cancelDialog.Outcome;
+            var cancelSameInstance = ReferenceEquals(window.ViewModel.CurrentMap, imported);
+            var retentionOnInstanceAtCancel = imported.PackageContext?.Generated is not null;
+            if (cancelOutcome != GeospatialImportDialogOutcome.Cancelled)
+            {
+                throw new InvalidOperationException($"The cancel import ended in {cancelOutcome}.");
+            }
+
+            if (window.ViewModel.StatusMessage != ExpectedCancelStatus)
+            {
+                throw new InvalidOperationException($"The cancel status was '{window.ViewModel.StatusMessage}'.");
+            }
+
+            if (!cancelSameInstance || imported.IsDirty || !retentionOnInstanceAtCancel)
+            {
+                throw new InvalidOperationException(
+                    $"The cancelled import disturbed the open retained document: same {cancelSameInstance}, "
+                    + $"dirty {imported.IsDirty}, retention {retentionOnInstanceAtCancel}.");
+            }
+
+            var snapshotBDirectory = Path.Combine(outputDirectory, "snapshot-b");
+            MapPackageConverter.SavePackage(
+                imported.MapFile, snapshotBDirectory, imported.MapIniContent, imported.MapStrContent, imported.PackageContext);
+            var hashesB = ComputePackageHashes(snapshotBDirectory);
+            var byteIdentical = hashesA.Count == hashesB.Count && !hashesA.Except(hashesB).Any();
+            if (!byteIdentical)
+            {
+                throw new InvalidOperationException("The open retained document changed across the cancelled import.");
+            }
+
+            await CaptureAsync(window, "roundtrip-cancel/main.png");
+            WriteState(
+                outputDirectory,
+                "roundtrip-cancel",
+                $"DialogOutcome: {cancelOutcome}",
+                $"Status: {window.ViewModel.StatusMessage}",
+                $"SameDocumentInstance: {cancelSameInstance}",
+                $"RetentionOnInstance: {retentionOnInstanceAtCancel}",
+                $"Dirty: {imported.IsDirty}",
+                $"SnapshotMatchesSavedPackage: {snapshotMatchesSavedPackage}",
+                $"ByteIdentical: {byteIdentical}",
+                $"FileCount: {hashesA.Count}");
+
+            // k. Fresh reopen through Reload Saved Package: a new instance carries the edits;
             // the retained report crosses the swap; no retained generated content binds.
             var reopenOutcome = window.ReloadCurrentPackageForCapture();
             if (reopenOutcome != GeospatialImportReloadOutcome.ReloadedWithReport)
@@ -545,7 +613,7 @@ internal static partial class WbImportCapture
             CaptureFrameToFile(window.ViewportRenderer, "roundtrip-reopened/site.png");
             RecordFrameInLedger(outputDirectory, "roundtrip-reopened/site.png");
 
-            // k. Real play: fixed-step logic advances exactly one frame per update.
+            // l. Real play: fixed-step logic advances exactly one frame per update.
             window.ViewportRenderer.EnableFixedLogicTimestep();
             var startLogicFrame = window.ViewportRenderer.CurrentLogicFrame;
             var playCounts = new List<int>();
@@ -584,7 +652,7 @@ internal static partial class WbImportCapture
                 $"GameObjectCounts: {string.Join(", ", playCounts)}",
                 $"Frames: {string.Join(", ", playFrames)}");
 
-            // l. Waypoint identity and generated-only members on the edited final package.
+            // m. Waypoint identity and generated-only members on the edited final package.
             var packageLines = await DescribePackage(packageDirectory);
             if (!packageLines.WaypointsIdentical)
             {
@@ -609,61 +677,6 @@ internal static partial class WbImportCapture
             }
 
             WriteState(outputDirectory, "roundtrip-package", [.. stateLines]);
-
-            // m. Cancellation byte identity with the reopened document active.
-            var snapshotADirectory = Path.Combine(outputDirectory, "snapshot-a");
-            MapPackageConverter.SavePackage(
-                reopened.MapFile, snapshotADirectory, reopened.MapIniContent, reopened.MapStrContent, reopened.PackageContext);
-            var hashesA = ComputePackageHashes(snapshotADirectory);
-
-            var cancelDialog = window.CreateImportDialog();
-            Task? cancelDrive = null;
-            cancelDialog.Opened += (_, _) => cancelDrive = DriveCancelAsync(cancelDialog);
-            cancelDialog.ApplyOptions(manifestPath, "WbRoundtripCancel", texturesPath, null);
-            await cancelDialog.ShowDialog(window);
-            await cancelDrive!;
-            await window.ApplyAcceptedImportAsync(cancelDialog);
-
-            const string ExpectedCancelStatus = "Import cancelled: the current map was kept.";
-            var cancelOutcome = cancelDialog.Outcome;
-            var cancelSameInstance = ReferenceEquals(window.ViewModel.CurrentMap, reopened);
-            if (cancelOutcome != GeospatialImportDialogOutcome.Cancelled)
-            {
-                throw new InvalidOperationException($"The cancel import ended in {cancelOutcome}.");
-            }
-
-            if (window.ViewModel.StatusMessage != ExpectedCancelStatus)
-            {
-                throw new InvalidOperationException($"The cancel status was '{window.ViewModel.StatusMessage}'.");
-            }
-
-            if (!cancelSameInstance || reopened.IsDirty)
-            {
-                throw new InvalidOperationException(
-                    $"The cancelled import disturbed the open document: same {cancelSameInstance}, "
-                    + $"dirty {reopened.IsDirty}.");
-            }
-
-            var snapshotBDirectory = Path.Combine(outputDirectory, "snapshot-b");
-            MapPackageConverter.SavePackage(
-                reopened.MapFile, snapshotBDirectory, reopened.MapIniContent, reopened.MapStrContent, reopened.PackageContext);
-            var hashesB = ComputePackageHashes(snapshotBDirectory);
-            var byteIdentical = hashesA.Count == hashesB.Count && !hashesA.Except(hashesB).Any();
-            if (!byteIdentical)
-            {
-                throw new InvalidOperationException("The open document changed across the cancelled import.");
-            }
-
-            await CaptureAsync(window, "roundtrip-cancel/main.png");
-            WriteState(
-                outputDirectory,
-                "roundtrip-cancel",
-                $"DialogOutcome: {cancelOutcome}",
-                $"Status: {window.ViewModel.StatusMessage}",
-                $"SameDocumentInstance: {cancelSameInstance}",
-                $"Dirty: {reopened.IsDirty}",
-                $"ByteIdentical: {byteIdentical}",
-                $"FileCount: {hashesA.Count}");
 
             // n. Manifest of every produced file, then a clean shutdown.
             File.WriteAllLines(Path.Combine(outputDirectory, "capture-manifest.txt"), Produced);
