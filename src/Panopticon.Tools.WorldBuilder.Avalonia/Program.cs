@@ -66,6 +66,27 @@ internal static class Program
             return;
         }
 
+        // --wb-import-capture <outputDirectory> <manifestPath>: scripted self-capture of the
+        // File > Import Geospatial Map command through the real UI (Xvfb); writes PNG frames
+        // per stage, state files, and the native menu dump, then exits.
+        var captureIndex = Array.FindIndex(
+            args,
+            a => a.Equals("--wb-import-capture", StringComparison.OrdinalIgnoreCase));
+        if (captureIndex >= 0)
+        {
+            var outputDirectory = captureIndex + 1 < args.Length ? args[captureIndex + 1] : null;
+            var manifestPath = captureIndex + 2 < args.Length ? args[captureIndex + 2] : null;
+            if (outputDirectory is null || manifestPath is null)
+            {
+                Console.Error.WriteLine(
+                    "usage: --wb-import-capture <outputDirectory> <manifestPath>");
+                Environment.Exit(2);
+                return;
+            }
+
+            Services.WbImportCapture.Request(outputDirectory, manifestPath);
+        }
+
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

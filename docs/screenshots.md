@@ -583,6 +583,63 @@ Limitations found by this recipe:
   already-edited package can therefore exceed the range; convert a fresh package for a
   repeat run.
 
+## Recipe: WorldBuilder import command capture (Xvfb self-capture)
+
+`--wb-import-capture <outputDirectory> <manifestPath>` drives the real File > Import
+Geospatial Map command through the real Avalonia windows and controls: it imports the
+synthetic manifest, captures progress per stage, previews (a headless 2D terrain and
+imagery overview of the candidate, `GeospatialImportOverview`) and accepts, discards,
+declines the real unsaved-changes prompt, cancels mid-run, and runs a failing import,
+writing PNG frames for every stage plus state files and a native menu text dump. Requires
+`CNC_GENERALS_PATH` (the terrain texture catalog comes from the install).
+
+```sh
+# 1. Xvfb display large enough for the 1600x900 main window.
+setsid nohup Xvfb :104 -screen 0 1920x1080x24 -nolisten tcp >/dev/null 2>&1 &
+
+# 2. Materialize the synthetic import project (FixtureExport_WhenRequested is a no-op
+#    unless WB_IMPORT_FIXTURE_OUTPUT is set).
+WB_IMPORT_FIXTURE_OUTPUT=/tmp/opencode/r4-g3/fixture \
+CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
+  dotnet test test/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests.csproj \
+  --filter "FullyQualifiedName~ExportFixture_WhenRequested"
+
+# 3. Run the capture; prints "Capture complete:" and exits 0 on success.
+DISPLAY=:104 CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
+  dotnet run --project src/Panopticon.Tools.WorldBuilder.Avalonia --no-build -- \
+  --wb-import-capture /tmp/opencode/r4-g3/capture /tmp/opencode/r4-g3/fixture/manifest.json
+```
+
+Output layout: `menu.txt` (native menu headers), `textures.json` (the plaza material
+binding the capture imports with), `frames/<scenario>/*.png` for initial, progress,
+progress-decline, preview, preview-decline, accepted, discard, prompt, declined,
+cancel-progress, cancelled, and error, `<scenario>/state.txt` next to the frames, and
+`capture-manifest.txt` listing every produced file with its pixel size. An import that ends
+in an unexpected cancelled or failed outcome is captured under `frames/outcome*/` and fails
+the run. A failure writes `capture-error.txt` and exits non-zero. GIF assembly orders the
+scenario directories chronologically with the shared palette pass:
+
+```sh
+ffmpeg -y -framerate 2 -pattern_type glob -i 'ordered/*.png' \
+  -vf "split[a][b];[a]palettegen[p];[b][p]paletteuse" out.gif
+```
+
+Limitations found by this recipe:
+
+- The native menu bar is not rendered inside the X11 window under Xvfb, so the File menu is
+  evidenced by `menu.txt`.
+- Progress frames are captured per stage start, not on a fixed clock.
+- The pre-accept preview is the 2D terrain and imagery overview of the candidate, not a
+  3D render.
+- The main window renders its toolbar, work area, and bottom status bar in the capture;
+  the 3D viewport area stays blank because the candidate is unsaved, and the editor's 3D
+  preview refuses any unsaved document until Save As Package (pre-existing
+  `GameViewportRenderer` rule: only maps inside the game installation or validated
+  packages on disk are admitted). Dialog frames (fixed size) are unaffected.
+- The viewport animation loop does not run under Xvfb, so the capture initializes the main
+  renderer and renders its frames directly; a frozen frame version ends a wait after a
+  grace period instead of hanging the capture.
+
 ## Recipe: generated bridge deck-end capture (headless, reliable)
 
 Scene facts that mislead captures of a generated bridge (level deck, graded corridor):
