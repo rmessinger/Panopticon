@@ -1693,7 +1693,7 @@ are not supported inputs.
     measured, and the deep dive records the recommended layout, roof rule, and sources.
 
 ### R4: WorldBuilder import workflow (depends on H6)
-- [ ] B4b-8 WorldBuilder import workflow (blocked on H6).
+- [x] B4b-8 WorldBuilder import workflow (WP1039 to WP1043).
   - AC: import is one transaction; cancellation leaves the session unchanged.
 
 ### R5: Validation and scale proof
