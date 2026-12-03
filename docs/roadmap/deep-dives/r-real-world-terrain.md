@@ -648,6 +648,35 @@ transform. Height comparisons restore the reported Z offset before comparison.
 Player-start waypoints use Z zero because skirmish startup adds terrain height; ordinary mapped
 waypoints retain their rebased absolute elevation.
 
+### 6.2 WorldBuilder import transaction
+
+Project: `Panopticon.Tools.WorldBuilder.GeospatialImport` ([`WP1039`](https://projects.reid-corp.com/work_packages/1039)) is a thin bridge. It references `Panopticon.Tools.WorldBuilder.Core`, `Panopticon.Geospatial`, and `Panopticon.Geospatial.Preview`. Neither `Panopticon.Simulation` nor `Panopticon.Tools.WorldBuilder.Core` references a Geospatial project.
+
+Entry point: `WorldBuilderGeospatialImporter.Run` takes a `WorldBuilderGeospatialImportOptions` record (manifest path, optional map name, optional `PreviewTextureMap`, optional skirmish slots), the same inputs as the GeoImport `package` verb. The texture map is required in practice: without one, every palette entry lacks a texture binding and conversion fails with `GEO-PKG-016`. The GeoImport CLI supplies a default map resolved against the installation catalog when `--textures` is omitted. The method runs these stages:
+
+1. `GeospatialImporter.Run` writes the payload into a temporary payload directory.
+2. `GeneratedMapPackageConverter.Convert` writes an H3 package into a temporary package directory.
+3. `EditorMap.OpenPackageAsUnsaved` opens the package.
+
+The temporary root is removed on success and on failure. The method takes no `EditorMap` and is not cancellable by design.
+
+Result: `WorldBuilderGeospatialImportResult` carries the document, typed stage diagnostics (`Manifest`, `Import`, `Conversion`, `PackageOpen`, `Cleanup`), every importer diagnostic, the import report, converter limitations, and the cleanup outcome. A blocking diagnostic at any stage returns no document. A failed removal is reported as a `Cleanup` diagnostic.
+
+Document semantics: the result is a new dirty, unsaved package document. `FilePath` is null, `IsPackage` and `IsDirty` are true, and the undo stack is empty. The current document, its dirty flag, and its undo stack are untouched by every outcome. Undo covers edits to the new document only. Replacing the open document is the operator's decision, and the first save goes through Save As Package. Heights, blend tiles, waypoints, and objects equal those of the same package opened through `EditorMap.OpenPackage`. Repeated imports of one manifest produce identical documents.
+
+Import-scoped retention: the unsaved factory opens through `MapPackageConverter.OpenPackageWithRetainedGeneratedContent`. `PackageConversionContext.Generated` (`GeneratedPackageContent`) holds the generated-only members: chunk materials, masks, and imagery; geospatial transform, nodata policy, and palette; the vector layer; and buildings. It also holds open-time snapshots of blend tiles, impassability, and elevations. `OpenPackage` leaves `Generated` null, so ordinary package opens and saves are unchanged. The retained state lives with the document and is complete before the temporary package is removed: it references no temporary files, and the editor does not preview retained content. Identity and provenance already round-trip through the context.
+
+Save and guards: with retained content, `MapPackageConverter.SavePackage` validates the guards, overlays the retained members onto the rebuilt interchange, validates the result, and writes. Guards:
+
+- Edited texture tiles conflict with retained chunk materials (`retained-materials-conflict`).
+- Edited impassability conflicts with retained masks (`retained-masks-conflict`).
+- Edited heights inside a building footprint bounding box plus one cell conflict with building seating (`retained-buildings-height-conflict`).
+- Changed lattice dimensions or border conflict with the retained lattice (`retained-lattice-mismatch`). A changed chunk inventory conflicts with the retained chunk inventory (`retained-chunk-inventory`).
+
+A conflict throws `MapImportException` before the target directory is touched. Retained members are never dropped, and stale layers are never written. Imagery, vectors, transform, nodata policy, and the `Unbuildable` mask bit have no editor counterpart and never conflict. `EditorMap.SaveAs` to a legacy `.map` throws for an imported generated document.
+
+Edit support: height edits outside building footprints, and object, waypoint, and companion edits, save with every retained member re-emitted byte-identical. Heights are rebuilt from the 16-bit editor grid, so core-lattice heights match the generated package, and map-edge aprons may differ. Regenerating materials or masks from edited tiles is not implemented. Edit-save-reload of painted terrain remains open for R4.
+
 ## 7. Diagnostics and security
 
 Diagnostics have stable codes and stages:

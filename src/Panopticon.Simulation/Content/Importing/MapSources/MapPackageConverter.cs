@@ -41,7 +41,19 @@ public static class MapPackageConverter
     /// Opens an H3 map package from a loose directory into a resident MapFile with companions.
     /// Rejects archive-addressed paths with an UnsupportedAddressing diagnostic.
     /// </summary>
-    public static MapPackageOpenResult OpenPackage(string packagePath, FileSystemEntry? entry = null)
+    public static MapPackageOpenResult OpenPackage(string packagePath, FileSystemEntry? entry = null) =>
+        OpenPackageCore(packagePath, entry, retainGeneratedContent: false);
+
+    /// <summary>
+    /// Opens an H3 map package from a loose directory like OpenPackage and retains the
+    /// generated-only members (chunk materials, masks, imagery; geospatial transform, nodata
+    /// policy, palette; vectors; buildings) in the context so SavePackage can re-emit them.
+    /// Same contract and diagnostics as OpenPackage.
+    /// </summary>
+    public static MapPackageOpenResult OpenPackageWithRetainedGeneratedContent(string packageDirectory) =>
+        OpenPackageCore(packageDirectory, null, retainGeneratedContent: true);
+
+    private static MapPackageOpenResult OpenPackageCore(string packagePath, FileSystemEntry? entry, bool retainGeneratedContent)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packagePath);
 
@@ -180,13 +192,16 @@ public static class MapPackageConverter
             ObjectTypesByIndex = interchange.Objects?.Objects.Select(o => o.Type).ToArray(),
             ObjectTypesByStableId = interchange.Objects?.Objects.ToDictionary(o => o.StableId, o => o.Type, StringComparer.Ordinal),
             ObjectTypesByName = objectTypesByName,
+            Generated = retainGeneratedContent ? GeneratedPackageContent.Capture(interchange, mapFile) : null,
         };
 
         return new MapPackageOpenResult(mapFile, mapIniContent, mapStrContent, context);
     }
 
     /// <summary>
-    /// Saves a resident MapFile into an H3 map package loose directory by re-serializing live sections.
+    /// Saves a resident MapFile into an H3 map package loose directory by re-serializing live
+    /// sections. With retained generated content in the context, conflicting edits throw
+    /// MapImportException before the target is touched.
     /// </summary>
     public static MapPackageWriteResult SavePackage(
         MapFile mapFile,
@@ -277,6 +292,28 @@ public static class MapPackageConverter
             };
         }
 
+        // Retained generated content is validated against the live document and merged before
+        // anything is written: a conflicting edit throws here so the target directory stays
+        // untouched and the retained layers are neither dropped nor written stale.
+        if (context?.Generated is { } generated)
+        {
+            var retainedDiagnostics = generated.ValidateSave(mapFile);
+
+            if (retainedDiagnostics.Count > 0)
+            {
+                throw new MapImportException(retainedDiagnostics);
+            }
+
+            interchange = generated.ApplyTo(interchange);
+
+            var retainedValidation = MapInterchangeValidator.Validate(interchange);
+
+            if (retainedValidation.Count > 0)
+            {
+                throw new MapImportException(retainedValidation);
+            }
+        }
+
         var companions = new List<MapPackageCompanionEntry>();
         var companionPayloads = new Dictionary<string, byte[]>(StringComparer.Ordinal);
 
@@ -298,6 +335,15 @@ public static class MapPackageConverter
 
         var companionList = companions.Count > 0 ? companions : null;
 
-        return LegacyMapPackageImporter.Write(interchange, packageDirectory, companionList, companionPayloads);
+        var write = LegacyMapPackageImporter.Write(interchange, packageDirectory, companionList, companionPayloads);
+
+        // A retained-content save must not silently half-write; any write diagnostic surfaces as
+        // a typed failure instead of a partial package.
+        if (context?.Generated is not null && !write.Success)
+        {
+            throw new MapImportException(write.Diagnostics.Select(d => new MapInterchangeDiagnostic(d.Code, d.Message)).ToArray());
+        }
+
+        return write;
     }
 }

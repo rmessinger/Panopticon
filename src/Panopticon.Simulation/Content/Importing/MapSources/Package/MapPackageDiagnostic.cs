@@ -75,5 +75,20 @@ public sealed record MapPackageDiagnostic(string Code, string Message)
 
     public const string BuildingLayer = "building-layer";
 
+    /// <summary>Retained generated lattice dimensions or border no longer match the document.</summary>
+    public const string RetainedLatticeMismatch = "retained-lattice-mismatch";
+
+    /// <summary>Retained generated chunks no longer cover the rebuilt lattice chunk inventory.</summary>
+    public const string RetainedChunkInventory = "retained-chunk-inventory";
+
+    /// <summary>Editor texture tiles changed since capture; retained chunk materials would go stale.</summary>
+    public const string RetainedMaterialsConflict = "retained-materials-conflict";
+
+    /// <summary>Editor impassability changed since capture; retained chunk masks would go stale.</summary>
+    public const string RetainedMasksConflict = "retained-masks-conflict";
+
+    /// <summary>Heights under a retained building footprint changed since capture; buildings would go stale.</summary>
+    public const string RetainedBuildingsHeightConflict = "retained-buildings-height-conflict";
+
     public override string ToString() => $"{Code}: {Message}";
 }
