@@ -405,7 +405,7 @@ public sealed class WorldBuilderGeospatialImportSessionTests : IDisposable
     private static EditorMap NewSyntheticDocument() => EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10));
 
     private static WorldBuilderGeospatialImportResult Succeeded(EditorMap document) =>
-        WorldBuilderGeospatialImportResult.Succeeded(document, [], [], null, []);
+        WorldBuilderGeospatialImportResult.Succeeded(document, [], [], null, [], []);
 
     private static WorldBuilderGeospatialImportResult Cancelled(string manifestPath) =>
         WorldBuilderGeospatialImportResult.CreateCancelled(null, manifestPath, [], [], []);

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Panopticon.Content.Importing.Maps;
 
 namespace Panopticon.Geospatial.Preview;
@@ -14,4 +15,15 @@ public sealed record GeneratedMapPackageResult(
     MapInterchange? Model,
     string? PackageRoot,
     int ChunkCount,
-    IReadOnlyList<string> Limitations);
+    IReadOnlyList<string> Limitations,
+    IReadOnlyList<GeneratedMapPackageNotice>? Notices = null)
+{
+    /// <summary>
+    /// The structural counterpart of <see cref="Diagnostics"/>, index-aligned with it:
+    /// always populated when <see cref="Diagnostics"/> is non-empty (same count, where
+    /// <see cref="Diagnostics"/>[i] is <c>Notices[i].Code + ": " + Notices[i].Message</c>)
+    /// and empty when <see cref="Diagnostics"/> is empty. Each notice carries the source
+    /// stable IDs its diagnostic concerns without recovering them from the text.
+    /// </summary>
+    public IReadOnlyList<GeneratedMapPackageNotice> Notices { get; } = Notices?.ToArray() ?? [];
+}

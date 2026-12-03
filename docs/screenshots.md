@@ -615,7 +615,34 @@ binding the capture imports with), `frames/<scenario>/*.png` for initial, progre
 progress-decline, preview, preview-decline, accepted, discard, prompt, declined,
 cancel-progress, cancelled, and error, a `<scenario>/state.txt` next to the frames for
 accepted, discard, declined, cancelled, and error, and
-`capture-manifest.txt` listing every produced file with its pixel size. An import that ends
+`capture-manifest.txt` listing every produced file with its pixel size. The report
+scenarios also capture `frames/report-empty/window.png` (the modeless Import Report
+window's explicit empty state), `frames/report/window.png` (the accepted import's report),
+`frames/report/window-lower.png` (the same window scrolled to the Limitations and
+control-point sections), `frames/report-reloaded-retained/window.png` (the overlap
+import's retained report after File > Reload Saved Package, with the historical note),
+`frames/report-reopened-same-path/window.png` (the empty state after an ordinary open of
+the same saved package clears the report) and `frames/report-reopened-unrelated/window.png`
+(the empty state after an ordinary open of an unrelated package, imported and saved on
+disk without ever becoming the active document) with `report/state.txt`,
+`report-reloaded-retained/state.txt`, `report-reopened-same-path/state.txt`, and
+`report-reopened-unrelated/state.txt` summaries, and `frames/report-reload-stale/main.png` with
+`report-reload-stale/state.txt` plus `frames/report-reload-stale/report.png` (the newer
+report shown after the stale completion): a reload intent planned on the retained report is
+completed after a newer import, ends stale, and leaves the newer map, its report and its
+status untouched.
+The positioned-diagnostic scenarios capture `frames/report-positioned/window.png` (a selected
+diagnostics row with a map position and the enabled Center viewport button),
+`frames/report-center/unsaved-main.png` (the honest no-scene status for an unsaved
+document), and `frames/report-center/before.png` and `frames/report-center/after.png` (the
+camera move) with `report-center/state.txt` summaries. The camera move is captured after
+Save As Package reloads the viewport on the same document instance, so the report stays
+bound while the 3D scene exists, and the camera-move frames are the renderer's rendered
+output because the viewport's animation loop does not run under Xvfb. The overlap manifest
+(the plaza passability rule listed twice) is the synthetic project's real stable-ID
+diagnostic source: the converter's documented overlapping-mappings case emits `GEO-PKG-008`
+for the plaza stable ID, which the report resolves to the retained plaza feature position.
+An import that ends
 in an unexpected cancelled or failed outcome is captured under `frames/outcome*/` and fails
 the run. A failure writes `capture-error.txt` and exits non-zero. GIF assembly orders the
 scenario directories chronologically with the shared palette pass:

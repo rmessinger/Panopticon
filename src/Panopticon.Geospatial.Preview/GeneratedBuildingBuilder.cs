@@ -49,12 +49,12 @@ public static class GeneratedBuildingBuilder
     private const int TrianglesPerSegmentLimit = SegmentVertexLimit / 3;
     private const int RoofVariantOffset = 4;
 
-    internal static (BuildingLayerSet? Layer, IReadOnlyList<string> Diagnostics, IReadOnlyList<string> Conflicts) Build(
+    internal static (BuildingLayerSet? Layer, IReadOnlyList<GeneratedMapPackageNotice> Diagnostics, IReadOnlyList<GeneratedMapPackageNotice> Conflicts) Build(
         IReadOnlyList<GeneratedFeature> features,
         PayloadGridDefinition grid,
         IReadOnlyList<Chunk> chunks)
     {
-        var conflicts = new List<string>();
+        var conflicts = new List<GeneratedMapPackageNotice>();
         var parts = CollectParts(features, conflicts);
 
         if (conflicts.Count > 0)
@@ -131,9 +131,10 @@ public static class GeneratedBuildingBuilder
             {
                 if (GeneratedMapPackageConverter.ConvertVectorGeometry(localPart.Geometry, conflicts) is not { } footprint)
                 {
-                    conflicts.Add(Format(
+                    conflicts.Add(new GeneratedMapPackageNotice(
                         GeneratedMapPackageDiagnosticCodes.BuildingConflict,
-                        $"Building '{building.SourceId}/{building.FeatureId}' part '{localPart.StableId}' carries an unsupported footprint geometry."));
+                        $"Building '{building.SourceId}/{building.FeatureId}' part '{localPart.StableId}' carries an unsupported footprint geometry.",
+                        [localPart.StableId]));
                     return (null, [], conflicts);
                 }
 
@@ -148,9 +149,10 @@ public static class GeneratedBuildingBuilder
                 }
                 catch (Exception ex)
                 {
-                    conflicts.Add(Format(
+                    conflicts.Add(new GeneratedMapPackageNotice(
                         GeneratedMapPackageDiagnosticCodes.BuildingConflict,
-                        $"Building '{building.SourceId}/{building.FeatureId}' part '{localPart.StableId}' geometry generation failed: {ex.Message}"));
+                        $"Building '{building.SourceId}/{building.FeatureId}' part '{localPart.StableId}' geometry generation failed: {ex.Message}",
+                        [localPart.StableId]));
                     return (null, [], conflicts);
                 }
             }
@@ -198,9 +200,9 @@ public static class GeneratedBuildingBuilder
 
         var summary = string.Create(
             CultureInfo.InvariantCulture,
-            $"{GeneratedMapPackageDiagnosticCodes.BuildingGenerated}: Generated {layerBuildings.Count} buildings from {parts.Count} source parts ({sourceHeights} source heights, {usageFallbacks} usage-median fallbacks, {globalFallbacks} global-median fallbacks; roofs: {gabledCount} gabled, {flatCount} flat; triangles: {triangleCount}; mesh chunks: {meshChunks.Count}).");
+            $"Generated {layerBuildings.Count} buildings from {parts.Count} source parts ({sourceHeights} source heights, {usageFallbacks} usage-median fallbacks, {globalFallbacks} global-median fallbacks; roofs: {gabledCount} gabled, {flatCount} flat; triangles: {triangleCount}; mesh chunks: {meshChunks.Count}).");
 
-        return (new BuildingLayerSet(layerBuildings, meshChunks), [summary], conflicts);
+        return (new BuildingLayerSet(layerBuildings, meshChunks), [new GeneratedMapPackageNotice(GeneratedMapPackageDiagnosticCodes.BuildingGenerated, summary)], conflicts);
     }
 
     private static BuildingMeshSegment BuildSegment(int variant, List<MeshTriangle> triangles, int offset, int count)
@@ -245,7 +247,7 @@ public static class GeneratedBuildingBuilder
         vertices.Add(vertex);
     }
 
-    private static List<BuildingPartSource> CollectParts(IReadOnlyList<GeneratedFeature> features, List<string> conflicts)
+    private static List<BuildingPartSource> CollectParts(IReadOnlyList<GeneratedFeature> features, List<GeneratedMapPackageNotice> conflicts)
     {
         var parts = new Dictionary<string, BuildingPartSource>(StringComparer.Ordinal);
 
@@ -264,9 +266,10 @@ public static class GeneratedBuildingBuilder
                 if (!string.Equals(first.GeometryText, geometryText, StringComparison.Ordinal)
                     || !GeneratedMapPackageConverter.SameAttributes(first.Attributes, feature.Attributes))
                 {
-                    conflicts.Add(Format(
+                    conflicts.Add(new GeneratedMapPackageNotice(
                         GeneratedMapPackageDiagnosticCodes.BuildingConflict,
-                        $"Building part '{stableId}' is emitted again with different source geometry or attributes; the conflicting building emissions cannot be merged."));
+                        $"Building part '{stableId}' is emitted again with different source geometry or attributes; the conflicting building emissions cannot be merged.",
+                        [stableId]));
                 }
 
                 continue;
@@ -283,7 +286,7 @@ public static class GeneratedBuildingBuilder
         && feature.Attributes.TryGetValue(CleabsAttribute, out var cleabs)
         && !string.IsNullOrEmpty(cleabs);
 
-    private static List<BuildingSource> GroupPartsIntoBuildings(List<BuildingPartSource> parts, List<string> conflicts)
+    private static List<BuildingSource> GroupPartsIntoBuildings(List<BuildingPartSource> parts, List<GeneratedMapPackageNotice> conflicts)
     {
         var groups = new Dictionary<(string SourceId, string FeatureId), BuildingSource>();
 
@@ -298,7 +301,7 @@ public static class GeneratedBuildingBuilder
             }
             else if (!GeneratedMapPackageConverter.SameAttributes(group.Attributes, part.Attributes))
             {
-                conflicts.Add(Format(
+                conflicts.Add(new GeneratedMapPackageNotice(
                     GeneratedMapPackageDiagnosticCodes.BuildingConflict,
                     $"Building '{part.SourceId}/{part.FeatureId}' carries parts with differing attributes; the conflicting building parts cannot be merged."));
             }
@@ -314,7 +317,7 @@ public static class GeneratedBuildingBuilder
 
     private static void ResolveHeights(
         List<BuildingSource> buildings,
-        List<string> conflicts,
+        List<GeneratedMapPackageNotice> conflicts,
         out int sourceHeights,
         out int usageFallbacks,
         out int globalFallbacks)
@@ -377,7 +380,7 @@ public static class GeneratedBuildingBuilder
                 continue;
             }
 
-            conflicts.Add(Format(
+            conflicts.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.BuildingHeightUnresolved,
                 $"Building '{building.SourceId}/{building.FeatureId}' has no valid '{HeightAttribute}' attribute and no usage or global median is available; its height cannot be resolved."));
         }
@@ -413,7 +416,7 @@ public static class GeneratedBuildingBuilder
         int chunksX,
         int chunksY,
         Dictionary<(int Cx, int Cy), Chunk> chunkLookup,
-        List<string> conflicts)
+        List<GeneratedMapPackageNotice> conflicts)
     {
         var minX = double.PositiveInfinity;
         var minY = double.PositiveInfinity;
@@ -463,7 +466,7 @@ public static class GeneratedBuildingBuilder
 
                 if (samples.Count != expectedSamples)
                 {
-                    conflicts.Add(Format(
+                    conflicts.Add(new GeneratedMapPackageNotice(
                         GeneratedMapPackageDiagnosticCodes.BuildingConflict,
                         $"Chunk ({chunkX}, {chunkY}) stores {samples.Count} terrain height samples; conservative-skirt seating expects {expectedSamples}."));
                     return;
@@ -473,7 +476,7 @@ public static class GeneratedBuildingBuilder
 
                 if (!float.IsFinite(sample))
                 {
-                    conflicts.Add(Format(
+                    conflicts.Add(new GeneratedMapPackageNotice(
                         GeneratedMapPackageDiagnosticCodes.BuildingConflict,
                         $"Chunk ({chunkX}, {chunkY}) terrain height sample at lattice point ({gx}, {gy}) is not finite."));
                     return;
@@ -1188,8 +1191,6 @@ public static class GeneratedBuildingBuilder
 
         return (int)(hash % 4);
     }
-
-    private static string Format(string code, string message) => $"{code}: {message}";
 
     private readonly record struct LocalPoint(double X, double Y);
 

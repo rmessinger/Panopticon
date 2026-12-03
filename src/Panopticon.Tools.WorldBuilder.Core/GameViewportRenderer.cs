@@ -278,6 +278,18 @@ public sealed class GameViewportRenderer : IDisposable
         LoadMapCore(map);
     }
 
+    /// <summary>Recenters the tactical camera on the given game-unit position; false when no scene is loaded.</summary>
+    public bool CenterOn(double gameX, double gameY)
+    {
+        if (_game?.Scene3D is not { } scene)
+        {
+            return false;
+        }
+
+        scene.TacticalView.LookAt(new Vector3((float)gameX, (float)gameY, 0));
+        return true;
+    }
+
     public void Dispose()
     {
         lock (_inputLock)

@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Panopticon.Tools.WorldBuilder.GeospatialImport\Panopticon.Tools.WorldBuilder.GeospatialImport.csproj" />
+    <ProjectReference Include="..\..\src\Panopticon.Tools.WorldBuilder.Avalonia\Panopticon.Tools.WorldBuilder.Avalonia.csproj" />
   </ItemGroup>
 
   <ItemGroup>
