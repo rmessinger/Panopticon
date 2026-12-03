@@ -8,7 +8,9 @@ namespace Panopticon.Tools.WorldBuilder.GeospatialImport;
 /// <summary>
 /// Outcome of one WorldBuilder geospatial import run. On success the document is a dirty,
 /// unsaved package EditorMap and Limitations is non-empty; on failure Document is null,
-/// Limitations is empty, and Diagnostics holds at least one blocking stage diagnostic.
+/// Limitations is empty, and Diagnostics holds at least one blocking stage diagnostic. A
+/// cancelled outcome has no document, Limitations is empty, and Diagnostics holds the
+/// cancellation diagnostic followed by the cleanup diagnostics.
 /// The temporary directories were removed iff TempDirectoriesRemoved is true.
 /// </summary>
 public sealed record WorldBuilderGeospatialImportResult
@@ -16,6 +18,8 @@ public sealed record WorldBuilderGeospatialImportResult
     private WorldBuilderGeospatialImportResult(
         bool success,
         EditorMap? document,
+        bool cancelled,
+        GeospatialImportProgressStage? cancelledAt,
         IReadOnlyList<GeospatialImportDiagnostic> diagnostics,
         IReadOnlyList<GeoDiagnostic> importDiagnostics,
         IReadOnlyList<MapInterchangeDiagnostic> packageOpenDiagnostics,
@@ -24,6 +28,8 @@ public sealed record WorldBuilderGeospatialImportResult
     {
         Success = success;
         Document = document;
+        Cancelled = cancelled;
+        CancelledAt = cancelledAt;
         Diagnostics = diagnostics.ToArray();
         ImportDiagnostics = importDiagnostics.ToArray();
         PackageOpenDiagnostics = packageOpenDiagnostics.ToArray();
@@ -34,8 +40,14 @@ public sealed record WorldBuilderGeospatialImportResult
     /// <summary>Whether the import produced an unsaved package document.</summary>
     public bool Success { get; }
 
-    /// <summary>The dirty, unsaved package EditorMap; null on failure.</summary>
+    /// <summary>The dirty, unsaved package EditorMap; null on failure and on cancellation.</summary>
     public EditorMap? Document { get; }
+
+    /// <summary>Whether the run was cancelled; a cancelled outcome has no document.</summary>
+    public bool Cancelled { get; }
+
+    /// <summary>The stage where cancellation was observed; null when cancelled before any stage started.</summary>
+    public GeospatialImportProgressStage? CancelledAt { get; }
 
     /// <summary>Blocking stage diagnostics in pipeline order, followed by cleanup diagnostics.</summary>
     public IReadOnlyList<GeospatialImportDiagnostic> Diagnostics { get; }
@@ -69,7 +81,7 @@ public sealed record WorldBuilderGeospatialImportResult
         ArgumentNullException.ThrowIfNull(document);
 
         return new WorldBuilderGeospatialImportResult(
-            true, document, cleanupDiagnostics, importDiagnostics, [], limitations, report);
+            true, document, false, null, cleanupDiagnostics, importDiagnostics, [], limitations, report);
     }
 
     /// <summary>
@@ -87,6 +99,48 @@ public sealed record WorldBuilderGeospatialImportResult
         }
 
         return new WorldBuilderGeospatialImportResult(
-            false, null, diagnostics, importDiagnostics, packageOpenDiagnostics, [], null);
+            false, null, false, null, diagnostics, importDiagnostics, packageOpenDiagnostics, [], null);
+    }
+
+    /// <summary>
+    /// Builds the cancelled outcome: no document, Limitations empty, and the cancellation
+    /// diagnostic carrying the stage where cancellation was observed, followed by the
+    /// cleanup diagnostics, so nothing is held from the removed temporary directories.
+    /// </summary>
+    public static WorldBuilderGeospatialImportResult CreateCancelled(
+        GeospatialImportProgressStage? at,
+        string manifestPath,
+        IReadOnlyList<GeoDiagnostic> importDiagnostics,
+        IReadOnlyList<MapInterchangeDiagnostic> packageOpenDiagnostics,
+        IReadOnlyList<GeospatialImportDiagnostic> cleanupDiagnostics)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(manifestPath);
+
+        var diagnostics = new List<GeospatialImportDiagnostic>(cleanupDiagnostics.Count + 1)
+        {
+            new GeospatialImportDiagnostic(
+                CancellationStage(at),
+                GeospatialImportDiagnosticCodes.Cancelled,
+                at is null
+                    ? "The import was cancelled before any stage started."
+                    : $"The import was cancelled during the {at.Value} stage.",
+                manifestPath),
+        };
+
+        diagnostics.AddRange(cleanupDiagnostics);
+
+        return new WorldBuilderGeospatialImportResult(
+            false, null, true, at, diagnostics, importDiagnostics, packageOpenDiagnostics, [], null);
+    }
+
+    /// <summary>Maps the progress stage where cancellation was observed to the diagnostic stage.</summary>
+    private static GeospatialImportStage CancellationStage(GeospatialImportProgressStage? at)
+    {
+        return at switch
+        {
+            GeospatialImportProgressStage.Convert => GeospatialImportStage.Conversion,
+            GeospatialImportProgressStage.OpenPackage => GeospatialImportStage.PackageOpen,
+            _ => GeospatialImportStage.Import,
+        };
     }
 }

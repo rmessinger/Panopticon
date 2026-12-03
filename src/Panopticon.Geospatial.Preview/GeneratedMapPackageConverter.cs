@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Geospatial;
@@ -61,11 +62,14 @@ public static class GeneratedMapPackageConverter
         string targetPackageRoot,
         PreviewTextureMap? textureMap = null,
         IReadOnlyList<GeneratedMapSkirmishSlot>? skirmishSlots = null,
-        IReadOnlyList<BridgeRule>? bridgeRules = null)
+        IReadOnlyList<BridgeRule>? bridgeRules = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetPackageRoot);
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         var metadata = reader.Metadata;
         var grid = metadata.Grid;
@@ -105,6 +109,8 @@ public static class GeneratedMapPackageConverter
         {
             for (var chunkX = 0; chunkX < grid.ChunksX; chunkX++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 var chunk = ReadChunk(reader, grid.ImageryPixelsPerSample is not null, chunkX, chunkY, heightQuantizer, diagnostics);
 
                 if (chunk is null)
@@ -122,6 +128,8 @@ public static class GeneratedMapPackageConverter
                 GeneratedMapPackageDiagnosticCodes.HeightQuantization,
                 $"{heightQuantizer.RejectedCount} of {heightQuantizer.SampleCount} terrain samples are non-finite or outside the range the resident height grid represents; no package was written.")]);
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         var (vectorLayers, vectorConflicts, vectorDiagnostics) = BuildVectorLayers(metadata.Features);
 
@@ -212,6 +220,8 @@ public static class GeneratedMapPackageConverter
             waypointPaths: new MapWaypointPathsRecord(0, []),
             vectorLayers: vectorLayers,
             buildings: buildings);
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         var validation = MapInterchangeValidator.Validate(interchange);
 
