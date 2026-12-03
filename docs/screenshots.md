@@ -676,7 +676,12 @@ Geospatial Map dialog and acceptance, a first Save As Package whose scene load s
 document instance, a height stroke and a placed ranger injected as real routed pointer events on
 the viewport control, edit-only Undo and Redo, a second save of the same instance, File > Reload
 Saved Package, fixed-step play, waypoint identity on the edited final package, and a cancelled
-import checked for byte identity against the open document. Requires `CNC_GENERALS_PATH` and an
+import checked for byte identity against the open document. A resave block after the package
+identity step reopens the saved package ordinarily through Open Package (no report attaches, the
+undo history starts fresh), strokes the terrain at a second site, saves in place, reopens
+ordinarily a second time, strokes a third site, saves the document as the `resaved-package`
+package, then opens that package ordinarily and saves in place with a byte-identical result.
+Requires `CNC_GENERALS_PATH` and an
 Xvfb display, and the synthetic import fixture from the recipe above.
 
 ```sh
@@ -697,8 +702,12 @@ DISPLAY=:104 CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer General
 ```
 
 Output layout: window captures per stage under `frames/<step>/` (initial, imported, first save,
-edit site before and after each edit, undo, redo, second save, reopened, play, cancel), a
-`<step>/state.txt` per step, a frame ledger under `roundtrip-frames/state.txt` listing every
+edit site before and after each edit, undo, redo, second save, reopened, play, cancel, resave,
+resave elsewhere), a
+`<step>/state.txt` per step, with the resave block writing `roundtrip-resave`,
+`roundtrip-resave-elsewhere`, and `roundtrip-resave-idempotent` and its renderer frames under
+`roundtrip-resave/` and `roundtrip-resave-elsewhere/`, a frame ledger under
+`roundtrip-frames/state.txt` listing every
 renderer frame so a reviewer can see which frames are distinct, and `capture-manifest.txt` with
 every produced file. The renderer frames are 1280x800 renderer textures captured to PNG. The
 closer site framing goes through the renderer's existing scroll input, wheel notches at the viewport
