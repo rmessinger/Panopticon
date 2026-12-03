@@ -13,8 +13,9 @@ using Xunit.Abstractions;
 namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 
 /// <summary>
-/// Runs the session tests without overlapping any other collection: the session drives the
-/// real importer with default temporary roots, which the existing import tests enumerate.
+/// Serializes every test that uses the default import temp root: the public importer
+/// overload creates temporary roots under Path.GetTempPath(), which the import tests
+/// enumerate before and after a run.
 /// </summary>
 [CollectionDefinition("WorldBuilderGeospatialImportSerial", DisableParallelization = true)]
 public sealed class WorldBuilderGeospatialImportSerialCollection

@@ -14,6 +14,7 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 /// only when cleanup succeeded, and unchanged behavior for the default token and a null
 /// consumer.
 /// </summary>
+[Collection(WorldBuilderGeospatialImportSerialCollection.Name)]
 public sealed class WorldBuilderGeospatialImportProgressTests : IDisposable
 {
     private readonly GeneratedImportProjectFixture _fixture = GeneratedImportProjectFixture.Create();

@@ -8,6 +8,7 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 /// retained-imagery mosaic, determinism, and the ordinary-open (no retained content) path.
 /// No Avalonia; the dialog only wraps the pixels in bitmaps.
 /// </summary>
+[Collection(WorldBuilderGeospatialImportSerialCollection.Name)]
 public sealed class GeospatialImportOverviewTests : IDisposable
 {
     private readonly GeneratedImportProjectFixture _fixture = GeneratedImportProjectFixture.Create();
