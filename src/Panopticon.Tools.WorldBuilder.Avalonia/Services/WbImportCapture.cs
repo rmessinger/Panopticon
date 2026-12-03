@@ -441,6 +441,66 @@ internal static class WbImportCapture
                     $"Heading: {RequireHeadingText(window)}",
                     $"Entries: {window.ViewModel.ImportReport?.Entries.Count ?? 0}");
 
+                // m2. Stale completion: an intent planned on the retained overlap document
+                // is completed after a NEWER import; the reload ends stale and must leave
+                // the newer map, its report and its status untouched. The newer document is
+                // clean, so no prompt may appear; if one does, the capture fails.
+                var staleHandle = window.PlanPackageReloadForCapture()
+                    ?? throw new InvalidOperationException(
+                        "No reload intent could be planned on the retained overlap document.");
+                var newerDialog = window.CreateImportDialog();
+                Task? newerDrive = null;
+                newerDialog.Opened += (_, _) =>
+                    newerDrive = DriveAcceptAsync(newerDialog, tag: "-newer", captureProgress: false);
+                newerDialog.ApplyOptions(manifestPath, "WbNewer", texturesPath, null);
+                await newerDialog.ShowDialog(window);
+                await newerDrive!;
+
+                var newerPromptSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                WatchForPrompt(desktop, newerPromptSeen, "Cancel", "outcome-newer/prompt.png");
+                await window.ApplyAcceptedImportAsync(newerDialog);
+                if (newerPromptSeen.Task.IsCompleted)
+                {
+                    await newerPromptSeen.Task;
+                    throw new InvalidOperationException(
+                        "A prompt appeared for the clean newer import; the capture expected it to apply without one.");
+                }
+
+                var newerMap = window.ViewModel.CurrentMap;
+                var newerReport = window.ViewModel.ImportReport
+                    ?? throw new InvalidOperationException("The newer import's report did not bind.");
+                var statusBefore = window.ViewModel.StatusMessage;
+
+                var staleOutcome = window.ReloadPlannedPackageForCapture(staleHandle);
+                if (staleOutcome != GeospatialImportReloadOutcome.Stale)
+                {
+                    throw new InvalidOperationException($"The stale reload ended in {staleOutcome}.");
+                }
+
+                if (!ReferenceEquals(newerMap, window.ViewModel.CurrentMap)
+                    || !ReferenceEquals(newerReport, window.ViewModel.ImportReport)
+                    || window.ViewModel.StatusMessage != statusBefore)
+                {
+                    throw new InvalidOperationException(
+                        "The stale reload disturbed the newer map, report, or status.");
+                }
+
+                await WaitForFramesAsync(window.ViewportRenderer, 3);
+                window.ShowImportReportForCapture();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+                await CaptureAsync(window, "report-reload-stale/main.png");
+                WriteState(
+                    outputDirectory,
+                    "report-reload-stale",
+                    $"Outcome: {staleOutcome}",
+                    "PlannedFor: WbOverlap (retained report)",
+                    $"StatusBefore: {statusBefore}",
+                    $"StatusAfter: {window.ViewModel.StatusMessage}",
+                    $"CurrentMapKept: {ReferenceEquals(newerMap, window.ViewModel.CurrentMap)}",
+                    $"ReportKept: {ReferenceEquals(newerReport, window.ViewModel.ImportReport)}",
+                    $"Heading: {RequireHeadingText(window)}");
+                window.CloseImportReportForCapture();
+
                 window.LoadPackageForCapture(overlapPackageDirectory);
                 await WaitForFramesAsync(window.ViewportRenderer, 3);
                 window.ShowImportReportForCapture();

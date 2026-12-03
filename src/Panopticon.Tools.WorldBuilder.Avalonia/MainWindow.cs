@@ -630,7 +630,19 @@ public sealed class MainWindow : Window
         var handle = _viewModel.PlanPackageReload();
         return handle is null
             ? GeospatialImportReloadOutcome.NotAPackage
-            : _viewModel.ReloadCurrentPackage(handle);
+            : CompleteReload(handle);
+    }
+
+    /// <summary>WP1023: captures the reload intent for the capture driver before any step that could invalidate it.</summary>
+    internal GeospatialImportReloadHandle? PlanPackageReloadForCapture() => _viewModel.PlanPackageReload();
+
+    /// <summary>
+    /// WP1023: runs the post-prompt part of the menu handler on a planned intent, the same
+    /// status step included.
+    /// </summary>
+    internal GeospatialImportReloadOutcome ReloadPlannedPackageForCapture(GeospatialImportReloadHandle handle)
+    {
+        return CompleteReload(handle);
     }
 
     internal ImportReportWindow? ReportWindowForCapture => _reportWindow;
@@ -855,6 +867,23 @@ public sealed class MainWindow : Window
     private async void OnMenuSaveAsPackage(object? sender, EventArgs e) => await OnMenuSaveAsPackageAsync();
 
     /// <summary>
+    /// The part of Reload Saved Package after the prompt: the view model commits and a
+    /// non-null description becomes the status, so a stale reload leaves the newer map,
+    /// its report, and the status untouched; a failed load is reported as a dialog by the
+    /// caller.
+    /// </summary>
+    private GeospatialImportReloadOutcome CompleteReload(GeospatialImportReloadHandle handle)
+    {
+        var outcome = _viewModel.ReloadCurrentPackage(handle);
+        if (GeospatialImportReloadStatus.Describe(outcome, handle.SavedPackagePath) is { } status)
+        {
+            _viewModel.StatusMessage = status;
+        }
+
+        return outcome;
+    }
+
+    /// <summary>
     /// WP1023: File > Reload Saved Package. The intent is captured before the
     /// unsaved-changes prompt and validated again after the load, so a stale reload
     /// discards the candidate and leaves the newer map, report, and status intact.
@@ -873,27 +902,10 @@ public sealed class MainWindow : Window
             return; // decline: nothing changes
         }
 
-        switch (_viewModel.ReloadCurrentPackage(handle))
+        var outcome = CompleteReload(handle);
+        if (outcome is GeospatialImportReloadOutcome.LoadFailed)
         {
-            case GeospatialImportReloadOutcome.ReloadedWithReport:
-                _viewModel.StatusMessage = $"Reloaded package: {Path.GetFileName(handle.SavedPackagePath)} (import report retained)";
-                break;
-
-            case GeospatialImportReloadOutcome.Reloaded:
-                _viewModel.StatusMessage = $"Reloaded package: {Path.GetFileName(handle.SavedPackagePath)}";
-                break;
-
-            case GeospatialImportReloadOutcome.Stale:
-                _viewModel.StatusMessage = "Reload skipped: the map changed during the reload.";
-                break;
-
-            case GeospatialImportReloadOutcome.NotAPackage:
-                _viewModel.StatusMessage = "Reload Saved Package requires the current map to be a saved package.";
-                break;
-
-            case GeospatialImportReloadOutcome.LoadFailed:
-                await AppMessageBox.ShowAsync(this, "Reload Error", _viewModel.ReloadFault?.Message ?? "The package could not be reloaded.");
-                break;
+            await AppMessageBox.ShowAsync(this, "Reload Error", _viewModel.ReloadFault?.Message ?? "The package could not be reloaded.");
         }
     }
 

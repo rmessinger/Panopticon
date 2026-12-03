@@ -626,7 +626,10 @@ the same saved package clears the report) and `frames/report-reopened-unrelated/
 (the empty state after an ordinary open of an unrelated package, imported and saved on
 disk without ever becoming the active document) with `report/state.txt`,
 `report-reloaded-retained/state.txt`, `report-reopened-same-path/state.txt`, and
-`report-reopened-unrelated/state.txt` summaries.
+`report-reopened-unrelated/state.txt` summaries, and `frames/report-reload-stale/main.png`
+with `report-reload-stale/state.txt`: a reload intent planned on the retained report is
+completed after a newer import, ends stale, and leaves the newer map, its report and its
+status untouched.
 The positioned-diagnostic scenarios capture `frames/report-positioned/window.png` (a selected
 diagnostics row with a map position and the enabled Center viewport button),
 `frames/report-center/unsaved-main.png` (the honest no-scene status for an unsaved

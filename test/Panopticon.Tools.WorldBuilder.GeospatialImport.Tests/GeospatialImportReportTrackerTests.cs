@@ -7,9 +7,12 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 /// <summary>
 /// Proves the ruled report lifecycle around File > Reload Saved Package: the report is
 /// session-only and an ordinary open clears it even for the same path, the explicit
-/// reload keeps it for the reloaded saved package, a stale intent can neither commit nor
-/// clear newer state, an invalid handle never falls back to an ordinary set, and an
-/// old result can never attach to a reloaded document.
+/// reload keeps it for the reloaded saved package and the report instance is identical
+/// across a real edit and a save, a stale intent can neither commit nor clear newer
+/// state, an invalid handle never falls back to an ordinary set, a prompt-time save to
+/// the same path keeps the intent valid while planning alone changes nothing and Clear
+/// after planning makes the intent stale, and an old result can never attach to a
+/// reloaded document.
 /// </summary>
 [Collection(WorldBuilderGeospatialImportSerialCollection.Name)]
 public sealed class GeospatialImportReportTrackerTests : IDisposable
@@ -62,6 +65,7 @@ public sealed class GeospatialImportReportTrackerTests : IDisposable
     {
         var tracker = new GeospatialImportReportTracker();
         var (_, _, savedPath) = ImportedSavedPackage(tracker, "WbTracker", Path.Combine(_scratchRoot, "retained"));
+        var report = tracker.Current!;
 
         var handle = tracker.PlanPackageReload();
         Assert.NotNull(handle);
@@ -72,7 +76,7 @@ public sealed class GeospatialImportReportTrackerTests : IDisposable
 
         var reopened = EditorMap.OpenPackage(savedPath);
         Assert.Equal(GeospatialImportReloadOutcome.ReloadedWithReport, tracker.CommitReload(handle, reopened));
-        Assert.NotNull(tracker.Current);
+        Assert.Same(report, tracker.Current);
         Assert.Same(reopened, tracker.Document);
         Assert.True(tracker.RetainedAcrossReload);
 
@@ -84,7 +88,7 @@ public sealed class GeospatialImportReportTrackerTests : IDisposable
         var reopenedAgain = EditorMap.OpenPackage(savedPath);
         Assert.Equal(GeospatialImportReloadOutcome.ReloadedWithReport, tracker.CommitReload(secondHandle, reopenedAgain));
         Assert.Same(reopenedAgain, tracker.Document);
-        Assert.NotNull(tracker.Current);
+        Assert.Same(report, tracker.Current);
         Assert.True(tracker.RetainedAcrossReload);
     }
 
@@ -220,6 +224,100 @@ public sealed class GeospatialImportReportTrackerTests : IDisposable
         // The result binds to its own document instance only, never to a reloaded one.
         Assert.False(tracker.TryAttach(result, document, out attached));
         Assert.Null(attached);
+    }
+
+    [Fact]
+    public void ReportIdentity_SurvivesEditAndSave()
+    {
+        var tracker = new GeospatialImportReportTracker();
+        var (document, _, savedPath) = ImportedSavedPackage(tracker, "WbTracker", Path.Combine(_scratchRoot, "identity"));
+        var report = tracker.Current!;
+        var generationBefore = tracker.Generation;
+
+        ApplyEdit(document);
+        Assert.Same(report, tracker.Current);
+
+        document.SaveAsPackage(savedPath);
+        Assert.Same(report, tracker.Current);
+
+        // Re-setting the same instance is a no-op and keeps the generation.
+        tracker.SetDocument(document);
+        Assert.Same(report, tracker.Current);
+        Assert.Equal(generationBefore, tracker.Generation);
+    }
+
+    [Fact]
+    public void PromptSaveToSamePath_KeepsIntentValid()
+    {
+        var tracker = new GeospatialImportReportTracker();
+        var (document, _, savedPath) = ImportedSavedPackage(tracker, "WbTracker", Path.Combine(_scratchRoot, "prompt-save"));
+
+        var handle = tracker.PlanPackageReload();
+        Assert.NotNull(handle);
+
+        // The prompt is answered with save: the same instance saves to the same path and
+        // the intent stays current.
+        ApplyEdit(document);
+        document.SaveAsPackage(savedPath);
+        Assert.True(tracker.IsReloadCurrent(handle!));
+
+        var reopened = EditorMap.OpenPackage(savedPath);
+        Assert.Equal(GeospatialImportReloadOutcome.ReloadedWithReport, tracker.CommitReload(handle!, reopened));
+    }
+
+    [Fact]
+    public void PlanningAlone_ChangesNothing()
+    {
+        var tracker = new GeospatialImportReportTracker();
+        ImportedSavedPackage(tracker, "WbTracker", Path.Combine(_scratchRoot, "planning"));
+        var documentBefore = tracker.Document;
+        var reportBefore = tracker.Current;
+        var generationBefore = tracker.Generation;
+        var retainedBefore = tracker.RetainedAcrossReload;
+
+        var handle = tracker.PlanPackageReload();
+        Assert.NotNull(handle);
+        Assert.True(handle!.HasReport);
+
+        Assert.Same(documentBefore, tracker.Document);
+        Assert.Same(reportBefore, tracker.Current);
+        Assert.Equal(generationBefore, tracker.Generation);
+        Assert.Equal(retainedBefore, tracker.RetainedAcrossReload);
+    }
+
+    [Fact]
+    public void ClearAfterPlanning_MakesIntentStale()
+    {
+        var tracker = new GeospatialImportReportTracker();
+        var (_, _, savedPath) = ImportedSavedPackage(tracker, "WbTracker", Path.Combine(_scratchRoot, "clear-stale"));
+
+        var handle = tracker.PlanPackageReload();
+        Assert.NotNull(handle);
+        Assert.True(tracker.IsReloadCurrent(handle));
+
+        tracker.Clear();
+        Assert.False(tracker.IsReloadCurrent(handle));
+
+        var reopened = EditorMap.OpenPackage(savedPath);
+        Assert.Equal(GeospatialImportReloadOutcome.Stale, tracker.CommitReload(handle!, reopened));
+        Assert.Null(tracker.Document);
+        Assert.Null(tracker.Current);
+    }
+
+    /// <summary>Applies a real one-cell elevation edit at the centre of the height grid.</summary>
+    private static void ApplyEdit(EditorMap document)
+    {
+        var heightMap = document.MapFile.HeightMapData;
+        var x = heightMap.Elevations.GetLength(0) / 2;
+        var y = heightMap.Elevations.GetLength(1) / 2;
+        document.UndoStack.Push(HeightMapEdit.Capture(
+            heightMap,
+            x,
+            y,
+            1,
+            1,
+            elevations => elevations[x, y] = elevations[x, y] == 42 ? (ushort)43 : (ushort)42,
+            "reload-test raise"));
     }
 
     private (EditorMap Document, WorldBuilderGeospatialImportResult Result, string SavedPath) ImportedSavedPackage(
