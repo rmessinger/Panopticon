@@ -72,6 +72,7 @@ public static class WorldBuilderGeospatialImporter
         var packageDirectory = Path.Combine(tempRoot, "package");
 
         var blockingDiagnostics = new List<GeospatialImportDiagnostic>();
+        var conversionDiagnostics = new List<GeospatialImportDiagnostic>();
         var importDiagnostics = new List<GeoDiagnostic>();
         var packageOpenDiagnostics = new List<MapInterchangeDiagnostic>();
         var cleanupDiagnostics = new List<GeospatialImportDiagnostic>();
@@ -143,6 +144,11 @@ public static class WorldBuilderGeospatialImporter
                             limitations.AddRange(conversion.Limitations);
                             limitations.Add(RetentionNotice);
 
+                            foreach (var text in conversion.Diagnostics)
+                            {
+                                conversionDiagnostics.Add(ParseConverterDiagnostic(text));
+                            }
+
                             stageProgress.Begin(GeospatialImportProgressStage.OpenPackage);
                             cancellationToken.ThrowIfCancellationRequested();
 
@@ -192,7 +198,7 @@ public static class WorldBuilderGeospatialImporter
             : document is null
                 ? WorldBuilderGeospatialImportResult.Failed(
                     blockingDiagnostics.Concat(cleanupDiagnostics).ToArray(), importDiagnostics, packageOpenDiagnostics)
-                : WorldBuilderGeospatialImportResult.Succeeded(document, importDiagnostics, limitations, report, cleanupDiagnostics);
+                : WorldBuilderGeospatialImportResult.Succeeded(document, importDiagnostics, limitations, report, conversionDiagnostics, cleanupDiagnostics);
 
         return Finish(progress, cleanupDiagnostics, result);
     }

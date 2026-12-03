@@ -615,7 +615,10 @@ binding the capture imports with), `frames/<scenario>/*.png` for initial, progre
 progress-decline, preview, preview-decline, accepted, discard, prompt, declined,
 cancel-progress, cancelled, and error, a `<scenario>/state.txt` next to the frames for
 accepted, discard, declined, cancelled, and error, and
-`capture-manifest.txt` listing every produced file with its pixel size. An import that ends
+`capture-manifest.txt` listing every produced file with its pixel size. The report
+scenarios also capture `frames/report-empty/window.png` (the modeless Import Report
+window's explicit empty state) and `frames/report/window.png` (the accepted import's
+report) with a `report/state.txt` summary. An import that ends
 in an unexpected cancelled or failed outcome is captured under `frames/outcome*/` and fails
 the run. A failure writes `capture-error.txt` and exits non-zero. GIF assembly orders the
 scenario directories chronologically with the shared palette pass:

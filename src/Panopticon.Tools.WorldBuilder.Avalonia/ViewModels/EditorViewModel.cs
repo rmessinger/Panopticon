@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Panopticon.Tools.WorldBuilder.Core;
+using Panopticon.Tools.WorldBuilder.GeospatialImport;
 
 namespace Panopticon.Tools.WorldBuilder.Avalonia.ViewModels;
 
@@ -13,6 +14,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     private EditorMap? _currentMap;
     private IEditorTool? _activeTool;
     private ScenarioPopulationDocument? _scenarioPopulation;
+    private readonly GeospatialImportReportTracker _reportTracker = new();
     private string _statusMessage = "Ready";
     private bool _canUndo;
     private bool _canRedo;
@@ -69,8 +71,31 @@ public sealed class EditorViewModel : INotifyPropertyChanged
             _scenarioPopulation = null;
             OnPropertyChanged(nameof(ScenarioPopulation));
 
+            // WP1042: the import report binds to the document instance; a different
+            // document clears it, edits and Save As Package keep it.
+            _reportTracker.SetDocument(value);
+            OnPropertyChanged(nameof(ImportReport));
+
             RefreshUndoState();
         }
+    }
+
+    /// <summary>
+    /// WP1042: typed import report bound to the active document, or null when no import
+    /// attempt is attached for it.
+    /// </summary>
+    public GeospatialImportReport? ImportReport => _reportTracker.Current;
+
+    /// <summary>
+    /// WP1042: attaches the result's report when it produced exactly this document and the
+    /// document is still the active one; raises ImportReport either way so the report
+    /// window can fall back to its empty state.
+    /// </summary>
+    public bool AttachImportReport(WorldBuilderGeospatialImportResult result, EditorMap document)
+    {
+        var attached = _reportTracker.TryAttach(result, document, out _);
+        OnPropertyChanged(nameof(ImportReport));
+        return attached;
     }
 
     /// <summary>WI-A5-30: scenario-population companion for the current map, if opened.</summary>

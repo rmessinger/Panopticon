@@ -103,6 +103,12 @@ public sealed class GeospatialImportWindow : WbDialog
     /// </summary>
     public EditorMap? AcceptedDocument { get; private set; }
 
+    /// <summary>
+    /// WP1042: the typed import result behind the accepted document, set together with
+    /// <see cref="AcceptedDocument"/>; the main window binds its report from this result.
+    /// </summary>
+    public WorldBuilderGeospatialImportResult? AcceptedResult { get; private set; }
+
     /// <summary>The map name from the options, or the manifest file name without extension.</summary>
     public string AcceptedMapName { get; private set; } = string.Empty;
 
@@ -670,6 +676,9 @@ public sealed class GeospatialImportWindow : WbDialog
 
     private void OnAcceptClicked(object? sender, EventArgs e)
     {
+        // The session drops its result when the candidate is handed over, so the typed
+        // result behind the accepted document is read before Accept().
+        var result = _session.Result;
         var candidate = _session.Accept();
         if (candidate is null)
         {
@@ -678,6 +687,7 @@ public sealed class GeospatialImportWindow : WbDialog
         }
 
         AcceptedDocument = candidate;
+        AcceptedResult = result;
         AcceptedMapName = _mapName is { Length: > 0 } name
             ? name
             : Path.GetFileNameWithoutExtension(_manifestPath);

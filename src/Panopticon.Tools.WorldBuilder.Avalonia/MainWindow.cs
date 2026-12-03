@@ -47,6 +47,7 @@ public sealed class MainWindow : Window
         Foreground = new SolidColorBrush(WbTheme.Text),
     };
     private bool _populationRefreshing;
+    private ImportReportWindow? _reportWindow;
     private readonly TextBlock _statusLabel = new()
     {
         Text = "Ready",
@@ -140,6 +141,15 @@ public sealed class MainWindow : Window
         }
 
         _viewModel.CurrentMap = candidate;
+
+        // The swap above cleared any previous report through the CurrentMap setter; the
+        // attach then binds the report of the attempt that produced this document. A null
+        // AcceptedResult (no typed result carried) binds nothing instead of throwing.
+        if (dialog.AcceptedResult is { } acceptedResult)
+        {
+            _viewModel.AttachImportReport(acceptedResult, candidate);
+        }
+
         _viewModel.StatusMessage = $"Imported: {dialog.AcceptedMapName} (unsaved)";
     }
 
@@ -489,6 +499,7 @@ public sealed class MainWindow : Window
         windows.Menu!.Items.Add(new NativeMenuItemSeparator());
         windows.Menu!.Items.Add(Item("Map INI Editor…", null, (_, _) => ShowOwnedDialog(new MapIniWindow(_viewModel.CurrentMap))));
         windows.Menu!.Items.Add(Item("Map String Table…", null, (_, _) => ShowOwnedDialog(new MapStrEditorWindow(_viewModel.CurrentMap))));
+        windows.Menu!.Items.Add(Item("Import Report…", null, OnMenuImportReport));
         menu.Items.Add(windows);
 
         var help = HeaderMenu("Help");
@@ -553,6 +564,65 @@ public sealed class MainWindow : Window
         await dialog.ShowDialog(this);
     }
 
+    // ── Import Report window (WP1042) ─────────────────────────────────────
+
+    private void OnMenuImportReport(object? sender, EventArgs e)
+    {
+        ShowImportReportForCapture();
+    }
+
+    /// <summary>
+    /// Opens the single modeless Import Report window, or activates and refreshes it when
+    /// already open; shared by the Windows menu path and the capture driver.
+    /// </summary>
+    internal void ShowImportReportForCapture()
+    {
+        if (_reportWindow is null)
+        {
+            _reportWindow = new ImportReportWindow();
+            _reportWindow.AttachOwner(this);
+            _reportWindow.CenterViewportRequested += OnReportCenterViewportRequested;
+            _reportWindow.Closed += (_, _) => _reportWindow = null;
+        }
+        else
+        {
+            _reportWindow.Activate();
+        }
+
+        _reportWindow.ShowReport(_viewModel.ImportReport, ActiveMapDisplayName());
+        _reportWindow.Show();
+    }
+
+    internal void CloseImportReportForCapture()
+    {
+        _reportWindow?.Close();
+    }
+
+    internal ImportReportWindow? ReportWindowForCapture => _reportWindow;
+
+    private void OnReportCenterViewportRequested(double x, double y)
+    {
+        if (_viewportRenderer.CenterOn(x, y))
+        {
+            _viewModel.StatusMessage = $"Viewport centered on report entry ({x:0}, {y:0}).";
+        }
+        else
+        {
+            _viewModel.StatusMessage = "No 3D scene is loaded; save the map as a package to center the viewport.";
+        }
+    }
+
+    private string? ActiveMapDisplayName()
+    {
+        if (_viewModel.CurrentMap is not { } map)
+        {
+            return null;
+        }
+
+        return map.PackageContext?.Identity?.Name
+            ?? (map.FilePath is { } path ? Path.GetFileName(path) : null);
+    }
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
@@ -573,6 +643,10 @@ public sealed class MainWindow : Window
 
             case nameof(EditorViewModel.ScenarioPopulation):
                 RefreshPopulationPanel();
+                break;
+
+            case nameof(EditorViewModel.ImportReport):
+                _reportWindow?.ShowReport(_viewModel.ImportReport, ActiveMapDisplayName());
                 break;
 
             case nameof(EditorViewModel.ActiveTool):

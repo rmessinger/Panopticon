@@ -87,6 +87,13 @@ internal static class WbImportCapture
                 + $"ClientSize {window.ClientSize.Width}x{window.ClientSize.Height}");
             await CaptureAsync(window, "initial/main.png");
 
+            // a2. Empty-state report: the modeless Import Report window before any import
+            // bound a report to a document.
+            window.ShowImportReportForCapture();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            await CaptureAsync(window.ReportWindowForCapture!, "report-empty/window.png");
+            window.CloseImportReportForCapture();
+
             // The fixture binds plaza to the "paved" material; write the texture bindings
             // the default map lacks so the capture imports through the dialog's real
             // textures-file path.
@@ -105,6 +112,25 @@ internal static class WbImportCapture
             await WaitForFramesAsync(window.ViewportRenderer, 3);
             await CaptureAsync(window, "accepted/main.png");
             WriteState(outputDirectory, "accepted", window.ViewModel.StatusMessage, window.ViewModel.Title);
+
+            // a3. Accepted report: the report bound to the accepted document, shown in the
+            // modeless window. Selecting the first row exercises the selection path; the
+            // fixture carries no positioned entry, so no centering follows.
+            window.ShowImportReportForCapture();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            await CaptureAsync(window.ReportWindowForCapture!, "report/window.png");
+            var reportList = window.ReportWindowForCapture!
+                .GetVisualDescendants()
+                .OfType<ListBox>()
+                .FirstOrDefault();
+            if (reportList is { ItemCount: > 0 })
+            {
+                reportList.SelectedIndex = 0;
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            }
+
+            WriteReportState(outputDirectory, window.ViewModel.ImportReport);
+            window.CloseImportReportForCapture();
 
             // c. Discard: preview, then Discard; nothing touches the active document.
             var beforeDiscard = window.ViewModel.CurrentMap;
@@ -553,6 +579,32 @@ internal static class WbImportCapture
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllLines(path, lines);
         Produced.Add($"{RelativePath(path)} {new FileInfo(path).Length} bytes");
+    }
+
+    /// <summary>report/state.txt: the bound report's identity, counts, and first entries.</summary>
+    private static void WriteReportState(string outputDirectory, GeospatialImportReport? report)
+    {
+        var lines = new List<string>
+        {
+            $"MapName: {report?.MapName ?? "none"}",
+            $"ErrorCount: {report?.ErrorCount ?? 0}",
+            $"WarningCount: {report?.WarningCount ?? 0}",
+            $"Entries: {report?.Entries.Count ?? 0}",
+            $"Limitations: {report?.Limitations.Count ?? 0}",
+        };
+
+        if (report is not null)
+        {
+            var index = 1;
+            foreach (var entry in report.Entries.Take(3))
+            {
+                lines.Add($"Entry {index}: {entry.Severity} | {entry.Source} | {entry.Stage} | "
+                    + $"{entry.Code}: {entry.Message}");
+                index++;
+            }
+        }
+
+        WriteState(outputDirectory, "report", [.. lines]);
     }
 
     private static string ReferenceState(string label, object? reference)

@@ -22,6 +22,7 @@ public sealed record WorldBuilderGeospatialImportResult
         GeospatialImportProgressStage? cancelledAt,
         IReadOnlyList<GeospatialImportDiagnostic> diagnostics,
         IReadOnlyList<GeoDiagnostic> importDiagnostics,
+        IReadOnlyList<GeospatialImportDiagnostic> conversionDiagnostics,
         IReadOnlyList<MapInterchangeDiagnostic> packageOpenDiagnostics,
         IReadOnlyList<string> limitations,
         GeneratedMapPayloadReport? report)
@@ -32,6 +33,7 @@ public sealed record WorldBuilderGeospatialImportResult
         CancelledAt = cancelledAt;
         Diagnostics = diagnostics.ToArray();
         ImportDiagnostics = importDiagnostics.ToArray();
+        ConversionDiagnostics = conversionDiagnostics.ToArray();
         PackageOpenDiagnostics = packageOpenDiagnostics.ToArray();
         Limitations = limitations.ToArray();
         Report = report;
@@ -55,6 +57,13 @@ public sealed record WorldBuilderGeospatialImportResult
     /// <summary>Every importer and payload-reader diagnostic, any severity.</summary>
     public IReadOnlyList<GeoDiagnostic> ImportDiagnostics { get; }
 
+    /// <summary>
+    /// Success-path converter notices and conflicts as typed diagnostics with Stage
+    /// Conversion; empty on failure, where they are already blocking diagnostics, and on
+    /// cancellation.
+    /// </summary>
+    public IReadOnlyList<GeospatialImportDiagnostic> ConversionDiagnostics { get; }
+
     /// <summary>Typed diagnostics carried by the package-open failure; empty on success.</summary>
     public IReadOnlyList<MapInterchangeDiagnostic> PackageOpenDiagnostics { get; }
 
@@ -76,12 +85,13 @@ public sealed record WorldBuilderGeospatialImportResult
         IReadOnlyList<GeoDiagnostic> importDiagnostics,
         IReadOnlyList<string> limitations,
         GeneratedMapPayloadReport? report,
+        IReadOnlyList<GeospatialImportDiagnostic> conversionDiagnostics,
         IReadOnlyList<GeospatialImportDiagnostic> cleanupDiagnostics)
     {
         ArgumentNullException.ThrowIfNull(document);
 
         return new WorldBuilderGeospatialImportResult(
-            true, document, false, null, cleanupDiagnostics, importDiagnostics, [], limitations, report);
+            true, document, false, null, cleanupDiagnostics, importDiagnostics, conversionDiagnostics, [], limitations, report);
     }
 
     /// <summary>
@@ -99,7 +109,7 @@ public sealed record WorldBuilderGeospatialImportResult
         }
 
         return new WorldBuilderGeospatialImportResult(
-            false, null, false, null, diagnostics, importDiagnostics, packageOpenDiagnostics, [], null);
+            false, null, false, null, diagnostics, importDiagnostics, [], packageOpenDiagnostics, [], null);
     }
 
     /// <summary>
@@ -130,7 +140,7 @@ public sealed record WorldBuilderGeospatialImportResult
         diagnostics.AddRange(cleanupDiagnostics);
 
         return new WorldBuilderGeospatialImportResult(
-            false, null, true, at, diagnostics, importDiagnostics, packageOpenDiagnostics, [], null);
+            false, null, true, at, diagnostics, importDiagnostics, [], packageOpenDiagnostics, [], null);
     }
 
     /// <summary>Maps the progress stage where cancellation was observed to the diagnostic stage.</summary>
