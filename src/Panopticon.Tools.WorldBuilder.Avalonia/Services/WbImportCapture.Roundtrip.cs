@@ -47,6 +47,10 @@ internal static partial class WbImportCapture
     // units at this map's vertical scale, taller than the generated buildings.
     private const int RoundtripBrushHeightDelta = 300;
 
+    // The resave strokes become deliberate hills: 1200 elevation units, about 47 game
+    // units at this map's vertical scale, roughly twice the generated buildings.
+    private const int RoundtripResaveBrushHeightDelta = 1200;
+
     private const float RoundtripCameraSiteX = 730f;
 
     private const float RoundtripCameraSiteY = 523f;
@@ -68,6 +72,10 @@ internal static partial class WbImportCapture
     // fills a good part of the frame at the default pitch. Reduce if the centre pick
     // drifts off the CenterOn target.
     private const int RoundtripZoomNotches = 9;
+
+    // Closer framing for the persisted-terrain stills of the resave cycles; stepped down
+    // if the view gets too close to read (near-plane clip or the mound filling the frame).
+    private const int RoundtripPersistedZoomNotches = 12;
 
     /// <summary>Captures the roundtrip request before any window exists (the Request pattern).</summary>
     internal static void RequestRoundtrip(string outputDirectory, string manifestPath)
@@ -248,7 +256,7 @@ internal static partial class WbImportCapture
                 throw new InvalidOperationException("CenterOn(700, 500) failed although the scene is loaded.");
             }
 
-            ZoomInAtCentre(window);
+            ZoomInAtCentre(window, RoundtripZoomNotches);
 
             // The tactical camera glides after a CenterOn and a zoom; let it settle
             // before the site capture and the stroke so the frames compare like for like.
@@ -296,7 +304,7 @@ internal static partial class WbImportCapture
                 throw new InvalidOperationException("CenterOn(760, 540) failed although the scene is loaded.");
             }
 
-            ZoomInAtCentre(window);
+            ZoomInAtCentre(window, RoundtripZoomNotches);
 
             // Settle the camera at the object framing before the injection.
             await RenderFramesAsync(window.ViewportRenderer, 40);
@@ -621,7 +629,7 @@ internal static partial class WbImportCapture
                 throw new InvalidOperationException("CenterOn(730, 523) failed although the scene is loaded.");
             }
 
-            ZoomInAtCentre(window);
+            ZoomInAtCentre(window, RoundtripZoomNotches);
 
             await RenderFramesAsync(window.ViewportRenderer, 40);
             CaptureFrameToFile(window.ViewportRenderer, "roundtrip-reopened/site.png");
@@ -755,14 +763,16 @@ internal static partial class WbImportCapture
             RecordFrameInLedger(outputDirectory, "roundtrip-resave/reopened-viewport.png");
 
             // o2. Pointer edit at a second clear site, the same routed pointer path as the
-            // first stroke; the Mound tool still carries the step-d brush settings.
+            // first stroke; the resave strokes are deliberate hills (RadiusCells 5 and
+            // Strength 1f unchanged).
+            window.ViewModel.MoundTool.Brush.HeightDelta = RoundtripResaveBrushHeightDelta;
             window.ViewModel.ActiveTool = window.ViewModel.MoundTool;
             if (!window.ViewportRenderer.CenterOn(RoundtripSecondBrushWorldX, RoundtripSecondBrushWorldY))
             {
                 throw new InvalidOperationException("CenterOn(500, 900) failed although the scene is loaded.");
             }
 
-            ZoomInAtCentre(window);
+            ZoomInAtCentre(window, RoundtripZoomNotches);
             await RenderFramesAsync(window.ViewportRenderer, 40);
             CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave/edit-site-before.png");
             RecordFrameInLedger(outputDirectory, "roundtrip-resave/edit-site-before.png");
@@ -800,7 +810,8 @@ internal static partial class WbImportCapture
                 $"SecondEditChangedCells: {secondChangedCells}",
                 $"SecondEditCenterCell: ({secondCellI}, {secondCellJ})",
                 $"SecondEditCenterElevationBefore: {secondElevationBefore}",
-                $"SecondEditCenterElevationAfter: {secondElevationAfter}");
+                $"SecondEditCenterElevationAfter: {secondElevationAfter}",
+                $"ResaveStrokeHeightDelta: {RoundtripResaveBrushHeightDelta}");
 
             // o3. In-place Save of the ordinary-opened document: every generated-only member
             // is re-emitted byte for byte and the mapped waypoints stay one to one.
@@ -841,12 +852,13 @@ internal static partial class WbImportCapture
             window.LoadPackageForCapture(packageDirectory);
             await RenderFramesAsync(window.ViewportRenderer, 8);
 
+            window.ViewModel.MoundTool.Brush.HeightDelta = RoundtripResaveBrushHeightDelta;
             if (!window.ViewportRenderer.CenterOn(RoundtripThirdBrushWorldX, RoundtripThirdBrushWorldY))
             {
                 throw new InvalidOperationException("CenterOn(900, 1500) failed although the scene is loaded.");
             }
 
-            ZoomInAtCentre(window);
+            ZoomInAtCentre(window, RoundtripZoomNotches);
             await RenderFramesAsync(window.ViewportRenderer, 40);
             CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/viewport.png");
             RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/viewport.png");
@@ -927,6 +939,29 @@ internal static partial class WbImportCapture
             await RenderFramesAsync(window.ViewportRenderer, 8);
             await CaptureAsync(window, "roundtrip-resave-elsewhere/reopened-editor.png");
 
+            // Persisted-terrain stills: the authored mounds visible in the reopened scene,
+            // proving the terrain survived ordinary reopen, in-place Save, a second reopen
+            // and Save As elsewhere.
+            if (!window.ViewportRenderer.CenterOn(RoundtripBrushWorldX, RoundtripBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(700, 500) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/persisted-first-mound.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/persisted-first-mound.png");
+
+            if (!window.ViewportRenderer.CenterOn(RoundtripSecondBrushWorldX, RoundtripSecondBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(500, 900) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/persisted-second-mound.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/persisted-second-mound.png");
+
             WriteState(
                 outputDirectory,
                 "roundtrip-resave-elsewhere",
@@ -935,6 +970,10 @@ internal static partial class WbImportCapture
                 $"WaypointsIdentical: {waypointsPreservedElsewhere}",
                 $"AuthoredEditsPresent: {authoredEditsPresent}",
                 $"SourcePackageUntouched: {sourceUntouched}",
+                $"ResaveStrokeHeightDelta: {RoundtripResaveBrushHeightDelta}",
+                "PersistedTerrainFrames: roundtrip-resave-elsewhere/persisted-first-mound.png, "
+                + "roundtrip-resave-elsewhere/persisted-second-mound.png",
+                $"PersistedTerrainZoomNotches: {RoundtripPersistedZoomNotches}",
                 $"ThirdEditPickedWorld: {DescribeWorld(thirdPicked)}",
                 $"ThirdEditCenterCell: ({thirdCellI}, {thirdCellJ})",
                 $"ThirdEditCenterElevationBefore: {thirdElevationBefore}",
@@ -964,12 +1003,24 @@ internal static partial class WbImportCapture
                     + $"{waypointCountBeforeIdempotentSave} -> {waypointCountAfterIdempotentSave}.");
             }
 
+            // Persisted-terrain still of the third mound after the byte-identical save.
+            if (!window.ViewportRenderer.CenterOn(RoundtripThirdBrushWorldX, RoundtripThirdBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(900, 1500) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-idempotent/persisted-third-mound.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-idempotent/persisted-third-mound.png");
+
             WriteState(
                 outputDirectory,
                 "roundtrip-resave-idempotent",
                 $"ByteIdentical: {idempotentResave}",
                 $"WaypointCountBefore: {waypointCountBeforeIdempotentSave}",
-                $"WaypointCountAfter: {waypointCountAfterIdempotentSave}");
+                $"WaypointCountAfter: {waypointCountAfterIdempotentSave}",
+                "PersistedTerrainFrame: roundtrip-resave-idempotent/persisted-third-mound.png");
 
             // n. Manifest of every produced file, then a clean shutdown.
             File.WriteAllLines(Path.Combine(outputDirectory, "capture-manifest.txt"), Produced);
@@ -1033,9 +1084,9 @@ internal static partial class WbImportCapture
     /// through the renderer's public pointer path; the engine maps each positive spin to
     /// TacticalView.ZoomIn, raising the camera one increment closer at the default pitch.
     /// </summary>
-    private static void ZoomInAtCentre(MainWindow window)
+    private static void ZoomInAtCentre(MainWindow window, int notches)
     {
-        for (var notch = 0; notch < RoundtripZoomNotches; notch++)
+        for (var notch = 0; notch < notches; notch++)
         {
             window.ViewportRenderer.OnPointerEvent(new ViewportPointerEvent
             {
