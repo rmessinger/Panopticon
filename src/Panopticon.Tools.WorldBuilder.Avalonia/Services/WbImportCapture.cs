@@ -443,8 +443,10 @@ internal static class WbImportCapture
 
                 // m2. Stale completion: an intent planned on the retained overlap document
                 // is completed after a NEWER import; the reload ends stale and must leave
-                // the newer map, its report and its status untouched. The newer document is
-                // clean, so no prompt may appear; if one does, the capture fails.
+                // the newer map, its report and its status untouched, and both the main
+                // window (the status) and the report window (the newer report) are
+                // captured at that moment. The newer document is clean, so no prompt may
+                // appear; if one does, the capture fails.
                 var staleHandle = window.PlanPackageReloadForCapture()
                     ?? throw new InvalidOperationException(
                         "No reload intent could be planned on the retained overlap document.");
@@ -489,6 +491,7 @@ internal static class WbImportCapture
                 window.ShowImportReportForCapture();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
                 await CaptureAsync(window, "report-reload-stale/main.png");
+                await CaptureAsync(window.ReportWindowForCapture!, "report-reload-stale/report.png");
                 WriteState(
                     outputDirectory,
                     "report-reload-stale",
