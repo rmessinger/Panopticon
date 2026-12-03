@@ -762,20 +762,23 @@ internal static partial class WbImportCapture
             CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave/reopened-viewport.png");
             RecordFrameInLedger(outputDirectory, "roundtrip-resave/reopened-viewport.png");
 
-            // o2. Pointer edit at a second clear site, the same routed pointer path as the
-            // first stroke; the resave strokes are deliberate hills (RadiusCells 5 and
-            // Strength 1f unchanged).
-            window.ViewModel.MoundTool.Brush.HeightDelta = RoundtripResaveBrushHeightDelta;
-            window.ViewModel.ActiveTool = window.ViewModel.MoundTool;
+            // The matched BEFORE frame: the second site framed right after the ordinary open.
             if (!window.ViewportRenderer.CenterOn(RoundtripSecondBrushWorldX, RoundtripSecondBrushWorldY))
             {
                 throw new InvalidOperationException("CenterOn(500, 900) failed although the scene is loaded.");
             }
 
-            ZoomInAtCentre(window, RoundtripZoomNotches);
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
             await RenderFramesAsync(window.ViewportRenderer, 40);
             CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave/edit-site-before.png");
             RecordFrameInLedger(outputDirectory, "roundtrip-resave/edit-site-before.png");
+
+            // o2. Pointer edit at the framed second site, the same routed pointer path as the
+            // first stroke; the resave strokes are deliberate hills (RadiusCells 5 and
+            // Strength 1f unchanged). The immediate frame shows the ground-level shading
+            // only; the matched AFTER frame follows the in-place Save and a fresh reopen.
+            window.ViewModel.MoundTool.Brush.HeightDelta = RoundtripResaveBrushHeightDelta;
+            window.ViewModel.ActiveTool = window.ViewModel.MoundTool;
 
             var secondPicked = PickCentre(window)
                 ?? throw new InvalidOperationException("The terrain pick at the second site returned null.");
@@ -783,15 +786,15 @@ internal static partial class WbImportCapture
             if (secondPickDistance > 15f)
             {
                 throw new InvalidOperationException(
-                    $"After {RoundtripZoomNotches} wheel notches the centre pick landed {Format(secondPickDistance)} game units "
+                    $"After {RoundtripPersistedZoomNotches} wheel notches the centre pick landed {Format(secondPickDistance)} game units "
                     + $"from the CenterOn target: {DescribeWorld(secondPicked)}.");
             }
 
             var secondHeightsBefore = (ushort[,])ordinary.MapFile.HeightMapData.Elevations.Clone();
             InjectClick(viewport, centre);
             await RenderFramesAsync(window.ViewportRenderer, 8);
-            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave/edit-after-mound.png");
-            RecordFrameInLedger(outputDirectory, "roundtrip-resave/edit-after-mound.png");
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave/edit-after-immediate.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave/edit-after-immediate.png");
 
             var secondCellI = (int)(secondPicked.X / HeightMap.HorizontalScale) + border;
             var secondCellJ = (int)(secondPicked.Y / HeightMap.HorizontalScale) + border;
@@ -811,10 +814,13 @@ internal static partial class WbImportCapture
                 $"SecondEditCenterCell: ({secondCellI}, {secondCellJ})",
                 $"SecondEditCenterElevationBefore: {secondElevationBefore}",
                 $"SecondEditCenterElevationAfter: {secondElevationAfter}",
-                $"ResaveStrokeHeightDelta: {RoundtripResaveBrushHeightDelta}");
+                $"ResaveStrokeHeightDelta: {RoundtripResaveBrushHeightDelta}",
+                $"EditFramingZoomNotches: {RoundtripPersistedZoomNotches}");
 
             // o3. In-place Save of the ordinary-opened document: every generated-only member
-            // is re-emitted byte for byte and the mapped waypoints stay one to one.
+            // is re-emitted byte for byte and the mapped waypoints stay one to one. A fresh
+            // ordinary reopen then provides the matched AFTER frame: the camera is re-seated
+            // above the persisted hill.
             window.SaveForCapture();
             var hashesAfterInPlaceSave = GeneratedOnlyHashes(packageDirectory);
             var generatedPreservedInPlace = baselineHashes.Count == hashesAfterInPlaceSave.Count
@@ -846,11 +852,49 @@ internal static partial class WbImportCapture
                 $"WaypointsIdentical: {waypointsPreservedInPlace}",
                 $"SecondEditInDocument: {ordinary.MapFile.HeightMapData.Elevations[secondCellI, secondCellJ]}");
 
-            // o4. Another ordinary reopen, a third mound, then Save As Package elsewhere;
-            // the source package stays byte-identical on disk.
-            var sourceHashesAfterO3 = ComputePackageHashes(packageDirectory);
             window.LoadPackageForCapture(packageDirectory);
             await RenderFramesAsync(window.ViewportRenderer, 8);
+            var reopenedAfterSave = window.ViewModel.CurrentMap
+                ?? throw new InvalidOperationException(
+                    "The ordinary reopen after the in-place save left no active document.");
+            var reopenedAfterSaveRetention = reopenedAfterSave.PackageContext?.Generated is not null;
+            var reopenedAfterSaveCenterElevation =
+                reopenedAfterSave.MapFile.HeightMapData.Elevations[secondCellI, secondCellJ];
+            if (reopenedAfterSaveCenterElevation != secondElevationAfter)
+            {
+                throw new InvalidOperationException(
+                    $"The reopened document's second-hill cell is {reopenedAfterSaveCenterElevation}, "
+                    + $"expected the authored {secondElevationAfter}.");
+            }
+
+            if (!reopenedAfterSaveRetention)
+            {
+                throw new InvalidOperationException(
+                    "The ordinary reopen after the in-place save did not engage retained-content retention.");
+            }
+
+            if (!window.ViewportRenderer.CenterOn(RoundtripSecondBrushWorldX, RoundtripSecondBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(500, 900) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave/edit-after-mound.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave/edit-after-mound.png");
+
+            AppendState(
+                outputDirectory,
+                "roundtrip-resave",
+                $"ReopenedAfterInPlaceSaveCenterElevation: {reopenedAfterSaveCenterElevation}",
+                $"ReopenedAfterInPlaceSaveRetention: {reopenedAfterSaveRetention}",
+                "MatchedPair: roundtrip-resave/edit-site-before.png -> roundtrip-resave/edit-after-mound.png "
+                + "(both after an ordinary open, twelve notches)");
+
+            // o4. A third mound on the active (ordinary reopened) document, then Save As
+            // Package elsewhere; the source package stays byte-identical on disk. The third
+            // site is framed right after that ordinary open for the matched BEFORE frame.
+            var sourceHashesAfterO3 = ComputePackageHashes(packageDirectory);
 
             window.ViewModel.MoundTool.Brush.HeightDelta = RoundtripResaveBrushHeightDelta;
             if (!window.ViewportRenderer.CenterOn(RoundtripThirdBrushWorldX, RoundtripThirdBrushWorldY))
@@ -858,10 +902,10 @@ internal static partial class WbImportCapture
                 throw new InvalidOperationException("CenterOn(900, 1500) failed although the scene is loaded.");
             }
 
-            ZoomInAtCentre(window, RoundtripZoomNotches);
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
             await RenderFramesAsync(window.ViewportRenderer, 40);
-            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/viewport.png");
-            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/viewport.png");
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/third-site-before.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/third-site-before.png");
 
             var thirdPicked = PickCentre(window)
                 ?? throw new InvalidOperationException("The terrain pick at the third site returned null.");
@@ -869,13 +913,15 @@ internal static partial class WbImportCapture
             if (thirdPickDistance > 15f)
             {
                 throw new InvalidOperationException(
-                    $"After {RoundtripZoomNotches} wheel notches the centre pick landed {Format(thirdPickDistance)} game units "
+                    $"After {RoundtripPersistedZoomNotches} wheel notches the centre pick landed {Format(thirdPickDistance)} game units "
                     + $"from the CenterOn target: {DescribeWorld(thirdPicked)}.");
             }
 
             var thirdHeightsBefore = (ushort[,])window.ViewModel.CurrentMap!.MapFile.HeightMapData.Elevations.Clone();
             InjectClick(viewport, centre);
             await RenderFramesAsync(window.ViewportRenderer, 8);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/viewport.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/viewport.png");
             var thirdCellI = (int)(thirdPicked.X / HeightMap.HorizontalScale) + border;
             var thirdCellJ = (int)(thirdPicked.Y / HeightMap.HorizontalScale) + border;
             var thirdElevationBefore = thirdHeightsBefore[thirdCellI, thirdCellJ];
@@ -962,6 +1008,18 @@ internal static partial class WbImportCapture
             CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/persisted-second-mound.png");
             RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/persisted-second-mound.png");
 
+            // The matched AFTER frame for the third stroke: the hill persisted through the
+            // Save As and the ordinary open of the resaved package.
+            if (!window.ViewportRenderer.CenterOn(RoundtripThirdBrushWorldX, RoundtripThirdBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(900, 1500) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/persisted-third-hill.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/persisted-third-hill.png");
+
             WriteState(
                 outputDirectory,
                 "roundtrip-resave-elsewhere",
@@ -971,6 +1029,9 @@ internal static partial class WbImportCapture
                 $"AuthoredEditsPresent: {authoredEditsPresent}",
                 $"SourcePackageUntouched: {sourceUntouched}",
                 $"ResaveStrokeHeightDelta: {RoundtripResaveBrushHeightDelta}",
+                $"EditFramingZoomNotches: {RoundtripPersistedZoomNotches}",
+                "MatchedPair: roundtrip-resave-elsewhere/third-site-before.png -> roundtrip-resave-elsewhere/persisted-third-hill.png "
+                + "(both after an ordinary open, twelve notches)",
                 "PersistedTerrainFrames: roundtrip-resave-elsewhere/persisted-first-mound.png, "
                 + "roundtrip-resave-elsewhere/persisted-second-mound.png",
                 $"PersistedTerrainZoomNotches: {RoundtripPersistedZoomNotches}",
