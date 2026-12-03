@@ -60,6 +60,46 @@ internal static class Program
                 return;
             }
 
+            // --screenshot <manifestPath> --wb-import-workflow <outputDirectory> [--textures
+            // <textures.json>]: headless import roundtrip workflow, the console twin of
+            // --wb-import-roundtrip; renders without a window or display and exits.
+            var importWorkflowIndex = Array.FindIndex(
+                args,
+                a => a.Equals("--wb-import-workflow", StringComparison.OrdinalIgnoreCase));
+
+            if (importWorkflowIndex > 0)
+            {
+                var manifestPath = args.Length > 1 ? args[1] : null;
+                var outputDirectory = importWorkflowIndex + 1 < args.Length ? args[importWorkflowIndex + 1] : null;
+                string? texturesPath = null;
+                var texturesIndex = Array.FindIndex(
+                    args,
+                    a => a.Equals("--textures", StringComparison.OrdinalIgnoreCase));
+                if (texturesIndex >= 0)
+                {
+                    if (texturesIndex + 1 >= args.Length)
+                    {
+                        Console.Error.WriteLine(
+                            "usage: --screenshot <manifestPath> --wb-import-workflow <outputDirectory> [--textures <textures.json>]");
+                        Environment.Exit(1);
+                        return;
+                    }
+
+                    texturesPath = args[texturesIndex + 1];
+                }
+
+                if (manifestPath is null || outputDirectory is null)
+                {
+                    Console.Error.WriteLine(
+                        "usage: --screenshot <manifestPath> --wb-import-workflow <outputDirectory> [--textures <textures.json>]");
+                    Environment.Exit(1);
+                    return;
+                }
+
+                Environment.Exit(Services.WbImportRoundtripWorkflow.Run(manifestPath, outputDirectory, texturesPath));
+                return;
+            }
+
             var path = args.Length > 1 ? args[1] : "worldbuilder.png";
             var mapPath = args.Length > 2 ? args[2] : null;
             ScreenshotHeadless(path, mapPath);
