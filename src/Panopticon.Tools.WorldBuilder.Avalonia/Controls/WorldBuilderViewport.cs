@@ -3,13 +3,16 @@ using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.VisualTree;
 using Panopticon.Graphics;
 using Panopticon.Tools.WorldBuilder.Core;
 using Veldrid;
 using AvPixelFormat = Avalonia.Platform.PixelFormat;
+using AvPoint = Avalonia.Point;
 using AvVector = Avalonia.Vector;
 
 namespace Panopticon.Tools.WorldBuilder.Avalonia.Controls;
@@ -264,6 +267,49 @@ public sealed class WorldBuilderViewport : Control
             PointerUpdateKind.RightButtonPressed or PointerUpdateKind.RightButtonReleased => ViewportMouseButton.Right,
             _ => ViewportMouseButton.None,
         };
+    }
+
+    /// <summary>The injection path used by the last <see cref="InjectPointerForCapture"/> call.</summary>
+    internal string LastPointerInjectionPathForCapture { get; private set; } = "unused";
+
+    /// <summary>
+    /// Raises a real routed pointer event on the viewport for scripted captures: the same
+    /// handlers, picking, and tool dispatch as pointer input. Capture seam only; product
+    /// input never routes through here.
+    /// </summary>
+    internal void InjectPointerForCapture(PointerUpdateKind kind, AvPoint position)
+    {
+        var root = VisualRoot as Visual
+            ?? throw new InvalidOperationException(
+                "The viewport has no visual root; the capture cannot inject pointer events.");
+        var rootPosition = position.Transform(this.TransformToVisual(root) ?? Matrix.Identity);
+        var pointer = new Pointer(1, PointerType.Mouse, false);
+        var properties = new PointerPointProperties(RawInputModifiers.None, kind);
+        RoutedEventArgs args = kind switch
+        {
+            PointerUpdateKind.LeftButtonPressed => new PointerPressedEventArgs(
+                this,
+                pointer,
+                root,
+                rootPosition,
+                (ulong)Environment.TickCount64,
+                properties,
+                KeyModifiers.None,
+                clickCount: 1),
+            PointerUpdateKind.LeftButtonReleased => new PointerReleasedEventArgs(
+                this,
+                pointer,
+                root,
+                rootPosition,
+                (ulong)Environment.TickCount64,
+                properties,
+                KeyModifiers.None,
+                global::Avalonia.Input.MouseButton.Left),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Only left press and release are supported."),
+        };
+
+        LastPointerInjectionPathForCapture = "routed-event";
+        RaiseEvent(args);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)

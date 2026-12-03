@@ -668,6 +668,75 @@ Limitations found by this recipe:
   renderer and renders its frames directly; a frozen frame version ends a wait after a
   grace period instead of hanging the capture.
 
+## Recipe: WorldBuilder import round-trip capture (Xvfb self-capture)
+
+`--wb-import-roundtrip <outputDirectory> <manifestPath>` drives the user-visible R4 round-trip
+proof on one imported document through the real windows and controls: the real File > Import
+Geospatial Map dialog and acceptance, a first Save As Package whose scene load stays on the same
+document instance, a height stroke and a placed ranger injected as real routed pointer events on
+the viewport control, edit-only Undo and Redo, a second save of the same instance, File > Reload
+Saved Package, fixed-step play, waypoint identity on the edited final package, and a cancelled
+import checked for byte identity against the open document. Requires `CNC_GENERALS_PATH` and an
+Xvfb display, and the synthetic import fixture from the recipe above.
+
+```sh
+# 1. Xvfb display large enough for the 1600x900 main window.
+setsid nohup Xvfb :104 -screen 0 1920x1080x24 -nolisten tcp >/dev/null 2>&1 &
+
+# 2. Materialize the synthetic import project (the capture writes textures.json
+#    into its output directory).
+WB_IMPORT_FIXTURE_OUTPUT=/tmp/opencode/r4-g5/fixture \
+CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
+  dotnet test test/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests.csproj \
+  --filter "FullyQualifiedName~ExportFixture_WhenRequested"
+
+# 3. Run the capture; prints "Capture complete:" and exits 0 on success.
+DISPLAY=:104 CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
+  dotnet run --project src/Panopticon.Tools.WorldBuilder.Avalonia --no-build -- \
+  --wb-import-roundtrip /tmp/opencode/r4-g5/roundtrip /tmp/opencode/r4-g5/fixture/manifest.json
+```
+
+Output layout: window captures per stage under `frames/<step>/` (initial, imported, first save,
+edit site before and after each edit, undo, redo, second save, reopened, play, cancel), a
+`<step>/state.txt` per step, a frame ledger under `roundtrip-frames/state.txt` listing every
+renderer frame so a reviewer can see which frames are distinct, and `capture-manifest.txt` with
+every produced file. The renderer frames are 1280x800 renderer textures captured to PNG. The
+closer site framing goes through the renderer's existing scroll input, wheel notches at the viewport
+centre; the editor offers no camera pitch control, so the default pitch stays. A failure writes
+`capture-error.txt` and exits non-zero.
+
+## Recipe: WorldBuilder import round-trip workflow (headless)
+
+`--screenshot <manifest.json> --wb-import-workflow <outputDirectory> [--textures <textures.json>]`
+is the console twin of the capture above: it imports the manifest, saves the setup package,
+applies the same scripted tool edits with explicit world positions on the imported document,
+saves that instance again, and reopens the saved package, all without a window or display.
+Stills: `before-edit`, `after-edit`, `after-reload` and `after-reload-site` (the reopened
+document at the default framing, then at the mound-and-ranger camera site), each with six
+ordered frames under `frames/<stage>/`, plus a `frames/play/` sequence sampling fixed-step
+logic every thirtieth frame. Every check lands in `workflow-report.txt` as OK or MISMATCH
+alongside measurements and the produced file list. Exit 0 when every check is OK, 2 on a
+mismatch, 1 on an import diagnostic. `--textures` supplies the texture binding for the import;
+the capture recipes write a usable `textures.json`.
+
+```sh
+CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
+  dotnet run --project src/Panopticon.Tools.WorldBuilder.Avalonia --no-build -- \
+  --screenshot /tmp/opencode/r4-g5/fixture/manifest.json \
+  --wb-import-workflow /tmp/opencode/r4-g5/workflow \
+  --textures /tmp/opencode/r4-g5/capture/textures.json
+```
+
+Limitations that matter for a capture in both round-trip recipes:
+
+- Placed objects are visible in the 3D preview only after a reopen: the preview renders the
+  saved package's scene, and an unsaved document has no 3D scene at all (the brush ignores a
+  pointer event without a picked terrain point). Both recipes therefore show the ranger from
+  the reopened document on, not at edit time.
+- The dialog's default texture map does not bind the fixture's paved palette (`GEO-PKG-016`),
+  so both recipes take a textures file: the capture writes one into its output directory, and
+  the workflow accepts `--textures`.
+
 ## Recipe: generated bridge deck-end capture (headless, reliable)
 
 Scene facts that mislead captures of a generated bridge (level deck, graded corridor):

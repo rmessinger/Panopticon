@@ -103,6 +103,12 @@ public sealed class GameViewportRenderer : IDisposable
     }
 
     /// <summary>
+    /// Queues the editor height map for the next rendered frame; used after undo or redo
+    /// changed it outside a tool stroke.
+    /// </summary>
+    public void RequestTerrainReload() => _needsTerrainReload = true;
+
+    /// <summary>
     /// Creates the offscreen game. Frames render into the panel framebuffer;
     /// the front-end presents them however its UI toolkit requires.
     /// </summary>

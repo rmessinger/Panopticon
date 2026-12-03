@@ -60,6 +60,46 @@ internal static class Program
                 return;
             }
 
+            // --screenshot <manifestPath> --wb-import-workflow <outputDirectory> [--textures
+            // <textures.json>]: headless import roundtrip workflow, the console twin of
+            // --wb-import-roundtrip; renders without a window or display and exits.
+            var importWorkflowIndex = Array.FindIndex(
+                args,
+                a => a.Equals("--wb-import-workflow", StringComparison.OrdinalIgnoreCase));
+
+            if (importWorkflowIndex > 0)
+            {
+                var manifestPath = args.Length > 1 ? args[1] : null;
+                var outputDirectory = importWorkflowIndex + 1 < args.Length ? args[importWorkflowIndex + 1] : null;
+                string? texturesPath = null;
+                var texturesIndex = Array.FindIndex(
+                    args,
+                    a => a.Equals("--textures", StringComparison.OrdinalIgnoreCase));
+                if (texturesIndex >= 0)
+                {
+                    if (texturesIndex + 1 >= args.Length)
+                    {
+                        Console.Error.WriteLine(
+                            "usage: --screenshot <manifestPath> --wb-import-workflow <outputDirectory> [--textures <textures.json>]");
+                        Environment.Exit(1);
+                        return;
+                    }
+
+                    texturesPath = args[texturesIndex + 1];
+                }
+
+                if (manifestPath is null || outputDirectory is null)
+                {
+                    Console.Error.WriteLine(
+                        "usage: --screenshot <manifestPath> --wb-import-workflow <outputDirectory> [--textures <textures.json>]");
+                    Environment.Exit(1);
+                    return;
+                }
+
+                Environment.Exit(Services.WbImportRoundtripWorkflow.Run(manifestPath, outputDirectory, texturesPath));
+                return;
+            }
+
             var path = args.Length > 1 ? args[1] : "worldbuilder.png";
             var mapPath = args.Length > 2 ? args[2] : null;
             ScreenshotHeadless(path, mapPath);
@@ -85,6 +125,29 @@ internal static class Program
             }
 
             Services.WbImportCapture.Request(outputDirectory, manifestPath);
+        }
+
+        // --wb-import-roundtrip <outputDirectory> <manifestPath>: scripted roundtrip capture
+        // of the R4 milestone on one imported document through the real UI (Xvfb): import,
+        // first Save As Package, viewport pointer edits, undo and redo, a second save, a
+        // fresh reopen, real play, waypoint identity, and a cancelled-import byte-identity
+        // check; PNG frames and state files per stage, then exits.
+        var roundtripIndex = Array.FindIndex(
+            args,
+            a => a.Equals("--wb-import-roundtrip", StringComparison.OrdinalIgnoreCase));
+        if (roundtripIndex >= 0)
+        {
+            var outputDirectory = roundtripIndex + 1 < args.Length ? args[roundtripIndex + 1] : null;
+            var manifestPath = roundtripIndex + 2 < args.Length ? args[roundtripIndex + 2] : null;
+            if (outputDirectory is null || manifestPath is null)
+            {
+                Console.Error.WriteLine(
+                    "usage: --wb-import-roundtrip <outputDirectory> <manifestPath>");
+                Environment.Exit(2);
+                return;
+            }
+
+            Services.WbImportCapture.RequestRoundtrip(outputDirectory, manifestPath);
         }
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
