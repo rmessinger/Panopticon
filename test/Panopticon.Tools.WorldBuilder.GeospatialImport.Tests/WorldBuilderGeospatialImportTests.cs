@@ -65,7 +65,7 @@ public sealed class WorldBuilderGeospatialImportTests : IDisposable
 
         var reference = BuildReferencePackage();
         var opened = EditorMap.OpenPackage(reference);
-        Assert.Null(opened.PackageContext?.Generated);
+        Assert.NotNull(opened.PackageContext?.Generated);
         MapEquality.AssertSameMap(result.Document, opened);
         Assert.Equal(result.Document.MapIniContent, opened.MapIniContent);
         Assert.Equal(result.Document.MapStrContent, opened.MapStrContent);
@@ -303,7 +303,7 @@ public sealed class WorldBuilderGeospatialImportTests : IDisposable
         Assert.True(document.IsPackage);
         Assert.NotNull(document.PackageContext?.Generated);
         Assert.Throws<InvalidOperationException>(() => document.Save());
-        Assert.Null(EditorMap.OpenPackage(reference).PackageContext?.Generated);
+        Assert.NotNull(EditorMap.OpenPackage(reference).PackageContext?.Generated);
     }
 
     private WorldBuilderGeospatialImportResult RunSuccessful(string tempRoot)

@@ -163,7 +163,7 @@ public sealed class EditorMap
     {
         if (PackageContext?.Generated is not null)
         {
-            throw new InvalidOperationException("Cannot save an imported generated map as a legacy .map file: it would drop the retained generated layers (materials, masks, imagery, vectors, buildings). Use SaveAsPackage.");
+            throw new InvalidOperationException("Cannot save a map with retained package content as a legacy .map file: it would drop the retained generated layers (materials, masks, imagery, vectors, buildings, mapped waypoints). Use SaveAsPackage.");
         }
 
         FilePath = filePath;

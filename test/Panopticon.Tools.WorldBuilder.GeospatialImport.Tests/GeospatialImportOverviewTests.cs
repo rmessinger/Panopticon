@@ -5,7 +5,7 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 
 /// <summary>
 /// Headless overview tests for the imported candidate: lattice sizing, terrain content,
-/// retained-imagery mosaic, determinism, and the ordinary-open (no retained content) path.
+/// retained-imagery mosaic, determinism, and the ordinary-open retained path.
 /// No Avalonia; the dialog only wraps the pixels in bitmaps.
 /// </summary>
 [Collection(WorldBuilderGeospatialImportSerialCollection.Name)]
@@ -101,23 +101,25 @@ public sealed class GeospatialImportOverviewTests : IDisposable
     }
 
     [Fact]
-    public void FromDocument_OrdinaryPackageOpen_YieldsTerrainWithoutImagery()
+    public void FromDocument_OrdinaryPackageOpen_YieldsTerrainAndImagery()
     {
         var imported = ImportDocument();
         var saved = Path.Combine(_scratchRoot, "saved-package");
         imported.SaveAsPackage(saved);
 
         var ordinary = EditorMap.OpenPackage(saved);
-        Assert.True(ordinary.PackageContext?.Generated is null);
+        Assert.True(ordinary.PackageContext?.Generated is not null);
 
         var overview = GeospatialImportOverview.FromDocument(ordinary);
 
         Assert.Equal(257, overview.Width);
         Assert.Equal(257, overview.Height);
         Assert.Contains(overview.TerrainRgba, channel => channel != overview.TerrainRgba[0]);
-        Assert.Null(overview.ImageryRgba);
-        Assert.Equal(0, overview.ImageryWidth);
-        Assert.Equal(0, overview.ImageryHeight);
+        Assert.NotNull(overview.ImageryRgba);
+        Assert.Equal(overview.Width, overview.ImageryWidth);
+        Assert.Equal(overview.Height, overview.ImageryHeight);
+        Assert.Equal(overview.ImageryWidth * overview.ImageryHeight * 4, overview.ImageryRgba!.Length);
+        Assert.Contains(overview.ImageryRgba, channel => channel != overview.ImageryRgba[0]);
     }
 
     [Fact]

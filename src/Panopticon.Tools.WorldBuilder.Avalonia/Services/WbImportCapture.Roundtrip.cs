@@ -47,9 +47,24 @@ internal static partial class WbImportCapture
     // units at this map's vertical scale, taller than the generated buildings.
     private const int RoundtripBrushHeightDelta = 300;
 
+    // The resave strokes become deliberate hills: 1200 elevation units, about 47 game
+    // units at this map's vertical scale, roughly twice the generated buildings.
+    private const int RoundtripResaveBrushHeightDelta = 1200;
+
     private const float RoundtripCameraSiteX = 730f;
 
     private const float RoundtripCameraSiteY = 523f;
+
+    // Second and third edit sites for the resave cycles: open terrain, clear of the
+    // buildings (100..220, 100..160) and (1400..1500, 1400..1480), the plaza
+    // (1595..2005, 395..805), the first mound at (700, 500) and the ranger at (760, 546).
+    private const float RoundtripSecondBrushWorldX = 500f;
+
+    private const float RoundtripSecondBrushWorldY = 900f;
+
+    private const float RoundtripThirdBrushWorldX = 900f;
+
+    private const float RoundtripThirdBrushWorldY = 1500f;
 
     // Close zoom for the site framing through the existing camera input: wheel notches
     // at the viewport centre each raise the camera one increment closer (LookAtTranslator
@@ -57,6 +72,10 @@ internal static partial class WbImportCapture
     // fills a good part of the frame at the default pitch. Reduce if the centre pick
     // drifts off the CenterOn target.
     private const int RoundtripZoomNotches = 9;
+
+    // Closer framing for the persisted-terrain stills of the resave cycles; stepped down
+    // if the view gets too close to read (near-plane clip or the mound filling the frame).
+    private const int RoundtripPersistedZoomNotches = 12;
 
     /// <summary>Captures the roundtrip request before any window exists (the Request pattern).</summary>
     internal static void RequestRoundtrip(string outputDirectory, string manifestPath)
@@ -237,7 +256,7 @@ internal static partial class WbImportCapture
                 throw new InvalidOperationException("CenterOn(700, 500) failed although the scene is loaded.");
             }
 
-            ZoomInAtCentre(window);
+            ZoomInAtCentre(window, RoundtripZoomNotches);
 
             // The tactical camera glides after a CenterOn and a zoom; let it settle
             // before the site capture and the stroke so the frames compare like for like.
@@ -285,7 +304,7 @@ internal static partial class WbImportCapture
                 throw new InvalidOperationException("CenterOn(760, 540) failed although the scene is loaded.");
             }
 
-            ZoomInAtCentre(window);
+            ZoomInAtCentre(window, RoundtripZoomNotches);
 
             // Settle the camera at the object framing before the injection.
             await RenderFramesAsync(window.ViewportRenderer, 40);
@@ -527,7 +546,8 @@ internal static partial class WbImportCapture
                 $"FileCount: {hashesA.Count}");
 
             // k. Fresh reopen through Reload Saved Package: a new instance carries the edits;
-            // the retained report crosses the swap; no retained generated content binds.
+            // the retained report crosses the swap and retention engages from the package's
+            // own data, so a further save keeps the package-only members.
             var reopenOutcome = window.ReloadCurrentPackageForCapture();
             if (reopenOutcome != GeospatialImportReloadOutcome.ReloadedWithReport)
             {
@@ -575,9 +595,11 @@ internal static partial class WbImportCapture
             }
 
             var retentionOnReopened = reopened.PackageContext?.Generated is not null;
-            if (retentionOnReopened)
+            if (!retentionOnReopened)
             {
-                throw new InvalidOperationException("The ordinary reopen unexpectedly carries retained content.");
+                throw new InvalidOperationException(
+                    "The reopened package lost its retained generated content; "
+                    + "a further save from it would drop the package-only members.");
             }
 
             window.ShowImportReportForCapture();
@@ -597,8 +619,8 @@ internal static partial class WbImportCapture
                 $"ReportBound: {window.ViewModel.ImportReport is not null}",
                 $"ReportRetainedAcrossReload: {window.ViewModel.ReportRetainedAcrossReload}",
                 $"RetentionOnReopenedInstance: {retentionOnReopened}",
-                "ReopenedInstanceNote: an ordinary reopen carries no retained content; a further save "
-                + "from the reopened document would drop the generated-only members (existing boundary, unchanged)");
+                "ReopenedInstanceNote: the explicit reload keeps the package-only content; "
+                + "the import report is historical");
 
             // Evidence framing: settle the camera between the mound and the ranger so the
             // reopened scene shows both authored edits; the play then runs from here.
@@ -607,7 +629,7 @@ internal static partial class WbImportCapture
                 throw new InvalidOperationException("CenterOn(730, 523) failed although the scene is loaded.");
             }
 
-            ZoomInAtCentre(window);
+            ZoomInAtCentre(window, RoundtripZoomNotches);
 
             await RenderFramesAsync(window.ViewportRenderer, 40);
             CaptureFrameToFile(window.ViewportRenderer, "roundtrip-reopened/site.png");
@@ -678,6 +700,389 @@ internal static partial class WbImportCapture
 
             WriteState(outputDirectory, "roundtrip-package", [.. stateLines]);
 
+            // o. Ordinary reopen, pointer edits, an in-place Save and a Save As Package
+            // elsewhere keep every package-only member across the cycles.
+            var baselineHashes = GeneratedOnlyHashes(packageDirectory);
+            if (baselineHashes.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    "The saved package carries no generated-only files for the resave proof.");
+            }
+
+            var baselineWaypoints = await ReadWaypoints(packageDirectory);
+
+            // o1. Ordinary reopen through the Open Package path: retention engages from the
+            // package's own data and no report binds.
+            window.LoadPackageForCapture(packageDirectory);
+            await RenderFramesAsync(window.ViewportRenderer, 8);
+            await CaptureAsync(window, "roundtrip-resave/reopened-editor.png");
+
+            var ordinary = window.ViewModel.CurrentMap
+                ?? throw new InvalidOperationException("The ordinary reopen left no active document.");
+            var ordinaryRetention = ordinary.PackageContext?.Generated is not null;
+            var ordinaryScenePick = PickCentre(window);
+            var resaveLines = new List<string>
+            {
+                $"Status: {window.ViewModel.StatusMessage}",
+                $"ReportBound: {window.ViewModel.ImportReport is not null}",
+                $"RetentionOnInstance: {ordinaryRetention}",
+                $"CanUndo: {window.ViewModel.CanUndo}",
+                $"SceneLoaded: {ordinaryScenePick is not null}",
+                $"CurrentLogicFrame: {window.ViewportRenderer.CurrentLogicFrame}",
+            };
+            if (window.ViewModel.StatusMessage != "Opened package: saved-package")
+            {
+                throw new InvalidOperationException(
+                    $"The ordinary reopen status was '{window.ViewModel.StatusMessage}'.");
+            }
+
+            if (window.ViewModel.ImportReport is not null)
+            {
+                throw new InvalidOperationException("The ordinary reopen attached an import report.");
+            }
+
+            if (!ordinaryRetention)
+            {
+                throw new InvalidOperationException(
+                    "The ordinary reopen did not engage retained-content retention.");
+            }
+
+            if (window.ViewModel.CanUndo)
+            {
+                throw new InvalidOperationException("The freshly reopened document reports undoable edits.");
+            }
+
+            if (ordinaryScenePick is null)
+            {
+                throw new InvalidOperationException("The ordinary reopen did not load the 3D scene.");
+            }
+
+            WriteState(outputDirectory, "roundtrip-resave", [.. resaveLines]);
+
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave/reopened-viewport.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave/reopened-viewport.png");
+
+            // The matched BEFORE frame: the second site framed right after the ordinary open.
+            if (!window.ViewportRenderer.CenterOn(RoundtripSecondBrushWorldX, RoundtripSecondBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(500, 900) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave/edit-site-before.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave/edit-site-before.png");
+
+            // o2. Pointer edit at the framed second site, the same routed pointer path as the
+            // first stroke; the resave strokes are deliberate hills (RadiusCells 5 and
+            // Strength 1f unchanged). The immediate frame shows the ground-level shading
+            // only; the matched AFTER frame follows the in-place Save and a fresh reopen.
+            window.ViewModel.MoundTool.Brush.HeightDelta = RoundtripResaveBrushHeightDelta;
+            window.ViewModel.ActiveTool = window.ViewModel.MoundTool;
+
+            var secondPicked = PickCentre(window)
+                ?? throw new InvalidOperationException("The terrain pick at the second site returned null.");
+            var secondPickDistance = DistanceXy(secondPicked, RoundtripSecondBrushWorldX, RoundtripSecondBrushWorldY);
+            if (secondPickDistance > 15f)
+            {
+                throw new InvalidOperationException(
+                    $"After {RoundtripPersistedZoomNotches} wheel notches the centre pick landed {Format(secondPickDistance)} game units "
+                    + $"from the CenterOn target: {DescribeWorld(secondPicked)}.");
+            }
+
+            var secondHeightsBefore = (ushort[,])ordinary.MapFile.HeightMapData.Elevations.Clone();
+            InjectClick(viewport, centre);
+            await RenderFramesAsync(window.ViewportRenderer, 8);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave/edit-after-immediate.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave/edit-after-immediate.png");
+
+            var secondCellI = (int)(secondPicked.X / HeightMap.HorizontalScale) + border;
+            var secondCellJ = (int)(secondPicked.Y / HeightMap.HorizontalScale) + border;
+            var secondElevationBefore = secondHeightsBefore[secondCellI, secondCellJ];
+            var secondElevationAfter = ordinary.MapFile.HeightMapData.Elevations[secondCellI, secondCellJ];
+            var secondChangedCells = CountChangedCells(secondHeightsBefore, ordinary.MapFile.HeightMapData.Elevations);
+            if (secondChangedCells <= 0)
+            {
+                throw new InvalidOperationException("The second mound stroke through the viewport changed no cell.");
+            }
+
+            AppendState(
+                outputDirectory,
+                "roundtrip-resave",
+                $"SecondEditPickedWorld: {DescribeWorld(secondPicked)}",
+                $"SecondEditChangedCells: {secondChangedCells}",
+                $"SecondEditCenterCell: ({secondCellI}, {secondCellJ})",
+                $"SecondEditCenterElevationBefore: {secondElevationBefore}",
+                $"SecondEditCenterElevationAfter: {secondElevationAfter}",
+                $"ResaveStrokeHeightDelta: {RoundtripResaveBrushHeightDelta}",
+                $"EditFramingZoomNotches: {RoundtripPersistedZoomNotches}");
+
+            // o3. In-place Save of the ordinary-opened document: every generated-only member
+            // is re-emitted byte for byte and the mapped waypoints stay one to one. A fresh
+            // ordinary reopen then provides the matched AFTER frame: the camera is re-seated
+            // above the persisted hill.
+            window.SaveForCapture();
+            var hashesAfterInPlaceSave = GeneratedOnlyHashes(packageDirectory);
+            var generatedPreservedInPlace = baselineHashes.Count == hashesAfterInPlaceSave.Count
+                && !baselineHashes.Except(hashesAfterInPlaceSave).Any();
+            if (window.ViewModel.StatusMessage != "Map saved.")
+            {
+                throw new InvalidOperationException($"The in-place save status was '{window.ViewModel.StatusMessage}'.");
+            }
+
+            if (!generatedPreservedInPlace)
+            {
+                throw new InvalidOperationException(
+                    "The in-place save dropped or changed a generated-only member of the saved package.");
+            }
+
+            var waypointsAfterInPlaceSave = await ReadWaypoints(packageDirectory);
+            var waypointsPreservedInPlace = SameWaypoints(baselineWaypoints, waypointsAfterInPlaceSave);
+            if (!waypointsPreservedInPlace)
+            {
+                throw new InvalidOperationException(
+                    "The in-place save changed the saved package's mapped waypoints.");
+            }
+
+            AppendState(
+                outputDirectory,
+                "roundtrip-resave",
+                $"Status: {window.ViewModel.StatusMessage}",
+                $"GeneratedOnlyFilesPreserved: {generatedPreservedInPlace}",
+                $"WaypointsIdentical: {waypointsPreservedInPlace}",
+                $"SecondEditInDocument: {ordinary.MapFile.HeightMapData.Elevations[secondCellI, secondCellJ]}");
+
+            window.LoadPackageForCapture(packageDirectory);
+            await RenderFramesAsync(window.ViewportRenderer, 8);
+            var reopenedAfterSave = window.ViewModel.CurrentMap
+                ?? throw new InvalidOperationException(
+                    "The ordinary reopen after the in-place save left no active document.");
+            var reopenedAfterSaveRetention = reopenedAfterSave.PackageContext?.Generated is not null;
+            var reopenedAfterSaveCenterElevation =
+                reopenedAfterSave.MapFile.HeightMapData.Elevations[secondCellI, secondCellJ];
+            if (reopenedAfterSaveCenterElevation != secondElevationAfter)
+            {
+                throw new InvalidOperationException(
+                    $"The reopened document's second-hill cell is {reopenedAfterSaveCenterElevation}, "
+                    + $"expected the authored {secondElevationAfter}.");
+            }
+
+            if (!reopenedAfterSaveRetention)
+            {
+                throw new InvalidOperationException(
+                    "The ordinary reopen after the in-place save did not engage retained-content retention.");
+            }
+
+            if (!window.ViewportRenderer.CenterOn(RoundtripSecondBrushWorldX, RoundtripSecondBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(500, 900) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave/edit-after-mound.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave/edit-after-mound.png");
+
+            AppendState(
+                outputDirectory,
+                "roundtrip-resave",
+                $"ReopenedAfterInPlaceSaveCenterElevation: {reopenedAfterSaveCenterElevation}",
+                $"ReopenedAfterInPlaceSaveRetention: {reopenedAfterSaveRetention}",
+                "MatchedPair: roundtrip-resave/edit-site-before.png -> roundtrip-resave/edit-after-mound.png "
+                + "(both after an ordinary open, twelve notches)");
+
+            // o4. A third mound on the active (ordinary reopened) document, then Save As
+            // Package elsewhere; the source package stays byte-identical on disk. The third
+            // site is framed right after that ordinary open for the matched BEFORE frame.
+            var sourceHashesAfterO3 = ComputePackageHashes(packageDirectory);
+
+            window.ViewModel.MoundTool.Brush.HeightDelta = RoundtripResaveBrushHeightDelta;
+            if (!window.ViewportRenderer.CenterOn(RoundtripThirdBrushWorldX, RoundtripThirdBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(900, 1500) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/third-site-before.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/third-site-before.png");
+
+            var thirdPicked = PickCentre(window)
+                ?? throw new InvalidOperationException("The terrain pick at the third site returned null.");
+            var thirdPickDistance = DistanceXy(thirdPicked, RoundtripThirdBrushWorldX, RoundtripThirdBrushWorldY);
+            if (thirdPickDistance > 15f)
+            {
+                throw new InvalidOperationException(
+                    $"After {RoundtripPersistedZoomNotches} wheel notches the centre pick landed {Format(thirdPickDistance)} game units "
+                    + $"from the CenterOn target: {DescribeWorld(thirdPicked)}.");
+            }
+
+            var thirdHeightsBefore = (ushort[,])window.ViewModel.CurrentMap!.MapFile.HeightMapData.Elevations.Clone();
+            InjectClick(viewport, centre);
+            await RenderFramesAsync(window.ViewportRenderer, 8);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/viewport.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/viewport.png");
+            var thirdCellI = (int)(thirdPicked.X / HeightMap.HorizontalScale) + border;
+            var thirdCellJ = (int)(thirdPicked.Y / HeightMap.HorizontalScale) + border;
+            var thirdElevationBefore = thirdHeightsBefore[thirdCellI, thirdCellJ];
+            var thirdElevationAfter = window.ViewModel.CurrentMap.MapFile.HeightMapData.Elevations[thirdCellI, thirdCellJ];
+            if (CountChangedCells(thirdHeightsBefore, window.ViewModel.CurrentMap.MapFile.HeightMapData.Elevations) <= 0)
+            {
+                throw new InvalidOperationException("The third mound stroke through the viewport changed no cell.");
+            }
+
+            var resavedPackageDirectory = Path.Combine(outputDirectory, "resaved-package");
+            window.SaveAsPackageForCapture(resavedPackageDirectory);
+            var saveAsStatus = window.ViewModel.StatusMessage;
+            if (saveAsStatus != "Saved package: resaved-package")
+            {
+                throw new InvalidOperationException(
+                    $"The Save As Package status was '{saveAsStatus}'.");
+            }
+
+            var resavedGeneratedHashes = GeneratedOnlyHashes(resavedPackageDirectory);
+            var generatedPreservedElsewhere = baselineHashes.Count == resavedGeneratedHashes.Count
+                && !baselineHashes.Except(resavedGeneratedHashes).Any();
+            if (!generatedPreservedElsewhere)
+            {
+                throw new InvalidOperationException(
+                    "The Save As Package target dropped or changed a generated-only member.");
+            }
+
+            var waypointsElsewhere = await ReadWaypoints(resavedPackageDirectory);
+            var waypointsPreservedElsewhere = SameWaypoints(baselineWaypoints, waypointsElsewhere);
+            if (!waypointsPreservedElsewhere)
+            {
+                throw new InvalidOperationException(
+                    "The Save As Package target changed the mapped waypoints.");
+            }
+
+            var authoredRead = EditorMap.OpenPackage(resavedPackageDirectory);
+            var firstMoundPreserved = authoredRead.MapFile.HeightMapData.Elevations[brushCellI, brushCellJ] == centerElevationAfter;
+            var rangerPreserved = authoredRead.MapFile.ObjectsList.Objects.Any(
+                mapObject => mapObject.TypeName == authoredObject.TypeName);
+            var secondMoundPreserved = authoredRead.MapFile.HeightMapData.Elevations[secondCellI, secondCellJ] == secondElevationAfter;
+            var thirdMoundPreserved = authoredRead.MapFile.HeightMapData.Elevations[thirdCellI, thirdCellJ] == thirdElevationAfter;
+            var authoredEditsPresent = firstMoundPreserved && rangerPreserved && secondMoundPreserved && thirdMoundPreserved;
+            if (!authoredEditsPresent)
+            {
+                throw new InvalidOperationException(
+                    "The resaved package lacks an authored edit: "
+                    + $"first mound {firstMoundPreserved}, ranger {rangerPreserved}, "
+                    + $"second mound {secondMoundPreserved}, third mound {thirdMoundPreserved}.");
+            }
+
+            var sourceHashesAfterO4 = ComputePackageHashes(packageDirectory);
+            var sourceUntouched = sourceHashesAfterO3.Count == sourceHashesAfterO4.Count
+                && !sourceHashesAfterO3.Except(sourceHashesAfterO4).Any();
+            if (!sourceUntouched)
+            {
+                throw new InvalidOperationException(
+                    "The Save As Package elsewhere changed the source package on disk.");
+            }
+
+            window.LoadPackageForCapture(resavedPackageDirectory);
+            await RenderFramesAsync(window.ViewportRenderer, 8);
+            await CaptureAsync(window, "roundtrip-resave-elsewhere/reopened-editor.png");
+
+            // Persisted-terrain stills: the authored mounds visible in the reopened scene,
+            // proving the terrain survived ordinary reopen, in-place Save, a second reopen
+            // and Save As elsewhere.
+            if (!window.ViewportRenderer.CenterOn(RoundtripBrushWorldX, RoundtripBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(700, 500) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/persisted-first-mound.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/persisted-first-mound.png");
+
+            if (!window.ViewportRenderer.CenterOn(RoundtripSecondBrushWorldX, RoundtripSecondBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(500, 900) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/persisted-second-mound.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/persisted-second-mound.png");
+
+            // The matched AFTER frame for the third stroke: the hill persisted through the
+            // Save As and the ordinary open of the resaved package.
+            if (!window.ViewportRenderer.CenterOn(RoundtripThirdBrushWorldX, RoundtripThirdBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(900, 1500) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-elsewhere/persisted-third-hill.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-elsewhere/persisted-third-hill.png");
+
+            WriteState(
+                outputDirectory,
+                "roundtrip-resave-elsewhere",
+                $"Status: {saveAsStatus}",
+                $"GeneratedOnlyFilesPreserved: {generatedPreservedElsewhere}",
+                $"WaypointsIdentical: {waypointsPreservedElsewhere}",
+                $"AuthoredEditsPresent: {authoredEditsPresent}",
+                $"SourcePackageUntouched: {sourceUntouched}",
+                $"ResaveStrokeHeightDelta: {RoundtripResaveBrushHeightDelta}",
+                $"EditFramingZoomNotches: {RoundtripPersistedZoomNotches}",
+                "MatchedPair: roundtrip-resave-elsewhere/third-site-before.png -> roundtrip-resave-elsewhere/persisted-third-hill.png "
+                + "(both after an ordinary open, twelve notches)",
+                "PersistedTerrainFrames: roundtrip-resave-elsewhere/persisted-first-mound.png, "
+                + "roundtrip-resave-elsewhere/persisted-second-mound.png",
+                $"PersistedTerrainZoomNotches: {RoundtripPersistedZoomNotches}",
+                $"ThirdEditPickedWorld: {DescribeWorld(thirdPicked)}",
+                $"ThirdEditCenterCell: ({thirdCellI}, {thirdCellJ})",
+                $"ThirdEditCenterElevationBefore: {thirdElevationBefore}",
+                $"ThirdEditCenterElevationAfter: {thirdElevationAfter}");
+
+            // o5. Third cycle: ordinary open of the resaved package and an in-place Save
+            // must be byte-identical, mapped waypoints included.
+            window.LoadPackageForCapture(resavedPackageDirectory);
+            await RenderFramesAsync(window.ViewportRenderer, 8);
+            var hashesBeforeIdempotentSave = ComputePackageHashes(resavedPackageDirectory);
+            var waypointCountBeforeIdempotentSave = (await ReadWaypoints(resavedPackageDirectory)).Count;
+            window.SaveForCapture();
+            var hashesAfterIdempotentSave = ComputePackageHashes(resavedPackageDirectory);
+            var waypointCountAfterIdempotentSave = (await ReadWaypoints(resavedPackageDirectory)).Count;
+            var idempotentResave = hashesBeforeIdempotentSave.Count == hashesAfterIdempotentSave.Count
+                && !hashesBeforeIdempotentSave.Except(hashesAfterIdempotentSave).Any();
+            if (!idempotentResave)
+            {
+                throw new InvalidOperationException(
+                    "The in-place save of the ordinary-opened resaved package was not byte-identical.");
+            }
+
+            if (waypointCountBeforeIdempotentSave != waypointCountAfterIdempotentSave)
+            {
+                throw new InvalidOperationException(
+                    "The idempotent save changed the mapped waypoint count: "
+                    + $"{waypointCountBeforeIdempotentSave} -> {waypointCountAfterIdempotentSave}.");
+            }
+
+            // Persisted-terrain still of the third mound after the byte-identical save.
+            if (!window.ViewportRenderer.CenterOn(RoundtripThirdBrushWorldX, RoundtripThirdBrushWorldY))
+            {
+                throw new InvalidOperationException("CenterOn(900, 1500) failed although the scene is loaded.");
+            }
+
+            ZoomInAtCentre(window, RoundtripPersistedZoomNotches);
+            await RenderFramesAsync(window.ViewportRenderer, 40);
+            CaptureFrameToFile(window.ViewportRenderer, "roundtrip-resave-idempotent/persisted-third-mound.png");
+            RecordFrameInLedger(outputDirectory, "roundtrip-resave-idempotent/persisted-third-mound.png");
+
+            WriteState(
+                outputDirectory,
+                "roundtrip-resave-idempotent",
+                $"ByteIdentical: {idempotentResave}",
+                $"WaypointCountBefore: {waypointCountBeforeIdempotentSave}",
+                $"WaypointCountAfter: {waypointCountAfterIdempotentSave}",
+                "PersistedTerrainFrame: roundtrip-resave-idempotent/persisted-third-mound.png");
+
             // n. Manifest of every produced file, then a clean shutdown.
             File.WriteAllLines(Path.Combine(outputDirectory, "capture-manifest.txt"), Produced);
             Console.WriteLine($"Capture complete: {outputDirectory}");
@@ -740,9 +1145,9 @@ internal static partial class WbImportCapture
     /// through the renderer's public pointer path; the engine maps each positive spin to
     /// TacticalView.ZoomIn, raising the camera one increment closer at the default pitch.
     /// </summary>
-    private static void ZoomInAtCentre(MainWindow window)
+    private static void ZoomInAtCentre(MainWindow window, int notches)
     {
-        for (var notch = 0; notch < RoundtripZoomNotches; notch++)
+        for (var notch = 0; notch < notches; notch++)
         {
             window.ViewportRenderer.OnPointerEvent(new ViewportPointerEvent
             {
@@ -800,29 +1205,66 @@ internal static partial class WbImportCapture
     /// <summary>The package manifest's waypoints and generated-only file list for the state file.</summary>
     private static async Task<PackageDescription> DescribePackage(string packageDirectory)
     {
+        var entries = await ReadWaypoints(packageDirectory);
+        var lines = entries
+            .Select(entry => $"Waypoint: {entry.Id} | {entry.Name} | {FormatCoordinate(entry.X)}, {FormatCoordinate(entry.Y)}")
+            .ToList();
+        var waypointsIdentical = entries.Count == 2
+            && HasWaypoint(entries, "Player_1_Start", 1500d, 300d)
+            && HasWaypoint(entries, "Player_2_Start", 2300d, 900d);
+
+        return new PackageDescription(lines, waypointsIdentical, GeneratedOnlyRelativePaths(packageDirectory));
+    }
+
+    /// <summary>The mapped waypoints of a package manifest as (stable id, name, x, y).</summary>
+    private static async Task<List<(string? Id, string? Name, double X, double Y)>> ReadWaypoints(string packageDirectory)
+    {
         var manifestJsonPath = Path.Combine(packageDirectory, "manifest.json");
-        var lines = new List<string>();
         var entries = new List<(string? Id, string? Name, double X, double Y)>();
         var manifestJson = JsonDocument.Parse(await File.ReadAllTextAsync(manifestJsonPath));
         using (manifestJson)
         {
             foreach (var waypoint in manifestJson.RootElement.GetProperty("waypoints").EnumerateArray())
             {
-                var id = waypoint.GetProperty("stableId").GetString();
-                var name = waypoint.GetProperty("name").GetString();
-                var x = waypoint.GetProperty("x").GetProperty("value").GetDouble();
-                var y = waypoint.GetProperty("y").GetProperty("value").GetDouble();
-                entries.Add((id, name, x, y));
-                lines.Add(
-                    $"Waypoint: {id} | {name} | {FormatCoordinate(x)}, {FormatCoordinate(y)}");
+                entries.Add((
+                    waypoint.GetProperty("stableId").GetString(),
+                    waypoint.GetProperty("name").GetString(),
+                    waypoint.GetProperty("x").GetProperty("value").GetDouble(),
+                    waypoint.GetProperty("y").GetProperty("value").GetDouble()));
             }
         }
 
-        var waypointsIdentical = entries.Count == 2
-            && HasWaypoint(entries, "Player_1_Start", 1500d, 300d)
-            && HasWaypoint(entries, "Player_2_Start", 2300d, 900d);
+        return entries;
+    }
 
-        var generatedFiles = Directory.EnumerateFiles(packageDirectory, "*", SearchOption.AllDirectories)
+    /// <summary>One-to-one waypoint equality on stable id, name and position.</summary>
+    private static bool SameWaypoints(
+        List<(string? Id, string? Name, double X, double Y)> expected,
+        List<(string? Id, string? Name, double X, double Y)> actual)
+    {
+        if (expected.Count != actual.Count)
+        {
+            return false;
+        }
+
+        foreach (var waypoint in expected)
+        {
+            var match = actual.FirstOrDefault(candidate => candidate.Id == waypoint.Id);
+            if (match.Name != waypoint.Name
+                || Math.Abs(match.X - waypoint.X) > 0.01
+                || Math.Abs(match.Y - waypoint.Y) > 0.01)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The generated-only members of a package, sorted by relative path.</summary>
+    private static List<string> GeneratedOnlyRelativePaths(string packageDirectory)
+    {
+        return Directory.EnumerateFiles(packageDirectory, "*", SearchOption.AllDirectories)
             .Select(file => Path.GetRelativePath(packageDirectory, file).Replace('\\', '/'))
             .Where(relative => relative.StartsWith("layers/materials_", StringComparison.Ordinal)
                 || relative.StartsWith("layers/masks_", StringComparison.Ordinal)
@@ -831,8 +1273,18 @@ internal static partial class WbImportCapture
                 || relative.StartsWith("buildings/", StringComparison.Ordinal))
             .OrderBy(relative => relative, StringComparer.Ordinal)
             .ToList();
+    }
 
-        return new PackageDescription(lines, waypointsIdentical, generatedFiles);
+    /// <summary>Full SHA256 per relative path for every generated-only file of a package.</summary>
+    private static SortedDictionary<string, string> GeneratedOnlyHashes(string packageDirectory)
+    {
+        var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var relative in GeneratedOnlyRelativePaths(packageDirectory))
+        {
+            hashes[relative] = Sha256Of(Path.Combine(packageDirectory, relative));
+        }
+
+        return hashes;
     }
 
     private static bool HasWaypoint(

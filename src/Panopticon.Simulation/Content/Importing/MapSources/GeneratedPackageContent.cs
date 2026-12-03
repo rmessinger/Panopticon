@@ -10,10 +10,11 @@ using Panopticon.Data.Map;
 namespace Panopticon.Content.Importing.MapSources;
 
 /// <summary>
-/// Generated-only package members retained with an explicitly imported document so SavePackage
-/// can re-emit them: chunk materials, masks, and imagery, geospatial transform, nodata policy,
-/// blend, vector layers, buildings, and the mapped waypoints the editor does not materialize;
-/// ordinary package opens do not retain them.
+/// Package-only members retained with a document so SavePackage can re-emit them: chunk
+/// materials, masks, and imagery, geospatial transform, nodata policy, blend, vector layers,
+/// buildings, and the mapped waypoints the editor does not materialize. Every package open
+/// captures the members the package carries; a package without such members captures null and
+/// opens and saves exactly as before.
 /// </summary>
 public sealed class GeneratedPackageContent
 {
@@ -85,10 +86,14 @@ public sealed class GeneratedPackageContent
     public ushort[,] ElevationsAtOpen { get; }
 
     /// <summary>
-    /// Captures the generated-only members of an interchange and the editor's tile, impassability,
-    /// and elevation state so a later save can detect conflicting edits.
+    /// Captures the package-only members of an interchange and the editor's tile, impassability,
+    /// and elevation state so a later save can detect conflicting edits; null when the package
+    /// carries no package-only data (no chunk materials, masks, or imagery; no geospatial
+    /// transform; the legacy default nodata policy; an empty blend palette; no vector features;
+    /// no buildings or mesh chunks; and no manifest waypoint that an editor waypoint object
+    /// does not re-emit).
     /// </summary>
-    public static GeneratedPackageContent Capture(MapInterchange interchange, MapFile mapFile)
+    public static GeneratedPackageContent? Capture(MapInterchange interchange, MapFile mapFile)
     {
         ArgumentNullException.ThrowIfNull(interchange);
         ArgumentNullException.ThrowIfNull(mapFile);
@@ -98,6 +103,12 @@ public sealed class GeneratedPackageContent
         var chunks = interchange.Layout.Chunks.ToDictionary(
             chunk => chunk.Key,
             chunk => new Chunk(chunk.Key, chunk.Heights, chunk.Materials, chunk.Masks, chunk.Imagery));
+        var waypoints = PackageOnlyWaypoints(interchange.Waypoints, ObjectDerivedWaypoints.FromMapFile(mapFile));
+
+        if (!CarriesPackageOnlyData(interchange, chunks, waypoints))
+        {
+            return null;
+        }
 
         return new GeneratedPackageContent(
             (int)heights.Width,
@@ -109,10 +120,58 @@ public sealed class GeneratedPackageContent
             interchange.Blend,
             interchange.VectorLayers,
             interchange.Buildings,
-            interchange.Waypoints,
+            waypoints,
             CopyOrNull(blendTileData?.Tiles),
             CopyOrNull(blendTileData?.Impassability),
             Copy(heights.Elevations));
+    }
+
+    /// <summary>
+    /// Whether the interchange carries any package-only member the editor model cannot re-derive.
+    /// </summary>
+    private static bool CarriesPackageOnlyData(
+        MapInterchange interchange,
+        IReadOnlyDictionary<ChunkKey, Chunk> chunks,
+        WaypointSet? waypoints)
+    {
+        if (waypoints is not null
+            || interchange.Layout.GeospatialTransform is not null
+            || interchange.Layout.NodataPolicy != MapNodataPolicy.Fail
+            || interchange.Blend.Palette.Count > 0
+            || (interchange.VectorLayers is { } vectorLayers && vectorLayers.Features.Count > 0)
+            || (interchange.Buildings is { } buildings
+                && (buildings.Buildings.Count > 0 || buildings.MeshChunks.Count > 0)))
+        {
+            return true;
+        }
+
+        return chunks.Values.Any(chunk => chunk.Materials is not null || chunk.Masks is not null || chunk.Imagery is not null);
+    }
+
+    /// <summary>
+    /// The manifest waypoints that no editor waypoint object re-emits, in manifest order; null
+    /// when none remain. A manifest waypoint is object-derived when it equals one on stable ID,
+    /// name, and engine XY and Z positions.
+    /// </summary>
+    private static WaypointSet? PackageOnlyWaypoints(
+        WaypointSet? manifestWaypoints,
+        IReadOnlyList<Waypoint> objectDerivedWaypoints)
+    {
+        if (manifestWaypoints is null || manifestWaypoints.Waypoints.Count == 0)
+        {
+            return null;
+        }
+
+        var retained = manifestWaypoints.Waypoints
+            .Where(waypoint => !objectDerivedWaypoints.Any(derived =>
+                derived.StableId == waypoint.StableId
+                && derived.Name == waypoint.Name
+                && derived.X.Value == waypoint.X.Value
+                && derived.Y.Value == waypoint.Y.Value
+                && derived.Z.Value == waypoint.Z.Value))
+            .ToList();
+
+        return retained.Count > 0 ? new WaypointSet(retained) : null;
     }
 
     /// <summary>
