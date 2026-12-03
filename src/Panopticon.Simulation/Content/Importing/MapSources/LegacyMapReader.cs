@@ -45,10 +45,6 @@ public sealed class LegacyMapReader : IMapReader
 
     private const string ObjectStableIdPrefix = "obj-";
 
-    private const string WaypointStableIdPrefix = "wp-";
-
-    private const string WaypointNameProperty = "waypointName";
-
     private const double LatticeSpacingGameUnits = 10;
 
     private const int IntervalsPerChunkAxis = MapChunkGeometry.IntervalsPerChunkAxis;
@@ -238,32 +234,7 @@ public sealed class LegacyMapReader : IMapReader
             return null;
         }
 
-        // Named waypoints are the starred waypoint objects in ObjectsList; the WaypointsList section
-        // itself carries only path start and end IDs and is retained opaque. Legacy waypoint names are
-        // not unique, so stable IDs are positional over the waypoint enumeration order.
-        var waypoints = new List<Waypoint>();
-
-        foreach (var mapObject in _mapFile.ObjectsList?.Objects ?? [])
-        {
-            if (mapObject.TypeName != Panopticon.Scripting.Waypoint.ObjectTypeName)
-            {
-                continue;
-            }
-
-            if (mapObject.Properties.GetPropOrNull(WaypointNameProperty)?.Value is not string name)
-            {
-                continue;
-            }
-
-            waypoints.Add(new Waypoint(
-                $"{WaypointStableIdPrefix}{waypoints.Count}",
-                name,
-                new MapQuantity(mapObject.Position.X, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineXy),
-                new MapQuantity(mapObject.Position.Y, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineXy),
-                new MapQuantity(mapObject.Position.Z, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineZ)));
-        }
-
-        return new WaypointSet(waypoints);
+        return new WaypointSet(ObjectDerivedWaypoints.FromMapFile(_mapFile));
     }
 
     private MapBlendTileData? BuildBlendTileData()

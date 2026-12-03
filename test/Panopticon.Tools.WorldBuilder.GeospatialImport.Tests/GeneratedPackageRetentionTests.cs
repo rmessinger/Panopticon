@@ -11,8 +11,8 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 /// Proves import-scoped retention: an imported generated document saved with Save As
 /// Package after the temporary package is gone re-emits every generated-only member
 /// byte-identical, keeps compatible edits, fails closed before touching the target on
-/// conflicting edits, refuses legacy Save As, and leaves ordinary package open and save
-/// unchanged.
+/// conflicting edits, refuses legacy Save As, and an ordinary package open retains what the
+/// package carries while plain packages stay plain.
 /// </summary>
 public sealed class GeneratedPackageRetentionTests : IDisposable
 {
@@ -254,35 +254,36 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     }
 
     [Fact]
-    public void OrdinaryOpenAndSave_RemainUnchangedByRetention()
+    public void OrdinaryOpen_RetainsWhatThePackageCarries_AndPlainPackagesStayPlain()
     {
         var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
 
         var ordinary = EditorMap.OpenPackage(reference);
-        Assert.Null(ordinary.PackageContext?.Generated);
+        Assert.NotNull(ordinary.PackageContext?.Generated);
 
         var ordinarySaved = Path.Combine(_scratchRoot, "ordinary-saved");
         ordinary.SaveAsPackage(ordinarySaved);
 
-        var hashes = PackageAssetHashes.Compute(ordinarySaved);
-        Assert.DoesNotContain(hashes.Keys, key => PackageAssetHashes.GeneratedOnlyPrefixes.Any(key.StartsWith));
-        Assert.False(ordinary.IsDirty);
+        GeneratedPackageParity.AssertGeneratedMembersIdentical(reference, ordinarySaved);
 
-        // H6 boundary: the ordinary save still drops the package-only waypoints; retention
-        // must not reach this path.
-        var ordinaryWaypoints = new PackageReader(ordinarySaved).Read().Waypoints;
-        Assert.True(
-            ordinaryWaypoints is null || ordinaryWaypoints.Waypoints.Count == 0,
-            "the ordinary save of the reference package must carry no waypoints.");
+        var plain = NewMapFactory.Create(new NewMapParameters
+        {
+            PlayableWidth = 30,
+            PlayableHeight = 30,
+            InitialHeight = 10,
+            BorderWidth = 6,
+        });
+        var plainPackage = Path.Combine(_scratchRoot, "plain-package");
+        plain.SaveAsPackage(plainPackage);
 
-        var importDocument = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "temp-import")).Document!;
-        var importSaved = Path.Combine(_scratchRoot, "import-saved");
-        importDocument.SaveAsPackage(importSaved);
+        var plainReopened = EditorMap.OpenPackage(plainPackage);
+        Assert.Null(plainReopened.PackageContext?.Generated);
 
-        var importHashes = PackageAssetHashes.Compute(importSaved);
-        Assert.Equal(
-            PackageAssetHashes.KeysWithPrefix(importHashes, PackageAssetHashes.LegacyRetainedPrefix),
-            PackageAssetHashes.KeysWithPrefix(hashes, PackageAssetHashes.LegacyRetainedPrefix));
+        var plainSaved = Path.Combine(_scratchRoot, "plain-saved");
+        plainReopened.SaveAsPackage(plainSaved);
+
+        var plainHashes = PackageAssetHashes.Compute(plainSaved);
+        Assert.DoesNotContain(plainHashes.Keys, key => PackageAssetHashes.GeneratedOnlyPrefixes.Any(key.StartsWith));
     }
 
     [Fact]

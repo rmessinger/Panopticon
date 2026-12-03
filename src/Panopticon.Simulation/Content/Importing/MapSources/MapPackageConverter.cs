@@ -38,22 +38,23 @@ public static class MapPackageConverter
     }
 
     /// <summary>
-    /// Opens an H3 map package from a loose directory into a resident MapFile with companions.
+    /// Opens an H3 map package from a loose directory into a resident MapFile with companions,
+    /// retaining the package-only members the package carries so SavePackage can re-emit them; a
+    /// package without such members opens and saves exactly as before.
     /// Rejects archive-addressed paths with an UnsupportedAddressing diagnostic.
     /// </summary>
     public static MapPackageOpenResult OpenPackage(string packagePath, FileSystemEntry? entry = null) =>
-        OpenPackageCore(packagePath, entry, retainGeneratedContent: false);
+        OpenPackageCore(packagePath, entry);
 
     /// <summary>
-    /// Opens an H3 map package from a loose directory like OpenPackage and retains the
-    /// generated-only members (chunk materials, masks, imagery; geospatial transform, nodata
-    /// policy, palette; vectors; buildings) in the context so SavePackage can re-emit them.
-    /// Same contract and diagnostics as OpenPackage.
+    /// Opens an H3 map package from a loose directory like OpenPackage; the entry the unsaved
+    /// import factory (EditorMap.OpenPackageAsUnsaved) uses. Same contract and diagnostics as
+    /// OpenPackage.
     /// </summary>
     public static MapPackageOpenResult OpenPackageWithRetainedGeneratedContent(string packageDirectory) =>
-        OpenPackageCore(packageDirectory, null, retainGeneratedContent: true);
+        OpenPackageCore(packageDirectory, null);
 
-    private static MapPackageOpenResult OpenPackageCore(string packagePath, FileSystemEntry? entry, bool retainGeneratedContent)
+    private static MapPackageOpenResult OpenPackageCore(string packagePath, FileSystemEntry? entry)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packagePath);
 
@@ -192,7 +193,7 @@ public static class MapPackageConverter
             ObjectTypesByIndex = interchange.Objects?.Objects.Select(o => o.Type).ToArray(),
             ObjectTypesByStableId = interchange.Objects?.Objects.ToDictionary(o => o.StableId, o => o.Type, StringComparer.Ordinal),
             ObjectTypesByName = objectTypesByName,
-            Generated = retainGeneratedContent ? GeneratedPackageContent.Capture(interchange, mapFile) : null,
+            Generated = GeneratedPackageContent.Capture(interchange, mapFile),
         };
 
         return new MapPackageOpenResult(mapFile, mapIniContent, mapStrContent, context);
