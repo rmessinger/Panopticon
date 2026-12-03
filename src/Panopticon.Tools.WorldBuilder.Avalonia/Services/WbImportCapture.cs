@@ -168,6 +168,7 @@ internal static class WbImportCapture
             cancelDialog.ApplyOptions(manifestPath, "WbImportCapture", texturesPath, null);
             await cancelDialog.ShowDialog(window);
             await cancelDrive!;
+            await window.ApplyAcceptedImportAsync(cancelDialog);
             await CaptureAsync(window, "cancelled/main.png");
             WriteState(
                 outputDirectory,

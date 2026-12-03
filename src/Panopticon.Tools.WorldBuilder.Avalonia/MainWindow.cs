@@ -16,6 +16,7 @@ using Panopticon.Tools.WorldBuilder.Avalonia.Services;
 using Panopticon.Tools.WorldBuilder.Avalonia.ViewModels;
 using Panopticon.Tools.WorldBuilder.Avalonia.Views;
 using Panopticon.Tools.WorldBuilder.Core;
+using Panopticon.Tools.WorldBuilder.GeospatialImport;
 using Orientation = Avalonia.Layout.Orientation;
 
 namespace Panopticon.Tools.WorldBuilder.Avalonia;
@@ -114,7 +115,22 @@ public sealed class MainWindow : Window
     {
         if (dialog.AcceptedDocument is not { } candidate)
         {
-            return; // Discard, Cancel, failure, or a closed dialog: nothing changes.
+            switch (dialog.Outcome)
+            {
+                case GeospatialImportDialogOutcome.Discarded:
+                    _viewModel.StatusMessage = "Import discarded: the current map was kept.";
+                    break;
+
+                case GeospatialImportDialogOutcome.Cancelled:
+                    _viewModel.StatusMessage = "Import cancelled: the current map was kept.";
+                    break;
+
+                case GeospatialImportDialogOutcome.Failed:
+                    _viewModel.StatusMessage = "Import failed: see the import dialog for diagnostics.";
+                    break;
+            }
+
+            return; // Closed: leave the status unchanged.
         }
 
         if (!await PromptForUnsavedChangesAsync())

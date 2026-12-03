@@ -104,6 +104,9 @@ public sealed class GeospatialImportWindow : WbDialog
     /// <summary>The map name from the options, or the manifest file name without extension.</summary>
     public string AcceptedMapName { get; private set; } = string.Empty;
 
+    /// <summary>How the dialog ended; Closed until an outcome is reached.</summary>
+    public GeospatialImportDialogOutcome Outcome { get; private set; }
+
     /// <summary>Raised on the UI thread for every progress notification while the dialog is open.</summary>
     internal event Action<GeospatialImportProgress>? ProgressReported;
 
@@ -309,10 +312,13 @@ public sealed class GeospatialImportWindow : WbDialog
                 break;
 
             case GeospatialImportSessionState.Cancelled:
+                Outcome = GeospatialImportDialogOutcome.Cancelled;
                 ShowCancelled();
                 break;
 
             default:
+                // Failed also covers a session fault; the session settles faults as Failed.
+                Outcome = GeospatialImportDialogOutcome.Failed;
                 ShowFailed();
                 break;
         }
@@ -451,6 +457,7 @@ public sealed class GeospatialImportWindow : WbDialog
         var discard = SecondaryButton("Discard");
         discard.Click += (_, _) =>
         {
+            Outcome = GeospatialImportDialogOutcome.Discarded;
             _session.Discard();
             Close();
         };
@@ -668,6 +675,7 @@ public sealed class GeospatialImportWindow : WbDialog
         AcceptedMapName = _mapName is { Length: > 0 } name
             ? name
             : Path.GetFileNameWithoutExtension(_manifestPath);
+        Outcome = GeospatialImportDialogOutcome.Accepted;
         Close();
     }
 
