@@ -215,6 +215,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         private set => SetField(ref _canRedo, value);
     }
 
+    /// <summary>Increments on every change of the current document's undo stack.</summary>
+    public int UndoStateVersion { get; private set; }
+
     public bool ShowGrid
     {
         get => _showGrid;
@@ -279,7 +282,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         }
     }
 
-    private void OnUndoStackStateChanged(object? sender, EventArgs e) => RefreshUndoState();
+    private void OnUndoStackStateChanged(object? sender, EventArgs e)
+    {
+        UndoStateVersion++;
+        RefreshUndoState();
+        OnPropertyChanged(nameof(UndoStateVersion));
+    }
 
     private void RefreshUndoState()
     {

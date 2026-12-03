@@ -32,6 +32,7 @@ public sealed class MainWindow : Window
 
     private readonly EditorViewModel _viewModel = new();
     private readonly GameViewportRenderer _viewportRenderer;
+    private readonly WorldBuilderViewport _viewport;
     private readonly GameInstallation? _installation;
     private readonly StackPanel _leftPanelStack = new() { Spacing = 0 };
     private readonly ListBox _populationList = new() { MinHeight = 90, MaxHeight = 170 };
@@ -70,11 +71,11 @@ public sealed class MainWindow : Window
             Installation = installation,
         };
 
-        var viewport = new WorldBuilderViewport
+        _viewport = new WorldBuilderViewport
         {
             Renderer = _viewportRenderer,
         };
-        viewport.KeyEventReceived += keyEvent =>
+        _viewport.KeyEventReceived += keyEvent =>
         {
             if (keyEvent.IsDown)
             {
@@ -95,7 +96,7 @@ public sealed class MainWindow : Window
             _viewModel.StatusMessage = "No supported SAGE game installation found.";
         }
 
-        Content = BuildLayout(viewport);
+        Content = BuildLayout(_viewport);
     }
 
     /// <summary>View model access for the scripted import capture.</summary>
@@ -103,6 +104,9 @@ public sealed class MainWindow : Window
 
     /// <summary>Viewport renderer access for the scripted import capture.</summary>
     internal GameViewportRenderer ViewportRenderer => _viewportRenderer;
+
+    /// <summary>Viewport control access for the scripted roundtrip capture.</summary>
+    internal WorldBuilderViewport ViewportForCapture => _viewport;
 
     /// <summary>Opens the import dialog; shared by the menu path and the capture driver.</summary>
     internal GeospatialImportWindow CreateImportDialog() => new(_installation);
@@ -450,6 +454,7 @@ public sealed class MainWindow : Window
         base.OnOpened(e);
         NativeMenu.SetMenu(this, BuildNativeMenu());
         Services.WbImportCapture.TryStart(this);
+        Services.WbImportCapture.TryStartRoundtrip(this);
     }
 
     private NativeMenu BuildNativeMenu()
@@ -701,6 +706,10 @@ public sealed class MainWindow : Window
                 _viewModel.StatusMessage = _viewModel.ActiveTool?.Name ?? "Ready";
                 break;
 
+            case nameof(EditorViewModel.UndoStateVersion):
+                _viewportRenderer.RequestTerrainReload();
+                break;
+
             case nameof(EditorViewModel.ShowGrid):
                 _viewportRenderer.ShowGrid = _viewModel.ShowGrid;
                 break;
@@ -855,14 +864,23 @@ public sealed class MainWindow : Window
 
         try
         {
-            _viewModel.CurrentMap.Save();
-            _viewModel.StatusMessage = "Map saved.";
+            SaveActiveDocument();
         }
         catch (Exception ex)
         {
             await AppMessageBox.ShowAsync(this, "Save Error", ex.Message);
         }
     }
+
+    /// <summary>The Save command's body for a document that already has a path.</summary>
+    private void SaveActiveDocument()
+    {
+        _viewModel.CurrentMap!.Save();
+        _viewModel.StatusMessage = "Map saved.";
+    }
+
+    /// <summary>Runs the Save command's body without dialogs; capture seam.</summary>
+    internal void SaveForCapture() => SaveActiveDocument();
 
     private async void OnMenuSaveAsPackage(object? sender, EventArgs e) => await OnMenuSaveAsPackageAsync();
 
@@ -930,13 +948,37 @@ public sealed class MainWindow : Window
         try
         {
             var path = folders[0].Path.LocalPath;
-            _viewModel.CurrentMap.SaveAsPackage(path);
+            SaveAsPackageTo(path);
             _viewModel.StatusMessage = $"Saved package: {Path.GetFileName(path)}";
         }
         catch (Exception ex)
         {
             await AppMessageBox.ShowAsync(this, "Save As Package Error", ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Saves the active document as a package at the given path. The 3D preview loads
+    /// saved packages only, so the first package save of a document also loads the scene
+    /// on the same document instance while the undo history and the bound import report
+    /// stay as they are; a document that already has a path is saved without a reload.
+    /// </summary>
+    private void SaveAsPackageTo(string path)
+    {
+        var map = _viewModel.CurrentMap!;
+        var isFirstPackageSave = map.FilePath is null;
+        map.SaveAsPackage(path);
+        if (isFirstPackageSave)
+        {
+            _viewportRenderer.LoadMap(map);
+        }
+    }
+
+    /// <summary>Runs Save As Package to a fixed directory without dialogs; capture seam.</summary>
+    internal void SaveAsPackageForCapture(string directory)
+    {
+        SaveAsPackageTo(directory);
+        _viewModel.StatusMessage = $"Saved package: {Path.GetFileName(directory)}";
     }
 
     private async void OnMenuSaveAs(object? sender, EventArgs e) => await OnMenuSaveAsAsync();

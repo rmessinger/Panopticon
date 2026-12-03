@@ -29,7 +29,7 @@ namespace Panopticon.Tools.WorldBuilder.Avalonia.Services;
 /// cancel, error) plus a text dump of the native menu, so screenshot and GIF evidence can
 /// be produced per docs/screenshots.md. Activated with --wb-import-capture; inert otherwise.
 /// </summary>
-internal static class WbImportCapture
+internal static partial class WbImportCapture
 {
     /// <summary>
     /// Texture bindings for the capture imports. The fixture maps its plaza zone to the

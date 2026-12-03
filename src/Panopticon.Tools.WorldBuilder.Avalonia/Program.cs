@@ -87,6 +87,29 @@ internal static class Program
             Services.WbImportCapture.Request(outputDirectory, manifestPath);
         }
 
+        // --wb-import-roundtrip <outputDirectory> <manifestPath>: scripted roundtrip capture
+        // of the R4 milestone on one imported document through the real UI (Xvfb): import,
+        // first Save As Package, viewport pointer edits, undo and redo, a second save, a
+        // fresh reopen, real play, waypoint identity, and a cancelled-import byte-identity
+        // check; PNG frames and state files per stage, then exits.
+        var roundtripIndex = Array.FindIndex(
+            args,
+            a => a.Equals("--wb-import-roundtrip", StringComparison.OrdinalIgnoreCase));
+        if (roundtripIndex >= 0)
+        {
+            var outputDirectory = roundtripIndex + 1 < args.Length ? args[roundtripIndex + 1] : null;
+            var manifestPath = roundtripIndex + 2 < args.Length ? args[roundtripIndex + 2] : null;
+            if (outputDirectory is null || manifestPath is null)
+            {
+                Console.Error.WriteLine(
+                    "usage: --wb-import-roundtrip <outputDirectory> <manifestPath>");
+                Environment.Exit(2);
+                return;
+            }
+
+            Services.WbImportCapture.RequestRoundtrip(outputDirectory, manifestPath);
+        }
+
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
