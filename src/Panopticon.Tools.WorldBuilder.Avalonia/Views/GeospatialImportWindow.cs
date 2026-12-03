@@ -74,6 +74,8 @@ public sealed class GeospatialImportWindow : WbDialog
 
     private readonly Image _terrainImage = PreviewImage();
     private readonly Image _imageryImage = PreviewImage();
+    private readonly TextBlock _waypointHint = Hint(
+        "Package-only waypoints are not shown in the editor and are not re-emitted by Save As Package.");
     private readonly TextBlock _imageryEmptyText = new()
     {
         Text = "No imagery in this package",
@@ -471,7 +473,11 @@ public sealed class GeospatialImportWindow : WbDialog
 
         var summaryScroll = new ScrollViewer
         {
-            Content = _summaryText,
+            Content = new StackPanel
+            {
+                Spacing = 10,
+                Children = { _summaryText, _waypointHint },
+            },
         };
         Grid.SetColumn(summaryScroll, 4);
 
@@ -584,7 +590,7 @@ public sealed class GeospatialImportWindow : WbDialog
             $"Extent: {summary.ExtentXGameUnits.ToString("0.#", invariant)} x {summary.ExtentYGameUnits.ToString("0.#", invariant)} game units",
             $"Chunks: {summary.ChunkCount} ({summary.ChunksX} x {summary.ChunksY})",
             $"Objects: {summary.ObjectCount}",
-            $"Waypoints: {summary.WaypointCount}",
+            $"Editor-visible waypoints: {summary.EditorVisibleWaypointCount}",
             $"Imagery: {(summary.HasImagery ? "yes" : "no")}",
             $"Buildings: {(summary.HasBuildings ? "yes" : "no")}",
             $"{summary.ErrorCount} error(s), {summary.WarningCount} warning(s)",

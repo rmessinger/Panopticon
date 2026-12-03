@@ -177,13 +177,37 @@ internal static class WbImportCapture
                 ReferenceState("CurrentMap", window.ViewModel.CurrentMap));
 
             // f. Error: a manifest path that does not exist fails the import.
+            var beforeError = window.ViewModel.CurrentMap;
             var errorDialog = window.CreateImportDialog();
             Task? errorDrive = null;
             errorDialog.Opened += (_, _) => errorDrive = DriveErrorAsync(errorDialog);
             errorDialog.ApplyOptions(Path.Combine(outputDirectory, "missing-manifest.json"), null, null, null);
             await errorDialog.ShowDialog(window);
             await errorDrive!;
+            await window.ApplyAcceptedImportAsync(errorDialog);
             await CaptureAsync(window, "error/main.png");
+            WriteState(
+                outputDirectory,
+                "error",
+                window.ViewModel.StatusMessage,
+                ReferenceState("CurrentMap before", beforeError),
+                ReferenceState("CurrentMap after", window.ViewModel.CurrentMap),
+                $"Dialog outcome: {errorDialog.Outcome}");
+            if (window.ViewModel.StatusMessage != "Import failed: see the import dialog for diagnostics.")
+            {
+                throw new InvalidOperationException(
+                    $"The error scenario status was '{window.ViewModel.StatusMessage}'.");
+            }
+
+            if (!ReferenceEquals(beforeError, window.ViewModel.CurrentMap))
+            {
+                throw new InvalidOperationException("The error scenario replaced the current map.");
+            }
+
+            if (errorDialog.Outcome != GeospatialImportDialogOutcome.Failed)
+            {
+                throw new InvalidOperationException($"The error scenario ended in the {errorDialog.Outcome} state.");
+            }
 
             // g. Manifest of every produced file, then a clean shutdown.
             File.WriteAllLines(Path.Combine(outputDirectory, "capture-manifest.txt"), Produced);

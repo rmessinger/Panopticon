@@ -36,7 +36,7 @@ public sealed record GeospatialImportPreviewSummary
         ChunksY = chunksY;
         ChunkCount = chunkCount;
         ObjectCount = objectCount;
-        WaypointCount = waypointCount;
+        EditorVisibleWaypointCount = waypointCount;
         ErrorCount = errorCount;
         WarningCount = warningCount;
         HasImagery = hasImagery;
@@ -69,15 +69,15 @@ public sealed record GeospatialImportPreviewSummary
     public int ObjectCount { get; }
 
     /// <summary>
-    /// Map objects that are named waypoints: objects in the document's ObjectsList whose
-    /// TypeName equals <c>Panopticon.Scripting.Waypoint.ObjectTypeName</c> or starts with
-    /// <c>*Waypoints/</c>. The converter places waypoint-typed objects only for declared
+    /// Named waypoint objects present in the editor model: objects in the document's
+    /// ObjectsList whose TypeName equals <c>Panopticon.Scripting.Waypoint.ObjectTypeName</c>
+    /// or starts with <c>*Waypoints/</c>. Mapped package waypoints instead become the
+    /// WaypointSet of the interchange, which the editor model does not hold, so they stay
+    /// out of this count; the converter places waypoint-typed objects only for declared
     /// skirmish slots (AssetReference with Waypoint.ObjectTypeName carrying waypointID and
-    /// waypointName); mapped waypoint features instead become the WaypointSet of the
-    /// interchange and never appear in ObjectsList, so a map whose only waypoints are
-    /// mapped KML points reports 0.
+    /// waypointName), so a map whose only waypoints are mapped KML points reports 0.
     /// </summary>
-    public int WaypointCount { get; }
+    public int EditorVisibleWaypointCount { get; }
 
     /// <summary>Error-severity import diagnostics plus non-cleanup stage diagnostics.</summary>
     public int ErrorCount { get; }

@@ -341,7 +341,7 @@ public sealed class WorldBuilderGeospatialImportSessionTests : IDisposable
         // WaypointSet and never materialize into the document, so this fixture document
         // carries no objects at all and the waypoint count is 0.
         Assert.Empty(objects);
-        Assert.Equal(0, summary.WaypointCount);
+        Assert.Equal(0, summary.EditorVisibleWaypointCount);
 
         var expectedErrors = result.ImportDiagnostics.Count(diagnostic => diagnostic.Severity == GeoSeverity.Error)
             + result.Diagnostics.Count(diagnostic => diagnostic.Stage != GeospatialImportStage.Cleanup);

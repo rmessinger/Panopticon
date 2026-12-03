@@ -613,7 +613,8 @@ DISPLAY=:104 CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer General
 Output layout: `menu.txt` (native menu headers), `textures.json` (the plaza material
 binding the capture imports with), `frames/<scenario>/*.png` for initial, progress,
 progress-decline, preview, preview-decline, accepted, discard, prompt, declined,
-cancel-progress, cancelled, and error, `<scenario>/state.txt` next to the frames, and
+cancel-progress, cancelled, and error, a `<scenario>/state.txt` next to the frames for
+accepted, discard, declined, cancelled, and error, and
 `capture-manifest.txt` listing every produced file with its pixel size. An import that ends
 in an unexpected cancelled or failed outcome is captured under `frames/outcome*/` and fails
 the run. A failure writes `capture-error.txt` and exits non-zero. GIF assembly orders the
