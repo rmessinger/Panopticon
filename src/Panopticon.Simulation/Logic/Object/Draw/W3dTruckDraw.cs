@@ -12,9 +12,12 @@ public sealed class W3dTruckDraw : W3dModelDraw
 
     private readonly (string name, bool affectedBySteering)[] _boneList;
 
-    private float _tireRollDegrees;
+    private float _tireRollRadians;
 
-    internal float TireRollDegrees => _tireRollDegrees;
+    /// <summary>Roll applied to every tire bone, in radians, unwrapped.</summary>
+    internal float TireRollRadians => _tireRollRadians;
+
+    internal float TireRotationMultiplier => _data.TireRotationMultiplier;
 
     internal W3dTruckDraw(W3dTruckDrawModuleData data, Drawable drawable, IGameEngine gameEngine)
         : base(data, drawable, gameEngine)
@@ -52,10 +55,11 @@ public sealed class W3dTruckDraw : W3dModelDraw
         var physics = GameObject?.FindBehavior<PhysicsBehavior>();
         if (physics != null)
         {
-            _tireRollDegrees = _data.TireRotationMultiplier * physics.ForwardTravelDistance;
+            // TireRotationMultiplier is radians per world unit: the original engine adds
+            // multiplier x speed (distance per logic frame) straight into the tire bone's
+            // Rotate_Y angle, so the product is never converted from degrees.
+            _tireRollRadians = _data.TireRotationMultiplier * physics.ForwardTravelDistance;
         }
-
-        var roll = _tireRollDegrees;
 
         foreach (var (boneName, affectedBySteering) in _boneList)
         {
@@ -74,7 +78,7 @@ public sealed class W3dTruckDraw : W3dModelDraw
             }
 
             boneInstance.AnimatedOffset.Rotation = Quaternion.CreateFromYawPitchRoll(0, 0, yaw);
-            boneInstance.AnimatedOffset.Rotation *= Quaternion.CreateFromYawPitchRoll(MathUtility.ToRadians(roll), 0, 0);
+            boneInstance.AnimatedOffset.Rotation *= TireRollQuaternion(_tireRollRadians);
         }
     }
 
@@ -103,6 +107,12 @@ public sealed class W3dTruckDraw : W3dModelDraw
         base.Load(reader);
         reader.EndObject();
     }
+
+    /// <summary>
+    /// Rotation about the model's +Y axle (model space: +X forward, +Z up). A positive angle moves
+    /// the top of the tire toward +X, the same axis and sign as the engine's Rotate_Y.
+    /// </summary>
+    internal static Quaternion TireRollQuaternion(float radians) => Quaternion.CreateFromAxisAngle(Vector3.UnitY, radians);
 }
 
 /// <summary>

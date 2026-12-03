@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
@@ -41,6 +42,15 @@ public sealed class WheelTyreModelTests
     private const string DozerDefinitionName = "AmericaVehicleDozer";
 
     private const string HumveeDefinitionName = "AmericaVehicleHumvee";
+
+    /// <summary>Measured dozer tyre hub offsets (instance space), as in WheelContactPointsTests.</summary>
+    private const float RearAxleForward = -14.491f;
+
+    private const float FrontAxleForward = -1.578f;
+
+    private const float LeftLateral = -7.109f;
+
+    private const float RightLateral = 7.187f;
 
     [GameFact(SageGame.CncGenerals)]
     public void Dozer_CachedContactsMatchAFreshResolution()
@@ -126,6 +136,130 @@ public sealed class WheelTyreModelTests
             var outOfRange = new WheelTyreModel([new WheelTyreModel.TyreMesh(1000, [Vector3.Zero], new WheelTyreModel.TyreBound(Vector3.Zero, 1f))]);
             AssertFootprintAllocatesNothing(instance, outOfRange, pose, expected: false);
         });
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void Dozer_ImportedEntry_HasRestEnvelope()
+    {
+        WithLoadedGame(game =>
+        {
+            var dozer = StartDrawable(game, DozerDefinitionName);
+            var instance = FirstW3dModelInstance(dozer);
+            Assert.NotNull(instance);
+
+            var entry = WheelTyreModel.GetOrImport(instance!.Model, game.AssetStore.LoadContext);
+            Assert.True(entry.HasRestEnvelope);
+
+            var restContacts = entry.RestContacts!;
+            Assert.Equal(4, restContacts.Length);
+            Assert.All(entry.EffectiveRadii!, radius => Assert.InRange(radius, 3.31f, 3.34f));
+
+            for (var index = 0; index < restContacts.Length; index++)
+            {
+                Assert.Equal(0.026f, restContacts[index].Z, 3);
+            }
+        });
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void RestEnvelope_RejectsDegenerateTyres_KeepsValidRings()
+    {
+        WithLoadedGame(game =>
+        {
+            var dozer = StartDrawable(game, DozerDefinitionName);
+            var instance = FirstW3dModelInstance(dozer);
+            Assert.NotNull(instance);
+
+            var entry = WheelTyreModel.GetOrImport(instance!.Model, game.AssetStore.LoadContext);
+            Assert.Equal(4, entry.Tyres.Count);
+            Assert.True(entry.HasRestEnvelope);
+
+            var boneIndices = entry.Tyres.Select(tyre => tyre.BoneIndex).ToArray();
+
+            // Valid square rings on the dozer's tire bones: every degenerate case below swaps only the first tyre.
+            var validRings = boneIndices
+                .Select(boneIndex => new WheelTyreModel.TyreMesh(boneIndex, SquareRing(), new WheelTyreModel.TyreBound(Vector3.Zero, 1f)))
+                .ToArray();
+
+            var withBadBone = (WheelTyreModel.TyreMesh[])validRings.Clone();
+            withBadBone[0] = new WheelTyreModel.TyreMesh(int.MaxValue, SquareRing(), new WheelTyreModel.TyreBound(Vector3.Zero, 1f));
+            var badBone = WheelTyreModel.TryComputeRestEnvelope(instance.Model, withBadBone, out _, out _);
+            Assert.False(badBone);
+            Console.WriteLine($"r3-g10 pose-envelope: bone index {int.MaxValue} rejected: {badBone}");
+
+            var withEmptyVertices = (WheelTyreModel.TyreMesh[])validRings.Clone();
+            withEmptyVertices[0] = new WheelTyreModel.TyreMesh(boneIndices[0], [], new WheelTyreModel.TyreBound(Vector3.Zero, 1f));
+            var emptyVertices = WheelTyreModel.TryComputeRestEnvelope(instance.Model, withEmptyVertices, out _, out _);
+            Assert.False(emptyVertices);
+            Console.WriteLine($"r3-g10 pose-envelope: empty vertex ring rejected: {emptyVertices}");
+
+            var repeatedPoint = new[] { Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero };
+            var withZeroRadius = (WheelTyreModel.TyreMesh[])validRings.Clone();
+            withZeroRadius[0] = new WheelTyreModel.TyreMesh(boneIndices[0], repeatedPoint, new WheelTyreModel.TyreBound(Vector3.Zero, 1f));
+            var zeroRadius = WheelTyreModel.TryComputeRestEnvelope(instance.Model, withZeroRadius, out _, out _);
+            Assert.False(zeroRadius);
+            Console.WriteLine($"r3-g10 pose-envelope: zero-radius point ring rejected: {zeroRadius}");
+
+            var accepted = WheelTyreModel.TryComputeRestEnvelope(instance.Model, validRings, out var contacts, out var radii);
+            Assert.True(accepted);
+            Assert.Equal(4, contacts.Length);
+            Assert.All(radii, radius => Assert.InRange(radius, 2f - 1e-4f, 2f + 1e-4f));
+
+            // Each contact is the ring's bottom corners' mean (0, 0, -2 in vertex space) posed by the bone
+            // chain: x/y at the hub, i.e. the measured axle offsets.
+            for (var index = 0; index < validRings.Length; index++)
+            {
+                var rest = RestChain(instance.Model.BoneHierarchy.Bones[validRings[index].BoneIndex]);
+                var expected = Vector3.Transform(new Vector3(0f, 0f, -2f), rest);
+
+                Assert.InRange(contacts[index].X, expected.X - 1e-3f, expected.X + 1e-3f);
+                Assert.InRange(contacts[index].Y, expected.Y - 1e-3f, expected.Y + 1e-3f);
+                Assert.InRange(contacts[index].Z, expected.Z - 1e-3f, expected.Z + 1e-3f);
+
+                Assert.InRange(contacts[index].X, RearAxleForward - 0.05f, FrontAxleForward + 0.05f);
+                Assert.InRange(contacts[index].Y, LeftLateral - 0.05f, RightLateral + 0.05f);
+            }
+
+            Console.WriteLine($"r3-g10 pose-envelope: four synthetic square rings accepted, radii {radii.Min().ToString("F4", CultureInfo.InvariantCulture)}..{radii.Max().ToString("F4", CultureInfo.InvariantCulture)}");
+
+            var threeTyres = validRings.Take(3).ToArray();
+            var rejected = WheelTyreModel.TryComputeRestEnvelope(instance.Model, threeTyres, out _, out _);
+            Assert.False(rejected);
+            Console.WriteLine($"r3-g10 pose-envelope: three-tyre list rejected: {rejected}");
+        });
+    }
+
+    /// <summary>An octagon-free synthetic ring: a box with bottom corners at z -2, top at z +2, 8 vertices.</summary>
+    private static Vector3[] SquareRing()
+    {
+        var corners = new Vector3[8];
+        var index = 0;
+
+        foreach (var x in new[] { -2f, 2f })
+        {
+            foreach (var y in new[] { -1f, 1f })
+            {
+                foreach (var z in new[] { -2f, 2f })
+                {
+                    corners[index++] = new Vector3(x, y, z);
+                }
+            }
+        }
+
+        return corners;
+    }
+
+    /// <summary>Bind-pose transform of a bone relative to the model root (mirrors WheelTyreModel.RestChain).</summary>
+    private static Matrix4x4 RestChain(ModelBone bone)
+    {
+        var rest = bone.Transform.Matrix;
+
+        for (var parent = bone.Parent; parent != null; parent = parent.Parent)
+        {
+            rest *= parent.Transform.Matrix;
+        }
+
+        return rest;
     }
 
     /// <summary>Warms the footprint, then asserts that 10,000 calls allocate no managed memory on this thread.</summary>

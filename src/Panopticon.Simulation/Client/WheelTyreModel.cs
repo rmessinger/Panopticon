@@ -17,7 +17,9 @@ namespace Panopticon.Client;
 /// <summary>
 /// The tyre meshes of one model, CPU-imported once and shared by every drawable of that model.
 /// Each tyre carries a bounding sphere in its vertex space that encloses every imported vertex.
-/// A failed import is permanent for the model and logged once.
+/// A failed import is permanent for the model and logged once. Each tyre also carries its rest
+/// envelope (contact and effective radius in model units), computed once from the bind-pose
+/// hierarchy.
 /// </summary>
 internal sealed class WheelTyreModel
 {
@@ -29,12 +31,31 @@ internal sealed class WheelTyreModel
     private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
     internal WheelTyreModel(IReadOnlyList<TyreMesh> tyres)
+        : this(tyres, restContacts: null, effectiveRadii: null)
+    {
+    }
+
+    private WheelTyreModel(IReadOnlyList<TyreMesh> tyres, Vector3[]? restContacts, float[]? effectiveRadii)
     {
         Tyres = tyres;
+        RestContacts = restContacts;
+        EffectiveRadii = effectiveRadii;
     }
 
     /// <summary>Selected tyres in sub-object order; empty when the import failed.</summary>
     public IReadOnlyList<TyreMesh> Tyres { get; }
+
+    /// <summary>
+    /// Per-tyre contact in instance space at the rest pose, in <see cref="Tyres"/> order, or null when
+    /// any tyre lacks a trustworthy rest ring (such models keep the posed-vertex contacts).
+    /// </summary>
+    internal Vector3[]? RestContacts { get; }
+
+    /// <summary>Per-tyre effective radius in model units: ring mid-height above its rest contact.</summary>
+    internal float[]? EffectiveRadii { get; }
+
+    /// <summary>True when <see cref="RestContacts"/> was computed for exactly four tyres.</summary>
+    internal bool HasRestEnvelope => RestContacts != null;
 
     /// <summary>The cached entry for the model, or null when the model has not been imported yet.</summary>
     public static WheelTyreModel? TryGetCached(Model model)
@@ -110,7 +131,90 @@ internal sealed class WheelTyreModel
             return new WheelTyreModel([]);
         }
 
-        return new WheelTyreModel(SelectTyres(model, imported));
+        var tyres = SelectTyres(model, imported);
+        var envelope = TryComputeRestEnvelope(model, tyres, out var restContacts, out var effectiveRadii);
+
+        return new WheelTyreModel(tyres, envelope ? restContacts : null, envelope ? effectiveRadii : null);
+    }
+
+    /// <summary>
+    /// Rest envelope of exactly four tyres in instance space: each tyre's vertex ring posed by its
+    /// bind-pose bone chain (every animated offset at identity), contact = lowest band mean, hub =
+    /// mid height of the ring's Z extent (robust to duplicated vertices), radius = hub height above
+    /// that contact. False unless every tyre yields a finite contact and a
+    /// positive radius; the caller then keeps the posed-vertex path. Spin (axle through the hub) and
+    /// steering (vertical axis through the hub) leave a point below the hub unchanged; placement through
+    /// the parent chain and the root scale are in the bind matrices.
+    /// </summary>
+    internal static bool TryComputeRestEnvelope(Model model, IReadOnlyList<TyreMesh> tyres, out Vector3[] restContacts, out float[] effectiveRadii)
+    {
+        restContacts = [];
+        effectiveRadii = [];
+
+        if (tyres.Count != WheelContactPoints.TyreCount)
+        {
+            return false;
+        }
+
+        var bones = model.BoneHierarchy.Bones;
+        restContacts = new Vector3[tyres.Count];
+        effectiveRadii = new float[tyres.Count];
+
+        for (var index = 0; index < tyres.Count; index++)
+        {
+            var tyre = tyres[index];
+
+            if (tyre.BoneIndex < 0 || tyre.BoneIndex >= bones.Length || tyre.Vertices.Length == 0)
+            {
+                return false;
+            }
+
+            var rest = RestChain(bones[tyre.BoneIndex]);
+            var posed = new Vector3[tyre.Vertices.Length];
+            var lowest = float.MaxValue;
+            var highest = float.MinValue;
+
+            for (var vertex = 0; vertex < posed.Length; vertex++)
+            {
+                posed[vertex] = Vector3.Transform(tyre.Vertices[vertex], rest);
+                lowest = MathF.Min(lowest, posed[vertex].Z);
+                highest = MathF.Max(highest, posed[vertex].Z);
+            }
+
+            if (!WheelContactPoints.TryGetLowestBandContact(posed, out var contact))
+            {
+                return false;
+            }
+
+            var hubHeight = (lowest + highest) / 2f;
+            var radius = hubHeight - contact.Z;
+
+            if (!float.IsFinite(radius) || radius <= 0f || !float.IsFinite(contact.X) || !float.IsFinite(contact.Y) || !float.IsFinite(contact.Z))
+            {
+                return false;
+            }
+
+            restContacts[index] = contact;
+            effectiveRadii[index] = radius;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Bind-pose transform of a bone relative to the model root: its local bind matrix times the parent
+    /// chain, the same composition ModelInstance.Update applies to the animated offsets.
+    /// </summary>
+    private static Matrix4x4 RestChain(ModelBone bone)
+    {
+        var rest = bone.Transform.Matrix;
+
+        for (var parent = bone.Parent; parent != null; parent = parent.Parent)
+        {
+            rest *= parent.Transform.Matrix;
+        }
+
+        return rest;
     }
 
     private static List<TyreMesh> SelectTyres(Model model, ImportedModel imported)

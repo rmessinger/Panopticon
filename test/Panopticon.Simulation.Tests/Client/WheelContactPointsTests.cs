@@ -164,6 +164,250 @@ public sealed class WheelContactPointsTests
         });
     }
 
+    [GameFact(SageGame.CncGenerals)]
+    public void Dozer_RestEnvelope_MatchesAuthoredStanceAndResolverContacts()
+    {
+        WithLoadedGame(game =>
+        {
+            var dozer = StartDrawable(game, DozerDefinitionName);
+            var modelInstance = FirstW3dModelInstance(dozer);
+            Assert.NotNull(modelInstance);
+
+            var entry = WheelTyreModel.GetOrImport(modelInstance!.Model, game.AssetStore.LoadContext);
+            Assert.True(entry.HasRestEnvelope);
+
+            Assert.All(entry.EffectiveRadii!, radius => Assert.InRange(radius, 3.31f, 3.34f));
+
+            var restContacts = entry.RestContacts!;
+            Assert.Equal(4, restContacts.Length);
+            Assert.All(restContacts, contact => Assert.InRange(contact.Z, 0.026f - 0.005f, 0.026f + 0.005f));
+
+            // The authored stance: two axles at the measured forward offsets, one tyre on each side.
+            var expectedPairs = new[]
+            {
+                new Vector2(RearAxleForward, LeftLateral),
+                new Vector2(RearAxleForward, RightLateral),
+                new Vector2(FrontAxleForward, LeftLateral),
+                new Vector2(FrontAxleForward, RightLateral),
+            }.OrderBy(pair => pair.X).ThenBy(pair => pair.Y).ToArray();
+
+            var actualPairs = restContacts.Select(contact => new Vector2(contact.X, contact.Y))
+                .OrderBy(pair => pair.X).ThenBy(pair => pair.Y).ToArray();
+
+            for (var index = 0; index < expectedPairs.Length; index++)
+            {
+                Assert.InRange(actualPairs[index].X, expectedPairs[index].X - OffsetTolerance, expectedPairs[index].X + OffsetTolerance);
+                Assert.InRange(actualPairs[index].Y, expectedPairs[index].Y - OffsetTolerance, expectedPairs[index].Y + OffsetTolerance);
+            }
+
+            // With the toggle at its default the resolver serves the envelope contacts verbatim.
+            var contacts = new Vector3[4];
+            Assert.True(new WheelContactPoints().TryGetContacts(modelInstance, game.AssetStore.LoadContext, contacts), "dozer must resolve four tyre contacts.");
+
+            for (var index = 0; index < 4; index++)
+            {
+                Assert.Equal(restContacts[index].X, contacts[index].X);
+                Assert.Equal(restContacts[index].Y, contacts[index].Y);
+                Assert.Equal(restContacts[index].Z, contacts[index].Z);
+            }
+        });
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void Dozer_RestEnvelope_IsInvariantToRoll_WhileTheMeshSpins()
+    {
+        WithLoadedGame(game =>
+        {
+            var dozer = StartDrawable(game, DozerDefinitionName);
+            var modelInstance = FirstW3dModelInstance(dozer);
+            Assert.NotNull(modelInstance);
+
+            var truckDraw = FirstW3dTruckDraw(dozer);
+            Assert.NotNull(truckDraw);
+            var tireBone = truckDraw!.FindBoneInstance("TIRE01");
+            Assert.NotNull(tireBone);
+
+            var physics = dozer.FindBehavior<PhysicsBehavior>();
+            Assert.NotNull(physics);
+
+            var entry = WheelTyreModel.GetOrImport(modelInstance!.Model, game.AssetStore.LoadContext);
+            Assert.True(entry.HasRestEnvelope);
+            var tire01 = TyreIndexOfBone(modelInstance, entry, "TIRE01");
+            Assert.True(tire01 >= 0, "the dozer import must contain a TIRE01 tyre.");
+
+            var resolver = new WheelContactPoints();
+            var rest = new Vector3[4];
+            Assert.True(resolver.TryGetContacts(modelInstance, game.AssetStore.LoadContext, rest));
+
+            var multiplier = truckDraw.TireRotationMultiplier;
+            var stepDistance = (MathF.PI / 180f) / multiplier;
+            var previousRotation = tireBone!.AnimatedOffset.Rotation;
+            var maxDrift = 0f;
+            var visibleMinZ = float.MaxValue;
+            var visibleMaxZ = float.MinValue;
+
+            var previousToggle = WheelContactPoints.RestEnvelopeEnabled;
+            WheelContactPoints.RestEnvelopeEnabled = true;
+
+            try
+            {
+                var contacts = new Vector3[4];
+
+                for (var step = 1; step <= 90; step++)
+                {
+                    var yaw = dozer.Yaw;
+                    var forward = new Vector3(MathF.Cos(yaw), MathF.Sin(yaw), 0f);
+                    physics!.AddForwardTravel(forward * stepDistance, yaw);
+                    Step(game, dozer);
+
+                    // The draw module visibly spins the tire mesh: one degree of roll per step.
+                    var currentRotation = tireBone.AnimatedOffset.Rotation;
+                    Assert.NotEqual(previousRotation, currentRotation);
+                    previousRotation = currentRotation;
+                    Assert.InRange(truckDraw.TireRollRadians, (multiplier * step * stepDistance) - 1e-3f, (multiplier * step * stepDistance) + 1e-3f);
+
+                    // The envelope contacts do not move with the roll.
+                    Assert.True(resolver.TryGetContacts(modelInstance, game.AssetStore.LoadContext, contacts), "dozer must resolve four tyre contacts.");
+
+                    for (var index = 0; index < 4; index++)
+                    {
+                        maxDrift = MathF.Max(maxDrift, MathF.Abs(contacts[index].X - rest[index].X));
+                        maxDrift = MathF.Max(maxDrift, MathF.Abs(contacts[index].Y - rest[index].Y));
+                        maxDrift = MathF.Max(maxDrift, MathF.Abs(contacts[index].Z - rest[index].Z));
+
+                        Assert.True(MathF.Abs(contacts[index].X - rest[index].X) <= 1e-4f, $"contact {index} X drifted at step {step}.");
+                        Assert.True(MathF.Abs(contacts[index].Y - rest[index].Y) <= 1e-4f, $"contact {index} Y drifted at step {step}.");
+                        Assert.True(MathF.Abs(contacts[index].Z - rest[index].Z) <= 1e-4f, $"contact {index} Z drifted at step {step}.");
+                    }
+
+                    // The posed mesh really does spin: track its lowest vertex across all four tyres.
+                    foreach (var tyre in entry.Tyres)
+                    {
+                        var transform = modelInstance.RelativeBoneTransforms[tyre.BoneIndex];
+                        var lowest = float.MaxValue;
+
+                        foreach (var vertex in tyre.Vertices)
+                        {
+                            lowest = MathF.Min(lowest, Vector3.Transform(vertex, transform).Z);
+                        }
+
+                        visibleMinZ = MathF.Min(visibleMinZ, lowest);
+                        visibleMaxZ = MathF.Max(visibleMaxZ, lowest);
+                    }
+                }
+
+                Assert.True(visibleMaxZ - visibleMinZ >= 0.2f, $"the visible tire corners must move: Z range [{visibleMinZ:F3}, {visibleMaxZ:F3}].");
+                Console.WriteLine(
+                    $"r3-g10 pose-envelope: roll sweep 90 steps, resolver contact drift {maxDrift.ToString("F6", CultureInfo.InvariantCulture)}, "
+                    + $"visible mesh corner Z range [{visibleMinZ.ToString("F3", CultureInfo.InvariantCulture)}, {visibleMaxZ.ToString("F3", CultureInfo.InvariantCulture)}]");
+
+                // Control: legacy contacts from the posed spinning vertices must follow the polygon.
+                WheelContactPoints.RestEnvelopeEnabled = false;
+
+                var controlMinZ = float.MaxValue;
+                var controlMaxZ = float.MinValue;
+
+                for (var step = 91; step <= 180; step++)
+                {
+                    var yaw = dozer.Yaw;
+                    var forward = new Vector3(MathF.Cos(yaw), MathF.Sin(yaw), 0f);
+                    physics!.AddForwardTravel(forward * stepDistance, yaw);
+                    Step(game, dozer);
+
+                    Assert.True(resolver.TryGetContacts(modelInstance, game.AssetStore.LoadContext, contacts));
+                    var contactZ = contacts[tire01].Z;
+                    controlMinZ = MathF.Min(controlMinZ, contactZ);
+                    controlMaxZ = MathF.Max(controlMaxZ, contactZ);
+                }
+
+                Assert.True(controlMaxZ - controlMinZ >= 0.25f, $"legacy contacts must follow the spinning polygon: TIRE01 Z range [{controlMinZ:F3}, {controlMaxZ:F3}].");
+                Console.WriteLine(
+                    $"r3-g10 pose-envelope: control (posed vertices) contact Z range [{controlMinZ.ToString("F3", CultureInfo.InvariantCulture)}, {controlMaxZ.ToString("F3", CultureInfo.InvariantCulture)}]");
+            }
+            finally
+            {
+                WheelContactPoints.RestEnvelopeEnabled = previousToggle;
+            }
+        });
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void Dozer_RestEnvelope_IsInvariantToSteering()
+    {
+        WithLoadedGame(game =>
+        {
+            var dozer = StartDrawable(game, DozerDefinitionName);
+            var modelInstance = FirstW3dModelInstance(dozer);
+            Assert.NotNull(modelInstance);
+
+            var resolver = new WheelContactPoints();
+            var rest = new Vector3[4];
+            Assert.True(resolver.TryGetContacts(modelInstance, game.AssetStore.LoadContext, rest));
+
+            try
+            {
+                dozer.SteeringWheelsYaw = 0.5f;
+                Step(game, dozer);
+
+                var steered = new Vector3[4];
+                Assert.True(resolver.TryGetContacts(modelInstance, game.AssetStore.LoadContext, steered));
+
+                var maxDeviation = 0f;
+
+                for (var index = 0; index < 4; index++)
+                {
+                    maxDeviation = MathF.Max(maxDeviation, MathF.Abs(steered[index].X - rest[index].X));
+                    maxDeviation = MathF.Max(maxDeviation, MathF.Abs(steered[index].Y - rest[index].Y));
+                    maxDeviation = MathF.Max(maxDeviation, MathF.Abs(steered[index].Z - rest[index].Z));
+
+                    Assert.True(MathF.Abs(steered[index].X - rest[index].X) <= 1e-4f, $"contact {index} X moved under steering.");
+                    Assert.True(MathF.Abs(steered[index].Y - rest[index].Y) <= 1e-4f, $"contact {index} Y moved under steering.");
+                    Assert.True(MathF.Abs(steered[index].Z - rest[index].Z) <= 1e-4f, $"contact {index} Z moved under steering.");
+                }
+
+                Console.WriteLine($"r3-g10 pose-envelope: steering yaw 0.5 rad, resolver contact deviation {maxDeviation.ToString("F6", CultureInfo.InvariantCulture)}");
+            }
+            finally
+            {
+                dozer.SteeringWheelsYaw = 0f;
+            }
+        });
+    }
+
+    private static W3dTruckDraw? FirstW3dTruckDraw(GameObject gameObject)
+    {
+        if (gameObject.Client is not Drawable drawable)
+        {
+            return null;
+        }
+
+        foreach (var module in drawable.DrawModules)
+        {
+            if (module is W3dTruckDraw truckModule)
+            {
+                return truckModule;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The entry's tyre index whose bone carries the given name, or -1.</summary>
+    private static int TyreIndexOfBone(ModelInstance instance, WheelTyreModel entry, string boneName)
+    {
+        var bones = instance.Model.BoneHierarchy.Bones;
+
+        for (var index = 0; index < entry.Tyres.Count; index++)
+        {
+            if (bones[entry.Tyres[index].BoneIndex].Name.Equals(boneName, StringComparison.OrdinalIgnoreCase))
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
     private static void WithLoadedGame(Action<Game> body)
     {
         var scratchRoot = Path.Combine(Path.GetTempPath(), "opencode", "r3-g8-wheel-contacts", Guid.NewGuid().ToString("N"));

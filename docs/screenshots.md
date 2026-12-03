@@ -634,6 +634,25 @@ Test filters:
   `Category!=Interactive&(FullyQualifiedName~A|FullyQualifiedName~B)`, or the category clause
   applies to `A` only.
 
+## Recipe: wheel-roll GIF evidence (headless, reliable)
+
+`GeneratedPackageBridgeTraversalTests.DozerWheelRoll_CaptureOneTickPerFrame_GroundAndBridge`
+renders one frame per logic tick on raw ground and on the bridge deck above the gorge, and
+writes unedited PNG frames, a radians trace per window, and one GIF per window. It publishes
+nothing. Set `PANOPTICON_WHEEL_ROLL_CAPTURE_DIR` to keep the capture; without it the capture
+lands under the scratch root in the temp directory.
+
+- Real-time playback: GIF delays cycle 3, 3, 4 centiseconds, 33.3 ms on average, one tick at
+  30 Hz.
+- Judge rotation by the five hub lug nuts (72 degrees apart). At the engine roll rate the dozer
+  tire turns 0.2 rad (11.5 degrees) per tick, below the 36 degree half-period, so the nuts
+  cannot alias. The tread lugs (16 around, 22.5 degrees apart) alias at 30 Hz and can appear to
+  creep backward while the hubs roll forward.
+- The capture faces the vehicle with `SetOrientation` before the move order (see Vehicle setup
+  above) so the wheels stay square to the camera.
+- The test takes about 30 seconds and writes about 45 MB; exclude it by name from routine full
+  runs when that matters.
+
 ## History
 
 Past session transcripts are stored in `~/.local/share/opencode/opencode.db` (SQLite, `part`
