@@ -214,7 +214,12 @@ public sealed class ImportReportWindow : Window
 
     private static string DescribeEntry(GeospatialImportReportEntry entry)
     {
-        var text = $"{entry.Severity} | {entry.Source} | {entry.Stage} | {entry.Code}: {entry.Message}";
+        // Conversion findings carry Stage Conversion, so repeating it after the source
+        // reads as a stutter; the stage token is kept only when it adds information.
+        var stage = entry.Stage.ToString() == entry.Source.ToString()
+            ? string.Empty
+            : $" | {entry.Stage}";
+        var text = $"{entry.Severity} | {entry.Source}{stage} | {entry.Code}: {entry.Message}";
         return entry.StableId is { } stableId ? $"{text} (feature {stableId})" : text;
     }
 

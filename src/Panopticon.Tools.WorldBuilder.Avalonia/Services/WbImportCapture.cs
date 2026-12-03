@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -15,6 +17,7 @@ using Avalonia.VisualTree;
 using Panopticon.Tools.WorldBuilder.Avalonia.Views;
 using Panopticon.Tools.WorldBuilder.Core;
 using Panopticon.Tools.WorldBuilder.GeospatialImport;
+using Panopticon.Graphics;
 
 namespace Panopticon.Tools.WorldBuilder.Avalonia.Services;
 
@@ -112,6 +115,7 @@ internal static class WbImportCapture
             await WaitForFramesAsync(window.ViewportRenderer, 3);
             await CaptureAsync(window, "accepted/main.png");
             WriteState(outputDirectory, "accepted", window.ViewModel.StatusMessage, window.ViewModel.Title);
+            var firstImportDocument = window.ViewModel.CurrentMap;
 
             // a3. Accepted report: the report bound to the accepted document, shown in the
             // modeless window. Selecting the first row exercises the selection path; the
@@ -162,18 +166,7 @@ internal static class WbImportCapture
             await declineDrive!;
 
             var promptSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var promptTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-            promptTimer.Tick += (_, _) =>
-            {
-                if (desktop.Windows.FirstOrDefault(candidate => candidate.Title == "Unsaved Changes") is not { } prompt)
-                {
-                    return;
-                }
-
-                promptTimer.Stop();
-                _ = CapturePromptAsync(prompt, promptSeen);
-            };
-            promptTimer.Start();
+            WatchForPrompt(desktop, promptSeen, "Cancel", "prompt/prompt.png");
             await window.ApplyAcceptedImportAsync(declineDialog);
             await promptSeen.Task;
             await WaitForFramesAsync(window.ViewportRenderer, 3);
@@ -235,6 +228,204 @@ internal static class WbImportCapture
                 throw new InvalidOperationException($"The error scenario ended in the {errorDialog.Outcome} state.");
             }
 
+            // h. Report lower panel: the active document is still the first accepted import
+            // with its bound report. Scroll the report window to its end so the Limitations
+            // and control-point sections are evidenced, and record that the lower panel
+            // shows the no-control-points hint.
+            var boundReport = window.ViewModel.ImportReport
+                ?? throw new InvalidOperationException("The accepted import's report is no longer bound.");
+            window.ShowImportReportForCapture();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            var reportScroller = window.ReportWindowForCapture!.Content as ScrollViewer
+                ?? throw new InvalidOperationException("The report window content is not a ScrollViewer.");
+            reportScroller.ScrollToEnd();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            await CaptureAsync(window.ReportWindowForCapture, "report/window-lower.png");
+            if (boundReport.Limitations.Count == 0)
+            {
+                throw new InvalidOperationException("The bound report carries no limitations; the lower panel cannot be evidenced.");
+            }
+
+            if (boundReport.ValidationChecks.Count != 0)
+            {
+                throw new InvalidOperationException("The bound report carries validation checks; the no-control-points hint is not shown.");
+            }
+
+            AppendState(
+                outputDirectory,
+                "report",
+                $"LowerPanel: limitations {boundReport.Limitations.Count} present, validation checks 0 "
+                + "(the control-point card shows the no-control-points hint)");
+            window.CloseImportReportForCapture();
+
+            // j. Positioned diagnostic: the overlap manifest lists the plaza passability
+            // rule twice, the converter's documented overlapping-mappings case, so the real
+            // success-path GEO-PKG-008 diagnostic carries the plaza stable ID. The still
+            // dirty first import makes the unsaved-changes prompt appear; this scenario
+            // answers it with Discard, so the swap and the report bind happen behind the
+            // real prompt path.
+            var overlapManifest = Path.Combine(Path.GetDirectoryName(manifestPath)!, "manifest-overlap.json");
+            if (!File.Exists(overlapManifest))
+            {
+                WriteState(
+                    outputDirectory,
+                    "report-center",
+                    $"Skipped: {overlapManifest} was not found in the fixture; no positioned-diagnostic evidence.");
+            }
+            else
+            {
+                var overlapDialog = window.CreateImportDialog();
+                Task? overlapDrive = null;
+                overlapDialog.Opened += (_, _) =>
+                    overlapDrive = DriveAcceptAsync(overlapDialog, tag: "-overlap", captureProgress: false);
+                // The dialog's default texture map does not bind the plaza's "paved"
+                // material (GEO-PKG-016), so the overlap import uses the same textures
+                // file as the base scenarios.
+                overlapDialog.ApplyOptions(overlapManifest, "WbOverlap", texturesPath, null);
+                await overlapDialog.ShowDialog(window);
+                await overlapDrive!;
+
+                var discardSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                WatchForPrompt(desktop, discardSeen, "Discard", "prompt/prompt-discard.png");
+                await window.ApplyAcceptedImportAsync(overlapDialog);
+                var promptAnswered = discardSeen.Task.IsCompleted;
+                if (promptAnswered)
+                {
+                    await discardSeen.Task;
+                }
+
+                var overlapReport = window.ViewModel.ImportReport
+                    ?? throw new InvalidOperationException("The overlap import's report did not bind.");
+                window.ShowImportReportForCapture();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+
+                // Select the first diagnostics row that carries a map position, mirroring
+                // the window's severity-ordered list.
+                var ordered = overlapReport.Entries
+                    .OrderByDescending(entry => (int)entry.Severity)
+                    .ToArray();
+                var positionedIndex = Array.FindIndex(
+                    ordered,
+                    entry => entry.MapX is not null && entry.MapY is not null);
+                if (positionedIndex < 0)
+                {
+                    throw new InvalidOperationException("The overlap report carries no positioned entry.");
+                }
+
+                var positionedList = window.ReportWindowForCapture!
+                    .GetVisualDescendants()
+                    .OfType<ListBox>()
+                    .First();
+                positionedList.SelectedIndex = positionedIndex;
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+                await CaptureAsync(window.ReportWindowForCapture, "report-positioned/window.png");
+
+                // k. Unsaved document: the click is an honest no-op with a status line.
+                ClickButton(window.ReportWindowForCapture, "Center viewport");
+                const string ExpectedUnsaved = "No 3D scene is loaded; save the map as a package to center the viewport.";
+                if (window.ViewModel.StatusMessage != ExpectedUnsaved)
+                {
+                    throw new InvalidOperationException(
+                        $"The unsaved centering status was '{window.ViewModel.StatusMessage}'.");
+                }
+
+                await CaptureAsync(window, "report-center/unsaved-main.png");
+                WriteState(
+                    outputDirectory,
+                    "report-center",
+                    $"Unsaved: {window.ViewModel.StatusMessage}",
+                    $"PromptShown: {promptAnswered} (answered with Discard)",
+                    "Entry: "
+                    + DescribeEntryLine(ordered[positionedIndex]));
+
+                // l. Camera move: save the overlap document as a package (same instance, so
+                // the report stays bound), reload the viewport so the scene builds, and
+                // capture before and after the centering click.
+                var overlapPackageDirectory = Path.Combine(outputDirectory, "saved-package-overlap");
+                window.ViewModel.CurrentMap!.SaveAsPackage(overlapPackageDirectory);
+                window.ReloadViewportForCapture();
+                await WaitForFramesAsync(window.ViewportRenderer, 3);
+
+                // The rendered frame is the evidence here: the viewport's own animation
+                // loop does not run under Xvfb, so its presented bitmap never updates and
+                // a main-window capture would show a blank viewport regardless of the
+                // camera. FrameTexture is exactly what the viewport presents.
+                CaptureFrameToFile(window.ViewportRenderer, "report-center/before.png");
+                ClickButton(window.ReportWindowForCapture, "Center viewport");
+                await RenderFramesAsync(window.ViewportRenderer, 8);
+                var savedStatus = window.ViewModel.StatusMessage;
+                CaptureFrameToFile(window.ViewportRenderer, "report-center/after.png");
+
+                var beforeSha = Sha256Of(Path.Combine(RequestedOutputDirectory!, "frames", "report-center", "before.png"));
+                var afterSha = Sha256Of(Path.Combine(RequestedOutputDirectory!, "frames", "report-center", "after.png"));
+                var centerLines = new List<string>();
+                if (savedStatus.StartsWith("Viewport centered on report entry", StringComparison.Ordinal))
+                {
+                    if (beforeSha == afterSha)
+                    {
+                        throw new InvalidOperationException(
+                            "The camera did not move: the before and after frames are identical.");
+                    }
+
+                    centerLines.Add($"Saved: {savedStatus}");
+                }
+                else
+                {
+                    centerLines.Add("Saved: no scene after reload");
+                    centerLines.Add($"SavedStatus: {savedStatus}");
+                }
+
+                var positionedEntry = ordered[positionedIndex];
+                centerLines.Add(
+                    $"Position: ({positionedEntry.MapX!.Value.ToString("0", CultureInfo.InvariantCulture)}, "
+                    + $"{positionedEntry.MapY!.Value.ToString("0", CultureInfo.InvariantCulture)})");
+                centerLines.Add($"BeforeSha256: {beforeSha}");
+                centerLines.Add($"AfterSha256: {afterSha}");
+                AppendState(outputDirectory, "report-center", [.. centerLines]);
+
+                // m. Overlap map without a report: open the saved overlap package through
+                // the real open path; the document change clears the report and the window
+                // shows the empty state naming the overlap map.
+                window.LoadPackageForCapture(overlapPackageDirectory);
+                var overlapOpenedStatus = window.ViewModel.StatusMessage;
+                await WaitForFramesAsync(window.ViewportRenderer, 3);
+                window.ShowImportReportForCapture();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+                await CaptureAsync(window.ReportWindowForCapture!, "report-reloaded-overlap/window.png");
+                WriteState(
+                    outputDirectory,
+                    "report-reloaded-overlap",
+                    $"Status: {overlapOpenedStatus}",
+                    $"ActiveMap: {DescribeActiveMap(window.ViewModel.CurrentMap)}",
+                    $"ReportBound: {window.ViewModel.ImportReport is not null}",
+                    $"EmptyState: {RequireEmptyStateText(window)}");
+                window.CloseImportReportForCapture();
+            }
+
+            // i. Active map without a report: save the first import's document as a package
+            // (same instance, so the report stays bound), reload the viewport the way a
+            // reopen would, then open the package through the real open path; the document
+            // change clears the report and the window shows the empty state naming the map.
+            var packageDirectory = Path.Combine(outputDirectory, "saved-package");
+            firstImportDocument!.SaveAsPackage(packageDirectory);
+            window.ReloadViewportForCapture();
+            await WaitForFramesAsync(window.ViewportRenderer, 3);
+            window.LoadPackageForCapture(packageDirectory);
+            var openedStatus = window.ViewModel.StatusMessage;
+            await WaitForFramesAsync(window.ViewportRenderer, 3);
+            window.ShowImportReportForCapture();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            await CaptureAsync(window.ReportWindowForCapture!, "report-reloaded/window.png");
+            var emptyStateText = RequireEmptyStateText(window);
+            WriteState(
+                outputDirectory,
+                "report-reloaded",
+                $"Status: {openedStatus}",
+                $"ActiveMap: {DescribeActiveMap(window.ViewModel.CurrentMap)}",
+                $"ReportBound: {window.ViewModel.ImportReport is not null}",
+                $"EmptyState: {emptyStateText}");
+            window.CloseImportReportForCapture();
+
             // g. Manifest of every produced file, then a clean shutdown.
             File.WriteAllLines(Path.Combine(outputDirectory, "capture-manifest.txt"), Produced);
             Console.WriteLine($"Capture complete: {outputDirectory}");
@@ -259,23 +450,26 @@ internal static class WbImportCapture
         }
     }
 
-    private static async Task DriveAcceptAsync(GeospatialImportWindow dialog, string tag)
+    private static async Task DriveAcceptAsync(GeospatialImportWindow dialog, string tag, bool captureProgress = true)
     {
         try
         {
             var stageIndex = 0;
-            dialog.ProgressReported += progress =>
+            if (captureProgress)
             {
-                if (progress.Kind != GeospatialImportProgressKind.StageStarted || progress.Stage is not { } stage)
+                dialog.ProgressReported += progress =>
                 {
-                    return;
-                }
+                    if (progress.Kind != GeospatialImportProgressKind.StageStarted || progress.Stage is not { } stage)
+                    {
+                        return;
+                    }
 
-                var index = ++stageIndex;
-                _ = Dispatcher.UIThread.InvokeAsync(
-                    async () => await CaptureAsync(dialog, $"progress{tag}/stage_{index}_{stage}.png"),
-                    DispatcherPriority.Background);
-            };
+                    var index = ++stageIndex;
+                    _ = Dispatcher.UIThread.InvokeAsync(
+                        async () => await CaptureAsync(dialog, $"progress{tag}/stage_{index}_{stage}.png"),
+                        DispatcherPriority.Background);
+                };
+            }
 
             ClickButton(dialog, "Import");
             await AwaitPreviewAsync(dialog, tag);
@@ -405,12 +599,40 @@ internal static class WbImportCapture
             : GeospatialImportSessionState.Idle;
     }
 
-    private static async Task CapturePromptAsync(Window prompt, TaskCompletionSource completion)
+    /// <summary>
+    /// Watches for the modal unsaved-changes prompt and answers it with the given button;
+    /// the prompt frame lands in its own file so scenarios never overwrite each other.
+    /// </summary>
+    private static void WatchForPrompt(
+        IClassicDesktopStyleApplicationLifetime desktop,
+        TaskCompletionSource completion,
+        string button,
+        string capturePath)
+    {
+        var promptTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        promptTimer.Tick += (_, _) =>
+        {
+            if (desktop.Windows.FirstOrDefault(candidate => candidate.Title == "Unsaved Changes") is not { } prompt)
+            {
+                return;
+            }
+
+            promptTimer.Stop();
+            _ = CapturePromptAsync(prompt, completion, button, capturePath);
+        };
+        promptTimer.Start();
+    }
+
+    private static async Task CapturePromptAsync(
+        Window prompt,
+        TaskCompletionSource completion,
+        string button,
+        string capturePath)
     {
         try
         {
-            await CaptureAsync(prompt, "prompt/prompt.png");
-            ClickButton(prompt, "Cancel");
+            await CaptureAsync(prompt, capturePath);
+            ClickButton(prompt, button);
             completion.TrySetResult();
         }
         catch (Exception exception)
@@ -453,6 +675,34 @@ internal static class WbImportCapture
             frames,
             () => CaptureRenderWidth,
             () => CaptureRenderHeight);
+    }
+
+    /// <summary>
+    /// Renders exactly the given number of frames, one per timer tick. Unlike the frame
+    /// wait, this runs even when the version counter already passed its target, so a
+    /// render after a camera move is guaranteed.
+    /// </summary>
+    private static Task RenderFramesAsync(GameViewportRenderer renderer, int frames)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var remaining = frames;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        timer.Tick += (_, _) =>
+        {
+            if (renderer.IsInitialized)
+            {
+                renderer.RenderFrame();
+            }
+
+            remaining--;
+            if (remaining <= 0)
+            {
+                timer.Stop();
+                completion.TrySetResult();
+            }
+        };
+        timer.Start();
+        return completion.Task;
     }
 
     /// <summary>
@@ -581,6 +831,65 @@ internal static class WbImportCapture
         Produced.Add($"{RelativePath(path)} {new FileInfo(path).Length} bytes");
     }
 
+    /// <summary>Appends assertion lines to an existing scenario state file.</summary>
+    private static void AppendState(string outputDirectory, string scenario, params string[] lines)
+    {
+        var path = Path.Combine(outputDirectory, scenario, "state.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.AppendAllLines(path, lines);
+        Produced.Add($"{RelativePath(path)} {new FileInfo(path).Length} bytes");
+    }
+
+    private static string DescribeActiveMap(EditorMap? map)
+    {
+        return map is null
+            ? "none"
+            : map.PackageContext?.Identity?.Name ?? map.FilePath ?? "unnamed";
+    }
+
+    /// <summary>The report window's empty-state hint; fails the capture when absent.</summary>
+    private static string RequireEmptyStateText(MainWindow window)
+    {
+        return window.ReportWindowForCapture!
+            .GetVisualDescendants()
+            .OfType<TextBlock>()
+            .Select(block => block.Text)
+            .FirstOrDefault(text => text is not null && text.Contains("No import report for this map"))
+            ?? throw new InvalidOperationException("The report window did not show the empty state.");
+    }
+
+    /// <summary>The window's row format: the stage token is omitted when it names the source.</summary>
+    private static string DescribeEntryLine(GeospatialImportReportEntry entry)
+    {
+        var stage = entry.Stage.ToString() == entry.Source.ToString()
+            ? string.Empty
+            : $" | {entry.Stage}";
+        var text = $"{entry.Severity} | {entry.Source}{stage} | {entry.Code}: {entry.Message}";
+        return entry.StableId is { } stableId ? $"{text} (feature {stableId})" : text;
+    }
+
+    private static string Sha256Of(string path)
+    {
+        return Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+    }
+
+    /// <summary>
+    /// Saves the renderer's current frame (the texture the viewport presents) as PNG
+    /// evidence; fails the capture when no frame exists.
+    /// </summary>
+    private static void CaptureFrameToFile(GameViewportRenderer renderer, string relativePath)
+    {
+        var path = Path.Combine(RequestedOutputDirectory!, "frames", relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (renderer.FrameTexture is not { } frame || renderer.GraphicsDevice is not { } device)
+        {
+            throw new InvalidOperationException($"No rendered frame is available for {relativePath}.");
+        }
+
+        FrameCapturer.CaptureToPng(device, frame, path);
+        Produced.Add($"{RelativePath(path)} {new FileInfo(path).Length} bytes");
+    }
+
     /// <summary>report/state.txt: the bound report's identity, counts, and first entries.</summary>
     private static void WriteReportState(string outputDirectory, GeospatialImportReport? report)
     {
@@ -598,8 +907,7 @@ internal static class WbImportCapture
             var index = 1;
             foreach (var entry in report.Entries.Take(3))
             {
-                lines.Add($"Entry {index}: {entry.Severity} | {entry.Source} | {entry.Stage} | "
-                    + $"{entry.Code}: {entry.Message}");
+                lines.Add($"Entry {index}: {DescribeEntryLine(entry)}");
                 index++;
             }
         }

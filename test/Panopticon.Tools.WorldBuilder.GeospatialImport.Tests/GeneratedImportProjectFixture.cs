@@ -64,6 +64,14 @@ public sealed class GeneratedImportProjectFixture : IDisposable
 
     public string ManifestPath => Path.Combine(Root, "manifest.json");
 
+    /// <summary>
+    /// The overlapping-mappings variant: identical to <see cref="ManifestPath"/> with the
+    /// plaza passability rule listed twice. The converter's documented overlapping-mappings
+    /// case drops the repeated emissions of one source part and reports them as
+    /// GEO-PKG-008, the synthetic project's real stable-ID diagnostic source.
+    /// </summary>
+    public string OverlappingMappingManifestPath => Path.Combine(Root, "manifest-overlap.json");
+
     public static GeneratedImportProjectFixture Create()
     {
         var fixture = new GeneratedImportProjectFixture(
@@ -218,9 +226,7 @@ public sealed class GeneratedImportProjectFixture : IDisposable
 
     private void WriteManifest()
     {
-        File.WriteAllText(
-            ManifestPath,
-            $$"""
+        var manifest = $$"""
             {
               "sources": [
                 { "id": "extent", "kind": "kml", "path": "area.kml", "role": "extent" },
@@ -241,7 +247,20 @@ public sealed class GeneratedImportProjectFixture : IDisposable
                 { "sourceId": "vectors", "geometry": "polygon", "attribute": "zone", "value": "plaza", "target": "passability", "passable": false }
               ]
             }
-            """);
+            """;
+        File.WriteAllText(ManifestPath, manifest);
+
+        // The overlap variant appends a second copy of the plaza passability rule; the
+        // base manifest text is written unchanged.
+        var rule = "    { \"sourceId\": \"vectors\", \"geometry\": \"polygon\", \"attribute\": \"zone\", "
+            + "\"value\": \"plaza\", \"target\": \"passability\", \"passable\": false }";
+        var ruleEnd = manifest.LastIndexOf(rule, StringComparison.Ordinal);
+        if (ruleEnd < 0)
+        {
+            throw new InvalidOperationException("The plaza passability rule line was not found in the manifest text.");
+        }
+
+        File.WriteAllText(OverlappingMappingManifestPath, manifest.Insert(ruleEnd + rule.Length, ",\n" + rule));
     }
 
     private static string LonLat(double relativeX, double relativeY)

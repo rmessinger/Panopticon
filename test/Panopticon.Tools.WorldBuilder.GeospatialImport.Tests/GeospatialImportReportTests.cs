@@ -120,8 +120,56 @@ public sealed class GeospatialImportReportTests : IDisposable
         Assert.Throws<ArgumentException>(() => GeospatialImportReport.FromResult(result, EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10))));
     }
 
+    /// <summary>
+    /// The real positioned-diagnostic source: importing the overlap manifest (the plaza
+    /// passability rule listed twice, the converter's documented overlapping-mappings
+    /// case) emits the genuine success-path GEO-PKG-008 diagnostic, and the report
+    /// resolves its stable ID to the retained plaza feature's first outer-ring position.
+    /// </summary>
     [Fact]
-    public void Entries_ResolveStableIdsToRetainedVectorPositions()
+    public void FromResult_OverlappingMappingImport_YieldsRealPositionedStableIdEntry()
+    {
+        var result = WorldBuilderGeospatialImporter.Run(
+            new(_fixture.OverlappingMappingManifestPath, "WbOverlap", TestTextureMap.Default));
+        var document = result.Document!;
+        var report = GeospatialImportReport.FromResult(result, document);
+
+        var deduplicated = Assert.Single(
+            report.Entries,
+            entry => entry.Source == GeospatialImportReportSource.Conversion
+                && entry.Code == GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated);
+        Assert.Equal(GeospatialImportSeverity.Info, deduplicated.Severity);
+        Assert.Equal(GeospatialImportStage.Conversion, deduplicated.Stage);
+        Assert.Equal("plaza/vectors/plaza#0", deduplicated.StableId);
+        Assert.NotNull(deduplicated.MapX);
+        Assert.NotNull(deduplicated.MapY);
+
+        // The retained layer keeps both overlapping passability emissions (rule indices
+        // differ) under the same stable ID with identical geometry; the report resolves
+        // positions from the first occurrence, so the first feature is the reference.
+        var retained = document.PackageContext!.Generated!.VectorLayers!.Features
+            .First(feature => feature.SourceStableId == "plaza/vectors/plaza#0");
+        var firstPosition = retained.Geometry switch
+        {
+            VectorPolygonGeometry polygon => polygon.OuterRing.Positions[0],
+            _ => throw new InvalidOperationException(
+                $"The retained plaza feature carries {retained.Geometry.GetType().Name} geometry."),
+        };
+        Assert.Equal(firstPosition.X, deduplicated.MapX!.Value);
+        Assert.Equal(firstPosition.Y, deduplicated.MapY!.Value);
+
+        Assert.Equal(0, report.ErrorCount);
+        Assert.Contains(report.Entries, entry => entry.Code == GeneratedMapPackageDiagnosticCodes.BuildingGenerated);
+        Assert.Contains(report.Entries, entry => entry.Code == GeneratedMapPackageDiagnosticCodes.HeightQuantizationSummary);
+    }
+
+    /// <summary>
+    /// Typed-seam control test: the entry is constructed from a synthetic converter string
+    /// through WorldBuilderGeospatialImportResult.Succeeded, not produced by a real import;
+    /// it isolates the stable-ID-to-retained-vector-position resolution from the pipeline.
+    /// </summary>
+    [Fact]
+    public void Entries_TypedSeam_SyntheticStableIdResolvesToRetainedVectorPosition()
     {
         var result = RunImport();
         var document = result.Document!;

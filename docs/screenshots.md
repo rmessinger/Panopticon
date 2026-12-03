@@ -617,8 +617,23 @@ cancel-progress, cancelled, and error, a `<scenario>/state.txt` next to the fram
 accepted, discard, declined, cancelled, and error, and
 `capture-manifest.txt` listing every produced file with its pixel size. The report
 scenarios also capture `frames/report-empty/window.png` (the modeless Import Report
-window's explicit empty state) and `frames/report/window.png` (the accepted import's
-report) with a `report/state.txt` summary. An import that ends
+window's explicit empty state), `frames/report/window.png` (the accepted import's report),
+`frames/report/window-lower.png` (the same window scrolled to the Limitations and
+control-point sections) and `frames/report-reloaded/window.png` (the empty state with an
+active map: the imported document is saved as a package and reopened, which clears the
+report) with `report/state.txt` and `report-reloaded/state.txt` summaries. The
+positioned-diagnostic scenarios capture `frames/report-positioned/window.png` (a selected
+diagnostics row with a map position and the enabled Center viewport button),
+`frames/report-center/unsaved-main.png` (the honest no-scene status for an unsaved
+document), `frames/report-center/before.png` and `frames/report-center/after.png` (the
+camera move), and `frames/report-reloaded-overlap/window.png` (the empty state for the
+reopened overlap package) with `report-center/state.txt` and
+`report-reloaded-overlap/state.txt` summaries. The camera move is captured after Save As
+Package reloads the viewport on the same document instance, so the report stays bound
+while the 3D scene exists. The overlap manifest (the plaza passability rule listed twice)
+is the synthetic project's real stable-ID diagnostic source: the converter's documented
+overlapping-mappings case emits `GEO-PKG-008` for the plaza stable ID, which the report
+resolves to the retained plaza feature position. An import that ends
 in an unexpected cancelled or failed outcome is captured under `frames/outcome*/` and fails
 the run. A failure writes `capture-error.txt` and exits non-zero. GIF assembly orders the
 scenario directories chronologically with the shared palette pass:

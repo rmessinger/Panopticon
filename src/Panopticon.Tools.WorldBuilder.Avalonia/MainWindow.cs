@@ -598,6 +598,28 @@ public sealed class MainWindow : Window
         _reportWindow?.Close();
     }
 
+    /// <summary>
+    /// Reloads the active document in the viewport the way a reopen would, without
+    /// changing the document instance; capture driver seam.
+    /// </summary>
+    internal void ReloadViewportForCapture()
+    {
+        if (_viewModel.CurrentMap is { } map)
+        {
+            _viewportRenderer.LoadMap(map);
+        }
+    }
+
+    /// <summary>
+    /// Opens a saved package directory through the existing open path; the document
+    /// change clears the import report through the view model. Capture driver seam.
+    /// </summary>
+    internal void LoadPackageForCapture(string packageDirectory)
+    {
+        _viewModel.CurrentMap = EditorMap.OpenPackage(packageDirectory);
+        _viewModel.StatusMessage = $"Opened package: {Path.GetFileName(packageDirectory)}";
+    }
+
     internal ImportReportWindow? ReportWindowForCapture => _reportWindow;
 
     private void OnReportCenterViewportRequested(double x, double y)
