@@ -54,7 +54,14 @@ public sealed class ImportReportWindow : Window
 
     public void ShowReport(GeospatialImportReport? report, string? activeMapName)
     {
-        Content = report is null ? BuildEmpty(activeMapName) : BuildReport(report);
+        ShowReport(report, activeMapName, retainedAcrossReload: false);
+    }
+
+    public void ShowReport(GeospatialImportReport? report, string? activeMapName, bool retainedAcrossReload)
+    {
+        Content = report is null
+            ? BuildEmpty(activeMapName)
+            : BuildReport(report, retainedAcrossReload);
     }
 
     private Control BuildEmpty(string? activeMapName)
@@ -90,7 +97,7 @@ public sealed class ImportReportWindow : Window
         };
     }
 
-    private Control BuildReport(GeospatialImportReport report)
+    private Control BuildReport(GeospatialImportReport report, bool retainedAcrossReload)
     {
         _diagnosticsList = null;
         _centerButton = null;
@@ -117,25 +124,33 @@ public sealed class ImportReportWindow : Window
             }
         }
 
-        return new ScrollViewer
+        var panel = new StackPanel
         {
-            Content = new StackPanel
+            Spacing = 12,
+            Margin = new Thickness(16),
+            Children =
             {
-                Spacing = 12,
-                Margin = new Thickness(16),
-                Children =
-                {
-                    Heading($"Import Report: {report.MapName}"),
-                    Card("Summary", summary),
-                    Card("Diagnostics", diagnosticsContent),
-                    Card("Limitations", ListOrHint(report.Limitations, "No limitations were recorded.")),
-                    Card("Control-point checks", checks),
-                    Hint(
-                        "Reports are bound to the document imported in this session; opening or "
-                        + "creating another map clears this report."),
-                },
+                Heading($"Import Report: {report.MapName}"),
+                Card("Summary", summary),
+                Card("Diagnostics", diagnosticsContent),
+                Card("Limitations", ListOrHint(report.Limitations, "No limitations were recorded.")),
+                Card("Control-point checks", checks),
+                Hint(
+                    "Reports stay with the document imported in this session. Reload Saved Package "
+                    + "keeps the report for the reloaded package; opening or creating any other map "
+                    + "clears it."),
             },
         };
+
+        if (retainedAcrossReload)
+        {
+            // The historical note rides directly under the heading, before the first card.
+            panel.Children.Insert(
+                1,
+                Hint("This report describes the import accepted in this session, not the current contents of the package on disk."));
+        }
+
+        return new ScrollViewer { Content = panel };
     }
 
     private static List<string> SummaryLines(GeospatialImportReport report, CultureInfo invariant)
@@ -220,7 +235,7 @@ public sealed class ImportReportWindow : Window
             ? string.Empty
             : $" | {entry.Stage}";
         var text = $"{entry.Severity} | {entry.Source}{stage} | {entry.Code}: {entry.Message}";
-        return entry.StableId is { } stableId ? $"{text} (feature {stableId})" : text;
+        return entry.StableIds.Count > 0 ? $"{text} (features {string.Join(", ", entry.StableIds)})" : text;
     }
 
     private static string DescribeCheck(GeospatialImportValidationCheck check, CultureInfo invariant)
@@ -234,15 +249,15 @@ public sealed class ImportReportWindow : Window
     {
         if (_centerButton is not null)
         {
-            _centerButton.IsEnabled = SelectedEntry()?.MapX is not null;
+            _centerButton.IsEnabled = SelectedEntry() is { } entry && entry.Positions.Count > 0;
         }
     }
 
     private void OnCenterClicked(object? sender, EventArgs e)
     {
-        if (SelectedEntry() is { } entry && entry.MapX is { } x && entry.MapY is { } y)
+        if (SelectedEntry() is { } entry && entry.Positions.Count > 0)
         {
-            CenterViewportRequested?.Invoke(x, y);
+            CenterViewportRequested?.Invoke(entry.Positions[0].X, entry.Positions[0].Y);
         }
     }
 

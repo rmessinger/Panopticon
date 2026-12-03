@@ -128,6 +128,7 @@ public sealed record GeospatialImportReport
                     diagnostic.Code,
                     diagnostic.Message,
                     diagnostic.SourcePath,
+                    [],
                     positions));
         }
 
@@ -141,6 +142,7 @@ public sealed record GeospatialImportReport
                     diagnostic.Code,
                     diagnostic.Message,
                     diagnostic.SourcePath,
+                    diagnostic.SourceStableIds,
                     positions));
         }
 
@@ -156,6 +158,7 @@ public sealed record GeospatialImportReport
                         diagnostic.Code,
                         diagnostic.Message,
                         diagnostic.SourcePath,
+                        diagnostic.SourceStableIds,
                         positions));
             }
         }
@@ -172,6 +175,7 @@ public sealed record GeospatialImportReport
                         diagnostic.Code,
                         diagnostic.Message,
                         diagnostic.SourcePath,
+                        diagnostic.SourceStableIds,
                         positions));
             }
         }
@@ -219,19 +223,20 @@ public sealed record GeospatialImportReport
         string code,
         string message,
         string? sourcePath,
+        IReadOnlyList<string> stableIds,
         Dictionary<string, (double X, double Y)> positions)
     {
-        var mapX = default(double?);
-        var mapY = default(double?);
+        var resolved = new List<GeospatialImportMapPosition>(stableIds.Count);
 
-        if (GeospatialImportReportEntry.StableIdOf(code, message) is { } stableId
-            && positions.TryGetValue(stableId, out var position))
+        foreach (var stableId in stableIds)
         {
-            mapX = position.X;
-            mapY = position.Y;
+            if (positions.TryGetValue(stableId, out var position))
+            {
+                resolved.Add(new GeospatialImportMapPosition(position.X, position.Y));
+            }
         }
 
-        return new GeospatialImportReportEntry(source, stage, severity, code, message, sourcePath, mapX, mapY);
+        return new GeospatialImportReportEntry(source, stage, severity, code, message, sourcePath, stableIds, resolved);
     }
 
     /// <summary>First-position lookup of every retained vector feature, keyed by its stable ID.</summary>

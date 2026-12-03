@@ -1,13 +1,14 @@
-using System.Text.RegularExpressions;
-using Panopticon.Geospatial.Preview;
+using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace Panopticon.Tools.WorldBuilder.GeospatialImport;
 
 /// <summary>
 /// One typed finding in an import report: an importer or payload-reader diagnostic, a
 /// converter notice or conflict, a blocking stage diagnostic of a failed run, or a
-/// temporary-cleanup finding, optionally resolved to the retained vector feature its
-/// message names.
+/// temporary-cleanup finding, with the source stable IDs the producer attached
+/// structurally and the retained vector positions resolved for them.
 /// </summary>
 public sealed record GeospatialImportReportEntry(
     GeospatialImportReportSource Source,
@@ -16,49 +17,24 @@ public sealed record GeospatialImportReportEntry(
     string Code,
     string Message,
     string? SourcePath = null,
-    double? MapX = null,
-    double? MapY = null)
+    IReadOnlyList<string>? StableIds = null,
+    IReadOnlyList<GeospatialImportMapPosition>? Positions = null)
 {
-    private static readonly HashSet<string> StableIdCodes = new(StringComparer.Ordinal)
-    {
-        GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated,
-        GeneratedMapPackageDiagnosticCodes.StableIdSourceConflict,
-        GeneratedMapPackageDiagnosticCodes.VectorFeatureConflict,
-        GeneratedMapPackageDiagnosticCodes.BuildingConflict,
-        GeneratedMapPackageDiagnosticCodes.BridgeFeaturesSkipped,
-        GeneratedMapPackageDiagnosticCodes.BridgeLineDegenerate,
-        GeneratedMapPackageDiagnosticCodes.BridgeDuplicatesIgnored,
-    };
-
-    private static readonly Regex StableIdPattern = new("'([^']+)'", RegexOptions.Compiled);
-
     public string Code { get; } = RequireNonEmpty(Code);
 
     public string Message { get; } = RequireNonEmpty(Message);
 
-    /// <summary>
-    /// The stable ID quoted in the message when the code is one of the stable-ID-bearing
-    /// converter codes; null for every other code and when the message quotes no ID.
-    /// </summary>
-    public string? StableId { get; } = StableIdOf(Code, Message);
+    /// <summary>Source stable IDs the producer attached structurally; empty when the diagnostic concerns no feature.</summary>
+    public IReadOnlyList<string> StableIds { get; } = StableIds?.ToArray() ?? [];
 
-    /// <summary>Map position of the retained vector feature named by StableId; null when unresolved.</summary>
-    public double? MapX { get; } = MapX;
+    /// <summary>Retained vector positions resolved for <see cref="StableIds"/>, in that order; empty when none resolved.</summary>
+    public IReadOnlyList<GeospatialImportMapPosition> Positions { get; } = Positions?.ToArray() ?? [];
 
-    /// <summary>Map position of the retained vector feature named by StableId; null when unresolved.</summary>
-    public double? MapY { get; } = MapY;
+    /// <summary>First resolved position's map X; null when no position resolved.</summary>
+    public double? MapX => Positions.Count > 0 ? Positions[0].X : null;
 
-    internal static string? StableIdOf(string code, string message)
-    {
-        if (!StableIdCodes.Contains(code))
-        {
-            return null;
-        }
-
-        var match = StableIdPattern.Match(message);
-
-        return match.Success ? match.Groups[1].Value : null;
-    }
+    /// <summary>First resolved position's map Y; null when no position resolved.</summary>
+    public double? MapY => Positions.Count > 0 ? Positions[0].Y : null;
 
     private static string RequireNonEmpty(string value)
     {

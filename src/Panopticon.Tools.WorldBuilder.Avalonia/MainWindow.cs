@@ -465,6 +465,7 @@ public sealed class MainWindow : Window
         file.Menu!.Items.Add(Item("Save", "Ctrl+S", OnMenuSave));
         file.Menu!.Items.Add(Item("Save As…", "Ctrl+Shift+S", OnMenuSaveAs));
         file.Menu!.Items.Add(Item("Save As Package…", null, OnMenuSaveAsPackage));
+        file.Menu!.Items.Add(Item("Reload Saved Package", null, OnMenuReloadPackage));
         file.Menu!.Items.Add(new NativeMenuItemSeparator());
         file.Menu!.Items.Add(Item("Exit", null, OnMenuExit));
         menu.Items.Add(file);
@@ -589,7 +590,7 @@ public sealed class MainWindow : Window
             _reportWindow.Activate();
         }
 
-        _reportWindow.ShowReport(_viewModel.ImportReport, ActiveMapDisplayName());
+        _reportWindow.ShowReport(_viewModel.ImportReport, ActiveMapDisplayName(), _viewModel.ReportRetainedAcrossReload);
         _reportWindow.Show();
     }
 
@@ -618,6 +619,18 @@ public sealed class MainWindow : Window
     {
         _viewModel.CurrentMap = EditorMap.OpenPackage(packageDirectory);
         _viewModel.StatusMessage = $"Opened package: {Path.GetFileName(packageDirectory)}";
+    }
+
+    /// <summary>
+    /// WP1023: runs the explicit Reload Saved Package path for the capture driver (the
+    /// saved document is clean, so no prompt applies); NotAPackage when nothing is planned.
+    /// </summary>
+    internal GeospatialImportReloadOutcome ReloadCurrentPackageForCapture()
+    {
+        var handle = _viewModel.PlanPackageReload();
+        return handle is null
+            ? GeospatialImportReloadOutcome.NotAPackage
+            : _viewModel.ReloadCurrentPackage(handle);
     }
 
     internal ImportReportWindow? ReportWindowForCapture => _reportWindow;
@@ -668,7 +681,7 @@ public sealed class MainWindow : Window
                 break;
 
             case nameof(EditorViewModel.ImportReport):
-                _reportWindow?.ShowReport(_viewModel.ImportReport, ActiveMapDisplayName());
+                _reportWindow?.ShowReport(_viewModel.ImportReport, ActiveMapDisplayName(), _viewModel.ReportRetainedAcrossReload);
                 break;
 
             case nameof(EditorViewModel.ActiveTool):
@@ -840,6 +853,49 @@ public sealed class MainWindow : Window
     }
 
     private async void OnMenuSaveAsPackage(object? sender, EventArgs e) => await OnMenuSaveAsPackageAsync();
+
+    /// <summary>
+    /// WP1023: File > Reload Saved Package. The intent is captured before the
+    /// unsaved-changes prompt and validated again after the load, so a stale reload
+    /// discards the candidate and leaves the newer map, report, and status intact.
+    /// </summary>
+    private async void OnMenuReloadPackage(object? sender, EventArgs e)
+    {
+        var handle = _viewModel.PlanPackageReload(); // intent captured before the prompt
+        if (handle is null || handle.SavedPackagePath is null)
+        {
+            _viewModel.StatusMessage = "Reload Saved Package requires the current map to be a saved package.";
+            return;
+        }
+
+        if (!await PromptForUnsavedChangesAsync())
+        {
+            return; // decline: nothing changes
+        }
+
+        switch (_viewModel.ReloadCurrentPackage(handle))
+        {
+            case GeospatialImportReloadOutcome.ReloadedWithReport:
+                _viewModel.StatusMessage = $"Reloaded package: {Path.GetFileName(handle.SavedPackagePath)} (import report retained)";
+                break;
+
+            case GeospatialImportReloadOutcome.Reloaded:
+                _viewModel.StatusMessage = $"Reloaded package: {Path.GetFileName(handle.SavedPackagePath)}";
+                break;
+
+            case GeospatialImportReloadOutcome.Stale:
+                _viewModel.StatusMessage = "Reload skipped: the map changed during the reload.";
+                break;
+
+            case GeospatialImportReloadOutcome.NotAPackage:
+                _viewModel.StatusMessage = "Reload Saved Package requires the current map to be a saved package.";
+                break;
+
+            case GeospatialImportReloadOutcome.LoadFailed:
+                await AppMessageBox.ShowAsync(this, "Reload Error", _viewModel.ReloadFault?.Message ?? "The package could not be reloaded.");
+                break;
+        }
+    }
 
     private async Task OnMenuSaveAsPackageAsync()
     {

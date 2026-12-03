@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial.Preview;
@@ -10,14 +9,13 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 /// <summary>
 /// Proves the typed import report: one successful attempt binds to its exact document
 /// instance, carries the source, conversion, and cleanup findings plus the payload-report
-/// statistics without re-running the import, resolves stable IDs against the retained
-/// vector layer, and the tracker keeps the report only while its document is current.
+/// statistics without re-running the import, resolves the stable IDs producers attached
+/// structurally against the retained vector layer, and the tracker keeps the report only
+/// while its document is current.
 /// </summary>
 [Collection(WorldBuilderGeospatialImportSerialCollection.Name)]
 public sealed class GeospatialImportReportTests : IDisposable
 {
-    private static readonly Regex ConverterCodePrefix = new("^([A-Za-z][A-Za-z0-9-]*): ", RegexOptions.Compiled);
-
     private readonly GeneratedImportProjectFixture _fixture = GeneratedImportProjectFixture.Create();
 
     private readonly string _scratchRoot = Path.Combine(
@@ -140,9 +138,8 @@ public sealed class GeospatialImportReportTests : IDisposable
                 && entry.Code == GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated);
         Assert.Equal(GeospatialImportSeverity.Info, deduplicated.Severity);
         Assert.Equal(GeospatialImportStage.Conversion, deduplicated.Stage);
-        Assert.Equal("plaza/vectors/plaza#0", deduplicated.StableId);
-        Assert.NotNull(deduplicated.MapX);
-        Assert.NotNull(deduplicated.MapY);
+        Assert.Equal(new[] { "plaza/vectors/plaza#0" }, deduplicated.StableIds);
+        Assert.NotEmpty(deduplicated.Positions);
 
         // The retained layer keeps both overlapping passability emissions (rule indices
         // differ) under the same stable ID with identical geometry; the report resolves
@@ -155,8 +152,11 @@ public sealed class GeospatialImportReportTests : IDisposable
             _ => throw new InvalidOperationException(
                 $"The retained plaza feature carries {retained.Geometry.GetType().Name} geometry."),
         };
-        Assert.Equal(firstPosition.X, deduplicated.MapX!.Value);
-        Assert.Equal(firstPosition.Y, deduplicated.MapY!.Value);
+        var resolved = Assert.Single(deduplicated.Positions);
+        Assert.Equal(firstPosition.X, resolved.X);
+        Assert.Equal(firstPosition.Y, resolved.Y);
+        Assert.Equal(resolved.X, deduplicated.MapX);
+        Assert.Equal(resolved.Y, deduplicated.MapY);
 
         Assert.Equal(0, report.ErrorCount);
         Assert.Contains(report.Entries, entry => entry.Code == GeneratedMapPackageDiagnosticCodes.BuildingGenerated);
@@ -164,56 +164,58 @@ public sealed class GeospatialImportReportTests : IDisposable
     }
 
     /// <summary>
-    /// Typed-seam control test: the entry is constructed from a synthetic converter string
-    /// through WorldBuilderGeospatialImportResult.Succeeded, not produced by a real import;
-    /// it isolates the stable-ID-to-retained-vector-position resolution from the pipeline.
+    /// Typed-seam control test: the entry is constructed from a synthetic
+    /// <see cref="GeospatialImportDiagnostic"/> through
+    /// WorldBuilderGeospatialImportResult.Succeeded, not produced by a real import; it
+    /// isolates the structural stable-ID-to-retained-vector-position resolution from the
+    /// pipeline: IDs the producer attached are all reported, only the ones retained in the
+    /// vector layer resolve to positions, and diagnostics without IDs stay empty.
     /// </summary>
     [Fact]
-    public void Entries_TypedSeam_SyntheticStableIdResolvesToRetainedVectorPosition()
+    public void Entries_TypedSeam_StructuralStableIdsResolveToRetainedVectorPositions()
     {
         var result = RunImport();
         var document = result.Document!;
-        var stableId = document.PackageContext!.Generated!.VectorLayers!.Features[0].SourceStableId;
+        var retained = document.PackageContext!.Generated!.VectorLayers!.Features[0];
+        var firstPosition = FirstPositionOf(retained);
 
         var report = GeospatialImportReport.FromResult(
             SucceededWithConversionDiagnostics(
                 document,
-                ParseConverterDiagnostic(
-                    $"{GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated}: StableId '{stableId}' was emitted by 2 identical duplicate features; the duplicates were dropped.")),
+                new GeospatialImportDiagnostic(
+                    GeospatialImportStage.Conversion,
+                    GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated,
+                    "Structural stable IDs: one retained, one unknown.",
+                    null,
+                    [retained.SourceStableId, "no-such-feature/9"])),
             document);
 
         var resolved = Assert.Single(
             report.Entries,
             entry => entry.Code == GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated);
-        Assert.Equal(stableId, resolved.StableId);
-        Assert.NotNull(resolved.MapX);
-        Assert.NotNull(resolved.MapY);
-
-        var unmatchedReport = GeospatialImportReport.FromResult(
-            SucceededWithConversionDiagnostics(
-                document,
-                ParseConverterDiagnostic(
-                    $"{GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated}: StableId 'no-such-feature/9' was emitted by 2 identical duplicate features; the duplicates were dropped.")),
-            document);
-
-        var unmatched = Assert.Single(
-            unmatchedReport.Entries,
-            entry => entry.Code == GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated);
-        Assert.Equal("no-such-feature/9", unmatched.StableId);
-        Assert.Null(unmatched.MapX);
-        Assert.Null(unmatched.MapY);
+        Assert.Equal(new[] { retained.SourceStableId, "no-such-feature/9" }, resolved.StableIds);
+        var position = Assert.Single(resolved.Positions);
+        Assert.Equal(firstPosition.X, position.X);
+        Assert.Equal(firstPosition.Y, position.Y);
+        Assert.Equal(position.X, resolved.MapX);
+        Assert.Equal(position.Y, resolved.MapY);
 
         var nonBearingReport = GeospatialImportReport.FromResult(
             SucceededWithConversionDiagnostics(
                 document,
-                ParseConverterDiagnostic(
-                    $"{GeneratedMapPackageDiagnosticCodes.BuildingGenerated}: Generated 2 buildings from 'some-source/some-feature' and 'other-source/other-feature'.")),
+                new GeospatialImportDiagnostic(
+                    GeospatialImportStage.Conversion,
+                    GeneratedMapPackageDiagnosticCodes.BuildingGenerated,
+                    "Generated 2 buildings from 2 source parts (2 source heights, 0 usage-median fallbacks, 0 global-median fallbacks; roofs: 2 gabled, 0 flat).")),
             document);
 
         var nonBearing = Assert.Single(
             nonBearingReport.Entries,
             entry => entry.Code == GeneratedMapPackageDiagnosticCodes.BuildingGenerated);
-        Assert.Null(nonBearing.StableId);
+        Assert.Empty(nonBearing.StableIds);
+        Assert.Empty(nonBearing.Positions);
+        Assert.Null(nonBearing.MapX);
+        Assert.Null(nonBearing.MapY);
     }
 
     [Fact]
@@ -294,13 +296,12 @@ public sealed class GeospatialImportReportTests : IDisposable
         params GeospatialImportDiagnostic[] conversionDiagnostics) =>
         WorldBuilderGeospatialImportResult.Succeeded(document, [], [], null, conversionDiagnostics, []);
 
-    /// <summary>Mirrors the importer's prefix rule: a leading 'CODE: ' is recovered as the code.</summary>
-    private static GeospatialImportDiagnostic ParseConverterDiagnostic(string text)
+    /// <summary>The first-position lookup the report applies to a retained vector feature.</summary>
+    private static (double X, double Y) FirstPositionOf(VectorFeature feature) => feature.Geometry switch
     {
-        var match = ConverterCodePrefix.Match(text);
-
-        return match.Success
-            ? new GeospatialImportDiagnostic(GeospatialImportStage.Conversion, match.Groups[1].Value, text[match.Length..])
-            : new GeospatialImportDiagnostic(GeospatialImportStage.Conversion, GeospatialImportDiagnosticCodes.ConversionFailed, text);
-    }
+        VectorPointGeometry point => (point.Position.X, point.Position.Y),
+        VectorLineStringGeometry line => (line.Positions[0].X, line.Positions[0].Y),
+        VectorPolygonGeometry polygon => (polygon.OuterRing.Positions[0].X, polygon.OuterRing.Positions[0].Y),
+        _ => throw new InvalidOperationException($"Unexpected retained vector geometry {feature.Geometry.GetType().Name}."),
+    };
 }

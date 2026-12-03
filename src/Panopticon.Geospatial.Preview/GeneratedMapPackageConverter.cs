@@ -78,14 +78,14 @@ public static class GeneratedMapPackageConverter
 
         if (grid.TotalChunkCount > int.MaxValue)
         {
-            return Failed([Format(
+            return Failed([Notice(
                 GeneratedMapPackageDiagnosticCodes.ChunkCountOverflow,
                 $"The grid declares {grid.TotalChunkCount} chunks; at most {int.MaxValue} fit in memory.")]);
         }
 
         if (sampling.OutsideFillCount > int.MaxValue || sampling.NoDataFillCount > int.MaxValue)
         {
-            return Failed([Format(
+            return Failed([Notice(
                 GeneratedMapPackageDiagnosticCodes.FillCountOverflow,
                 $"The fill counts ({sampling.OutsideFillCount} outside, {sampling.NoDataFillCount} no-data) exceed the report's integer range.")]);
         }
@@ -96,12 +96,12 @@ public static class GeneratedMapPackageConverter
 
         if (mapArea > uint.MaxValue)
         {
-            return Failed([Format(
+            return Failed([Notice(
                 GeneratedMapPackageDiagnosticCodes.LatticeAreaOverflow,
                 $"The {latticeWidth} x {latticeHeight} lattice exceeds the map area limit of {uint.MaxValue} points.")]);
         }
 
-        var diagnostics = new List<string>();
+        var diagnostics = new List<GeneratedMapPackageNotice>();
         var chunks = new List<Chunk>();
         var heightQuantizer = new HeightQuantizer();
 
@@ -124,7 +124,7 @@ public static class GeneratedMapPackageConverter
 
         if (heightQuantizer.RejectedCount > 0)
         {
-            return Failed([Format(
+            return Failed([Notice(
                 GeneratedMapPackageDiagnosticCodes.HeightQuantization,
                 $"{heightQuantizer.RejectedCount} of {heightQuantizer.SampleCount} terrain samples are non-finite or outside the range the resident height grid represents; no package was written.")]);
         }
@@ -155,7 +155,7 @@ public static class GeneratedMapPackageConverter
             return Failed(sourceConflicts);
         }
 
-        var blendDiagnostics = new List<string>();
+        var blendDiagnostics = new List<GeneratedMapPackageNotice>();
         var blendTileData = BuildBlendTileData(metadata, chunks, textureMap, latticeWidth, latticeHeight, blendDiagnostics);
 
         if (blendTileData is null)
@@ -167,7 +167,7 @@ public static class GeneratedMapPackageConverter
         // written package stays byte-for-byte the one the pre-skirmish converter produced.
         var skirmishWaypoints = new List<PlacedObject>();
         var retainedSections = new List<RetainedSection>();
-        var skirmishDiagnostics = new List<string>();
+        var skirmishDiagnostics = new List<GeneratedMapPackageNotice>();
 
         if (skirmishSlots is { Count: > 0 })
         {
@@ -179,7 +179,7 @@ public static class GeneratedMapPackageConverter
             }
 
             retainedSections.Add(LegacyMapPackageImporter.CreateSkirmishSidesSection(factions));
-            skirmishDiagnostics.Add(Format(
+            skirmishDiagnostics.Add(Notice(
                 GeneratedMapPackageDiagnosticCodes.SkirmishSynthesized,
                 $"Synthesized the retained SidesList section with the factions {string.Join(", ", factions)} and the player start waypoints {StartListText(skirmishWaypoints)}."));
         }
@@ -188,7 +188,7 @@ public static class GeneratedMapPackageConverter
         // grading runs, and the written package stays byte-for-byte the one the pre-bridge
         // converter produced.
         var bridgeObjects = new List<PlacedObject>();
-        var bridgeDiagnostics = new List<string>();
+        var bridgeDiagnostics = new List<GeneratedMapPackageNotice>();
         var emittedBridges = false;
         var gradedLandingCells = 0;
 
@@ -227,17 +227,17 @@ public static class GeneratedMapPackageConverter
 
         if (validation.Count > 0)
         {
-            return Failed(validation.Select(diagnostic => Format(diagnostic.Code, diagnostic.Message)));
+            return Failed(validation.Select(diagnostic => Notice(diagnostic.Code, diagnostic.Message)).ToArray());
         }
 
         var write = LegacyMapPackageImporter.Write(interchange, targetPackageRoot);
 
         if (!write.Success)
         {
-            return Failed(write.Diagnostics.Select(diagnostic => Format(diagnostic.Code, diagnostic.Message)));
+            return Failed(write.Diagnostics.Select(diagnostic => Notice(diagnostic.Code, diagnostic.Message)).ToArray());
         }
 
-        var heightDiagnostics = new List<string>();
+        var heightDiagnostics = new List<GeneratedMapPackageNotice>();
         var limitations = Limitations;
 
         if (emittedBridges)
@@ -253,13 +253,30 @@ public static class GeneratedMapPackageConverter
         if (heightQuantizer.ChangedCount > 0)
         {
             var maxError = heightQuantizer.MaxError.ToString("R", CultureInfo.InvariantCulture);
-            heightDiagnostics.Add(Format(
+            heightDiagnostics.Add(Notice(
                 GeneratedMapPackageDiagnosticCodes.HeightQuantizationSummary,
                 $"Quantized {heightQuantizer.ChangedCount} of {heightQuantizer.SampleCount} terrain samples to the resident height grid (step 0.0390625 game height units); max error {maxError} game height units, bound 0.01953125."));
             limitations = [.. limitations, HeightQuantizationLimitation];
         }
 
-        return new GeneratedMapPackageResult(true, dedupeDiagnostics.Concat(vectorDiagnostics).Concat(buildingDiagnostics).Concat(skirmishDiagnostics).Concat(bridgeDiagnostics).Concat(heightDiagnostics).ToArray(), interchange, targetPackageRoot, chunks.Count, limitations);
+        // The success result is built from the concatenated notices, so Diagnostics and
+        // Notices stay index-aligned and every stable ID travels structurally beside its text.
+        var notices = dedupeDiagnostics
+            .Concat(vectorDiagnostics)
+            .Concat(buildingDiagnostics)
+            .Concat(skirmishDiagnostics)
+            .Concat(bridgeDiagnostics)
+            .Concat(heightDiagnostics)
+            .ToArray();
+
+        return new GeneratedMapPackageResult(
+            true,
+            notices.Select(NoticeText).ToArray(),
+            interchange,
+            targetPackageRoot,
+            chunks.Count,
+            limitations,
+            notices);
     }
 
     private sealed class HeightQuantizer
@@ -310,7 +327,7 @@ public static class GeneratedMapPackageConverter
         int chunkX,
         int chunkY,
         HeightQuantizer heightQuantizer,
-        List<string> diagnostics)
+        List<GeneratedMapPackageNotice> diagnostics)
     {
         var terrain = ReadLayer(bag => reader.ReadTerrain(chunkX, chunkY, bag), "terrain", chunkX, chunkY, diagnostics);
 
@@ -365,7 +382,7 @@ public static class GeneratedMapPackageConverter
         string layerName,
         int chunkX,
         int chunkY,
-        List<string> diagnostics)
+        List<GeneratedMapPackageNotice> diagnostics)
         where TLayer : class
     {
         var bag = new GeoDiagnosticBag();
@@ -374,13 +391,13 @@ public static class GeneratedMapPackageConverter
 
         if (errors.Length > 0)
         {
-            diagnostics.AddRange(errors.Select(diagnostic => Format(diagnostic.Code, diagnostic.Message)));
+            diagnostics.AddRange(errors.Select(diagnostic => Notice(diagnostic.Code, diagnostic.Message)));
             return null;
         }
 
         if (layer is null)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(Notice(
                 GeneratedMapPackageDiagnosticCodes.ChunkReadFailed,
                 $"Chunk ({chunkX}, {chunkY}): the reader returned no {layerName} layer."));
             return null;
@@ -389,14 +406,14 @@ public static class GeneratedMapPackageConverter
         return layer;
     }
 
-    private static ImageryLayer? DecodeImagery(ImageryChunk imagery, int chunkX, int chunkY, List<string> diagnostics)
+    private static ImageryLayer? DecodeImagery(ImageryChunk imagery, int chunkX, int chunkY, List<GeneratedMapPackageNotice> diagnostics)
     {
         var pixelsPerAxis = imagery.PixelsPerAxis;
         var rgbaBytes = (long)pixelsPerAxis * pixelsPerAxis * 4;
 
         if (rgbaBytes > int.MaxValue)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(Notice(
                 GeneratedMapPackageDiagnosticCodes.ImageryOversized,
                 $"Chunk ({chunkX}, {chunkY}): {pixelsPerAxis} x {pixelsPerAxis} imagery exceeds the largest allocatable RGBA buffer."));
             return null;
@@ -410,7 +427,7 @@ public static class GeneratedMapPackageConverter
         }
         catch (Exception ex) when (ex is ImageFormatException or InvalidImageContentException or InvalidDataException)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(Notice(
                 GeneratedMapPackageDiagnosticCodes.ImageryDecodeFailed,
                 $"Chunk ({chunkX}, {chunkY}): the PNG imagery failed to decode: {ex.Message}"));
             return null;
@@ -420,7 +437,7 @@ public static class GeneratedMapPackageConverter
         {
             if (image.Frames.Count != 1)
             {
-                diagnostics.Add(Format(
+                diagnostics.Add(Notice(
                     GeneratedMapPackageDiagnosticCodes.ImageryDecodeFailed,
                     $"Chunk ({chunkX}, {chunkY}): the PNG carries {image.Frames.Count} frames; exactly one still image is required."));
                 return null;
@@ -428,7 +445,7 @@ public static class GeneratedMapPackageConverter
 
             if (image.Width != pixelsPerAxis || image.Height != pixelsPerAxis)
             {
-                diagnostics.Add(Format(
+                diagnostics.Add(Notice(
                     GeneratedMapPackageDiagnosticCodes.ImageryDimensionsMismatch,
                     $"Chunk ({chunkX}, {chunkY}): the decoded imagery is {image.Width} x {image.Height} pixels but {pixelsPerAxis} x {pixelsPerAxis} were expected."));
                 return null;
@@ -519,13 +536,13 @@ public static class GeneratedMapPackageConverter
         PreviewTextureMap? textureMap,
         int latticeWidth,
         int latticeHeight,
-        List<string> diagnostics)
+        List<GeneratedMapPackageNotice> diagnostics)
     {
         var palette = metadata.Palette;
 
         if (palette.Count == 0)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(Notice(
                 GeneratedMapPackageDiagnosticCodes.BlendTextureUnresolved,
                 "The payload palette is empty; no terrain texture can be materialized; no package was written."));
             return null;
@@ -554,7 +571,7 @@ public static class GeneratedMapPackageConverter
 
         if (unresolved.Count > 0)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(Notice(
                 GeneratedMapPackageDiagnosticCodes.BlendTextureUnresolved,
                 $"Palette entries without a resolvable texture binding: {string.Join(", ", unresolved)}; no package was written."));
             return null;
@@ -622,7 +639,7 @@ public static class GeneratedMapPackageConverter
     // geometry and source attributes are identical, and conflicts that touch placed objects or
     // waypoints still fail validation unchanged. Keep-first is the explicit input-order policy
     // (mapper rules are ordered); permutation invariance is not claimed.
-    private static (IReadOnlyList<GeneratedFeature> Features, IReadOnlyList<GeneratedFeature> ProvenanceFeatures, IReadOnlyList<string> Diagnostics, IReadOnlyList<string> SourceConflicts) DedupeFeatures(
+    private static (IReadOnlyList<GeneratedFeature> Features, IReadOnlyList<GeneratedFeature> ProvenanceFeatures, IReadOnlyList<GeneratedMapPackageNotice> Diagnostics, IReadOnlyList<GeneratedMapPackageNotice> SourceConflicts) DedupeFeatures(
         IReadOnlyList<GeneratedFeature> features)
     {
         var kept = new List<GeneratedFeature>(features.Count);
@@ -663,7 +680,7 @@ public static class GeneratedMapPackageConverter
         }
 
         var samePartDrops = new Dictionary<string, int>(StringComparer.Ordinal);
-        var sourceConflicts = new List<string>();
+        var sourceConflicts = new List<GeneratedMapPackageNotice>();
         var skippedProvenance = new HashSet<GeneratedFeature>();
 
         foreach (var group in provenanceGroups.Values)
@@ -692,9 +709,11 @@ public static class GeneratedMapPackageConverter
 
             if (conflicts)
             {
-                sourceConflicts.Add(Format(
+                var stableId = StableIdOf(group[0]);
+                sourceConflicts.Add(new GeneratedMapPackageNotice(
                     GeneratedMapPackageDiagnosticCodes.StableIdSourceConflict,
-                    $"StableId '{StableIdOf(group[0])}' is shared by {group.Count} features of one source part whose source geometry or source attributes differ; the duplicates cannot be merged."));
+                    $"StableId '{stableId}' is shared by {group.Count} features of one source part whose source geometry or source attributes differ; the duplicates cannot be merged.",
+                    [stableId]));
                 continue;
             }
 
@@ -716,20 +735,22 @@ public static class GeneratedMapPackageConverter
             }
         }
 
-        var diagnostics = new List<string>(identicalDrops.Count + samePartDrops.Count);
+        var diagnostics = new List<GeneratedMapPackageNotice>(identicalDrops.Count + samePartDrops.Count);
 
         foreach (var pair in identicalDrops)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated,
-                $"StableId '{pair.Key}' was emitted by {pair.Value + 1} identical duplicate features; the duplicates were dropped."));
+                $"StableId '{pair.Key}' was emitted by {pair.Value + 1} identical duplicate features; the duplicates were dropped.",
+                [pair.Key]));
         }
 
         foreach (var pair in samePartDrops)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated,
-                $"StableId '{pair.Key}' was emitted by {pair.Value + 1} further features of the same source part; only the first provenance entry was kept."));
+                $"StableId '{pair.Key}' was emitted by {pair.Value + 1} further features of the same source part; only the first provenance entry was kept.",
+                [pair.Key]));
         }
 
         return (kept, provenanceFeatures, diagnostics, sourceConflicts);
@@ -793,13 +814,13 @@ public static class GeneratedMapPackageConverter
     // difference is a conflict that fails the conversion, as does a geometry type the vector
     // format cannot represent. Point features are skipped because waypoints and objects
     // already carry them; a point child inside a multi geometry is still converted.
-    private static (VectorLayerSet? Layers, IReadOnlyList<string> Conflicts, IReadOnlyList<string> Diagnostics) BuildVectorLayers(
+    private static (VectorLayerSet? Layers, IReadOnlyList<GeneratedMapPackageNotice> Conflicts, IReadOnlyList<GeneratedMapPackageNotice> Diagnostics) BuildVectorLayers(
         IReadOnlyList<GeneratedFeature> features)
     {
         var vectorFeatures = new List<VectorFeature>(features.Count);
         var seen = new Dictionary<VectorEmissionKey, VectorEmission>();
         var collapsed = new Dictionary<VectorEmissionKey, int>();
-        var conflicts = new List<string>();
+        var conflicts = new List<GeneratedMapPackageNotice>();
 
         foreach (var feature in features)
         {
@@ -829,9 +850,10 @@ public static class GeneratedMapPackageConverter
                     continue;
                 }
 
-                conflicts.Add(Format(
+                conflicts.Add(new GeneratedMapPackageNotice(
                     GeneratedMapPackageDiagnosticCodes.VectorFeatureConflict,
-                    $"Vector emission '{stableId}' (kind '{key.Kind}', rule index {key.RuleIndex}) is emitted again with a different SourceId, geometry, attributes, or flags; the conflicting vector emissions cannot be merged."));
+                    $"Vector emission '{stableId}' (kind '{key.Kind}', rule index {key.RuleIndex}) is emitted again with a different SourceId, geometry, attributes, or flags; the conflicting vector emissions cannot be merged.",
+                    [stableId]));
                 return (null, conflicts, []);
             }
 
@@ -859,19 +881,20 @@ public static class GeneratedMapPackageConverter
             return (null, conflicts, []);
         }
 
-        var diagnostics = new List<string>(collapsed.Count);
+        var diagnostics = new List<GeneratedMapPackageNotice>(collapsed.Count);
 
         foreach (var pair in collapsed)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.StableIdDeduplicated,
-                $"Vector emission '{pair.Key.SourceStableId}' (kind '{pair.Key.Kind}', rule index {pair.Key.RuleIndex}) was emitted by {pair.Value + 1} identical duplicate features; the identical duplicate vector emissions were collapsed."));
+                $"Vector emission '{pair.Key.SourceStableId}' (kind '{pair.Key.Kind}', rule index {pair.Key.RuleIndex}) was emitted by {pair.Value + 1} identical duplicate features; the identical duplicate vector emissions were collapsed.",
+                [pair.Key.SourceStableId]));
         }
 
         return (new VectorLayerSet(vectorFeatures), conflicts, diagnostics);
     }
 
-    internal static VectorGeometry? ConvertVectorGeometry(GeoGeometry geometry, List<string> conflicts)
+    internal static VectorGeometry? ConvertVectorGeometry(GeoGeometry geometry, List<GeneratedMapPackageNotice> conflicts)
     {
         switch (geometry)
         {
@@ -886,14 +909,14 @@ public static class GeneratedMapPackageConverter
             case GeoMultiGeometry multi:
                 return ConvertVectorMulti(multi, conflicts);
             default:
-                conflicts.Add(Format(
+                conflicts.Add(new GeneratedMapPackageNotice(
                     GeneratedMapPackageDiagnosticCodes.VectorFeatureConflict,
                     $"Feature geometry type '{geometry.GetType().Name}' is not a supported vector geometry; the conversion cannot represent it."));
                 return null;
         }
     }
 
-    private static VectorMultiGeometry? ConvertVectorMulti(GeoMultiGeometry multi, List<string> conflicts)
+    private static VectorMultiGeometry? ConvertVectorMulti(GeoMultiGeometry multi, List<GeneratedMapPackageNotice> conflicts)
     {
         var children = new List<VectorGeometry>(multi.Geometries.Count);
 
@@ -973,7 +996,7 @@ public static class GeneratedMapPackageConverter
         int latticeHeight,
         IReadOnlyList<GeneratedFeature> features,
         IReadOnlyList<BridgeRule> rules,
-        List<string> diagnostics)
+        List<GeneratedMapPackageNotice> diagnostics)
     {
         var lines = new List<(double StartX, double StartY, double EndX, double EndY)>();
 
@@ -1010,7 +1033,7 @@ public static class GeneratedMapPackageConverter
 
         if (changed > 0)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.BridgeLandingGrading,
                 $"Graded {changed} lattice cell(s) at bridge landings toward the bridge decks (ramp {Panopticon.Terrain.BridgeLandingBand.RampDistance.ToString(CultureInfo.InvariantCulture)} game units, cross-width ±{Panopticon.Terrain.BridgeLandingBand.CrossWidth.ToString(CultureInfo.InvariantCulture)}, deck offset {Panopticon.Terrain.BridgeLandingBand.ApproachDeckOffset.ToString(CultureInfo.InvariantCulture)})."));
         }
@@ -1108,11 +1131,11 @@ public static class GeneratedMapPackageConverter
         int latticeWidth,
         int latticeHeight,
         List<PlacedObject> objects,
-        List<string> diagnostics)
+        List<GeneratedMapPackageNotice> diagnostics)
     {
         var pairs = 0;
         var pathPlanPairs = 0;
-        var skipped = new List<string>();
+        var skipped = new List<(string StableId, string Text)>();
         var duplicates = new List<string>();
         // Default tuple equality is ordinal per string member: exactly the identity
         // comparison this dedupe needs.
@@ -1137,13 +1160,13 @@ public static class GeneratedMapPackageConverter
 
             if (feature.Geometry is not GeoLineString line)
             {
-                skipped.Add($"{StableIdOf(feature)} ({feature.Geometry.GetType().Name} geometry)");
+                skipped.Add((StableIdOf(feature), $"{StableIdOf(feature)} ({feature.Geometry.GetType().Name} geometry)"));
                 continue;
             }
 
             if (line.Positions.Count != 2)
             {
-                skipped.Add($"{StableIdOf(feature)} ({line.Positions.Count}-point line)");
+                skipped.Add((StableIdOf(feature), $"{StableIdOf(feature)} ({line.Positions.Count}-point line)"));
                 continue;
             }
 
@@ -1152,9 +1175,10 @@ public static class GeneratedMapPackageConverter
 
             if (start.X == end.X && start.Y == end.Y)
             {
-                diagnostics.Add(Format(
+                diagnostics.Add(new GeneratedMapPackageNotice(
                     GeneratedMapPackageDiagnosticCodes.BridgeLineDegenerate,
-                    $"Bridge feature '{StableIdOf(feature)}' is a zero-length line; no bridge can be placed; no package was written."));
+                    $"Bridge feature '{StableIdOf(feature)}' is a zero-length line; no bridge can be placed; no package was written.",
+                    [StableIdOf(feature)]));
                 return false;
             }
 
@@ -1209,30 +1233,35 @@ public static class GeneratedMapPackageConverter
 
         if (pairs > 0)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.BridgePairsEmitted,
                 $"Emitted {pairs} bridge pair(s) ({pairs * 2} placed objects) from the bridge rules."));
         }
 
         if (pathPlanPairs > 0)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.BridgePathPlanHandoff,
                 $"Left {pathPlanPairs} bridge pair(s) ({pathPlanPairs * 2} placed objects) at their original landing heights for the runtime approach plan."));
         }
 
         if (skipped.Count > 0)
         {
-            diagnostics.Add(Format(
+            diagnostics.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.BridgeFeaturesSkipped,
-                $"Skipped {skipped.Count} bridge-matched feature(s) without straight two-point line geometry: {string.Join(", ", skipped)}."));
+                $"Skipped {skipped.Count} bridge-matched feature(s) without straight two-point line geometry: {string.Join(", ", skipped.Select(entry => entry.Text))}.",
+                [.. skipped.Select(entry => entry.StableId)]));
         }
 
         if (duplicates.Count > 0)
         {
-            diagnostics.Add(Format(
+            // The message lists each identity once; the notice carries the same
+            // deduplicated identities in message order.
+            var distinctDuplicates = duplicates.Distinct(StringComparer.Ordinal).ToArray();
+            diagnostics.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.BridgeDuplicatesIgnored,
-                $"Ignored {duplicates.Count} duplicate bridge emission(s) for source parts already bridged: {string.Join(", ", duplicates.Distinct(StringComparer.Ordinal))}."));
+                $"Ignored {duplicates.Count} duplicate bridge emission(s) for source parts already bridged: {string.Join(", ", distinctDuplicates)}.",
+                distinctDuplicates));
         }
 
         return true;
@@ -1281,7 +1310,7 @@ public static class GeneratedMapPackageConverter
         int latticeHeight,
         List<PlacedObject> waypoints,
         List<string> factions,
-        List<string> diagnostics)
+        List<GeneratedMapPackageNotice> diagnostics)
     {
         var extentX = (double)(latticeWidth - 1) * ChunkLayout.SampleSpacingGameUnits;
         var extentY = (double)(latticeHeight - 1) * ChunkLayout.SampleSpacingGameUnits;
@@ -1294,7 +1323,7 @@ public static class GeneratedMapPackageConverter
 
             if (!GeneratedMapSkirmishConfiguration.FactionTemplateNames.Contains(faction))
             {
-                diagnostics.Add(Format(
+                diagnostics.Add(Notice(
                     GeneratedMapPackageDiagnosticCodes.SkirmishConfiguration,
                     $"Skirmish slot {index + 1} declares faction '{faction}', which is not a known player template; known factions: {string.Join(", ", GeneratedMapSkirmishConfiguration.FactionTemplateNames)}; no package was written."));
                 return false;
@@ -1302,7 +1331,7 @@ public static class GeneratedMapPackageConverter
 
             if (!double.IsFinite(slot.X) || !double.IsFinite(slot.Y) || slot.X < 0 || slot.Y < 0 || slot.X > extentX || slot.Y > extentY)
             {
-                diagnostics.Add(Format(
+                diagnostics.Add(Notice(
                     GeneratedMapPackageDiagnosticCodes.SkirmishConfiguration,
                     $"Skirmish slot {index + 1} declares the start position ({CoordinateText(slot.X)}, {CoordinateText(slot.Y)}), which is outside the map extent 0..{CoordinateText(extentX)} x 0..{CoordinateText(extentY)} game units; no package was written."));
                 return false;
@@ -1310,7 +1339,7 @@ public static class GeneratedMapPackageConverter
 
             if (!seen.Add((slot.X, slot.Y)))
             {
-                diagnostics.Add(Format(
+                diagnostics.Add(Notice(
                     GeneratedMapPackageDiagnosticCodes.SkirmishConfiguration,
                     $"Skirmish slot {index + 1} repeats the start position ({CoordinateText(slot.X)}, {CoordinateText(slot.Y)}) of an earlier slot; every slot needs its own start position; no package was written."));
                 return false;
@@ -1506,10 +1535,12 @@ public static class GeneratedMapPackageConverter
         bool? Buildable,
         ManifestMaskCoverage? Coverage);
 
-    private static string Format(string code, string message) => $"{code}: {message}";
+    private static GeneratedMapPackageNotice Notice(string code, string message) => new(code, message, []);
 
-    private static GeneratedMapPackageResult Failed(IEnumerable<string> diagnostics) =>
-        new(false, diagnostics.ToArray(), null, null, 0, []);
+    private static string NoticeText(GeneratedMapPackageNotice notice) => $"{notice.Code}: {notice.Message}";
+
+    private static GeneratedMapPackageResult Failed(IReadOnlyList<GeneratedMapPackageNotice> notices) =>
+        new(false, notices.Select(NoticeText).ToArray(), null, null, 0, [], notices);
 }
 
 /// <summary>One operator-declared skirmish slot: the faction player template name and the map-local start position in game units.</summary>

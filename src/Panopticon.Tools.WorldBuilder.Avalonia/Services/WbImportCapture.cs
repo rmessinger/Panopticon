@@ -14,6 +14,7 @@ using Avalonia.Layout;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Panopticon.Geospatial;
 using Panopticon.Tools.WorldBuilder.Avalonia.Views;
 using Panopticon.Tools.WorldBuilder.Core;
 using Panopticon.Tools.WorldBuilder.GeospatialImport;
@@ -115,7 +116,6 @@ internal static class WbImportCapture
             await WaitForFramesAsync(window.ViewportRenderer, 3);
             await CaptureAsync(window, "accepted/main.png");
             WriteState(outputDirectory, "accepted", window.ViewModel.StatusMessage, window.ViewModel.Title);
-            var firstImportDocument = window.ViewModel.CurrentMap;
 
             // a3. Accepted report: the report bound to the accepted document, shown in the
             // modeless window. Selecting the first row exercises the selection path; the
@@ -258,6 +258,38 @@ internal static class WbImportCapture
                 + "(the control-point card shows the no-control-points hint)");
             window.CloseImportReportForCapture();
 
+            // h2. Unrelated package: a second import of the same manifest, saved straight
+            // to disk and never set as the active document, so the active document stays
+            // dirty and the scene state is untouched; the retention block opens it as the
+            // unrelated ordinary open.
+            var unrelatedPackageDirectory = Path.Combine(outputDirectory, "unrelated-package");
+            if (window.ViewportRenderer.Installation is not { } installation)
+            {
+                throw new InvalidOperationException(
+                    "No game installation was found; the unrelated package cannot be imported.");
+            }
+
+            var textureDiagnostics = new GeoDiagnosticBag();
+            var unrelatedTextureMap = WorldBuilderGeospatialImportTextureMaps.CreateFromFile(
+                texturesPath, installation, textureDiagnostics)
+                ?? throw new InvalidOperationException(
+                    "The capture texture map could not be loaded: "
+                    + string.Join("; ", textureDiagnostics.Items.Select(d => $"{d.Code}: {d.Message}")));
+            var unrelated = WorldBuilderGeospatialImporter.Run(
+                new WorldBuilderGeospatialImportOptions(manifestPath, "WbUnrelated", unrelatedTextureMap));
+            if (!unrelated.Success)
+            {
+                throw new InvalidOperationException(
+                    "The unrelated import failed; there is no package for the unrelated ordinary open.");
+            }
+
+            unrelated.Document!.SaveAsPackage(unrelatedPackageDirectory);
+            if (!Directory.Exists(unrelatedPackageDirectory))
+            {
+                throw new InvalidOperationException(
+                    "The unrelated package directory is missing after the save.");
+            }
+
             // j. Positioned diagnostic: the overlap manifest lists the plaza passability
             // rule twice, the converter's documented overlapping-mappings case, so the real
             // success-path GEO-PKG-008 diagnostic carries the plaza stable ID. The still
@@ -320,7 +352,8 @@ internal static class WbImportCapture
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
                 await CaptureAsync(window.ReportWindowForCapture, "report-positioned/window.png");
 
-                // k. Unsaved document: the click is an honest no-op with a status line.
+                // k. Unsaved document: no saved package has been loaded in this session, so
+                // the centering click is an honest no-op with the no-scene status line.
                 ClickButton(window.ReportWindowForCapture, "Center viewport");
                 const string ExpectedUnsaved = "No 3D scene is loaded; save the map as a package to center the viewport.";
                 if (window.ViewModel.StatusMessage != ExpectedUnsaved)
@@ -383,48 +416,58 @@ internal static class WbImportCapture
                 centerLines.Add($"AfterSha256: {afterSha}");
                 AppendState(outputDirectory, "report-center", [.. centerLines]);
 
-                // m. Overlap map without a report: open the saved overlap package through
-                // the real open path; the document change clears the report and the window
-                // shows the empty state naming the overlap map.
-                window.LoadPackageForCapture(overlapPackageDirectory);
-                var overlapOpenedStatus = window.ViewModel.StatusMessage;
+                // m. Retention after the camera frames: the overlap document is saved (same
+                // instance, report bound), so File > Reload Saved Package keeps its report
+                // across the document swap and the window shows the historical note. Then
+                // ordinary opens of the same path and of the unrelated package clear it.
+                var overlapReloadOutcome = window.ReloadCurrentPackageForCapture();
+                if (overlapReloadOutcome != GeospatialImportReloadOutcome.ReloadedWithReport)
+                {
+                    throw new InvalidOperationException(
+                        $"The overlap retained reload ended in {overlapReloadOutcome}.");
+                }
+
                 await WaitForFramesAsync(window.ViewportRenderer, 3);
                 window.ShowImportReportForCapture();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-                await CaptureAsync(window.ReportWindowForCapture!, "report-reloaded-overlap/window.png");
+                await CaptureAsync(window.ReportWindowForCapture!, "report-reloaded-retained/window.png");
+                RequireHistoricalNote(window);
                 WriteState(
                     outputDirectory,
-                    "report-reloaded-overlap",
-                    $"Status: {overlapOpenedStatus}",
+                    "report-reloaded-retained",
+                    $"Outcome: {overlapReloadOutcome}",
+                    $"Status: {window.ViewModel.StatusMessage}",
+                    $"ReportBound: {window.ViewModel.ImportReport is not null}",
+                    $"Heading: {RequireHeadingText(window)}",
+                    $"Entries: {window.ViewModel.ImportReport?.Entries.Count ?? 0}");
+
+                window.LoadPackageForCapture(overlapPackageDirectory);
+                await WaitForFramesAsync(window.ViewportRenderer, 3);
+                window.ShowImportReportForCapture();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+                await CaptureAsync(window.ReportWindowForCapture!, "report-reopened-same-path/window.png");
+                WriteState(
+                    outputDirectory,
+                    "report-reopened-same-path",
+                    $"Status: {window.ViewModel.StatusMessage}",
+                    $"ActiveMap: {DescribeActiveMap(window.ViewModel.CurrentMap)}",
+                    $"ReportBound: {window.ViewModel.ImportReport is not null}",
+                    $"EmptyState: {RequireEmptyStateText(window)}");
+
+                window.LoadPackageForCapture(unrelatedPackageDirectory);
+                await WaitForFramesAsync(window.ViewportRenderer, 3);
+                window.ShowImportReportForCapture();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+                await CaptureAsync(window.ReportWindowForCapture!, "report-reopened-unrelated/window.png");
+                WriteState(
+                    outputDirectory,
+                    "report-reopened-unrelated",
+                    $"Status: {window.ViewModel.StatusMessage}",
                     $"ActiveMap: {DescribeActiveMap(window.ViewModel.CurrentMap)}",
                     $"ReportBound: {window.ViewModel.ImportReport is not null}",
                     $"EmptyState: {RequireEmptyStateText(window)}");
                 window.CloseImportReportForCapture();
             }
-
-            // i. Active map without a report: save the first import's document as a package
-            // (same instance, so the report stays bound), reload the viewport the way a
-            // reopen would, then open the package through the real open path; the document
-            // change clears the report and the window shows the empty state naming the map.
-            var packageDirectory = Path.Combine(outputDirectory, "saved-package");
-            firstImportDocument!.SaveAsPackage(packageDirectory);
-            window.ReloadViewportForCapture();
-            await WaitForFramesAsync(window.ViewportRenderer, 3);
-            window.LoadPackageForCapture(packageDirectory);
-            var openedStatus = window.ViewModel.StatusMessage;
-            await WaitForFramesAsync(window.ViewportRenderer, 3);
-            window.ShowImportReportForCapture();
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-            await CaptureAsync(window.ReportWindowForCapture!, "report-reloaded/window.png");
-            var emptyStateText = RequireEmptyStateText(window);
-            WriteState(
-                outputDirectory,
-                "report-reloaded",
-                $"Status: {openedStatus}",
-                $"ActiveMap: {DescribeActiveMap(window.ViewModel.CurrentMap)}",
-                $"ReportBound: {window.ViewModel.ImportReport is not null}",
-                $"EmptyState: {emptyStateText}");
-            window.CloseImportReportForCapture();
 
             // g. Manifest of every produced file, then a clean shutdown.
             File.WriteAllLines(Path.Combine(outputDirectory, "capture-manifest.txt"), Produced);
@@ -858,6 +901,28 @@ internal static class WbImportCapture
             ?? throw new InvalidOperationException("The report window did not show the empty state.");
     }
 
+    /// <summary>The report window's heading; fails the capture when absent.</summary>
+    private static string RequireHeadingText(MainWindow window)
+    {
+        return window.ReportWindowForCapture!
+            .GetVisualDescendants()
+            .OfType<TextBlock>()
+            .Select(block => block.Text)
+            .FirstOrDefault(text => text is not null && text.StartsWith("Import Report:", StringComparison.Ordinal))
+            ?? throw new InvalidOperationException("The report window did not show a report heading.");
+    }
+
+    /// <summary>Fails the capture when the retained report does not carry the historical note.</summary>
+    private static void RequireHistoricalNote(MainWindow window)
+    {
+        _ = window.ReportWindowForCapture!
+            .GetVisualDescendants()
+            .OfType<TextBlock>()
+            .Select(block => block.Text)
+            .FirstOrDefault(text => text is not null && text.Contains("not the current contents of the package on disk"))
+            ?? throw new InvalidOperationException("The retained report window did not show the historical note.");
+    }
+
     /// <summary>The window's row format: the stage token is omitted when it names the source.</summary>
     private static string DescribeEntryLine(GeospatialImportReportEntry entry)
     {
@@ -865,7 +930,7 @@ internal static class WbImportCapture
             ? string.Empty
             : $" | {entry.Stage}";
         var text = $"{entry.Severity} | {entry.Source}{stage} | {entry.Code}: {entry.Message}";
-        return entry.StableId is { } stableId ? $"{text} (feature {stableId})" : text;
+        return entry.StableIds.Count > 0 ? $"{text} (features {string.Join(", ", entry.StableIds)})" : text;
     }
 
     private static string Sha256Of(string path)

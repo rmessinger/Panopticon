@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Geospatial;
@@ -24,8 +23,6 @@ public static class WorldBuilderGeospatialImporter
 {
     /// <summary>What survives the import and how conflicting edits are handled on save.</summary>
     public const string RetentionNotice = "Generated-only package content (chunk materials, masks, imagery; geospatial transform, nodata policy, palette; vectors; buildings) is retained with the document and written back by Save As Package; edits that would make retained layers stale fail the save with typed diagnostics, and Save As legacy .map is refused for imported generated maps.";
-
-    private static readonly Regex ConverterCodePrefix = new("^([A-Za-z][A-Za-z0-9-]*): ", RegexOptions.Compiled);
 
     /// <summary>Runs the pipeline in a fresh temporary root; the token and progress are optional.</summary>
     public static WorldBuilderGeospatialImportResult Run(WorldBuilderGeospatialImportOptions options, CancellationToken cancellationToken = default, IProgress<GeospatialImportProgress>? progress = null)
@@ -134,20 +131,14 @@ public static class WorldBuilderGeospatialImporter
 
                         if (!conversion.Success || conversion.PackageRoot is null)
                         {
-                            foreach (var text in conversion.Diagnostics)
-                            {
-                                blockingDiagnostics.Add(ParseConverterDiagnostic(text));
-                            }
+                            blockingDiagnostics.AddRange(ConverterDiagnosticsOf(conversion));
                         }
                         else
                         {
                             limitations.AddRange(conversion.Limitations);
                             limitations.Add(RetentionNotice);
 
-                            foreach (var text in conversion.Diagnostics)
-                            {
-                                conversionDiagnostics.Add(ParseConverterDiagnostic(text));
-                            }
+                            conversionDiagnostics.AddRange(ConverterDiagnosticsOf(conversion));
 
                             stageProgress.Begin(GeospatialImportProgressStage.OpenPackage);
                             cancellationToken.ThrowIfCancellationRequested();
@@ -286,19 +277,49 @@ public static class WorldBuilderGeospatialImporter
         }
     }
 
-    /// <summary>Converter diagnostics are plain texts; the leading code prefix is recovered when present.</summary>
-    private static GeospatialImportDiagnostic ParseConverterDiagnostic(string text)
+    /// <summary>
+    /// Converter notices are the structural source of the conversion diagnostics: each
+    /// notice already carries its code, message, and source stable IDs without parsing
+    /// text. When a converter result carries no notices or notices not index-aligned with
+    /// its diagnostics, every diagnostic text maps whole to a ConversionFailed diagnostic.
+    /// </summary>
+    private static IReadOnlyList<GeospatialImportDiagnostic> ConverterDiagnosticsOf(GeneratedMapPackageResult conversion)
     {
-        var match = ConverterCodePrefix.Match(text);
-
-        if (match.Success)
+        if (conversion.Notices.Count == conversion.Diagnostics.Count)
         {
-            return new GeospatialImportDiagnostic(
-                GeospatialImportStage.Conversion, match.Groups[1].Value, text[match.Length..]);
+            var notices = conversion.Notices;
+            var diagnostics = new List<GeospatialImportDiagnostic>(notices.Count);
+
+            foreach (var notice in notices)
+            {
+                diagnostics.Add(
+                    new GeospatialImportDiagnostic(
+                        GeospatialImportStage.Conversion,
+                        notice.Code,
+                        notice.Message,
+                        null,
+                        notice.SourceStableIds));
+            }
+
+            return diagnostics;
         }
 
-        return new GeospatialImportDiagnostic(
-            GeospatialImportStage.Conversion, GeospatialImportDiagnosticCodes.ConversionFailed, text);
+        // Notices are the structural source; the text path is a defensive whole-text
+        // fallback and never splits a code prefix out of the message.
+        var parsed = new List<GeospatialImportDiagnostic>(conversion.Diagnostics.Count);
+
+        foreach (var text in conversion.Diagnostics)
+        {
+            parsed.Add(
+                new GeospatialImportDiagnostic(
+                    GeospatialImportStage.Conversion,
+                    GeospatialImportDiagnosticCodes.ConversionFailed,
+                    text,
+                    null,
+                    null));
+        }
+
+        return parsed;
     }
 
     /// <summary>Keeps the typed diagnostics on the result and mirrors them as blocking diagnostics; the fallback covers an exception without diagnostics.</summary>
