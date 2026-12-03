@@ -16,6 +16,7 @@ using Panopticon.Tools.WorldBuilder.Avalonia.Services;
 using Panopticon.Tools.WorldBuilder.Avalonia.ViewModels;
 using Panopticon.Tools.WorldBuilder.Avalonia.Views;
 using Panopticon.Tools.WorldBuilder.Core;
+using Panopticon.Tools.WorldBuilder.GeospatialImport;
 using Orientation = Avalonia.Layout.Orientation;
 
 namespace Panopticon.Tools.WorldBuilder.Avalonia;
@@ -31,6 +32,7 @@ public sealed class MainWindow : Window
 
     private readonly EditorViewModel _viewModel = new();
     private readonly GameViewportRenderer _viewportRenderer;
+    private readonly GameInstallation? _installation;
     private readonly StackPanel _leftPanelStack = new() { Spacing = 0 };
     private readonly ListBox _populationList = new() { MinHeight = 90, MaxHeight = 170 };
     private readonly TextBox _popDefinition = new() { Watermark = "Definition name" };
@@ -61,6 +63,7 @@ public sealed class MainWindow : Window
         Background = new SolidColorBrush(WbTheme.Background);
 
         var installation = GameInstallation.FindAll([GeneralsDefinition.Instance]).FirstOrDefault();
+        _installation = installation;
         _viewportRenderer = new GameViewportRenderer
         {
             Installation = installation,
@@ -94,17 +97,67 @@ public sealed class MainWindow : Window
         Content = BuildLayout(viewport);
     }
 
+    /// <summary>View model access for the scripted import capture.</summary>
+    internal EditorViewModel ViewModel => _viewModel;
+
+    /// <summary>Viewport renderer access for the scripted import capture.</summary>
+    internal GameViewportRenderer ViewportRenderer => _viewportRenderer;
+
+    /// <summary>Opens the import dialog; shared by the menu path and the capture driver.</summary>
+    internal GeospatialImportWindow CreateImportDialog() => new(_installation);
+
+    /// <summary>
+    /// Applies an accepted import to the active document: the unsaved-changes prompt,
+    /// the kept-map status on decline, and the map swap. Nothing happens without
+    /// <see cref="GeospatialImportWindow.AcceptedDocument"/>.
+    /// </summary>
+    internal async Task ApplyAcceptedImportAsync(GeospatialImportWindow dialog)
+    {
+        if (dialog.AcceptedDocument is not { } candidate)
+        {
+            switch (dialog.Outcome)
+            {
+                case GeospatialImportDialogOutcome.Discarded:
+                    _viewModel.StatusMessage = "Import discarded: the current map was kept.";
+                    break;
+
+                case GeospatialImportDialogOutcome.Cancelled:
+                    _viewModel.StatusMessage = "Import cancelled: the current map was kept.";
+                    break;
+
+                case GeospatialImportDialogOutcome.Failed:
+                    _viewModel.StatusMessage = "Import failed: see the import dialog for diagnostics.";
+                    break;
+            }
+
+            return; // Closed: leave the status unchanged.
+        }
+
+        if (!await PromptForUnsavedChangesAsync())
+        {
+            _viewModel.StatusMessage = "Import not applied: the current map was kept.";
+            return;
+        }
+
+        _viewModel.CurrentMap = candidate;
+        _viewModel.StatusMessage = $"Imported: {dialog.AcceptedMapName} (unsaved)";
+    }
+
     private Control BuildLayout(WorldBuilderViewport viewport)
     {
+        var toolBar = BuildToolBar();
+        var workArea = BuildWorkArea(viewport);
+        var statusBar = BuildStatusBar();
+        Grid.SetRow(toolBar, 0);
+        Grid.SetRow(workArea, 1);
+        Grid.SetRow(statusBar, 2);
+
+        // The three section builders return wrapper grids; the row belongs on the wrapper,
+        // not on the inner child, or every section stacks in row 0 of this root grid.
         return new Grid
         {
             RowDefinitions = new RowDefinitions("Auto,*,Auto"),
-            Children =
-            {
-                BuildToolBar(),
-                BuildWorkArea(viewport),
-                BuildStatusBar(),
-            },
+            Children = { toolBar, workArea, statusBar },
         };
     }
 
@@ -386,6 +439,7 @@ public sealed class MainWindow : Window
     {
         base.OnOpened(e);
         NativeMenu.SetMenu(this, BuildNativeMenu());
+        Services.WbImportCapture.TryStart(this);
     }
 
     private NativeMenu BuildNativeMenu()
@@ -396,6 +450,7 @@ public sealed class MainWindow : Window
         file.Menu!.Items.Add(Item("New Map…", "Ctrl+N", OnMenuNew));
         file.Menu!.Items.Add(Item("Open Map…", "Ctrl+O", OnMenuOpen));
         file.Menu!.Items.Add(Item("Open Package…", null, OnMenuOpenPackage));
+        file.Menu!.Items.Add(Item("Import Geospatial Map…", null, OnMenuImportGeospatial));
         file.Menu!.Items.Add(new NativeMenuItemSeparator());
         file.Menu!.Items.Add(Item("Save", "Ctrl+S", OnMenuSave));
         file.Menu!.Items.Add(Item("Save As…", "Ctrl+Shift+S", OnMenuSaveAs));
@@ -647,6 +702,13 @@ public sealed class MainWindow : Window
         {
             await AppMessageBox.ShowAsync(this, "Open Package Error", ex.Message);
         }
+    }
+
+    private async void OnMenuImportGeospatial(object? sender, EventArgs e)
+    {
+        var dialog = CreateImportDialog();
+        await dialog.ShowDialog(this);
+        await ApplyAcceptedImportAsync(dialog);
     }
 
     private async void OnMenuSave(object? sender, EventArgs e)

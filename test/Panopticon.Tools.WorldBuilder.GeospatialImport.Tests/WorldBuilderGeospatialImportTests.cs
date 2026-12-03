@@ -14,6 +14,7 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 /// directory cleanup on every path, determinism, and that a run never touches the caller's
 /// current document.
 /// </summary>
+[Collection(WorldBuilderGeospatialImportSerialCollection.Name)]
 public sealed class WorldBuilderGeospatialImportTests : IDisposable
 {
     private readonly GeneratedImportProjectFixture _fixture = GeneratedImportProjectFixture.Create();
@@ -48,6 +49,7 @@ public sealed class WorldBuilderGeospatialImportTests : IDisposable
 
         var result = WorldBuilderGeospatialImporter.Run(new(_fixture.ManifestPath, "WbImport", TestTextureMap.Default));
 
+        // The serial collection guarantees no other test in this project creates a default temp root concurrently.
         Assert.Equal(before, TempImportRoots());
         Assert.True(result.Success, Format(result.Diagnostics));
         Assert.NotNull(result.Document);

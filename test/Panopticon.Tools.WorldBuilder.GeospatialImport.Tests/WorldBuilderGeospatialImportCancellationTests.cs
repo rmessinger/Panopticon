@@ -15,6 +15,7 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 /// and never touches the caller's current document. An unrelated cancellation is not
 /// masked, and a cancellation seen after the commit boundary is late.
 /// </summary>
+[Collection(WorldBuilderGeospatialImportSerialCollection.Name)]
 public sealed class WorldBuilderGeospatialImportCancellationTests : IDisposable
 {
     private readonly GeneratedImportProjectFixture _fixture = GeneratedImportProjectFixture.Create();
