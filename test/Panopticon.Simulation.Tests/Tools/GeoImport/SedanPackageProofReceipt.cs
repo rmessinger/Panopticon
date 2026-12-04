@@ -95,6 +95,15 @@ public sealed record SedanPackageProofReceipt
     /// <summary>True only when every evaluated check passed and none is listed in <see cref="FailedChecks"/>.</summary>
     public required bool AllPassed { get; init; }
 
+    /// <summary>The SidesList team-entry proof: the stored forms, the two transitions, and the third resave; null when not recorded.</summary>
+    public ProofTeamEntryProof? TeamEntryProof { get; init; }
+
+    /// <summary>Determinism repeat result; null when not recorded.</summary>
+    public ProofDeterminism? Determinism { get; init; }
+
+    /// <summary>Member changes of the resaves and the decision note; null when not recorded.</summary>
+    public ProofResave? Resave { get; init; }
+
     /// <summary>Serializes the receipt as camelCase, indented JSON.</summary>
     public static string Serialize(SedanPackageProofReceipt receipt)
     {
@@ -132,7 +141,8 @@ public sealed record SedanPackageProofReceipt
         int BorderWidth,
         double NodeSpacingGameUnits,
         double HeightQuantumGameUnits,
-        double CropMinimumGameUnits);
+        double CropMinimumGameUnits,
+        int? ImageryPixelsPerSample = null);
 
     /// <summary>Grid sample description of one site, with the seam and edge flags.</summary>
     public sealed record ProofSample(
@@ -160,7 +170,7 @@ public sealed record SedanPackageProofReceipt
         double BudgetBResidualGameUnits,
         bool BudgetBPassed);
 
-    /// <summary>One proof site with its position, sample, and per-stage budgets.</summary>
+    /// <summary>One proof site with its position, sample, per-stage budgets, sector, and frame cross-check deltas.</summary>
     public sealed record ProofSite(
         string Id,
         double TruthMeters,
@@ -171,7 +181,10 @@ public sealed record SedanPackageProofReceipt
         double PayloadGameZ,
         double PayloadResidualAMeters,
         ProofSample Sample,
-        IReadOnlyList<ProofStageBudgets> StageBudgets);
+        IReadOnlyList<ProofStageBudgets> StageBudgets,
+        string? Sector = null,
+        double FrameDeltaX = 0d,
+        double FrameDeltaY = 0d);
 
     /// <summary>One import-report check. Fields are strings so each check can carry its own units.</summary>
     public sealed record ProofCheck(string Name, string Status, string? Expected, string? Actual, string? Tolerance, string? Units);
@@ -227,4 +240,51 @@ public sealed record SedanPackageProofReceipt
 
     /// <summary>Placed object counts of one stage, in total and per type name.</summary>
     public sealed record ProofObjectCount(string Stage, int Total, IReadOnlyDictionary<string, int> ByType);
+
+    /// <summary>One stored SidesList form: the copied member's length and hash, its player and team counts, and per-team entry lines.</summary>
+    public sealed record ProofForm(string Form, long ByteLength, string Sha256, int PlayerCount, int TeamCount, IReadOnlyList<string> TeamLines);
+
+    /// <summary>One removed team entry: the team, its key, type, stored value text, and raw bytes in hex.</summary>
+    public sealed record ProofRemovedEntry(int Team, string Key, string Type, string ValueText, string RawHex);
+
+    /// <summary>One SidesList transition: the permitted removals, the team differences, the replay and model checks, and the package-level manifest check.</summary>
+    public sealed record ProofTransition(
+        string Transition,
+        IReadOnlyList<string> PermittedRemovalKeys,
+        IReadOnlyList<ProofRemovedEntry> Removed,
+        IReadOnlyList<string> Added,
+        IReadOnlyList<string> Changed,
+        bool HeaderAndPlayersIdentical,
+        bool TeamCountAndOrderMatch,
+        bool ReplayFaithfulEarlier,
+        bool ReplayFaithfulLater,
+        IReadOnlyList<string> ByteOffsetDifferences,
+        IReadOnlyList<string> ModelDifferences,
+        bool ManifestEquivalentExceptSidesListEntry,
+        bool Passed,
+        IReadOnlyList<string> Failures);
+
+    /// <summary>The SidesList team-entry proof: the four stored forms, the two transitions, and the third-resave byte identity.</summary>
+    public sealed record ProofTeamEntryProof(
+        IReadOnlyList<ProofForm> Forms,
+        ProofTransition FirstTransition,
+        ProofTransition SecondTransition,
+        bool ThirdResaveByteIdentical);
+
+    /// <summary>Determinism repeat: identical inputs reproduce every inventory at each save.</summary>
+    public sealed record ProofDeterminism(
+        bool RepeatIdentical,
+        bool RepeatFirstSaveEqual,
+        bool RepeatResaveEqual,
+        bool RepeatSecondResaveEqual,
+        bool RepeatThirdResaveEqual);
+
+    /// <summary>Member changes of the resaves and the proof decision note.</summary>
+    public sealed record ProofResave(
+        IReadOnlyList<string> Added,
+        IReadOnlyList<string> Removed,
+        IReadOnlyList<string> Changed,
+        IReadOnlyList<string> SecondChanged,
+        IReadOnlyList<string> ThirdChanged,
+        string Decision);
 }
