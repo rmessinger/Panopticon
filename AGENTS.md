@@ -52,8 +52,7 @@ Builds on the repository-wide documentation style above. Additional rules specif
 
 ### Roadmap tracks
 
-* Unmerged branches reserve track letters D (`docs/track-d-gameplay-expansion`, Gameplay Content Expansion) and E (`docs/track-e-naval-warfare`, Naval Warfare). The deformable terrain & destruction track is Track F (`docs/roadmap/track-f-terrain-destruction.md`) to avoid both collisions.
-* Deformable terrain & destruction is its own track, Track E (`docs/roadmap/track-e-terrain-destruction.md`), not folded into Tracks B/P, named E instead of D to avoid colliding with the unmerged Track D (Gameplay Content Expansion) branch. (Note: a later decision superseded this with Track F above once both D and E were confirmed in use by other branches.)
+* Track D is [Gameplay Content Expansion](docs/roadmap/track-d-gameplay-expansion.md), Track E is [Naval Warfare](docs/roadmap/track-e-naval-warfare.md), and Track F is [Deformable Terrain & Destruction](docs/roadmap/track-f-terrain-destruction.md).
 * The 1000 vs 1000 mixed-roster battle (Generals + EE2 ground units and aircraft, asymmetric armies balanced by points, AI vs AI, large map, headless batches plus live real-time viewing) is Track M (`docs/roadmap/track-m-mass-battle.md`), independent of Track W and its Sedan scenario.
 
 ### Roadmap structure
@@ -79,7 +78,7 @@ Builds on the repository-wide documentation style above. Additional rules specif
 * Always use ReplaySketch screenshot mode to verify any ReplaySketch fix or feature. Run: `DISPLAY=:99 [LIBGL_ALWAYS_SOFTWARE=1] REPLAYSKETCH_SCREENSHOT_PATH=/tmp/shot.png [REPLAYSKETCH_SCREENSHOT_TAB=map|model] dotnet run --project src/Panopticon.Tools.ReplaySketch.Avalonia` (X11 display required; use Xvfb on headless hosts).
 * To share a screenshot with the user, write it into `/mnt/pit2/Network Storage/temp/` (path contains spaces, quote it) instead of `/tmp`. That directory is served read-only by the live screenshot viewer, which shows the newest image automatically; no manual refresh, upload, or login needed. Preserve every iteration under a unique versioned filename and frame directory; never overwrite or remove existing entries without explicit operator approval. Historical recaptures use `reconstructed` filenames and record the source commit. Top level holds meaningful progress demonstrations only (stills or GIFs; animations as GIFs); granular per-frame PNGs go in `frames/<topic-version>/`.
 * Always verify ReplaySketch fixes without breaking the map panel.
-* Determinism-enforcing tests (same-seed equality: `SeededRunTests`; golden-baseline byte-identity: `UnitValidationGround` baseline + `BaselineGoldenFrames_*`; run-output/replay byte-identity) are treated as suspected deviations, not automatic regressions. On failure: stop, preserve the artifacts (run outputs, baselines, diffs), report the failing assertion plus the most likely cause, and wait for the user's determination before fixing or declaring the run failed. Standard unit-test failures follow the normal rules.
+* Determinism-enforcing tests (same-seed equality: `SeededRunTests`; golden-baseline byte-identity: `UnitValidationGround` baseline + `BaselineGoldenFrames_*`; run-output/replay byte-identity) are treated as suspected deviations, not automatic regressions. Preserve the artifacts (run outputs, baselines, diffs) and promptly report the failing assertion and most likely cause. Leave the affected result pending the operator's determination before attempting a fix or declaring the run failed. Continue independent validation and other work that does not depend on the result. Standard unit-test failures follow the normal rules.
 
 ### Tooling
 
