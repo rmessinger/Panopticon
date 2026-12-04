@@ -654,6 +654,8 @@ Project: `Panopticon.Tools.WorldBuilder.GeospatialImport` ([`WP1039`](https://pr
 
 Entry point: `WorldBuilderGeospatialImporter.Run` takes a `WorldBuilderGeospatialImportOptions` record (manifest path, optional map name, optional `PreviewTextureMap`, optional skirmish slots), the same inputs as the GeoImport `package` verb. The texture map is required in practice: without one, every palette entry lacks a texture binding and conversion fails with `GEO-PKG-016`. The GeoImport CLI supplies a default map resolved against the installation catalog when `--textures` is omitted. The method runs these stages:
 
+Slot-generated `Player_{N}_Start` waypoints are written at Z zero, terrain-relative, because `Scene3D.CreateSkirmishPlayerStartingBuilding` adds the terrain height once; this matches the new-map start contract and the rule in section 6.1. Packages exported before this rule (WP1063) carry the sampled terrain height on slot starts and lift the starting building and its first unit by one terrain height, so regenerate them; no reader reinterprets the stored value. Mapped waypoints, including player starts authored in the source vectors, keep their absolute elevation and are not affected.
+
 1. `GeospatialImporter.Run` writes the payload into a temporary payload directory.
 2. `GeneratedMapPackageConverter.Convert` writes an H3 package into a temporary package directory.
 3. `EditorMap.OpenPackageAsUnsaved` opens the package.

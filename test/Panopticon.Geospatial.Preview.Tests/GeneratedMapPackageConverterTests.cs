@@ -1161,11 +1161,9 @@ public sealed class GeneratedMapPackageConverterTests
             Assert.Equal(placed.StableId, Assert.IsType<MapPropertyValue.AsciiStringValue>(placed.LegacyProperties["waypointName"]).Value);
         }
 
-        // Z is sampled from the written quantized terrain at the slot's lattice point.
-        var expectedZ1 = PreviewPayloadFixture.ResidentGridHeight(PreviewPayloadFixture.GlobalHeight(10, 10));
-        var expectedZ2 = PreviewPayloadFixture.ResidentGridHeight(PreviewPayloadFixture.GlobalHeight(30, 30));
-        Assert.Equal(expectedZ1, start1.Z.Value);
-        Assert.Equal(expectedZ2, start2.Z.Value);
+        // Player starts are terrain-relative: the engine adds the terrain height when it seats the starting building.
+        Assert.Equal(0d, start1.Z.Value);
+        Assert.Equal(0d, start2.Z.Value);
     }
 
     [Fact]
