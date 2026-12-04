@@ -1697,7 +1697,7 @@ are not supported inputs.
   - AC: import is one transaction; cancellation leaves the session unchanged.
 
 ### R5: Validation and scale proof
-- [ ] B4b-9 Validation and scale proof (blocked on B4b-7/8).
+- [ ] B4b-9 Validation and scale proof (WP1053, WP1054, WP1061, WP1062; implemented and review-ready, not merged; measurement in [section 8.2](deep-dives/r-real-world-terrain.md#82-r5-phase-proof-and-b1-real-area-measurement)).
   - AC: one operator-supplied area passes control points, round-trips through WorldBuilder, and
     plays; B1 records import time and peak memory.
 

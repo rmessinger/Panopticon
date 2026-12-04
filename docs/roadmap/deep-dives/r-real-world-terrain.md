@@ -932,6 +932,78 @@ Artifacts published under local directory `/mnt/pit2/Network Storage/temp/` (pla
 - Corridor geometry: path smoothing corner ties and 8-connected diagonal traversals remain residual risks in tight corridors.
 - File volume: animation GIF size (23.7 MB) exceeds the 20 MB documentation preference, consistent with the accepted v1 precedent (23 MB).
 
+### 8.2 R5 phase proof and B1 real-area measurement
+
+R5 proves one operator-supplied area, the pinned Sedan extent of R2, through four groups; status at the time of writing is implemented and review-ready on a stack of branches, none merged.
+
+| Group | Scope | Ticket | Review |
+|---|---|---|---|
+| 1 | B1 consumer adapter for the WorldBuilder import (`b1.b4b-import`) | WP1053 | PR #397 |
+| 2 | WorldBuilder import, edit, save, reopen, and resave of the pinned area | WP1054 | PR #398 |
+| 3 | Skirmish play of the pinned area in the installed engine | WP1061 | PR #400 |
+| 4 | B1 measurement of the import transaction on the pinned area | WP1062 | branch `track-r-r5-4-sedan-import-benchmark`, PR pending |
+
+#### Method and timing boundary
+
+- One repeat is one synchronous `WorldBuilderGeospatialImporter.Run` call from entry to return, including temporary-directory cleanup; the span closed by the terminal notification carries the cleanup.
+- Stage spans come from the importer's own progress notifications: `readSources`, `generateChunks`, `writePayload`, `convert`, `openPackage`.
+- Outside the timed interval: pin verification, texture map creation, document count read-back, artifact writing. No save, editor, or play runs in this proof (WP1054 and WP1061 cover those).
+- Three fixed-input repeats of the same manifest, no fetch and no repin, no skirmish slots.
+- Allocation counts the current thread only; GC counts are process-wide collection counts; the peak working set is a process-lifetime high-water mark read once after all repeats, not import-attributed and not per repeat.
+- Finite bounds: a stage bound of 1800 s and a run bound of 5400 s from the start of the first repeat; a cancellation is recorded as a cancellation. Neither fired.
+- File-cache state is not controlled.
+
+#### Environment
+
+Intel Core Ultra 7 265K, 20 logical processors, 134,500,388,864 bytes of physical memory, Ubuntu 26.04.1 LTS, .NET 10.0.9, Workstation GC with Interactive latency, x64. The manifest directory is on `/dev/md0p1` (ext4); the importer's temporary directory is on tmpfs.
+
+#### Results
+
+Run identity: commit `e3861b744`, 2026-12-04, receipt SHA-256 `74926341160ab22ff4090d5d7e36eb3cd1d38a3c0a9d03f12aeecf017bd740ec`. Raw artifacts stay on the host and are not committed.
+
+| Repeat | End to end | readSources | generateChunks | writePayload | convert | openPackage with cleanup | Allocation on the current thread (GiB) | GC collections gen 0 / 1 / 2 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | 675.9 | 1.38 | 672.19 | 1.21 | 0.99 | 0.13 | 344.4 | 23,404 / 71 / 8 |
+| 2 | 673.3 | 1.26 | 669.99 | 0.99 | 0.89 | 0.12 | 344.4 | 23,402 / 97 / 7 |
+| 3 | 674.5 | 1.27 | 671.20 | 1.00 | 0.91 | 0.12 | 344.4 | 23,402 / 97 / 7 |
+
+| Stage | Mean wall time (s) | Sample variance (s squared) | Allocation mean (GiB) | GC gen 0 / 1 / 2 mean |
+|---|---:|---:|---:|---|
+| End to end | 674.556 | 1.773 | 344.40 | 23,402.7 / 88.3 / 7.3 |
+| readSources | 1.304 | 0.005 | 1.58 | 1.0 / 1.0 / 0.7 |
+| generateChunks | 671.129 | 1.218 | 341.88 | 23,398.7 / 86.7 / 6.7 |
+| writePayload | 1.066 | 0.016 | 0.24 | 1.0 / 0.0 / 0.0 |
+| convert | 0.930 | 0.002 | 0.53 | 2.0 / 0.7 / 0.0 |
+| openPackage with cleanup | 0.125 | 0.000 | 0.18 | 0.0 / 0.0 / 0.0 |
+
+The process-lifetime peak working set was 3,890,716,672 bytes (3.62 GiB). Every repeat produced a document with 148,225 height nodes and 0 objects; the six source pins matched, and the operator root was unchanged (4,697 files). `generateChunks` takes 99.4 to 99.5 percent of each repeat, and the three repeats agree within 2.6 s (0.4 percent).
+
+#### Limits
+
+- One machine and one run: a record, not a baseline; no performance threshold is defined.
+- File-cache state was not controlled, so no cold or warm claim is made, even though the repeats agree within 0.4 percent.
+- Allocation counts the current thread only; GC counts are process-wide.
+- No per-repeat memory peak exists; only the process-lifetime high-water mark was read.
+- Editor latency and streaming time as a separate figure are not measured (`b1.worldbuilder-edit` is a separate scenario).
+- The standalone payload import and the GeoImport CLI path are not measured.
+- The temporary payload is written to tmpfs (memory) on this host.
+- One run of layer 7 so far: import time and chunk generation time are measured; peak memory is reported only as the process-lifetime mark; editor latency is open.
+
+#### Recipe
+
+```sh
+CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
+PANOPTICON_GEO_PROOF_DIR=/mnt/pit2/panopticon/geo-proof/sedan \
+PANOPTICON_GEO_PROOF_COMMIT="$(git rev-parse HEAD)" \
+PANOPTICON_SEDAN_IMPORT_BENCHMARK_ARTIFACT_DIR="$HOME/log/track-r/r5-g4/artifacts" \
+timeout --signal=TERM --kill-after=60s 120m \
+dotnet test test/Panopticon.Simulation.Tests --no-build \
+  --filter "FullyQualifiedName~SedanImportBenchmarkProofTests.SedanImportBenchmarkProof_PinnedSedanRoot" \
+  --logger "console;verbosity=detailed"
+```
+
+The artifact directory receives `stage-summary.json`, `b1-run-record.json`, and `sedan-import-benchmark-receipt.json` before any assertion; `PANOPTICON_SEDAN_IMPORT_BENCHMARK_REPEATS`, `PANOPTICON_SEDAN_IMPORT_BENCHMARK_STAGE_BOUND_MINUTES`, and `PANOPTICON_SEDAN_IMPORT_BENCHMARK_RUN_BOUND_MINUTES` override the defaults of 3, 30, and 90. The fact skips with an explicit reason when the pinned root or the installation is unavailable; the synthetic guard runs the same flow on the card 24 fixture with `dotnet test test/Panopticon.Simulation.Tests --filter "FullyQualifiedName~SedanImportBenchmark"`.
+
 ## 9. Sub-phases and cards
 
 | Phase | Goal | Cards | Status |
