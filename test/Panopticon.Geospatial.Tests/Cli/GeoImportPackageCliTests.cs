@@ -3,8 +3,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
 using Panopticon.Geospatial.Generation;
@@ -74,6 +76,114 @@ public class GeoImportPackageCliTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal("Custom Map", new PackageReader(package).Read().Identity.Name);
+    }
+
+    [Fact]
+    public void Package_UnknownSelectedWaterSource_FailsWithTypedDiagnosticWithoutPublishing()
+    {
+        using var project = ImportProjectFixture.Create();
+        var payload = ImportPayload(project);
+        var package = project.OutputPath("package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", payload, "--textures", ShrubTextures(project), "--out", package, "--water-source", "missing-source"],
+            standardOut,
+            errorOut,
+            CancellationToken.None, KnownCatalog);
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(string.Empty, standardOut.ToString());
+        Assert.False(Directory.Exists(package));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("GEO-PKG-026:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Package_SelectedWaterSource_WritesNativeTriggerAndProvenanceNotice()
+    {
+        using var scratch = new CliScratchRoot();
+        StageWaterPayload(scratch.Root);
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--name", "water", "--water-source", "hydro-a"],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.True(exitCode == 0, errorOut.ToString());
+        Assert.Equal(string.Empty, errorOut.ToString());
+        var interchange = new PackageReader(package).Read();
+        var map = ToNativeMap(interchange);
+        Assert.Equal((ushort)4, map.PolygonTriggers!.Version);
+        var trigger = Assert.Single(map.PolygonTriggers.Triggers);
+        Assert.True(trigger.IsWater);
+        Assert.All(trigger.Points, point => Assert.Equal(12, point.Z));
+        Assert.Contains(Lines(standardOut), line => line.Contains("GEO-PKG-027", StringComparison.Ordinal)
+            && line.Contains("method=survey", StringComparison.Ordinal)
+            && line.Contains("evidence=operator-evidence", StringComparison.Ordinal)
+            && line.Contains("uncertainty=0.2 m", StringComparison.Ordinal)
+            && line.Contains("12 m EGM96", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Package_RepeatedSelectedWaterSource_WritesOneDeterministicTrigger()
+    {
+        using var first = new CliScratchRoot();
+        using var second = new CliScratchRoot();
+        StageWaterPayload(first.Root);
+        StageWaterPayload(second.Root);
+        var firstPackage = Path.Combine(first.Root, "package");
+        var secondPackage = Path.Combine(second.Root, "package");
+        Assert.Equal(0, RunWaterPackage(first.Root, firstPackage, "hydro-a;hydro-a"));
+        Assert.Equal(0, RunWaterPackage(second.Root, secondPackage, "hydro-a"));
+        var map = ToNativeMap(new PackageReader(firstPackage).Read());
+        Assert.Single(map.PolygonTriggers!.Triggers);
+        Assert.Equal(PackageBytes(firstPackage), PackageBytes(secondPackage));
+    }
+
+    [Theory]
+    [InlineData("hydro;;other")]
+    [InlineData("")]
+    public void Package_BlankWaterSourceEntry_FailsBeforePublishing(string sourceIds)
+    {
+        using var scratch = new CliScratchRoot();
+        StageWaterPayload(scratch.Root);
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--water-source", sourceIds],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(string.Empty, standardOut.ToString());
+        Assert.False(Directory.Exists(package));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("GEO-PKG-026:", StringComparison.Ordinal)
+            && line.Contains("must not be blank", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("missing-level")]
+    [InlineData("wrong-datum")]
+    public void Package_InvalidSelectedWaterMetadata_FailsBeforePublishing(string invalidMetadata)
+    {
+        using var scratch = new CliScratchRoot();
+        StageWaterPayload(scratch.Root, invalidMetadata);
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--water-source", "hydro-a"],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(string.Empty, standardOut.ToString());
+        Assert.False(Directory.Exists(package));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("GEO-PKG-025:", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -336,6 +446,77 @@ public class GeoImportPackageCliTests
         Assert.NotNull(payloadSha256Hex);
         Assert.True(writer.WriteReport(ReaderTestSupport.CleanReport(metadata, payloadSha256Hex!)));
         Assert.True(writer.TryCommit());
+    }
+
+    private static void StageWaterPayload(string root, string? invalidMetadata = null)
+    {
+        var payloadRoot = Path.Combine(root, "payload");
+        var diagnostics = new GeoDiagnosticBag();
+        var writer = GeneratedMapPayloadWriter.Create(payloadRoot, [], diagnostics);
+        Assert.NotNull(writer);
+        Assert.False(diagnostics.HasErrors);
+        var palette = new MaterialPalette(ReaderTestSupport.PaletteNames);
+        var terrain = writer.WriteTerrain(new TerrainChunk(0, 0, ReaderTestSupport.TerrainFromLattice(0, 0)));
+        var materials = writer.WriteMaterial(new MaterialChunk(0, 0, palette, ReaderTestSupport.MaterialFromLattice(0, 0)));
+        var masks = writer.WriteMask(new TerrainMaskChunk(0, 0, ReaderTestSupport.MaskFromLattice(0, 0)));
+        Assert.NotNull(terrain);
+        Assert.NotNull(materials);
+        Assert.NotNull(masks);
+
+        var attributes = new Dictionary<string, string>
+        {
+            ["waterLevelMeters"] = "12",
+            ["waterLevelDatum"] = invalidMetadata == "wrong-datum" ? "NAVD88" : "EGM96",
+            ["waterLevelUncertaintyMeters"] = "0.2",
+            ["waterLevelMethod"] = "survey",
+            ["waterLevelEvidence"] = "operator-evidence",
+        };
+        if (invalidMetadata == "missing-level")
+        {
+            attributes.Remove("waterLevelMeters");
+        }
+
+        var geometry = new GeoPolygon(Ring(
+            (10d, 10d), (20d, 10d), (20d, 20d),
+            (10d, 20d), (10d, 10d)));
+        var feature = new GeneratedFeature(
+            GeneratedFeatureKind.Water, geometry, "hydro-a", "reach-1", "hydro-a/reach-1#0", -1, attributes);
+        var descriptors = new List<PayloadChunkDescriptor> { new(0, 0, terrain!, materials!, masks!, null) };
+        var metadata = new GeneratedMapPayloadMetadata(
+            new PayloadGridDefinition(1, 1, ReaderTestSupport.Transform(), ReaderTestSupport.PlayableArea(1, 1), null, new SlopeThresholds(45d, 15d)),
+            palette,
+            [feature],
+            ReaderTestSupport.ManifestSha256Hex,
+            ReaderTestSupport.Provenance(),
+            descriptors);
+        var payloadSha256Hex = writer.WriteMetadata(metadata);
+        Assert.NotNull(payloadSha256Hex);
+        Assert.True(writer.WriteReport(ReaderTestSupport.CleanReport(metadata, payloadSha256Hex!)));
+        Assert.True(writer.TryCommit());
+    }
+
+    private static int RunWaterPackage(string root, string package, string sourceIds)
+    {
+        return GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(root, "payload"), "--out", package, "--name", "water", "--water-source", sourceIds],
+            new StringWriter(), new StringWriter(), CancellationToken.None, KnownCatalog);
+    }
+
+    private static byte[] PackageBytes(string root)
+    {
+        return File.ReadAllBytes(Path.Combine(root, MapPackageFormat.ManifestFileName))
+            .Concat(Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+                .Where(path => !string.Equals(Path.GetFileName(path), MapPackageFormat.ManifestFileName, StringComparison.Ordinal))
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .SelectMany(File.ReadAllBytes))
+            .ToArray();
+    }
+
+    private static MapFile ToNativeMap(Panopticon.Content.Importing.Maps.MapInterchange interchange)
+    {
+        var method = typeof(MapFile).GetMethod("FromInterchange", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+        return Assert.IsType<MapFile>(method.Invoke(null, [interchange]));
     }
 
     private static GeoRing Ring(params (double X, double Y)[] positions)

@@ -316,6 +316,13 @@ public sealed class LegacyMapPackageImporter
             sections.Add(Retain(waypointsList, WaypointsList.AssetName, (writer, _) => waypointsList.WriteTo(writer)));
         }
 
+        if (interchange.PolygonTriggers is not null
+            && !sections.Exists(section => section.SectionName == PolygonTriggers.AssetName)
+            && RuntimeBridge.MaterializePolygonTriggers(interchange) is { } polygonTriggers)
+        {
+            sections.Add(Retain(polygonTriggers, PolygonTriggers.AssetName, (writer, _) => polygonTriggers.WriteTo(writer)));
+        }
+
         return sections;
     }
 

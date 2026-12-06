@@ -61,4 +61,10 @@ public static class GeneratedMapPackageDiagnosticCodes
 
     /// <summary>Informational: bridge pairs whose landings keep their original heights because the runtime plans the approach corridor (supported bridge template).</summary>
     public const string BridgePathPlanHandoff = "GEO-PKG-024";
+
+    public const string WaterFeatureInvalid = "GEO-PKG-025";
+
+    public const string WaterSourceMissing = "GEO-PKG-026";
+
+    public const string WaterFeatureGenerated = "GEO-PKG-027";
 }

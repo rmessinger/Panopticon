@@ -63,7 +63,8 @@ public static class GeneratedMapPackageConverter
         PreviewTextureMap? textureMap = null,
         IReadOnlyList<GeneratedMapSkirmishSlot>? skirmishSlots = null,
         IReadOnlyList<BridgeRule>? bridgeRules = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? selectedWaterSourceIds = null)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
@@ -102,6 +103,14 @@ public static class GeneratedMapPackageConverter
         }
 
         var diagnostics = new List<GeneratedMapPackageNotice>();
+        var waterTriggers = new List<MapPolygonTriggerRecord>();
+        var waterDiagnostics = new List<GeneratedMapPackageNotice>();
+        if (selectedWaterSourceIds is { Count: > 0 }
+            && !GeneratedWaterAreaBuilder.TryBuild(metadata.Features, grid, selectedWaterSourceIds, waterTriggers, waterDiagnostics))
+        {
+            return Failed(waterDiagnostics);
+        }
+
         var chunks = new List<Chunk>();
         var heightQuantizer = new HeightQuantizer();
 
@@ -219,7 +228,8 @@ public static class GeneratedMapPackageConverter
             globalLighting: BuildGeneratedLighting(),
             waypointPaths: new MapWaypointPathsRecord(0, []),
             vectorLayers: vectorLayers,
-            buildings: buildings);
+            buildings: buildings,
+            polygonTriggers: waterTriggers.Count == 0 ? null : new MapPolygonTriggersRecord(4, waterTriggers));
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -266,6 +276,7 @@ public static class GeneratedMapPackageConverter
             .Concat(buildingDiagnostics)
             .Concat(skirmishDiagnostics)
             .Concat(bridgeDiagnostics)
+            .Concat(waterDiagnostics)
             .Concat(heightDiagnostics)
             .ToArray();
 

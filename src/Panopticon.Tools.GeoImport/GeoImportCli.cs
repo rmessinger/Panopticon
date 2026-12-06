@@ -292,6 +292,24 @@ public static class GeoImportCli
             return OperationalFailureExit;
         }
 
+        IReadOnlyList<string>? selectedWaterSourceIds = null;
+
+        if (options.WaterSource is not null)
+        {
+            var sourceIds = options.WaterSource.Split(';', StringSplitOptions.None);
+            if (sourceIds.Any(string.IsNullOrWhiteSpace))
+            {
+                errorOut.WriteLine(
+                    $"{GeneratedMapPackageDiagnosticCodes.WaterSourceMissing}: selected water source entries must not be blank");
+                errorOut.WriteLine(
+                    NormalizeWhitespace(
+                        $"package failed: the published payload at {options.PayloadDirectory} is unchanged"));
+                return OperationalFailureExit;
+            }
+
+            selectedWaterSourceIds = sourceIds.Distinct(StringComparer.Ordinal).ToArray();
+        }
+
         try
         {
             var diagnostics = new GeoDiagnosticBag();
@@ -319,7 +337,14 @@ public static class GeoImportCli
 
             using (reader)
             {
-                var result = GeneratedMapPackageConverter.Convert(reader, mapName, options.OutputDirectory, textureMap, skirmishSlots);
+                var result = GeneratedMapPackageConverter.Convert(
+                    reader,
+                    mapName,
+                    options.OutputDirectory,
+                    textureMap,
+                    skirmishSlots,
+                    cancellationToken: cancellationToken,
+                    selectedWaterSourceIds: selectedWaterSourceIds);
 
                 if (!result.Success || result.PackageRoot is null)
                 {
@@ -642,5 +667,8 @@ public static class GeoImportCli
 
         [Option('s', "skirmish", HelpText = "Playable skirmish slots as semicolon-separated faction:x,y pairs in game units, e.g. \"FactionAmerica:100,100;FactionGLA:300,300\"; slot N becomes the player start Player_{N}_Start of the Nth faction.")]
         public string? Skirmish { get; set; }
+
+        [Option("water-source", HelpText = "Selected water source IDs as a semicolon-separated list.")]
+        public string? WaterSource { get; set; }
     }
 }
