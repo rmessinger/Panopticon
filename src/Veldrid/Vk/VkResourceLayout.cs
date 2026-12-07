@@ -43,8 +43,8 @@ namespace Veldrid.Vk
                 VkDescriptorType descriptorType = VkFormats.VdToVkDescriptorType(elements[i].Kind, elements[i].Options);
                 bindings[i].descriptorType = descriptorType;
                 // Must match the pipeline layouts, which reflection builds as Vertex|Fragment (VUID-vkCmdBindDescriptorSets-pDescriptorSets-00358).
-                // NVIDIA renders lit geometry black when the set layout stage flags are narrower.
-                bindings[i].stageFlags = VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment;
+                // NVIDIA renders lit geometry black when the set layout stage flags are narrower. Declared stages are kept for compute layouts.
+                bindings[i].stageFlags = VkFormats.VdToVkShaderStages(elements[i].Stages) | VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment;
                 if ((elements[i].Options & ResourceLayoutElementOptions.DynamicBinding) != 0)
                 {
                     DynamicBufferCount += 1;
