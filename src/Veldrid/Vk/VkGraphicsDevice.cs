@@ -15,6 +15,7 @@ namespace Veldrid.Vk
     {
         private static readonly FixedUtf8String s_name = "Veldrid-VkGraphicsDevice";
         private static readonly Lazy<bool> s_isSupported = new Lazy<bool>(CheckIsSupported, isThreadSafe: true);
+        private static VkInstance s_keepAliveInstance;
 
         private VkInstance _instance;
         private VkPhysicalDevice _physicalDevice;
@@ -118,6 +119,11 @@ namespace Veldrid.Vk
         private readonly VkSwapchain _mainSwapchain;
 
         private readonly List<FixedUtf8String> _surfaceExtensions = new List<FixedUtf8String>();
+
+        static VkGraphicsDevice()
+        {
+            _ = s_isSupported.Value;
+        }
 
         public VkGraphicsDevice(GraphicsDeviceOptions options, SwapchainDescription? scDesc)
             : this(options, scDesc, new VulkanDeviceOptions()) { }
@@ -736,6 +742,7 @@ namespace Veldrid.Vk
             IntPtr[] activeExtensions = new IntPtr[props.Length];
             uint activeExtensionCount = 0;
 
+            // activeExtensions points into props; the pin must last until vkCreateDevice reads the names.
             fixed (VkExtensionProperties* properties = props)
             {
                 for (int property = 0; property < props.Length; property++)
@@ -786,40 +793,40 @@ namespace Veldrid.Vk
                         activeExtensions[activeExtensionCount++] = (IntPtr)properties[property].extensionName;
                     }
                 }
-            }
 
-            if (requiredInstanceExtensions.Count != 0)
-            {
-                string missingList = string.Join(", ", requiredInstanceExtensions);
-                throw new VeldridException(
-                    $"The following Vulkan device extensions were not available: {missingList}");
-            }
+                if (requiredInstanceExtensions.Count != 0)
+                {
+                    string missingList = string.Join(", ", requiredInstanceExtensions);
+                    throw new VeldridException(
+                        $"The following Vulkan device extensions were not available: {missingList}");
+                }
 
-            VkDeviceCreateInfo deviceCreateInfo = VkDeviceCreateInfo.New();
-            deviceCreateInfo.queueCreateInfoCount = queueCreateInfosCount;
-            deviceCreateInfo.pQueueCreateInfos = queueCreateInfos;
+                VkDeviceCreateInfo deviceCreateInfo = VkDeviceCreateInfo.New();
+                deviceCreateInfo.queueCreateInfoCount = queueCreateInfosCount;
+                deviceCreateInfo.pQueueCreateInfos = queueCreateInfos;
 
-            deviceCreateInfo.pEnabledFeatures = &deviceFeatures;
+                deviceCreateInfo.pEnabledFeatures = &deviceFeatures;
 
-            StackList<IntPtr> layerNames = new StackList<IntPtr>();
-            if (_standardValidationSupported)
-            {
-                layerNames.Add(CommonStrings.StandardValidationLayerName);
-            }
-            if (_khronosValidationSupported)
-            {
-                layerNames.Add(CommonStrings.KhronosValidationLayerName);
-            }
-            deviceCreateInfo.enabledLayerCount = layerNames.Count;
-            deviceCreateInfo.ppEnabledLayerNames = (byte**)layerNames.Data;
+                StackList<IntPtr> layerNames = new StackList<IntPtr>();
+                if (_standardValidationSupported)
+                {
+                    layerNames.Add(CommonStrings.StandardValidationLayerName);
+                }
+                if (_khronosValidationSupported)
+                {
+                    layerNames.Add(CommonStrings.KhronosValidationLayerName);
+                }
+                deviceCreateInfo.enabledLayerCount = layerNames.Count;
+                deviceCreateInfo.ppEnabledLayerNames = (byte**)layerNames.Data;
 
-            fixed (IntPtr* activeExtensionsPtr = activeExtensions)
-            {
-                deviceCreateInfo.enabledExtensionCount = activeExtensionCount;
-                deviceCreateInfo.ppEnabledExtensionNames = (byte**)activeExtensionsPtr;
+                fixed (IntPtr* activeExtensionsPtr = activeExtensions)
+                {
+                    deviceCreateInfo.enabledExtensionCount = activeExtensionCount;
+                    deviceCreateInfo.ppEnabledExtensionNames = (byte**)activeExtensionsPtr;
 
-                VkResult result = vkCreateDevice(_physicalDevice, ref deviceCreateInfo, null, out _device);
-                CheckResult(result);
+                    VkResult result = vkCreateDevice(_physicalDevice, ref deviceCreateInfo, null, out _device);
+                    CheckResult(result);
+                }
             }
 
             vkGetDeviceQueue(_device, _graphicsQueueIndex, 0, out _graphicsQueue);
@@ -1418,7 +1425,8 @@ namespace Veldrid.Vk
                 return false;
             }
 
-            vkDestroyInstance(testInstance, null);
+            // NVIDIA 620.73.04 fails the 26th vkCreateInstance after 25 instance teardowns; keep the probe alive.
+            s_keepAliveInstance = testInstance;
 
             HashSet<string> instanceExtensions = new HashSet<string>(GetInstanceExtensions());
             if (!instanceExtensions.Contains(CommonStrings.VK_KHR_SURFACE_EXTENSION_NAME))

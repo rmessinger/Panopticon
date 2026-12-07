@@ -60,6 +60,8 @@ internal sealed class TestGraphicsContext : IDisposable
 
     public void Dispose()
     {
+        // Disposed members may still have command lists in flight; lavapipe segfaults if their resources die first.
+        Device.WaitForIdle();
         ShaderResources.Dispose();
         ShaderSetStore.Dispose();
         StandardResources.Dispose();

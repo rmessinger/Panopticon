@@ -1293,6 +1293,8 @@ public sealed class Game : DisposableBase, IGame
 
     protected override void Dispose(bool disposeManagedResources)
     {
+        // Destroying resources of an in-flight frame is undefined; NVIDIA reports VK_ERROR_DEVICE_LOST.
+        GraphicsDevice?.WaitForIdle();
         base.Dispose(disposeManagedResources);
         if (_inputLoggerHandler != null)
         {
