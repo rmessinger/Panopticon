@@ -7,7 +7,7 @@ namespace Panopticon.Tests.Tools.GeoImport;
 [AttributeUsage(AttributeTargets.Method)]
 internal sealed class SedanWaterProofFactAttribute : FactAttribute
 {
-    internal const string ProofRoot = "/mnt/pit2/panopticon/geo-proof/r5-g6-meuse-water-v2";
+    internal const string ProofRoot = "/mnt/pit2/panopticon/geo-proof/r5-g6-meuse-water-v3";
 
     public SedanWaterProofFactAttribute()
     {
