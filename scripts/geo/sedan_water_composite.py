@@ -47,6 +47,13 @@ def label(draw, xy, text, size=22):
     draw.text(xy, text, fill="white", font=f)
 
 
+def offon_subtitle(max_height_delta, max_screen_delta):
+    if max_height_delta == 0:
+        return "Identical camera | identical pixel geometry | no OFF/ON reprojection"
+    return (f"Same world camera; ON terrain re-referenced by {max_height_delta:g} game units | "
+            f"screen positions within {max_screen_delta:.4f} px | no OFF/ON reprojection")
+
+
 def create(args):
     paths = {name: Path(getattr(args, name)) for name in ("off_frame", "on_frame", "off_grid", "on_grid", "ortho")}
     out = Path(args.out)
@@ -59,12 +66,22 @@ def create(args):
         raise ValueError("OFF/ON frame dimensions differ")
     og, op = load_grid(paths["off_grid"])
     ng, npnt = load_grid(paths["on_grid"])
-    if og.get("points") != ng.get("points") or og.get("n") != ng.get("n"):
-        raise ValueError("OFF/ON control-grid points differ")
+    if og.get("n") != ng.get("n"):
+        raise ValueError("OFF/ON control-grid n differs")
     n = int(og["n"])
+    # Columns: u, v, sx, sy, z. The water opt-in may re-reference the vertical
+    # origin of the ON package, so only screen positions must agree.
+    screen_tolerance = 0.01
+    screen_delta = np.maximum(np.abs(op[:, 2] - npnt[:, 2]), np.abs(op[:, 3] - npnt[:, 3]))
+    over = int((screen_delta > screen_tolerance + 1e-9).sum())
+    if over:
+        raise ValueError(f"OFF/ON control-grid screen positions differ by more than 0.01 px at {over} points")
+    max_screen_delta = float(screen_delta.max())
+    max_height_delta = float(np.abs(op[:, 4] - npnt[:, 4]).max())
     h, w = off.height, off.width
 
-    # Identical grids imply identical camera geometry; difference is explicitly
+    # Screen positions agree within 0.01 px; heights may differ when the water
+    # opt-in re-references the vertical origin. The difference is explicitly
     # amplified using the same global RGB scale for all channels.
     a, b = np.asarray(off, dtype=np.int16), np.asarray(on, dtype=np.int16)
     delta = np.abs(a - b)
@@ -83,7 +100,7 @@ def create(args):
         x = gutter + i * (panel_w + gutter)
         canvas.paste(im.resize((panel_w, panel_h), Image.Resampling.LANCZOS), (x, top))
         label(draw, (x + 8, 8), title, 20)
-    label(draw, (gutter, 57), "Identical camera | identical pixel geometry | no OFF/ON reprojection", 19)
+    label(draw, (gutter, 57), offon_subtitle(max_height_delta, max_screen_delta), 19)
 
     out.mkdir(parents=True)
     candidate = out / "candidate"
@@ -146,9 +163,15 @@ def create(args):
         "inputs": {k: {"path": str(v), "sha256": sha(v)} for k, v in paths.items()},
         "outputs": {p.name: {"path": str(p), "sha256": sha(p), "dimensions": _dimensions(p),
                               "bytes": p.stat().st_size} for p in outputs},
-        "cameraGrid": {"offOnDimensionsEqual": True, "gridPointsEqual": True,
+        "cameraGrid": {"offOnDimensionsEqual": True,
+                       "gridPointsEqual": bool(np.array_equal(op, npnt)),
+                       "gridScreenPositionsWithinTolerance": True,
                        "gridN": n, "offGridSha256": sha(paths["off_grid"]),
-                       "onGridSha256": sha(paths["on_grid"])},
+                       "onGridSha256": sha(paths["on_grid"]),
+                       "screenPositionTolerancePixels": screen_tolerance,
+                       "maxScreenPositionDifferencePixels": max_screen_delta,
+                       "maxHeightDifferenceGameUnits": max_height_delta,
+                       "comparison": "screen positions compared within 0.01 px; heights may differ when the water opt-in re-references the vertical origin; the ON grid drives the warp"},
         "difference": {"absolute": True, "amplified": amp > 1, "factor": amp,
                        "panelLabel": f"Absolute difference | {'amplified x' + str(amp) if amp > 1 else 'not amplified'}",
                        "sharedScale": "single global maximum absolute RGB delta"},

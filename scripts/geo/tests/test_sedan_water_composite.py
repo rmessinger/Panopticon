@@ -9,7 +9,25 @@ sys.path.append("/usr/lib/python3/dist-packages")
 import numpy as np
 from PIL import Image
 
-from scripts.geo.sedan_water_composite import create
+from unittest import mock
+
+from scripts.geo import sedan_water_composite
+from scripts.geo.sedan_water_composite import create, offon_subtitle
+
+IDENTICAL_SUBTITLE = "Identical camera | identical pixel geometry | no OFF/ON reprojection"
+
+
+def run_capturing_labels(args):
+    texts = []
+    real_label = sedan_water_composite.label
+
+    def capture(draw, xy, text, size=22):
+        texts.append(text)
+        return real_label(draw, xy, text, size)
+
+    with mock.patch.object(sedan_water_composite, "label", side_effect=capture):
+        receipt = json.loads(create(args).read_text())
+    return receipt, texts
 
 
 class WaterCompositeTests(unittest.TestCase):
@@ -53,14 +71,58 @@ class WaterCompositeTests(unittest.TestCase):
         changed = [row[:] for row in self.points]
         changed[0][2] += 1
         self._grid("on.json", changed)
-        with self.assertRaisesRegex(ValueError, "grid points differ"):
+        with self.assertRaisesRegex(ValueError, "screen positions differ by more than 0.01 px at 1 points"):
+            create(self.args(self.root / "out"))
+
+    def test_accepts_grids_differing_only_in_height(self):
+        shifted = [row[:] for row in self.points]
+        for row in shifted:
+            row[4] += 250
+        self._grid("on.json", shifted)
+        receipt, texts = run_capturing_labels(self.args(self.root / "out"))
+        grid = receipt["cameraGrid"]
+        self.assertEqual(grid["screenPositionTolerancePixels"], 0.01)
+        self.assertEqual(grid["maxScreenPositionDifferencePixels"], 0.0)
+        self.assertEqual(grid["maxHeightDifferenceGameUnits"], 250.0)
+        self.assertIn("the ON grid drives the warp", grid["comparison"])
+        self.assertFalse(grid["gridPointsEqual"])
+        self.assertTrue(grid["gridScreenPositionsWithinTolerance"])
+        expected = ("Same world camera; ON terrain re-referenced by 250 game units | "
+                    "screen positions within 0.0000 px | no OFF/ON reprojection")
+        self.assertEqual(offon_subtitle(250.0, 0.0), expected)
+        self.assertIn(expected, texts)
+        self.assertNotIn(IDENTICAL_SUBTITLE, texts)
+
+    def test_rejects_screen_position_difference_of_half_pixel(self):
+        changed = [row[:] for row in self.points]
+        changed[4][2] += 0.5
+        self._grid("on.json", changed)
+        with self.assertRaisesRegex(ValueError, "screen positions differ by more than 0.01 px at 1 points"):
+            create(self.args(self.root / "out"))
+
+    def test_accepts_screen_position_difference_of_exactly_tolerance(self):
+        changed = [row[:] for row in self.points]
+        for row in changed:
+            row[3] += 0.01
+        self._grid("on.json", changed)
+        receipt = json.loads(create(self.args(self.root / "out")).read_text())
+        self.assertAlmostEqual(receipt["cameraGrid"]["maxScreenPositionDifferencePixels"], 0.01, places=9)
+
+    def test_rejects_different_n(self):
+        self._grid("on.json", self.points)
+        data = {"n": self.n + 1, "points": [[0, 0, 0, 0, 0]] * ((self.n + 1) ** 2)}
+        (self.root / "on.json").write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "control-grid n differs"):
             create(self.args(self.root / "out"))
 
     def test_matching_geometry_and_amplified_difference_are_recorded(self):
         out = self.root / "out"
-        receipt = json.loads(create(self.args(out)).read_text())
+        receipt, texts = run_capturing_labels(self.args(out))
         self.assertTrue(receipt["cameraGrid"]["offOnDimensionsEqual"])
         self.assertTrue(receipt["cameraGrid"]["gridPointsEqual"])
+        self.assertTrue(receipt["cameraGrid"]["gridScreenPositionsWithinTolerance"])
+        self.assertEqual(offon_subtitle(0.0, 0.0), IDENTICAL_SUBTITLE)
+        self.assertIn(IDENTICAL_SUBTITLE, texts)
         self.assertEqual(receipt["difference"]["factor"], 8)
         self.assertTrue(receipt["difference"]["amplified"])
         self.assertIn("amplified x8", receipt["difference"]["panelLabel"])
