@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Text.Json;
 using System.Threading;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
@@ -23,6 +24,8 @@ using Panopticon.Tests.Data;
 using Panopticon.Tools.GeoImport;
 using Panopticon.Utilities;
 using Xunit;
+using MapPolygonTriggerRecord = Panopticon.Content.Importing.Maps.MapPolygonTriggerRecord;
+using MapPolygonTriggersRecord = Panopticon.Content.Importing.Maps.MapPolygonTriggersRecord;
 
 namespace Panopticon.Tests.Tools.GeoImport;
 
@@ -30,7 +33,7 @@ namespace Panopticon.Tests.Tools.GeoImport;
 public sealed class GeneratedPackageWaterLoadTests
 {
     [GameFact(SageGame.CncGenerals)]
-    public void SelectedHydroPayload_LoadsRendersAndOnlyAddsWaterPackageMembers()
+    public void SelectedHydroPayload_LoadsRendersAndChangesOnlyWaterMembersAndHeights()
     {
         var root = Path.Combine(Path.GetTempPath(), "opencode", "r5-g6-water", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -46,7 +49,7 @@ public sealed class GeneratedPackageWaterLoadTests
             var onFiles = PackageFiles(on);
             foreach (var file in offFiles.Keys.Union(onFiles.Keys))
             {
-                if (file is "manifest.json" or "retained/PolygonTriggers.bin")
+                if (IsWaterMember(file))
                 {
                     continue;
                 }
@@ -65,32 +68,21 @@ public sealed class GeneratedPackageWaterLoadTests
             game.Render();
             Assert.Equal(0, game.Graphics.RenderPipeline!.Statistics.ItemsWater);
 
-            game.LoadMap(on, [], GameType.SinglePlayer);
-            var renderItems = new List<Panopticon.Graphics.Rendering.RenderItem>();
-            var pipeline = game.Graphics.RenderPipeline!;
-            void OnBuild(object? _, Panopticon.Graphics.Rendering.BuildingRenderListEventArgs args)
-            {
-                var items = args.RenderList.Water.RenderItems;
-                for (var i = 0; i < items.Length; i++)
-                {
-                    renderItems.Add(items[i]);
-                }
-            }
-
-            pipeline.BuildingRenderList += OnBuild;
-            try
-            {
-                game.Panel.EnsureFrame(new Rectangle(0, 0, 640, 480));
-                game.Render();
-            }
-            finally
-            {
-                pipeline.BuildingRenderList -= OnBuild;
-            }
-
-            Assert.Equal(1, pipeline.Statistics.ItemsWater);
+            var renderItems = LoadWaterItems(game, on);
+            Assert.Equal(1, game.Graphics.RenderPipeline!.Statistics.ItemsWater);
             Assert.Single(renderItems);
-            Assert.Equal(-12f, renderItems[0].World.Translation.Y);
+            Assert.Equal(8f, renderItems[0].World.Translation.Y);
+
+            // The layout origin moves down by the 20 game unit shift so the world plane stays at -12.
+            using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(on, "manifest.json")));
+            var origin = manifest.RootElement
+                .GetProperty("layout")
+                .GetProperty("geospatialTransform")
+                .GetProperty("verticalOrigin")
+                .GetProperty("value")
+                .GetDouble();
+            Assert.True(Math.Abs(origin - -20d) <= 1e-9, $"Vertical origin was {origin}.");
+            Assert.True(Math.Abs(origin + 8d - -12d) <= 1e-9, $"Origin {origin} plus stored z 8 does not reach -12.");
 
             var resident = MapPackageConverter.ToMapFile(new PackageReader(on).Read());
             var trigger = Assert.Single(resident.PolygonTriggers!.Triggers);
@@ -115,6 +107,81 @@ public sealed class GeneratedPackageWaterLoadTests
         }
     }
 
+    [GameFact(SageGame.CncGenerals)]
+    public void DirectlyAuthoredNegativeWaterTrigger_LoadsAtSignedHeight()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "opencode", "r5-g6-water", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var payload = StagePayload(Path.Combine(root, "payload"));
+            var on = Path.Combine(root, "on");
+            Convert(payload, on, true);
+
+            // The converter output keeps the trigger as a retained section; the authored record is
+            // rebuilt from the loaded trigger with the converter's field defaults and signed Z.
+            var interchange = new PackageReader(on).Read();
+            var loaded = Assert.Single(MapPackageConverter.ToMapFile(interchange).PolygonTriggers!.Triggers);
+            var signed = new MapPolygonTriggerRecord(
+                loaded.Name, loaded.LayerName, loaded.TriggerId, loaded.IsWater, loaded.IsRiver, loaded.RiverStart,
+                loaded.Points.Select(point => new Vector3(point.X, point.Y, -12f)).ToArray(),
+                false, Vector2.Zero, null, null, null, null, null, null, 0, 0, 0, 0, 0);
+            var retained = interchange.RetainedSections
+                .Where(section => section.SectionName != Panopticon.Data.Map.PolygonTriggers.AssetName)
+                .ToArray();
+            var authored = interchange with
+            {
+                RetainedSections = retained,
+                PolygonTriggers = new MapPolygonTriggersRecord(4, [signed]),
+            };
+
+            var authoredRoot = Path.Combine(root, "authored");
+            var write = LegacyMapPackageImporter.Write(authored, authoredRoot);
+            Assert.True(write.Success, string.Join("; ", write.Diagnostics));
+
+            using var game = NewGame(Path.Combine(root, "user"));
+            var renderItems = LoadWaterItems(game, authoredRoot);
+            Assert.Equal(1, game.Graphics.RenderPipeline!.Statistics.ItemsWater);
+            Assert.Single(renderItems);
+            Assert.Equal(-12f, renderItems[0].World.Translation.Y);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static List<Panopticon.Graphics.Rendering.RenderItem> LoadWaterItems(Game game, string map)
+    {
+        game.LoadMap(map, [], GameType.SinglePlayer);
+        var renderItems = new List<Panopticon.Graphics.Rendering.RenderItem>();
+        var pipeline = game.Graphics.RenderPipeline!;
+        void OnBuild(object? _, Panopticon.Graphics.Rendering.BuildingRenderListEventArgs args)
+        {
+            var items = args.RenderList.Water.RenderItems;
+            for (var i = 0; i < items.Length; i++)
+            {
+                renderItems.Add(items[i]);
+            }
+        }
+
+        pipeline.BuildingRenderList += OnBuild;
+        try
+        {
+            game.Panel.EnsureFrame(new Rectangle(0, 0, 640, 480));
+            game.Render();
+        }
+        finally
+        {
+            pipeline.BuildingRenderList -= OnBuild;
+        }
+
+        return renderItems;
+    }
+
+    private static bool IsWaterMember(string file) =>
+        file is "manifest.json" or "retained/PolygonTriggers.bin" || (file.StartsWith("layers/heights_", StringComparison.Ordinal) && file.EndsWith(".bin", StringComparison.Ordinal));
+
     private static string StagePayload(string path)
     {
         var diagnostics = new GeoDiagnosticBag();
@@ -136,6 +203,8 @@ public sealed class GeneratedPackageWaterLoadTests
                 ["waterLevelUncertaintyMeters"] = "0.2",
                 ["waterLevelMethod"] = "survey",
                 ["waterLevelEvidence"] = "synthetic-test",
+                ["waterDepthMeters"] = "6.6",
+                ["waterDepthSource"] = "synthetic-test",
             });
         var transform = new GeospatialMapTransform([CoordinateSystemId.Wgs84], CoordinateSystemId.Utm(31, true),
             new Vector2d(500000, 6000000), 1, "EGM96", 0, 1);

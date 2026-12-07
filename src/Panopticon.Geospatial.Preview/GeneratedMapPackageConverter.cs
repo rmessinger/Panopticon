@@ -39,6 +39,9 @@ public static class GeneratedMapPackageConverter
     private const string BridgeLandingGradingLimitation =
         "Bridge landings are graded: terrain within the landing ramp bands ramps to each bridge deck, so landing heights differ from the payload.";
 
+    private const string WaterCarveLimitation =
+        "Terrain under selected water polygons is carved below the water plane; masks and slope flags are still computed from the uncarved terrain at import time.";
+
     private const double HeightQuantizationStep = 0.0390625d;
 
     private const double HeightQuantizationLowestQuotient = -0.5d;
@@ -73,7 +76,10 @@ public static class GeneratedMapPackageConverter
         cancellationToken.ThrowIfCancellationRequested();
 
         var metadata = reader.Metadata;
+        // grid and sourceFeatures are re-referenced in place when the water opt-in shifts the
+        // vertical origin; everything downstream of that step reads these, not metadata.
         var grid = metadata.Grid;
+        var sourceFeatures = metadata.Features;
         var payloadReport = reader.Report;
         var sampling = payloadReport.Terrain.Sampling;
 
@@ -104,12 +110,8 @@ public static class GeneratedMapPackageConverter
 
         var diagnostics = new List<GeneratedMapPackageNotice>();
         var waterTriggers = new List<MapPolygonTriggerRecord>();
+        var waterPlans = new List<GeneratedWaterAreaBuilder.WaterPlan>();
         var waterDiagnostics = new List<GeneratedMapPackageNotice>();
-        if (selectedWaterSourceIds is { Count: > 0 }
-            && !GeneratedWaterAreaBuilder.TryBuild(metadata.Features, grid, selectedWaterSourceIds, waterTriggers, waterDiagnostics))
-        {
-            return Failed(waterDiagnostics);
-        }
 
         var chunks = new List<Chunk>();
         var heightQuantizer = new HeightQuantizer();
@@ -140,7 +142,41 @@ public static class GeneratedMapPackageConverter
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        var (vectorLayers, vectorConflicts, vectorDiagnostics) = BuildVectorLayers(metadata.Features);
+        // The water opt-in runs after every chunk is read and the height check passes. It may
+        // re-reference the vertical origin so channel beds stay at or above zero stored height,
+        // then carves the terrain. Everything below reads the shifted grid, features and chunks.
+        // Without the opt-in this block is skipped and nothing is re-referenced.
+        if (selectedWaterSourceIds is { Count: > 0 })
+        {
+            if (!GeneratedWaterAreaBuilder.TryPlan(sourceFeatures, grid, selectedWaterSourceIds, waterPlans, waterDiagnostics))
+            {
+                return Failed(waterDiagnostics);
+            }
+
+            // The payload transform is captured before any re-reference; stored z is defined once
+            // against it, then shifted by the integer shift inside Emit.
+            var payloadTransform = grid.Transform;
+            var shiftUnits = WaterOriginShiftUnits(waterPlans);
+
+            if (shiftUnits > 0)
+            {
+                grid = ShiftVerticalOrigin(grid, shiftUnits);
+                ShiftChunkHeights(chunks, shiftUnits);
+                sourceFeatures = ShiftFeaturePositions(sourceFeatures, shiftUnits);
+                waterDiagnostics.Add(Notice(
+                    GeneratedMapPackageDiagnosticCodes.WaterOriginShifted,
+                    $"Re-referenced the vertical origin from {CoordinateText(payloadTransform.VerticalOriginMeters)} m to {CoordinateText(grid.Transform.VerticalOriginMeters)} m so water channel beds stay at or above zero stored height: stored heights shifted by {shiftUnits.ToString(CultureInfo.InvariantCulture)} game units ({CoordinateText(shiftUnits * grid.Transform.MetersPerGameUnit / grid.Transform.VerticalExaggeration)} m); world heights are unchanged; only stored values are re-referenced."));
+            }
+
+            var waterZs = new List<int>(waterPlans.Count);
+            if (!GeneratedWaterAreaBuilder.Emit(waterPlans, payloadTransform, shiftUnits, waterTriggers, waterZs, waterDiagnostics)
+                || !TryCarveWater(waterPlans, waterZs, chunks, latticeWidth, latticeHeight, waterDiagnostics))
+            {
+                return Failed(waterDiagnostics);
+            }
+        }
+
+        var (vectorLayers, vectorConflicts, vectorDiagnostics) = BuildVectorLayers(sourceFeatures);
 
         if (vectorConflicts.Count > 0)
         {
@@ -150,14 +186,14 @@ public static class GeneratedMapPackageConverter
         // Buildings consume the same original emissions as BuildVectorLayers, before
         // provenance dedupe, so one source part mapped into several mask features still
         // yields one building part.
-        var (buildings, buildingDiagnostics, buildingConflicts) = GeneratedBuildingBuilder.Build(metadata.Features, grid, chunks);
+        var (buildings, buildingDiagnostics, buildingConflicts) = GeneratedBuildingBuilder.Build(sourceFeatures, grid, chunks);
 
         if (buildingConflicts.Count > 0)
         {
             return Failed(buildingConflicts);
         }
 
-        var (features, provenanceFeatures, dedupeDiagnostics, sourceConflicts) = DedupeFeatures(metadata.Features);
+        var (features, provenanceFeatures, dedupeDiagnostics, sourceConflicts) = DedupeFeatures(sourceFeatures);
 
         if (sourceConflicts.Count > 0)
         {
@@ -203,9 +239,9 @@ public static class GeneratedMapPackageConverter
 
         if (bridgeRules is { Count: > 0 })
         {
-            var landingGradingCells = GradeBridgeLandings(chunks, latticeWidth, latticeHeight, metadata.Features, bridgeRules, bridgeDiagnostics);
+            var landingGradingCells = GradeBridgeLandings(chunks, latticeWidth, latticeHeight, sourceFeatures, bridgeRules, bridgeDiagnostics);
 
-            if (!TryBuildBridgePairs(metadata.Features, bridgeRules, chunks, latticeWidth, latticeHeight, bridgeObjects, bridgeDiagnostics))
+            if (!TryBuildBridgePairs(sourceFeatures, bridgeRules, chunks, latticeWidth, latticeHeight, bridgeObjects, bridgeDiagnostics))
             {
                 return Failed(bridgeDiagnostics);
             }
@@ -258,6 +294,11 @@ public static class GeneratedMapPackageConverter
         if (gradedLandingCells > 0)
         {
             limitations = [.. limitations, BridgeLandingGradingLimitation];
+        }
+
+        if (waterPlans.Count > 0)
+        {
+            limitations = [.. limitations, WaterCarveLimitation];
         }
 
         if (heightQuantizer.ChangedCount > 0)
@@ -991,6 +1032,183 @@ public static class GeneratedMapPackageConverter
         objects.AddRange(skirmishWaypoints);
 
         return objects.Count == 0 ? null : new PlacedObjectSet(objects);
+    }
+
+    // The shift is zero when every channel bed is already at or above the height origin. Otherwise it
+    // is the smallest multiple of 5 game units that lifts the lowest bed to zero or above. 5 game units
+    // is 128 resident height quanta (5 = 128 * 0.0390625), so every shifted sample stays on the grid.
+    private const int WaterOriginShiftGranularityUnits = 5;
+
+    private static int WaterOriginShiftUnits(IReadOnlyList<GeneratedWaterAreaBuilder.WaterPlan> plans)
+    {
+        if (plans.Count == 0)
+        {
+            return 0;
+        }
+
+        var lowestBed = double.PositiveInfinity;
+
+        for (var index = 0; index < plans.Count; index++)
+        {
+            lowestBed = Math.Min(lowestBed, plans[index].PayloadZ - plans[index].DepthGameUnits);
+        }
+
+        if (lowestBed >= 0d)
+        {
+            return 0;
+        }
+
+        return checked((int)(WaterOriginShiftGranularityUnits * Math.Ceiling(-lowestBed / WaterOriginShiftGranularityUnits)));
+    }
+
+    // Lowers the stored origin by shiftUnits game units while keeping the world height of every
+    // stored value unchanged: origin' = origin - shift * metersPerGameUnit / exaggeration.
+    private static PayloadGridDefinition ShiftVerticalOrigin(PayloadGridDefinition grid, int shiftUnits)
+    {
+        var transform = grid.Transform;
+        var shifted = new GeospatialMapTransform(
+            transform.SourceCoordinateSystems,
+            transform.ProjectedCoordinateSystem,
+            transform.OriginEastingNorthing,
+            transform.MetersPerGameUnit,
+            transform.VerticalDatum,
+            transform.VerticalOriginMeters - (shiftUnits * transform.MetersPerGameUnit / transform.VerticalExaggeration),
+            transform.VerticalExaggeration);
+
+        return new PayloadGridDefinition(
+            grid.ChunksX,
+            grid.ChunksY,
+            shifted,
+            grid.PlayableArea,
+            grid.ImageryPixelsPerSample,
+            grid.SlopeThresholds);
+    }
+
+    private static void ShiftChunkHeights(List<Chunk> chunks, int shiftUnits)
+    {
+        for (var chunkIndex = 0; chunkIndex < chunks.Count; chunkIndex++)
+        {
+            var source = chunks[chunkIndex].Heights.Samples;
+            var shifted = new float[source.Count];
+
+            for (var sample = 0; sample < source.Count; sample++)
+            {
+                var value = (double)source[sample] + shiftUnits;
+                var quotient = value / HeightQuantizationStep;
+
+                if (quotient != Math.Round(quotient, MidpointRounding.ToEven) || (float)value != value)
+                {
+                    throw new InvalidOperationException($"Shifted terrain sample {value.ToString("R", CultureInfo.InvariantCulture)} is not exactly representable on the resident height grid.");
+                }
+
+                shifted[sample] = (float)value;
+            }
+
+            chunks[chunkIndex] = chunks[chunkIndex] with { Heights = new HeightLayer(shifted) };
+        }
+    }
+
+    // Features with a game-unit position move with the terrain so objects and mapped waypoints keep
+    // their world height. Skirmish starts are not features and stay at terrain-relative Z zero.
+    private static IReadOnlyList<GeneratedFeature> ShiftFeaturePositions(IReadOnlyList<GeneratedFeature> features, int shiftUnits)
+    {
+        var shifted = new List<GeneratedFeature>(features.Count);
+
+        foreach (var feature in features)
+        {
+            if (feature.Position is not { } position)
+            {
+                shifted.Add(feature);
+                continue;
+            }
+
+            shifted.Add(new GeneratedFeature(
+                feature.Kind,
+                feature.Geometry,
+                feature.SourceId,
+                feature.FeatureId,
+                feature.PartId,
+                feature.RuleIndex,
+                feature.Attributes,
+                new GamePosition(position.X, position.Y, position.Z + shiftUnits),
+                feature.ObjectPlacement,
+                feature.Passable,
+                feature.Buildable,
+                feature.Coverage));
+        }
+
+        return shifted;
+    }
+
+    private static bool TryCarveWater(
+        IReadOnlyList<GeneratedWaterAreaBuilder.WaterPlan> plans,
+        IReadOnlyList<int> zs,
+        List<Chunk> chunks,
+        int latticeWidth,
+        int latticeHeight,
+        List<GeneratedMapPackageNotice> diagnostics)
+    {
+        var entries = new List<WaterTerrainCarver.CarveSample>();
+
+        for (var index = 0; index < plans.Count; index++)
+        {
+            var plan = plans[index];
+            var plane = zs[index];
+            var bed = plane - plan.DepthGameUnits;
+
+            // Guard only: the origin re-reference makes every bed nonnegative for valid input.
+            if (bed < 0d)
+            {
+                diagnostics.Add(Notice(
+                    GeneratedMapPackageDiagnosticCodes.WaterBedBelowOrigin,
+                    $"Water trigger '{plan.TriggerIdentity}' channel bed {CoordinateText(bed)} game units lies below the height origin at plane {plane}; lower verticalPolicy.originMeters in the manifest. No package was written."));
+                return false;
+            }
+
+            var carve = WaterTerrainCarver.Plan(
+                plan.Piece,
+                plane,
+                plan.DepthGameUnits,
+                latticeWidth,
+                latticeHeight,
+                (x, y) => SampleCarveSource(chunks, latticeWidth, latticeHeight, x, y));
+
+            if (carve.BelowOriginCount > 0)
+            {
+                diagnostics.Add(Notice(
+                    GeneratedMapPackageDiagnosticCodes.WaterBedBelowOrigin,
+                    $"Water trigger '{plan.TriggerIdentity}' lowers {carve.BelowOriginCount} lattice sample(s) below the height origin at plane {plane}; lower verticalPolicy.originMeters in the manifest. No package was written."));
+                return false;
+            }
+
+            entries.AddRange(carve.Samples);
+            diagnostics.Add(Notice(
+                GeneratedMapPackageDiagnosticCodes.WaterTerrainCarved,
+                $"Carved water '{plan.TriggerIdentity}' under plane {plane} game units: {carve.CarvedCount} lattice sample(s) lowered, {carve.FullDepthCount} at full depth; channel depth {CoordinateText(plan.DepthGameUnits)} game units ({plan.DepthSource}); realised depth below the plane, min {DepthText(carve.MinRealisedDepth)}, median {DepthText(carve.MedianRealisedDepth)} game units; lattice samples outside the polygon, inside holes, and in unselected sources are unchanged."));
+        }
+
+        WaterTerrainCarver.Apply(chunks, latticeWidth, latticeHeight, entries);
+        return true;
+    }
+
+    private static string DepthText(double value) => double.IsNaN(value) ? "none" : CoordinateText(value);
+
+    // The last lattice column (latticeWidth - 1) is core in the final chunk, not in a chunk past the
+    // grid, so the owner index clamps to the last chunk. Reads the stored value from the owner copy.
+    private static double SampleCarveSource(IReadOnlyList<Chunk> chunks, int latticeWidth, int latticeHeight, int latticeX, int latticeY)
+    {
+        var lastChunkX = (latticeWidth - 2) / ChunkLayout.IntervalsPerChunk;
+        var lastChunkY = (latticeHeight - 2) / ChunkLayout.IntervalsPerChunk;
+        var cx = Math.Min(latticeX / ChunkLayout.IntervalsPerChunk, lastChunkX);
+        var cy = Math.Min(latticeY / ChunkLayout.IntervalsPerChunk, lastChunkY);
+        var chunk = chunks.Single(candidate => candidate.Key.Cx == cx && candidate.Key.Cy == cy);
+        var originX = cx * ChunkLayout.IntervalsPerChunk;
+        var originY = cy * ChunkLayout.IntervalsPerChunk;
+        var coreWidth = Math.Min(ChunkLayout.PointsPerChunkAxis, latticeWidth - originX);
+        var column = latticeX - originX + 1;
+        var row = latticeY - originY + 1;
+
+        return chunk.Heights.Samples[(row * (coreWidth + 2)) + column];
     }
 
     // Landing grading (WP1029): the engine bridge deck rides the terrain height at the line

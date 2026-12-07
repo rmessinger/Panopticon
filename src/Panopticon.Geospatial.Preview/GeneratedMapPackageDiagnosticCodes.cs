@@ -67,4 +67,16 @@ public static class GeneratedMapPackageDiagnosticCodes
     public const string WaterSourceMissing = "GEO-PKG-026";
 
     public const string WaterFeatureGenerated = "GEO-PKG-027";
+
+    /// <summary>Fatal: a water feature's channel depth is under the 6 game unit shader minimum without a waterDepthJustification; no package is written.</summary>
+    public const string WaterDepthTooShallow = "GEO-PKG-028";
+
+    /// <summary>Informational: lattice samples lowered under one water piece by the water-source opt-in, with the realised depth statistics.</summary>
+    public const string WaterTerrainCarved = "GEO-PKG-029";
+
+    /// <summary>Fatal: the water channel bed lies below the height origin; lower verticalPolicy.originMeters in the manifest. No package is written.</summary>
+    public const string WaterBedBelowOrigin = "GEO-PKG-030";
+
+    /// <summary>Informational: the vertical origin was re-referenced so water channel beds stay at or above zero stored height; world heights are unchanged.</summary>
+    public const string WaterOriginShifted = "GEO-PKG-031";
 }

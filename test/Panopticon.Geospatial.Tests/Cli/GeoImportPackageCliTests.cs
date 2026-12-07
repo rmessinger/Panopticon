@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -184,6 +185,140 @@ public class GeoImportPackageCliTests
         Assert.Equal(string.Empty, standardOut.ToString());
         Assert.False(Directory.Exists(package));
         Assert.Contains(Lines(errorOut), line => line.StartsWith("GEO-PKG-025:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Package_WaterDepthBelowShaderMinimum_RequiresJustification()
+    {
+        using var scratch = new CliScratchRoot();
+        StageWaterPayload(scratch.Root, depthMeters: "2.0");
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--water-source", "hydro-a"],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.Equal(1, exitCode);
+        Assert.False(Directory.Exists(package));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("GEO-PKG-028:", StringComparison.Ordinal)
+            && line.Contains("waterDepthJustification", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Package_WaterDepthBelowShaderMinimum_IsAcceptedWithJustification()
+    {
+        using var scratch = new CliScratchRoot();
+        StageWaterPayload(scratch.Root, depthMeters: "2.0", depthJustification: "test: shallow channel accepted on purpose");
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--water-source", "hydro-a"],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.True(exitCode == 0, errorOut.ToString());
+        Assert.Equal(string.Empty, errorOut.ToString());
+        var map = ToNativeMap(new PackageReader(package).Read());
+        Assert.Single(map.PolygonTriggers!.Triggers);
+    }
+
+    [Fact]
+    public void Package_WaterOptInCarvesOnlyInsideThePolygon_AndNoOptInIsRepeatable()
+    {
+        using var scratch = new CliScratchRoot();
+        StageWaterPayload(scratch.Root);
+        var payload = Path.Combine(scratch.Root, "payload");
+        var firstPackage = Path.Combine(scratch.Root, "package-a");
+        var secondPackage = Path.Combine(scratch.Root, "package-b");
+        var optInPackage = Path.Combine(scratch.Root, "package-water");
+        Assert.Equal(0, RunPackage(payload, firstPackage, sourceIds: null));
+        Assert.Equal(0, RunPackage(payload, secondPackage, sourceIds: null));
+
+        using var optInStdout = new StringWriter();
+        using var optInStderr = new StringWriter();
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", payload, "--out", optInPackage, "--name", "water", "--water-source", "hydro-a"],
+            optInStdout, optInStderr, CancellationToken.None, KnownCatalog);
+
+        Assert.True(exitCode == 0, optInStderr.ToString());
+        var lines = Lines(optInStdout);
+        Assert.Contains(lines, line => line.Contains("GEO-PKG-027", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.Contains("GEO-PKG-029", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, line => line.Contains("GEO-PKG-031", StringComparison.Ordinal));
+
+        var map = ToNativeMap(new PackageReader(optInPackage).Read());
+        var trigger = Assert.Single(map.PolygonTriggers!.Triggers);
+        Assert.All(trigger.Points, point => Assert.Equal(12, point.Z));
+
+        var first = PackageMembers(firstPackage);
+        var second = PackageMembers(secondPackage);
+        var optIn = PackageMembers(optInPackage);
+        Assert.Equal(first.Keys.ToArray(), second.Keys.ToArray());
+        Assert.Equal(
+            first.Keys.Append("retained/PolygonTriggers.bin").Order(StringComparer.Ordinal).ToArray(),
+            optIn.Keys.ToArray());
+        foreach (var member in first.Keys)
+        {
+            Assert.Equal(first[member], second[member]);
+        }
+
+        // Lattice points inside the 10..20 square, in lattice units (spacing 10 game units).
+        var carvedLattice = new (int X, int Y)[] { (10, 10), (20, 10), (10, 20), (20, 20) }
+            .Select(point => (X: point.X / ChunkLayout.SampleSpacingGameUnits, Y: point.Y / ChunkLayout.SampleSpacingGameUnits))
+            .ToArray();
+        // Lattice-point target: the carve quantizes 12 - 0.5 = 11.5 onto the resident height grid (step 5/128).
+        var expectedCarved = BitConverter.SingleToUInt32Bits(11.484375f);
+        var heightFiles = first.Keys.Where(member => member.StartsWith("layers/heights_", StringComparison.Ordinal)).ToArray();
+        Assert.NotEmpty(heightFiles);
+        Assert.Equal(heightFiles, optIn.Keys.Where(member => member.StartsWith("layers/heights_", StringComparison.Ordinal)).ToArray());
+
+        var storedAxis = ChunkLayout.StoredPointsPerChunkAxis;
+        var expectedIndices = 0;
+        foreach (var file in heightFiles)
+        {
+            var parts = Path.GetFileNameWithoutExtension(file).Split('_');
+            var chunkX = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+            var chunkY = int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
+            var originX = chunkX * ChunkLayout.IntervalsPerChunk;
+            var originY = chunkY * ChunkLayout.IntervalsPerChunk;
+            var expected = new HashSet<int>();
+            foreach (var (latticeX, latticeY) in carvedLattice)
+            {
+                var column = latticeX - originX + 1;
+                var row = latticeY - originY + 1;
+                if (column >= 0 && column < storedAxis && row >= 0 && row < storedAxis)
+                {
+                    expected.Add((row * storedAxis) + column);
+                }
+            }
+
+            var baseline = ReadStoredWords(first[file]);
+            var carved = ReadStoredWords(optIn[file]);
+            Assert.Equal(storedAxis * storedAxis, baseline.Length);
+            Assert.Equal(baseline.Length, carved.Length);
+            for (var index = 0; index < baseline.Length; index++)
+            {
+                if (baseline[index] == carved[index])
+                {
+                    continue;
+                }
+
+                Assert.Contains(index, expected);
+                Assert.Equal(expectedCarved, carved[index]);
+            }
+
+            foreach (var index in expected)
+            {
+                Assert.Equal(expectedCarved, carved[index]);
+            }
+
+            expectedIndices += expected.Count;
+        }
+
+        Assert.Equal(carvedLattice.Length, expectedIndices);
     }
 
     [Fact]
@@ -448,7 +583,7 @@ public class GeoImportPackageCliTests
         Assert.True(writer.TryCommit());
     }
 
-    private static void StageWaterPayload(string root, string? invalidMetadata = null)
+    private static void StageWaterPayload(string root, string? invalidMetadata = null, string depthMeters = "6.6", string? depthJustification = null)
     {
         var payloadRoot = Path.Combine(root, "payload");
         var diagnostics = new GeoDiagnosticBag();
@@ -470,7 +605,14 @@ public class GeoImportPackageCliTests
             ["waterLevelUncertaintyMeters"] = "0.2",
             ["waterLevelMethod"] = "survey",
             ["waterLevelEvidence"] = "operator-evidence",
+            ["waterDepthMeters"] = depthMeters,
+            ["waterDepthSource"] = "synthetic-test",
         };
+        if (depthJustification is not null)
+        {
+            attributes["waterDepthJustification"] = depthJustification;
+        }
+
         if (invalidMetadata == "missing-level")
         {
             attributes.Remove("waterLevelMeters");
@@ -500,6 +642,32 @@ public class GeoImportPackageCliTests
         return GeoImportCli.Run(
             ["package", "--payload", Path.Combine(root, "payload"), "--out", package, "--name", "water", "--water-source", sourceIds],
             new StringWriter(), new StringWriter(), CancellationToken.None, KnownCatalog);
+    }
+
+    private static int RunPackage(string payload, string package, string? sourceIds)
+    {
+        var args = new List<string> { "package", "--payload", payload, "--out", package, "--name", "water" };
+        if (sourceIds is not null)
+        {
+            args.AddRange(["--water-source", sourceIds]);
+        }
+
+        return GeoImportCli.Run(args.ToArray(), new StringWriter(), new StringWriter(), CancellationToken.None, KnownCatalog);
+    }
+
+    private static SortedDictionary<string, byte[]> PackageMembers(string root) =>
+        new(Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+            .ToDictionary(path => Path.GetRelativePath(root, path).Replace('\\', '/'), File.ReadAllBytes), StringComparer.Ordinal);
+
+    private static uint[] ReadStoredWords(byte[] bytes)
+    {
+        var words = new uint[bytes.Length / sizeof(uint)];
+        for (var index = 0; index < words.Length; index++)
+        {
+            words[index] = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(index * sizeof(uint)));
+        }
+
+        return words;
     }
 
     private static byte[] PackageBytes(string root)

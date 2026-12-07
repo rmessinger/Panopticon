@@ -20,13 +20,42 @@ internal static class GeneratedWaterAreaBuilder
 {
     private const int ExactIntegerFloatLimit = 1 << 24;
 
+    // The water shader stops growing alpha at this depth; shallower channels need a justification.
+    private const double MinimumChannelDepthGameUnits = 6d;
+
+    private const double DefaultChannelDepthMeters = 2d;
+
+    private const string DefaultChannelDepthSource = "nominal";
+
     private static readonly GeometryFactory Factory = new();
 
-    public static bool TryBuild(
+    /// <summary>
+    /// One validated water trigger before the vertical reference is chosen. The outline is integral
+    /// game XY with holes cut; the piece is the clipped polygon in game units before quantization,
+    /// holes kept. <see cref="PayloadZ"/> is the stored integer z against the payload's own origin.
+    /// </summary>
+    internal sealed record WaterPlan(
+        string PartId,
+        string TriggerIdentity,
+        string TriggerName,
+        uint TriggerId,
+        Vector2[] Outline,
+        Polygon Piece,
+        int PayloadZ,
+        double LevelMeters,
+        double DepthMeters,
+        double DepthGameUnits,
+        string DepthSource,
+        string Method,
+        string Evidence,
+        string Uncertainty);
+
+    /// <summary>Validates and clips every selected water feature into trigger plans. No vertical reference is applied here.</summary>
+    public static bool TryPlan(
         IReadOnlyList<GeneratedFeature> features,
         PayloadGridDefinition grid,
         IReadOnlyList<string> sourceIds,
-        List<MapPolygonTriggerRecord> triggers,
+        List<WaterPlan> plans,
         List<GeneratedMapPackageNotice> notices)
     {
         var selected = new HashSet<string>(sourceIds, StringComparer.Ordinal);
@@ -60,6 +89,26 @@ internal static class GeneratedWaterAreaBuilder
                 return false;
             }
 
+            if (!TryDepth(feature, out var depthMeters, out var depthSource, out var justification, out var depthError))
+            {
+                notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterFeatureInvalid, $"Water feature '{feature.PartId}' is invalid: {depthError}."));
+                return false;
+            }
+
+            var depthGameUnits = depthMeters * transform.VerticalExaggeration / transform.MetersPerGameUnit;
+            if (!double.IsFinite(depthGameUnits))
+            {
+                notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterFeatureInvalid, $"Water feature '{feature.PartId}' channel depth is not finite in game units."));
+                return false;
+            }
+
+            if (depthGameUnits < MinimumChannelDepthGameUnits && string.IsNullOrWhiteSpace(justification))
+            {
+                notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterDepthTooShallow,
+                    $"Water feature '{feature.PartId}' has channel depth {depthMeters.ToString("R", CultureInfo.InvariantCulture)} m ({depthGameUnits.ToString("R", CultureInfo.InvariantCulture)} game units), below the {MinimumChannelDepthGameUnits.ToString("R", CultureInfo.InvariantCulture)} game unit shader minimum; set waterDepthJustification to accept the shallow channel."));
+                return false;
+            }
+
             try
             {
                 var source = ToPolygon(polygon, position => new Coordinate(position.Coordinate.X, position.Coordinate.Y));
@@ -71,12 +120,16 @@ internal static class GeneratedWaterAreaBuilder
                 }
 
                 source.Normalize();
-                var signature = source.AsText() + "|" + level.ToString("R", CultureInfo.InvariantCulture);
+                var signature = source.AsText()
+                    + "|" + level.ToString("R", CultureInfo.InvariantCulture)
+                    + "|" + depthMeters.ToString("R", CultureInfo.InvariantCulture)
+                    + "|" + depthSource
+                    + "|" + justification;
                 if (partSignatures.TryGetValue(feature.PartId, out var existingSignature))
                 {
                     if (!string.Equals(signature, existingSignature, StringComparison.Ordinal))
                     {
-                        notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterFeatureInvalid, $"Water part '{feature.PartId}' has conflicting duplicate geometry or water level."));
+                        notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterFeatureInvalid, $"Water part '{feature.PartId}' has conflicting duplicate geometry, water level, or channel depth."));
                         return false;
                     }
 
@@ -105,14 +158,12 @@ internal static class GeneratedWaterAreaBuilder
                         return false;
                     }
 
-                    var nativeZ = (level - transform.VerticalOriginMeters) * transform.VerticalExaggeration / transform.MetersPerGameUnit;
-                    if (!double.IsFinite(nativeZ) || nativeZ < -ExactIntegerFloatLimit || nativeZ > ExactIntegerFloatLimit)
+                    if (!TryStoredZ(level, transform, out var payloadZ))
                     {
                         notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterFeatureInvalid, $"Water feature '{feature.PartId}' level exceeds the exactly representable native signed integer range."));
                         return false;
                     }
 
-                    var z = (int)Math.Round(nativeZ, MidpointRounding.ToEven);
                     var outline = outer.Take(outer.Length - 1)
                         .Select(coordinate => new Vector2(QuantizeXY(coordinate.X), QuantizeXY(coordinate.Y)))
                         .ToArray();
@@ -132,9 +183,8 @@ internal static class GeneratedWaterAreaBuilder
                         outline = Triangulator.CutHoleInShape(outline, holePoints);
                     }
 
-                    var points = outline.Select(point => new Vector3(point.X, point.Y, z)).ToArray();
-                    var outlineArea = SignedArea(points);
-                    if (points.Length < 3 || points.Distinct().Count() < 3 || !double.IsFinite(outlineArea) || outlineArea == 0)
+                    var outlineArea = SignedArea2D(outline);
+                    if (outline.Length < 3 || outline.Distinct().Count() < 3 || !double.IsFinite(outlineArea) || outlineArea == 0)
                     {
                         notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterFeatureInvalid, $"Water feature '{feature.PartId}' collapsed during integer conversion."));
                         return false;
@@ -178,13 +228,21 @@ internal static class GeneratedWaterAreaBuilder
                     }
 
                     triggerIds.Add(triggerId, triggerIdentity);
-                    triggers.Add(new MapPolygonTriggerRecord(
+                    plans.Add(new WaterPlan(
+                        feature.PartId,
+                        triggerIdentity,
                         "GeneratedWater_" + Sanitize(feature.PartId) + "_" + partIndex.ToString(CultureInfo.InvariantCulture),
-                        "GeneratedWater", triggerId, true, false, 0, points, false, Vector2.Zero,
-                        null, null, null, null, null, null, 0, 0, 0, 0, 0));
-                    var storedMeters = transform.VerticalOriginMeters + z * transform.MetersPerGameUnit / transform.VerticalExaggeration;
-                    notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterFeatureGenerated,
-                        $"Generated water '{feature.PartId}': requested {level.ToString("R", CultureInfo.InvariantCulture)} m {transform.VerticalDatum}, stored {z} game units ({storedMeters.ToString("R", CultureInfo.InvariantCulture)} m), quantization error {(storedMeters - level).ToString("R", CultureInfo.InvariantCulture)} m; method={feature.Attributes["waterLevelMethod"]}; evidence={feature.Attributes["waterLevelEvidence"]}; uncertainty={feature.Attributes["waterLevelUncertaintyMeters"]} m."));
+                        triggerId,
+                        outline,
+                        piece,
+                        payloadZ,
+                        level,
+                        depthMeters,
+                        depthGameUnits,
+                        depthSource,
+                        feature.Attributes["waterLevelMethod"],
+                        feature.Attributes["waterLevelEvidence"],
+                        feature.Attributes["waterLevelUncertaintyMeters"]));
                     partIndex++;
                 }
             }
@@ -193,6 +251,101 @@ internal static class GeneratedWaterAreaBuilder
                 notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterFeatureInvalid, $"Water feature '{feature.PartId}' clipping failed: {exception.Message}"));
                 return false;
             }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Builds the native triggers and the generated-water notices. The stored z is defined once against the
+    /// payload origin: round-half-to-even of (level - payloadOrigin) * exaggeration / metersPerGameUnit, plus
+    /// <paramref name="shiftUnits"/>. The stored plane in metres is the shifted origin plus z in game units.
+    /// </summary>
+    public static bool Emit(
+        IReadOnlyList<WaterPlan> plans,
+        GeospatialMapTransform payloadTransform,
+        int shiftUnits,
+        List<MapPolygonTriggerRecord> triggers,
+        List<int> zs,
+        List<GeneratedMapPackageNotice> notices)
+    {
+        var shiftedOriginMeters = payloadTransform.VerticalOriginMeters - (shiftUnits * payloadTransform.MetersPerGameUnit / payloadTransform.VerticalExaggeration);
+
+        foreach (var plan in plans)
+        {
+            if (!TryStoredZ(plan.LevelMeters, payloadTransform, out var payloadZ)
+                || Math.Abs((long)payloadZ + shiftUnits) > ExactIntegerFloatLimit)
+            {
+                notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterFeatureInvalid, $"Water feature '{plan.PartId}' level exceeds the exactly representable native signed integer range."));
+                return false;
+            }
+
+            var z = payloadZ + shiftUnits;
+            zs.Add(z);
+            var points = plan.Outline.Select(point => new Vector3(point.X, point.Y, z)).ToArray();
+            triggers.Add(new MapPolygonTriggerRecord(
+                plan.TriggerName, "GeneratedWater", plan.TriggerId, true, false, 0, points, false, Vector2.Zero,
+                null, null, null, null, null, null, 0, 0, 0, 0, 0));
+
+            var storedMeters = shiftedOriginMeters + z * payloadTransform.MetersPerGameUnit / payloadTransform.VerticalExaggeration;
+            notices.Add(Notice(GeneratedMapPackageDiagnosticCodes.WaterFeatureGenerated,
+                $"Generated water '{plan.PartId}': requested {plan.LevelMeters.ToString("R", CultureInfo.InvariantCulture)} m {payloadTransform.VerticalDatum}, stored {z} game units ({storedMeters.ToString("R", CultureInfo.InvariantCulture)} m), quantization error {(storedMeters - plan.LevelMeters).ToString("R", CultureInfo.InvariantCulture)} m; method={plan.Method}; evidence={plan.Evidence}; uncertainty={plan.Uncertainty} m; channel depth {plan.DepthMeters.ToString("R", CultureInfo.InvariantCulture)} m ({plan.DepthSource})."));
+        }
+
+        return true;
+    }
+
+    private static bool TryStoredZ(double level, GeospatialMapTransform transform, out int z)
+    {
+        z = 0;
+        var nativeZ = (level - transform.VerticalOriginMeters) * transform.VerticalExaggeration / transform.MetersPerGameUnit;
+        if (!double.IsFinite(nativeZ) || nativeZ < -ExactIntegerFloatLimit || nativeZ > ExactIntegerFloatLimit)
+        {
+            return false;
+        }
+
+        z = (int)Math.Round(nativeZ, MidpointRounding.ToEven);
+        return true;
+    }
+
+    // Optional channel-depth attributes: the depth is in meters before the vertical exaggeration
+    // and game-unit conversion, and the source and justification default to nominal and blank.
+    private static bool TryDepth(
+        GeneratedFeature feature,
+        out double depthMeters,
+        out string depthSource,
+        out string justification,
+        out string? error)
+    {
+        depthMeters = DefaultChannelDepthMeters;
+        depthSource = DefaultChannelDepthSource;
+        justification = string.Empty;
+        error = null;
+        var attributes = feature.Attributes;
+
+        if (attributes.TryGetValue("waterDepthMeters", out var depthText)
+            && (!double.TryParse(depthText, NumberStyles.Float, CultureInfo.InvariantCulture, out depthMeters)
+                || !double.IsFinite(depthMeters)
+                || depthMeters <= 0))
+        {
+            error = "waterDepthMeters must be finite and greater than zero";
+            return false;
+        }
+
+        if (attributes.TryGetValue("waterDepthSource", out var sourceText))
+        {
+            if (string.IsNullOrWhiteSpace(sourceText))
+            {
+                error = "waterDepthSource must be nonempty when present";
+                return false;
+            }
+
+            depthSource = sourceText;
+        }
+
+        if (attributes.TryGetValue("waterDepthJustification", out var justificationText))
+        {
+            justification = justificationText;
         }
 
         return true;
@@ -208,19 +361,6 @@ internal static class GeneratedWaterAreaBuilder
         // Native signed XY and Z values use round-half-to-even; stored vectors are integral
         // before the PolygonTriggers writer sees them, so serialization cannot truncate them.
         return checked((int)Math.Round(coordinate, MidpointRounding.ToEven));
-    }
-
-    private static double SignedArea(IReadOnlyList<Vector3> points)
-    {
-        var area = 0d;
-        for (var index = 0; index < points.Count; index++)
-        {
-            var current = points[index];
-            var next = points[(index + 1) % points.Count];
-            area += ((double)current.X * next.Y) - ((double)next.X * current.Y);
-        }
-
-        return area / 2d;
     }
 
     private static double SignedArea2D(IReadOnlyList<Vector2> points)
