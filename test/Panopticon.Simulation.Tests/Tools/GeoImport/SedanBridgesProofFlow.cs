@@ -48,6 +48,14 @@ internal static class SedanBridgesProofFlow
     private const float EnvelopeHeight = 60f;
     private const int EnvelopeSplatPixels = 4;
 
+    /// <summary>
+    /// Water surfaces scroll their texture with wall-clock time, so two captures of the same
+    /// map differ on every visible water pixel. The share gate excludes changes on the
+    /// projected water surface outside the bridge envelope and reports the excluded count.
+    /// </summary>
+    private const float WaterMaskRadius = 1200f;
+    private const int WaterSplatPixels = 2;
+
     private static readonly string[] BridgeIds =
     [
         "TRONROUT0000000026975205",
@@ -189,7 +197,8 @@ internal static class SedanBridgesProofFlow
             var onFrame = Shoot(game, span, Path.Combine(frames, $"bridge-{span.Id}-on.png"));
             Assert.Equal(offFrames[index].ViewProjection, onFrame.ViewProjection);
             var mask = Envelope(game, span, Math.Max(bridge.StartPositionWithHeight.Z, bridge.EndPositionWithHeight.Z));
-            var difference = Compare(offFrames[index].Pixels, onFrame.Pixels, mask);
+            var waterMask = WaterSurface(game, span, triggers);
+            var difference = Compare(offFrames[index].Pixels, onFrame.Pixels, mask, waterMask);
             Assert.True(difference.Changed >= MinimumChangedPixels, $"{span.Id}: the bridge changed only {difference.Changed} pixels.");
             Assert.True(difference.OnEnvelopeShare >= EnvelopeShareFloor, $"{span.Id}: only {difference.OnEnvelopeShare:P2} of the changes lie on the bridge envelope.");
 
@@ -203,6 +212,7 @@ internal static class SedanBridgesProofFlow
                 nearestTowers,
                 frames = new { off = offFrames[index].Path, offSha256 = offFrames[index].Sha256, on = onFrame.Path, onSha256 = onFrame.Sha256 },
                 envelopePixels = mask.Count(value => value),
+                waterSurfacePixels = waterMask.Count(value => value),
                 difference,
             });
         }
@@ -261,6 +271,43 @@ internal static class SedanBridgesProofFlow
         return mask;
     }
 
+    /// <summary>Projects every water trigger surface within the mask radius of the span midpoint at its plane height.</summary>
+    private static bool[] WaterSurface(Game game, Span span, PolygonTrigger[] triggers)
+    {
+        var camera = game.Scene3D.Camera;
+        var mask = new bool[FrameSize * FrameSize];
+        var middle = (span.Start + span.End) / 2f;
+        foreach (var trigger in triggers)
+        {
+            var z = trigger.Points.Select(point => point.Z).Distinct().Single();
+            var minX = Math.Max(trigger.Points.Min(point => point.X), middle.X - WaterMaskRadius);
+            var maxX = Math.Min(trigger.Points.Max(point => point.X), middle.X + WaterMaskRadius);
+            var minY = Math.Max(trigger.Points.Min(point => point.Y), middle.Y - WaterMaskRadius);
+            var maxY = Math.Min(trigger.Points.Max(point => point.Y), middle.Y + WaterMaskRadius);
+            for (var x = (float)minX; x <= maxX; x += 1f)
+            {
+                for (var y = (float)minY; y <= maxY; y += 1f)
+                {
+                    var point = new Vector2(x, y);
+                    if (!Contains(trigger, point))
+                    {
+                        continue;
+                    }
+
+                    var screen = camera.WorldToScreenPoint(new Vector3(point, z));
+                    if (screen.Z is < 0 or > 1)
+                    {
+                        continue;
+                    }
+
+                    Splat(mask, (int)MathF.Round(screen.X), (int)MathF.Round(screen.Y), WaterSplatPixels);
+                }
+            }
+        }
+
+        return mask;
+    }
+
     private static void Splat(bool[] mask, int x, int y, int half)
     {
         for (var row = Math.Max(0, y - half); row <= Math.Min(FrameSize - 1, y + half); row++)
@@ -291,16 +338,23 @@ internal static class SedanBridgesProofFlow
         return inside;
     }
 
-    private static Difference Compare(byte[] before, byte[] after, bool[] mask)
+    private static Difference Compare(byte[] before, byte[] after, bool[] mask, bool[] waterMask)
     {
         Assert.Equal(before.Length, after.Length);
         long changed = 0;
         long onEnvelope = 0;
+        long waterExcluded = 0;
         for (var pixel = 0; pixel < mask.Length; pixel++)
         {
             var offset = pixel * 4;
             if (before[offset] == after[offset] && before[offset + 1] == after[offset + 1] && before[offset + 2] == after[offset + 2])
             {
+                continue;
+            }
+
+            if (!mask[pixel] && waterMask[pixel])
+            {
+                waterExcluded++;
                 continue;
             }
 
@@ -311,7 +365,7 @@ internal static class SedanBridgesProofFlow
             }
         }
 
-        return new Difference(changed, onEnvelope, changed == 0 ? 0d : (double)onEnvelope / changed);
+        return new Difference(changed, onEnvelope, waterExcluded, changed == 0 ? 0d : (double)onEnvelope / changed);
     }
 
     private static SortedDictionary<string, string> Members(string package) =>
@@ -338,5 +392,5 @@ internal static class SedanBridgesProofFlow
 
     private sealed record Capture(string Path, string Sha256, byte[] Pixels, Matrix4x4 ViewProjection);
 
-    private sealed record Difference(long Changed, long OnEnvelope, double OnEnvelopeShare);
+    private sealed record Difference(long Changed, long OnEnvelope, long WaterSurfaceExcluded, double OnEnvelopeShare);
 }
