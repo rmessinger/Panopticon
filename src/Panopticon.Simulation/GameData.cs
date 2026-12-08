@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Ini;
 using Panopticon.Data.Map;
 using Panopticon.FileFormats;
@@ -682,7 +683,7 @@ public sealed class GameData : BaseSingletonAsset
     public string DefaultStructureRepairBuffFxList { get; private set; }
 
     public float TimeAfterDamageUntilRepairAllowed { get; private set; }
-    public float DefaultStructureRubbleHeight { get; private set; } = 1.0f;
+    public float DefaultStructureRubbleHeight { get; private set; } = 1.0f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     public string VertexWaterAvailableMaps1 { get; private set; }
     public float VertexWaterHeightClampLow1 { get; private set; }

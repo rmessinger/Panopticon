@@ -1,4 +1,5 @@
 using System;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Ini;
 using Panopticon.Mathematics;
 
@@ -349,7 +350,7 @@ public sealed class LocomotorTemplate : BaseAsset
     /// <summary>
     /// How close we have to approach the end of a path before stopping.
     /// </summary>
-    public float CloseEnoughDist { get; private set; } = 1.0f;
+    public float CloseEnoughDist { get; private set; } = 1.0f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>
     /// Is <see cref="CloseEnoughDist"/> 3D, for very rare cases that need to move straight down?

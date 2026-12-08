@@ -53,7 +53,7 @@ public sealed class Locomotor : IPersistableObject
     private float _maxAcceleration = LocomotorTemplate.BigNumber;
     private float _maxBraking = LocomotorTemplate.BigNumber;
     private float _maxTurnRate = LocomotorTemplate.BigNumber;
-    private float _closeEnoughDistance = 1.0f;
+    private float _closeEnoughDistance = 1.0f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
     private LocomotorFlags _flags;
     private float _preferredHeight;
     private float _preferredHeightDamping;

@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using ImGuiNET;
 using Panopticon.Client;
 using Panopticon.Content;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Ini;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Animation;
@@ -776,9 +777,9 @@ public class W3dModelDrawModuleData : DrawModuleData, IParseCallbacks
     [AddedIn(SageGame.Bfme)]
     public string TrackMarksRightBone { get; private set; }
 
-    public float InitialRecoilSpeed { get; private set; } = 2.0f;
-    public float MaxRecoilDistance { get; private set; } = 3.0f;
-    public float RecoilSettleSpeed { get; private set; } = 0.065f;
+    public float InitialRecoilSpeed { get; private set; } = 2.0f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+    public float MaxRecoilDistance { get; private set; } = 3.0f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+    public float RecoilSettleSpeed { get; private set; } = 0.065f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     public List<AnimationState> AnimationStates { get; } = new List<AnimationState>();
 
