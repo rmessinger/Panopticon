@@ -7,9 +7,11 @@ using System.Numerics;
 using System.Security.Cryptography;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
+using Panopticon.Geospatial.Grid;
 using Panopticon.Graphics;
 using Panopticon.Input;
 using Panopticon.Mods.Generals;
@@ -154,8 +156,8 @@ internal static class WbImportRoundtripWorkflow
             var uneditedHeights = (ushort[,])heightMapData.Elevations.Clone();
             var uneditedObjectCount = document.MapFile.ObjectsList.Objects.Length;
             var border = (int)heightMapData.BorderWidth;
-            var brushCenterI = (int)(BrushWorldX / HeightMap.HorizontalScale) + border;
-            var brushCenterJ = (int)(BrushWorldY / HeightMap.HorizontalScale) + border;
+            var brushCenterI = (int)(BrushWorldX / ChunkLayout.SampleSpacingGameUnits) + border;
+            var brushCenterJ = (int)(BrushWorldY / ChunkLayout.SampleSpacingGameUnits) + border;
             var centerElevationBefore = uneditedHeights[brushCenterI, brushCenterJ];
 
             var brush = new HeightBrushTool
@@ -163,12 +165,12 @@ internal static class WbImportRoundtripWorkflow
                 Mode = HeightBrushMode.Mound,
                 Brush = { RadiusCells = BrushRadiusCells, Strength = 1f, HeightDelta = BrushHeightDelta },
             };
-            var brushWorld = new Vector3(BrushWorldX, BrushWorldY, 0f);
+            var brushWorld = CellCentreWorld(brushCenterI, brushCenterJ, border);
             brush.OnPointerDown(PointerEvent(ViewportPointerEventType.Down, brushWorld), document);
             brush.OnPointerUp(PointerEvent(ViewportPointerEventType.Up, brushWorld), document);
 
             var placer = new PlaceObjectTool { SelectedObjectType = RangerType };
-            var placeWorld = new Vector3(PlaceWorldX, PlaceWorldY, 0f);
+            var placeWorld = new Vector3((float)(PlaceWorldX * UnitConversionPolicy.GeneralsFeetToMeters), (float)(PlaceWorldY * UnitConversionPolicy.GeneralsFeetToMeters), 0f);
             placer.OnPointerDown(PointerEvent(ViewportPointerEventType.Down, placeWorld), document);
 
             var centerElevationAfter = heightMapData.Elevations[brushCenterI, brushCenterJ];
@@ -614,6 +616,16 @@ internal static class WbImportRoundtripWorkflow
 
         return true;
     }
+
+    /// <summary>
+    /// Runtime world position at the centre of one lattice cell. The fixture sites name lattice
+    /// cells in game units; the cell centre keeps the tool's cell assignment clear of the float
+    /// rounding of node positions.
+    /// </summary>
+    private static Vector3 CellCentreWorld(int cellI, int cellJ, int border) => new(
+        (cellI - border + 0.5f) * HeightMap.HorizontalScale,
+        (cellJ - border + 0.5f) * HeightMap.HorizontalScale,
+        0f);
 
     private static ViewportPointerEvent PointerEvent(ViewportPointerEventType eventType, Vector3 worldPosition) => new()
     {

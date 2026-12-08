@@ -11,6 +11,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Panopticon.Content.Importing.MapSources;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Terrain;
 using Panopticon.Tools.WorldBuilder.Avalonia.Controls;
 using Panopticon.Tools.WorldBuilder.Core;
@@ -265,7 +266,8 @@ internal static partial class WbImportCapture
             RecordFrameInLedger(outputDirectory, "roundtrip-edit/site-before.png");
             var pickedWorld = PickCentre(window)
                 ?? throw new InvalidOperationException("The terrain pick at the render centre returned null.");
-            var pickDistance = DistanceXy(pickedWorld, RoundtripBrushWorldX, RoundtripBrushWorldY);
+            // Picks and placed objects are runtime meters; the sites and the 15 game-unit check stay in game units.
+            var pickDistance = DistanceXy(ToGameUnits(pickedWorld), RoundtripBrushWorldX, RoundtripBrushWorldY);
             if (pickDistance > 15f)
             {
                 throw new InvalidOperationException(
@@ -315,7 +317,7 @@ internal static partial class WbImportCapture
 
             var authoredObject = imported.MapFile.ObjectsList.Objects
                 .Single(mapObject => mapObject.TypeName == RoundtripRangerType);
-            var objectDistance = DistanceXy(authoredObject.Position, RoundtripPlaceWorldX, RoundtripPlaceWorldY);
+            var objectDistance = DistanceXy(ToGameUnits(authoredObject.Position), RoundtripPlaceWorldX, RoundtripPlaceWorldY);
             if (objectDistance > 10f)
             {
                 throw new InvalidOperationException(
@@ -782,7 +784,7 @@ internal static partial class WbImportCapture
 
             var secondPicked = PickCentre(window)
                 ?? throw new InvalidOperationException("The terrain pick at the second site returned null.");
-            var secondPickDistance = DistanceXy(secondPicked, RoundtripSecondBrushWorldX, RoundtripSecondBrushWorldY);
+            var secondPickDistance = DistanceXy(ToGameUnits(secondPicked), RoundtripSecondBrushWorldX, RoundtripSecondBrushWorldY);
             if (secondPickDistance > 15f)
             {
                 throw new InvalidOperationException(
@@ -909,7 +911,7 @@ internal static partial class WbImportCapture
 
             var thirdPicked = PickCentre(window)
                 ?? throw new InvalidOperationException("The terrain pick at the third site returned null.");
-            var thirdPickDistance = DistanceXy(thirdPicked, RoundtripThirdBrushWorldX, RoundtripThirdBrushWorldY);
+            var thirdPickDistance = DistanceXy(ToGameUnits(thirdPicked), RoundtripThirdBrushWorldX, RoundtripThirdBrushWorldY);
             if (thirdPickDistance > 15f)
             {
                 throw new InvalidOperationException(
@@ -1160,6 +1162,8 @@ internal static partial class WbImportCapture
     }
 
     private static string Format(float value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static Vector3 ToGameUnits(Vector3 worldMeters) => worldMeters / (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     private static float DistanceXy(Vector3 position, float x, float y) =>
         MathF.Sqrt(((position.X - x) * (position.X - x)) + ((position.Y - y) * (position.Y - y)));
