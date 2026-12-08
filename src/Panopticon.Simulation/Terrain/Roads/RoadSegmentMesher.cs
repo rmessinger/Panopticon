@@ -260,6 +260,9 @@ internal sealed class StraightRoadSegmentMesher : SimpleRoadSegmentMesher
         HalfHeight = halfHeight;
     }
 
+    /// <summary>Mitered corners stay within twice the half width, which covers joins turning up to 120 degrees.</summary>
+    internal const float MinimumMiterCosine = 0.5f;
+
     private float HalfHeight { get; }
     private float TextureRoadLength { get; set; }
     private float StartTopUOffset { get; set; }
@@ -316,6 +319,15 @@ internal sealed class StraightRoadSegmentMesher : SimpleRoadSegmentMesher
         //    while the road shown in the texture of the crossing always has the fixed road width
         // -> to avoid visible breaks between the road segment and the crossing texture, distort the edge so its tilted seam is 'roadwidth' long
         var cosine = Vector3.Dot(DirectionNormalNoZ, toCornerDirection);
+
+        // A straight neighbor that doubles back sharply drives the cosine towards zero and the mitered
+        // corner to thousands of units. Beyond the miter limit the seam stays square to this segment.
+        if (neighbor.To is StraightRoadSegment && cosine < MinimumMiterCosine)
+        {
+            toCornerDirection = DirectionNormalNoZ;
+            cosine = 1f;
+        }
+
         var toCornerLength = neighbor.To is StraightRoadSegment ? HalfHeight / cosine : HalfHeight;
         return toCornerDirection * toCornerLength;
     }

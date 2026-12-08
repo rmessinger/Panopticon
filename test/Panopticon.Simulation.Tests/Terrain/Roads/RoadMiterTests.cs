@@ -1,0 +1,55 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using Panopticon.Data.Map;
+using Panopticon.Graphics.Shaders;
+using Panopticon.Terrain;
+using Panopticon.Terrain.Roads;
+using Xunit;
+
+namespace Panopticon.Tests.Terrain.Roads;
+
+public class RoadMiterTests
+{
+    private const float RoadWidth = 35f;
+    private const float RoadWidthInTexture = 0.9f;
+
+    [Theory]
+    [InlineData(10f, 30f)]
+    [InlineData(150f, 5f)]
+    [InlineData(100f, 100f)]
+    [InlineData(200f, 150f)]
+    public void StraightJoins_KeepEveryVertexNearItsSegment(float foldX, float foldY)
+    {
+        var template = new RoadTemplate("TwoLaneDarkDotted", RoadWidth, RoadWidthInTexture);
+        var topology = new RoadTopology();
+        topology.AddSegment(template, Road(new Vector3(0, 0, 0), RoadType.Start), Road(new Vector3(200, 0, 0), RoadType.End));
+        topology.AddSegment(template, Road(new Vector3(200, 0, 0), RoadType.Start), Road(new Vector3(foldX, foldY, 0), RoadType.End));
+
+        var heightMap = new HeightMap(HeightMapData.Create(0, new ushort[64, 64]));
+        var halfWidth = RoadWidth * RoadWidthInTexture / 2f;
+        var limit = halfWidth / StraightRoadSegmentMesher.MinimumMiterCosine;
+
+        var network = Assert.Single(RoadNetwork.BuildNetworks(topology, new RoadTemplateList([template])));
+        var straights = network.Segments.OfType<StraightRoadSegment>().ToArray();
+        Assert.Equal(2, straights.Length);
+        foreach (var segment in straights)
+        {
+            var vertices = new List<RoadShaderResources.RoadVertex>();
+            segment.CreateMesher(template).GenerateMesh(heightMap, vertices, new List<ushort>());
+            var worst = vertices.Max(vertex => DistanceToSegment(vertex.Position, segment.StartPosition, segment.EndPosition));
+            Assert.True(worst <= limit + 0.01f, $"A vertex lies {worst} units from its segment; the miter limit is {limit}.");
+        }
+    }
+
+    private static MapObject Road(Vector3 position, RoadType type) => new(position, 0, type, "TwoLaneDarkDotted");
+
+    private static float DistanceToSegment(Vector3 point, Vector3 start, Vector3 end)
+    {
+        var p = new Vector2(point.X, point.Y);
+        var a = new Vector2(start.X, start.Y);
+        var b = new Vector2(end.X, end.Y);
+        var t = Vector2.Dot(p - a, b - a) / (b - a).LengthSquared();
+        return Vector2.Distance(p, a + (System.Math.Clamp(t, 0f, 1f) * (b - a)));
+    }
+}
