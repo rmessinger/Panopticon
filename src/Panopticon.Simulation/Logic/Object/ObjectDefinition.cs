@@ -396,6 +396,7 @@ public class ObjectDefinition : BaseAsset
         { "IsGrabbable", (parser, x) => x.IsGrabbable = parser.ParseBoolean() },
         { "IsHarvestable", (parser, x) => x.IsHarvestable = parser.ParseBoolean() },
         { "ShadowOffsetX", (parser, x) => x.ShadowOffsetX = parser.ParseInteger() },
+        { "ShadowOffsetY", (parser, x) => x.ShadowOffsetY = parser.ParseInteger() },
         { "EvaEventDamagedFromShroudedSourceOwner", (parser, x) => x.EvaEventDamagedFromShroudedSourceOwner = parser.ParseAssetReference() },
         { "EvaEventDamagedByFireOwner", (parser, x) => x.EvaEventDamagedByFireOwner = parser.ParseAssetReference() },
         { "EvaEventAmbushed", (parser, x) => x.EvaEventAmbushed = parser.ParseAssetReference() },
@@ -1128,6 +1129,7 @@ public class ObjectDefinition : BaseAsset
 
     [AddedIn(SageGame.Bfme)]
     public int ShadowOffsetX { get; private set; }
+    public int ShadowOffsetY { get; private set; }
 
     [AddedIn(SageGame.Bfme)]
     public int SupplyOverride { get; private set; }

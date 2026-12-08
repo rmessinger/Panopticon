@@ -9,7 +9,9 @@ using Panopticon.Logic;
 using Panopticon.Mathematics;
 using Panopticon.Terrain.Decals;
 using Panopticon.Tests.Data;
+using SixLabors.ImageSharp.Processing;
 using Xunit;
+using ImageSharpImage = SixLabors.ImageSharp.Image;
 
 namespace Panopticon.Tests.Tools.GeoImport;
 
@@ -47,10 +49,12 @@ public sealed class DecalShadowsCaptureTests
         var retailTarget = game.Scene3D.GameObjects.Objects
             .Select(item => item.Client)
             .OfType<Panopticon.Client.Drawable>()
-            .Where(drawable => drawable.EffectiveShadow(out _, out _, out _) == Panopticon.Logic.Object.ObjectShadowType.ShadowDecal)
-            .Select(drawable => drawable.GameObject.Transform.Translation)
+            .Where(drawable => drawable.EffectiveShadow(out _, out _, out _, out _) == Panopticon.Logic.Object.ObjectShadowType.ShadowDecal
+                && drawable.HasRenderableModelForShadowDecal)
+            .Select(drawable => Vector3.Transform(Vector3.Zero,
+                drawable.InstanceMatrix * drawable.GameObject.ModelTransform.Matrix * drawable.GameObject.Transform.Matrix))
             .First(position => !IsWaterAt(game, new Vector2(position.X, position.Y)));
-        var retail = CapturePair(game, "retail-tournament-desert", frames, () => TreeFootprints(game), 1, 0,
+        var retail = CapturePair(game, "retail-tournament-desert", frames, () => RegisteredDecalFootprints(game), 1, 0.90,
             new Vector2(retailTarget.X, retailTarget.Y));
         results[1] = retail;
 
@@ -60,6 +64,18 @@ public sealed class DecalShadowsCaptureTests
             manifestSha256 = manifestHash,
             retailMap = RetailMap,
             frames,
+            retailCrops = new[]
+            {
+                Path.Combine(frames, "retail-tournament-desert-off-crop.png"),
+                Path.Combine(frames, "retail-tournament-desert-on-crop.png"),
+            },
+            referenceEvidence = new
+            {
+                source = "https://github.com/TheSuperHackers/GeneralsGameCode/blob/81a76ad43d47ba861426dd53eaca88e199d4d02d/Generals/Code/GameEngine/Include/Common/ThingTemplate.h",
+                size = "ShadowSizeX/Y are documented as world-space extents; W3DProjectedShadow.cpp uses each size with 0.5f to construct either side, so each value is a full width/height.",
+                offset = "ShadowOffsetX/Y are documented as world-space offsets of the decal shadow texture; registration applies them to the model origin in world XY.",
+                meshCorrection = "Terrain GetPosition already includes sampled elevation. Shadow mesh vertices use sampled height plus the terrain epsilon and retain the exact requested decal rectangle rather than rounding outward to heightmap grid boundaries.",
+            },
             captures = results,
         }, new JsonSerializerOptions { WriteIndented = true }));
     }
@@ -73,18 +89,24 @@ public sealed class DecalShadowsCaptureTests
         var footprints = getFootprints();
         game.GraphicsSettings = game.GraphicsSettings.WithShadowDecals(true);
         var on = Grab(game, Path.Combine(frames, $"{name}-on.png"));
+        if (name == "retail-tournament-desert")
+        {
+            WriteRetailDiagnostics(game, Path.Combine(frames, "..", "receipts"));
+            WriteRetailCrops(frames);
+        }
+
         Assert.Equal(off.ViewProjection, on.ViewProjection);
         var difference = Compare(off.Pixels, on.Pixels, footprints, WaterMask(game));
-        Console.WriteLine($"{name} differences: changed={difference.Changed}, darkening={difference.DarkeningViolations}, waterExcluded={difference.WaterExcluded}, treePixels={footprints.Count(value => value)}");
+        Console.WriteLine($"{name} differences: changed={difference.Changed}, darkening={difference.DarkeningViolations}, waterExcluded={difference.WaterExcluded}, footprintPixels={footprints.Count(value => value)}");
         Assert.True(difference.Changed >= minimumChanged, $"{name}: only {difference.Changed} pixels changed.");
-        Assert.True(difference.Share >= minimumShare, $"{name}: only {difference.Share:P2} changed pixels lie in tree footprints.");
+        Assert.True(difference.Share >= minimumShare, $"{name}: only {difference.Share:P2} changed pixels lie within the registered decal footprint mask.");
         Assert.Equal(0, difference.DarkeningViolations);
         return new
         {
             off = new { off.Path, off.Sha256 },
             on = new { on.Path, on.Sha256 },
             changedPixels = difference.Changed,
-            treeFootprintShare = difference.Share,
+            footprintShare = difference.Share,
             darkeningViolations = difference.DarkeningViolations,
             waterPixelsExcluded = difference.WaterExcluded,
         };
@@ -115,6 +137,99 @@ public sealed class DecalShadowsCaptureTests
         }
 
         return mask;
+    }
+
+    private static bool[] RegisteredDecalFootprints(Game game)
+    {
+        var mask = new bool[Size * Size];
+        foreach (var decal in game.Scene3D.Terrain.ShadowDecals.Entries)
+        {
+            var halfExtents = decal.HalfExtents;
+            for (var x = decal.Center.X - halfExtents.X; x <= decal.Center.X + halfExtents.X; x += 2f)
+            {
+                for (var y = decal.Center.Y - halfExtents.Y; y <= decal.Center.Y + halfExtents.Y; y += 2f)
+                {
+                    var point = game.Scene3D.Camera.WorldToScreenPoint(new Vector3(x, y, game.TerrainLogic.GetGroundHeight(x, y)));
+                    if (point.Z is >= 0 and <= 1)
+                    {
+                        Splat(mask, (int)MathF.Round(point.X), (int)MathF.Round(point.Y), 2);
+                    }
+                }
+            }
+        }
+
+        return mask;
+    }
+
+    private static void WriteRetailDiagnostics(Game game, string receipts)
+    {
+        var entries = game.Scene3D.GameObjects.Objects
+            .Select(item => item.Client)
+            .OfType<Panopticon.Client.Drawable>()
+            .Select(drawable =>
+            {
+                var shadow = drawable.EffectiveShadow(out var texture, out var sizeX, out var sizeY, out var offset);
+                var position = Vector3.Transform(Vector3.Zero,
+                    drawable.InstanceMatrix * drawable.GameObject.ModelTransform.Matrix * drawable.GameObject.Transform.Matrix);
+                var screen = game.Scene3D.Camera.WorldToScreenPoint(position);
+                var hasBounds = drawable.TryGetModelSpaceBounds(out var bounds);
+                var decal = game.Scene3D.Terrain.ShadowDecals.Entries.FirstOrDefault(entry => entry.Id == drawable.ID);
+                var modelDraw = drawable.DrawModules.ToArray().OfType<Panopticon.Logic.Object.W3dModelDraw>()
+                    .FirstOrDefault(module => module.ActiveModelInstanceOrNull != null);
+                var modelInstance = modelDraw?.ActiveModelInstanceOrNull;
+                return new
+                {
+                    drawable.ID,
+                    template = drawable.Definition.Name,
+                    shadow = shadow.ToString(),
+                    shadowTexture = texture,
+                    shadowSizeX = sizeX,
+                    shadowSizeY = sizeY,
+                    shadowOffsetX = offset.X,
+                    shadowOffsetY = offset.Y,
+                    visible = drawable.HasRenderableModelForShadowDecal
+                        && (!game.Scene3D.FrustumCulling
+                            || drawable.GameObject.Definition.KindOf.Get(Panopticon.Logic.Object.ObjectKinds.NoCollide)
+                            || drawable.GameObject.RoughCollider.Intersects(game.Scene3D.Camera.BoundingFrustum)),
+                    conditionState = modelDraw?.ActiveConditionState?.StateName,
+                    activeModelName = modelInstance?.Model.Name,
+                    hasVisibleMesh = drawable.HasRenderableModelForShadowDecal,
+                    modelBounds = hasBounds ? new
+                    {
+                        minX = bounds.Min.X,
+                        minY = bounds.Min.Y,
+                        minZ = bounds.Min.Z,
+                        maxX = bounds.Max.X,
+                        maxY = bounds.Max.Y,
+                        maxZ = bounds.Max.Z,
+                    } : null,
+                    decalCenterX = decal?.Center.X,
+                    decalCenterY = decal?.Center.Y,
+                    decalHalfExtentX = decal?.HalfExtents.X,
+                    decalHalfExtentY = decal?.HalfExtents.Y,
+                    registeredTexture = decal?.Texture,
+                    screenX = screen.X,
+                    screenY = screen.Y,
+                    overlapsReviewedRegion = screen.X is >= 200 and <= 1150 && screen.Y is >= 550 and <= 1000,
+                };
+            })
+            .Where(item => item.overlapsReviewedRegion)
+            .ToArray();
+        File.WriteAllText(Path.Combine(receipts, "retail-objects.json"),
+            JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static void WriteRetailCrops(string frames)
+    {
+        var crop = new SixLabors.ImageSharp.Rectangle(0, 450, Size, 650);
+        foreach (var suffix in new[] { "off", "on" })
+        {
+            var path = Path.Combine(frames, $"retail-tournament-desert-{suffix}.png");
+            using var image = ImageSharpImage.Load(path);
+            image.Mutate(context => context.Crop(crop));
+            using var stream = File.Create(Path.Combine(frames, $"retail-tournament-desert-{suffix}-crop.png"));
+            image.Save(stream, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
+        }
     }
 
     private static bool[] WaterMask(Game game)

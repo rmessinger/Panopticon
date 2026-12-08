@@ -641,11 +641,23 @@ public sealed class Scene3D : DisposableBase, IScene3D
 
     private void UpdateShadowDecal(Drawable drawable)
     {
-        var shadow = drawable.EffectiveShadow(out var texture, out var sizeX, out var sizeY);
-        var position = drawable.GameObject.Transform.Translation;
+        if (!ShowObjects
+            || !drawable.HasRenderableModelForShadowDecal
+            || (FrustumCulling
+                && !drawable.GameObject.Definition.KindOf.Get(ObjectKinds.NoCollide)
+                && !drawable.GameObject.RoughCollider.Intersects(Camera.BoundingFrustum)))
+        {
+            Terrain.RemoveShadowDecal(drawable.ID);
+            return;
+        }
+
+        var shadow = drawable.EffectiveShadow(out var texture, out var sizeX, out var sizeY, out var offset);
+        var worldMatrix = drawable.InstanceMatrix * drawable.GameObject.ModelTransform.Matrix * drawable.GameObject.Transform.Matrix;
+        var position = Vector3.Transform(Vector3.Zero, worldMatrix);
         var hasBounds = drawable.TryGetModelSpaceBounds(out var bounds);
         var decal = ShadowDecalRegistration.Create(drawable.ID, shadow, texture, sizeX, sizeY,
-            new Vector2(position.X, position.Y), hasBounds ? bounds : null, drawable.DrawableGeometryInfo.MajorRadius);
+            new Vector2(position.X, position.Y), offset, hasBounds ? bounds : null,
+            drawable.DrawableGeometryInfo.MajorRadius, hasRenderableModel: true);
         if (decal != null)
         {
             Terrain.RegisterShadowDecal(decal.Id, decal.Texture, decal.Center, decal.HalfExtents);
