@@ -142,7 +142,7 @@ internal static class GeneratedBridgeCorridorPlanner
                 var position = heightMap.GetPosition(i, j);
                 var (s, n) = route.Project(position.X, position.Y);
 
-                if (n < lateralMin || n > lateralMax)
+                if (n < lateralMin - BoundarySlack || n > lateralMax + BoundarySlack)
                 {
                     continue;
                 }
@@ -180,19 +180,19 @@ internal static class GeneratedBridgeCorridorPlanner
                 var position = heightMap.GetPosition(i, j);
                 var (s, n) = route.Project(position.X, position.Y);
 
-                if (n >= lateralMin && n <= lateralMax)
+                if (n >= lateralMin - BoundarySlack && n <= lateralMax + BoundarySlack)
                 {
                     continue;
                 }
 
                 var beyond = n < lateralMin ? lateralMin - n : n - lateralMax;
 
-                if (beyond <= 0d || beyond > shoulderReach)
+                if (beyond <= 0d || beyond > shoulderReach + BoundarySlack)
                 {
                     continue;
                 }
 
-                if (s < toeStartS - h || s > toeEndS + h)
+                if (s < toeStartS - h - BoundarySlack || s > toeEndS + h + BoundarySlack)
                 {
                     continue;
                 }
@@ -205,7 +205,7 @@ internal static class GeneratedBridgeCorridorPlanner
                     continue;
                 }
 
-                var m = (int)Math.Round(beyond / step, MidpointRounding.AwayFromZero);
+                var m = (int)Math.Round(SnapToHalfStep(beyond / step), MidpointRounding.AwayFromZero);
 
                 if (m < 1)
                 {
@@ -305,7 +305,7 @@ internal static class GeneratedBridgeCorridorPlanner
         var step = context.Step;
         var h = context.H;
 
-        if ((s >= s0 - h && s < s0 + step + h) || (s >= s1 - step - h && s < s1 + h))
+        if ((s >= s0 - h - BoundarySlack && s < s0 + step + h - BoundarySlack) || (s >= s1 - step - h - BoundarySlack && s < s1 + h - BoundarySlack))
         {
             var min = double.PositiveInfinity;
 
@@ -325,7 +325,7 @@ internal static class GeneratedBridgeCorridorPlanner
             return true;
         }
 
-        if ((s >= s0 - BenchLength - h && s < s0 - h) || (s > s1 + h && s <= s1 + BenchLength + h))
+        if ((s >= s0 - BenchLength - h - BoundarySlack && s < s0 - h - BoundarySlack) || (s > s1 + h + BoundarySlack && s <= s1 + BenchLength + h + BoundarySlack))
         {
             target = context.Datum;
             region = GeneratedBridgeCorridorRegion.Bench;
@@ -333,7 +333,7 @@ internal static class GeneratedBridgeCorridorPlanner
             return true;
         }
 
-        if (s >= context.ApproachStart.ToeS - h && s < s0 - BenchLength - h)
+        if (s >= context.ApproachStart.ToeS - h - BoundarySlack && s < s0 - BenchLength - h - BoundarySlack)
         {
             target = context.ApproachStart.TargetHeight(s, native, context.NativeCentre(s));
             region = GeneratedBridgeCorridorRegion.Approach;
@@ -341,7 +341,7 @@ internal static class GeneratedBridgeCorridorPlanner
             return true;
         }
 
-        if (s > s1 + BenchLength + h && s <= context.ApproachEnd.ToeS + h)
+        if (s > s1 + BenchLength + h + BoundarySlack && s <= context.ApproachEnd.ToeS + h + BoundarySlack)
         {
             target = context.ApproachEnd.TargetHeight(s, native, context.NativeCentre(s));
             region = GeneratedBridgeCorridorRegion.Approach;
@@ -349,9 +349,9 @@ internal static class GeneratedBridgeCorridorPlanner
             return true;
         }
 
-        if (s >= s0 + step + h && s < s1 - step - h)
+        if (s >= s0 + step + h - BoundarySlack && s < s1 - step - h - BoundarySlack)
         {
-            var clearance = s < s0 + step + h + step || s >= s1 - step - h - step
+            var clearance = s < s0 + step + h + step - BoundarySlack || s >= s1 - step - h - step - BoundarySlack
                 ? FirstCutRowClearance
                 : UnderDeckClearance;
             target = Math.Min(native, context.Datum - clearance);
@@ -416,6 +416,23 @@ internal static class GeneratedBridgeCorridorPlanner
     /// float units outside it once the metric scale and the route projection round it.
     /// </summary>
     private const float ExtentTolerance = HeightMap.HorizontalScale * 1e-4f;
+
+    /// <summary>
+    /// Slack that applies the exact tie rule of each band comparison now that metric float
+    /// coordinates land a lattice point a few 1e-5 m either side of a limit: a point on the limit
+    /// counts as inside for greater-or-equal and less-or-equal tests and as outside for strict ones.
+    /// </summary>
+    private const double BoundarySlack = HeightMap.HorizontalScale * 1e-4d;
+
+    /// <summary>
+    /// Pulls a quotient within float rounding of a half-integer onto it, so a tie rounds away from
+    /// zero exactly as the legacy integer arithmetic did.
+    /// </summary>
+    private static double SnapToHalfStep(double steps)
+    {
+        var nearest = Math.Round(steps * 2d, MidpointRounding.AwayFromZero) / 2d;
+        return Math.Abs(steps - nearest) <= 1e-4d ? nearest : steps;
+    }
 
     private static bool InBounds(float x, float y, float maxX, float maxY) =>
         x >= -ExtentTolerance && x <= maxX + ExtentTolerance && y >= -ExtentTolerance && y <= maxY + ExtentTolerance;
