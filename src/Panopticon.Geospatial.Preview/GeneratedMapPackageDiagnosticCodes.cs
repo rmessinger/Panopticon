@@ -82,4 +82,16 @@ public static class GeneratedMapPackageDiagnosticCodes
 
     /// <summary>Fatal: the package bridge opt-in is invalid (blank or unknown bridge source, unverified bridge template, or a template without a source); no package is written.</summary>
     public const string BridgeSelectionInvalid = "GEO-PKG-032";
+
+    /// <summary>Informational: count of native road segments emitted from the road rules, per template.</summary>
+    public const string RoadSegmentsEmitted = "GEO-PKG-033";
+
+    /// <summary>Informational: road-matched features skipped (non-line geometry or fewer than two distinct points).</summary>
+    public const string RoadFeaturesSkipped = "GEO-PKG-034";
+
+    /// <summary>Fatal: a road rule or a feature's template attribute names an unverified road template; no package is written.</summary>
+    public const string RoadTemplateInvalid = "GEO-PKG-035";
+
+    /// <summary>Fatal: the package road opt-in is invalid (blank or unknown road source, unverified road template, or a template without a source); no package is written.</summary>
+    public const string RoadSelectionInvalid = "GEO-PKG-036";
 }
