@@ -161,13 +161,21 @@ public static class RuntimeBridge
             var posY = source.Y.Unit == MapQuantityUnit.Meters ? rawY : rawY * (float)UnitConversionPolicy.GeneralsFeetToMeters;
             var posZ = source.Z.Unit == MapQuantityUnit.Meters ? rawZ : rawZ * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
+            var angle = ToRepresentableFloat(source.OrientationRadians, $"{subject} Angle", diagnostics);
+
             // TypeName accepts any AssetReference scope: scope resolution happens downstream of
             // this bridge, so the scope is not checked here.
-            var mapObject = new MapObject(
-                new Vector3(posX, posY, posZ),
-                ToRepresentableFloat(source.OrientationRadians, $"{subject} Angle", diagnostics),
-                (RoadType)source.RoadType,
-                source.Type.Name);
+            MapObject mapObject;
+
+            if (source.X.Unit != MapQuantityUnit.Meters && source.Y.Unit != MapQuantityUnit.Meters && source.Z.Unit != MapQuantityUnit.Meters)
+            {
+                // Game-unit positions keep their source floats, so legacy reads and legacy-space plans see the sourced coordinates.
+                mapObject = MapObject.FromLegacyPosition(new Vector3(rawX, rawY, rawZ), angle, (RoadType)source.RoadType, source.Type.Name);
+            }
+            else
+            {
+                mapObject = new MapObject(new Vector3(posX, posY, posZ), angle, (RoadType)source.RoadType, source.Type.Name);
+            }
 
             foreach (var (name, value) in source.LegacyProperties)
             {

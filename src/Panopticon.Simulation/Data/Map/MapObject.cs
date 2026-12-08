@@ -43,6 +43,21 @@ public sealed class MapObject : Asset
         Properties = new AssetPropertyCollection();
     }
 
+    /// <summary>
+    /// A runtime object materialized from legacy source coordinates. The source is retained, so
+    /// <see cref="LegacyPosition"/> and legacy writes return it exactly.
+    /// </summary>
+    internal static MapObject FromLegacyPosition(in Vector3 sourcePosition, float angle, RoadType roadType, string typeName)
+    {
+        var convertedPosition = sourcePosition * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
+        return new MapObject(convertedPosition, angle, roadType, typeName)
+        {
+            _sourcePosition = sourcePosition,
+            _convertedPosition = convertedPosition,
+        };
+    }
+
     internal static MapObject Parse(BinaryReader reader, MapParseContext context)
     {
         return ParseAsset(reader, context, version =>

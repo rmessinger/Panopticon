@@ -6,6 +6,7 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Content;
 using Panopticon.Content.Importing;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Content.Importing.W3d;
 using Panopticon.Content.Loaders;
 using Panopticon.Data.Map;
@@ -22,6 +23,9 @@ public sealed class Bridge : DisposableBase
 {
     private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
+    /// <summary>Height of the bridge anchors above the terrain sample: one legacy unit in meters.</summary>
+    private const float AnchorHeightBias = 1f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private GameObject _bridgeObject;
     private readonly Model _model;
     private readonly ModelInstance _modelInstance;
@@ -34,6 +38,8 @@ public sealed class Bridge : DisposableBase
     private readonly BridgeTemplate _template;
     private readonly Vector3 _startPosition;
     private readonly Vector3 _endPosition;
+    private readonly Vector3 _legacyStart;
+    private readonly Vector3 _legacyEnd;
     private readonly bool _canPlace;
     private bool _placed;
     private readonly AssetLoadContext _assetLoadContext;
@@ -49,7 +55,8 @@ public sealed class Bridge : DisposableBase
         IGameEngine gameEngine,
         MapObject mapObject,
         in Vector3 startPosition,
-        in Vector3 endPosition)
+        in Vector3 endPosition,
+        Vector3? legacyEndPosition = null)
     {
         var template = gameEngine.AssetLoadContext.AssetStore.BridgeTemplates.GetByName(mapObject.TypeName);
         if (template == null)
@@ -76,10 +83,10 @@ public sealed class Bridge : DisposableBase
         _modelInstance.Update(TimeInterval.Zero);
 
         var startPositionWithHeight = startPosition;
-        startPositionWithHeight.Z = gameEngine.Scene3D.Terrain.HeightMap.GetHeight(startPosition.X, startPosition.Y) + 1f;
+        startPositionWithHeight.Z = gameEngine.Scene3D.Terrain.HeightMap.GetHeight(startPosition.X, startPosition.Y) + AnchorHeightBias;
 
         var endPositionWithHeight = endPosition;
-        endPositionWithHeight.Z = gameEngine.Scene3D.Terrain.HeightMap.GetHeight(endPosition.X, endPosition.Y) + 1f;
+        endPositionWithHeight.Z = gameEngine.Scene3D.Terrain.HeightMap.GetHeight(endPosition.X, endPosition.Y) + AnchorHeightBias;
 
         // Generated bridges import the CPU mesh once: the roadway pitch measurement and
         // the movement surface both consume the same triangle data (WP1029 rework).
@@ -179,6 +186,10 @@ public sealed class Bridge : DisposableBase
         _template = template;
         _startPosition = startPosition;
         _endPosition = endPosition;
+
+        // Sourced legacy coordinates: the landing-band fallback plans in the converter's game units.
+        _legacyStart = mapObject.LegacyPosition;
+        _legacyEnd = legacyEndPosition ?? endPosition / (float)UnitConversionPolicy.GeneralsFeetToMeters;
         _canPlace = true;
     }
 
@@ -206,10 +217,10 @@ public sealed class Bridge : DisposableBase
         CreateBridgeObject();
 
         var startPositionWithHeight = _startPosition;
-        startPositionWithHeight.Z = _gameEngine.Scene3D.Terrain.HeightMap.GetHeight(_startPosition.X, _startPosition.Y) + 1f;
+        startPositionWithHeight.Z = _gameEngine.Scene3D.Terrain.HeightMap.GetHeight(_startPosition.X, _startPosition.Y) + AnchorHeightBias;
 
         var endPositionWithHeight = _endPosition;
-        endPositionWithHeight.Z = _gameEngine.Scene3D.Terrain.HeightMap.GetHeight(_endPosition.X, _endPosition.Y) + 1f;
+        endPositionWithHeight.Z = _gameEngine.Scene3D.Terrain.HeightMap.GetHeight(_endPosition.X, _endPosition.Y) + AnchorHeightBias;
 
         _meshes = CreateMeshes(
             _gameEngine,
@@ -292,6 +303,11 @@ public sealed class Bridge : DisposableBase
     internal Vector2 StartPoint => new(_startPosition.X, _startPosition.Y);
 
     internal Vector2 EndPoint => new(_endPosition.X, _endPosition.Y);
+
+    /// <summary>Route start and end XY in legacy game units, as the map sources them.</summary>
+    internal Vector2 LegacyStartPoint => new(_legacyStart.X, _legacyStart.Y);
+
+    internal Vector2 LegacyEndPoint => new(_legacyEnd.X, _legacyEnd.Y);
 
     internal MapObject MapObject => _mapObject;
 

@@ -18,6 +18,11 @@ public sealed class HeightMap : ITerrainLatticeSampler
     internal float VerticalScale => _verticalScale;
 
     /// <summary>
+    /// Legacy vertical scale of the height data, in game height units per elevation step.
+    /// </summary>
+    internal float LegacyVerticalScale => _heightMapData.LegacyVerticalScale;
+
+    /// <summary>
     /// Lattice index = world coordinate / HorizontalScale + BorderWidth.
     /// </summary>
     internal int BorderWidth => (int)_heightMapData.BorderWidth;

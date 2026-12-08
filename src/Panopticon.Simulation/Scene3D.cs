@@ -256,7 +256,8 @@ public sealed class Scene3D : DisposableBase, IScene3D
                         GameEngine,
                         mapObject,
                         mapObject.Position,
-                        bridgeEnd.Position);
+                        bridgeEnd.Position,
+                        bridgeEnd.LegacyPosition);
                     bridgesList.Add(AddDisposable(bridge));
 
                     // Marked bridges are placed after their paths are decided below.
