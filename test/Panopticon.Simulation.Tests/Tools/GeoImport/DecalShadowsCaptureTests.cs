@@ -50,7 +50,7 @@ public sealed class DecalShadowsCaptureTests
             .Where(drawable => drawable.EffectiveShadow(out _, out _, out _) == Panopticon.Logic.Object.ObjectShadowType.ShadowDecal)
             .Select(drawable => drawable.GameObject.Transform.Translation)
             .First(position => !IsWaterAt(game, new Vector2(position.X, position.Y)));
-        var retail = CapturePair(game, "retail-deepdivide", frames, () => TreeFootprints(game), 1, 0,
+        var retail = CapturePair(game, "retail-tournament-desert", frames, () => TreeFootprints(game), 1, 0,
             new Vector2(retailTarget.X, retailTarget.Y));
         results[1] = retail;
 
