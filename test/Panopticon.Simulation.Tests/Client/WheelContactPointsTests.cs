@@ -9,6 +9,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using Panopticon.Client;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -46,17 +47,20 @@ public sealed class WheelContactPointsTests
 
     private const string HumveeDefinitionName = "AmericaVehicleHumvee";
 
-    /// <summary>Frame-0 tyre contacts from the harness (C0-native-tires.csv), instance space along +X (forward).</summary>
-    private const float RearAxleForward = -14.491f;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
-    private const float FrontAxleForward = -1.578f;
+    /// <summary>Frame-0 tyre contacts from the harness (C0-native-tires.csv), instance space along +X (forward), in meters.</summary>
+    private const float RearAxleForward = -14.491f * S;
 
-    /// <summary>Frame-0 tyre contacts from the harness, instance space along Y (lateral).</summary>
-    private const float LeftLateral = -7.109f;
+    private const float FrontAxleForward = -1.578f * S;
 
-    private const float RightLateral = 7.187f;
+    /// <summary>Frame-0 tyre contacts from the harness, instance space along Y (lateral), in meters.</summary>
+    private const float LeftLateral = -7.109f * S;
 
-    private const float OffsetTolerance = 0.05f;
+    private const float RightLateral = 7.187f * S;
+
+    private const float OffsetTolerance = 0.05f * S;
 
     [GameFact(SageGame.CncGenerals)]
     public void Dozer_ResolvesFourContacts_AtMeasuredOffsets()
@@ -107,7 +111,7 @@ public sealed class WheelContactPointsTests
             {
                 Assert.True(MathF.Abs(first[index].X - second[index].X) <= 1e-3f, $"contact {index} X moved between frames.");
                 Assert.True(MathF.Abs(first[index].Y - second[index].Y) <= 1e-3f, $"contact {index} Y moved between frames.");
-                Assert.True(MathF.Abs(first[index].Z - second[index].Z) <= 0.1f, $"contact {index} Z moved between frames (tyres spin, Z within 0.1).");
+                Assert.True(MathF.Abs(first[index].Z - second[index].Z) <= 0.1f * S, $"contact {index} Z moved between frames (tyres spin, Z within 0.1 legacy units).");
             }
         });
     }
@@ -176,11 +180,11 @@ public sealed class WheelContactPointsTests
             var entry = WheelTyreModel.GetOrImport(modelInstance!.Model, game.AssetStore.LoadContext);
             Assert.True(entry.HasRestEnvelope);
 
-            Assert.All(entry.EffectiveRadii!, radius => Assert.InRange(radius, 3.31f, 3.34f));
+            Assert.All(entry.EffectiveRadii!, radius => Assert.InRange(radius, 3.31f * S, 3.34f * S));
 
             var restContacts = entry.RestContacts!;
             Assert.Equal(4, restContacts.Length);
-            Assert.All(restContacts, contact => Assert.InRange(contact.Z, 0.026f - 0.005f, 0.026f + 0.005f));
+            Assert.All(restContacts, contact => Assert.InRange(contact.Z, (0.026f - 0.005f) * S, (0.026f + 0.005f) * S));
 
             // The authored stance: two axles at the measured forward offsets, one tyre on each side.
             var expectedPairs = new[]
@@ -296,7 +300,7 @@ public sealed class WheelContactPointsTests
                     }
                 }
 
-                Assert.True(visibleMaxZ - visibleMinZ >= 0.2f, $"the visible tire corners must move: Z range [{visibleMinZ:F3}, {visibleMaxZ:F3}].");
+                Assert.True(visibleMaxZ - visibleMinZ >= 0.2f * S, $"the visible tire corners must move: Z range [{visibleMinZ:F3}, {visibleMaxZ:F3}].");
                 Console.WriteLine(
                     $"r3-g10 pose-envelope: roll sweep 90 steps, resolver contact drift {maxDrift.ToString("F6", CultureInfo.InvariantCulture)}, "
                     + $"visible mesh corner Z range [{visibleMinZ.ToString("F3", CultureInfo.InvariantCulture)}, {visibleMaxZ.ToString("F3", CultureInfo.InvariantCulture)}]");
@@ -320,7 +324,7 @@ public sealed class WheelContactPointsTests
                     controlMaxZ = MathF.Max(controlMaxZ, contactZ);
                 }
 
-                Assert.True(controlMaxZ - controlMinZ >= 0.25f, $"legacy contacts must follow the spinning polygon: TIRE01 Z range [{controlMinZ:F3}, {controlMaxZ:F3}].");
+                Assert.True(controlMaxZ - controlMinZ >= 0.25f * S, $"legacy contacts must follow the spinning polygon: TIRE01 Z range [{controlMinZ:F3}, {controlMaxZ:F3}].");
                 Console.WriteLine(
                     $"r3-g10 pose-envelope: control (posed vertices) contact Z range [{controlMinZ.ToString("F3", CultureInfo.InvariantCulture)}, {controlMaxZ.ToString("F3", CultureInfo.InvariantCulture)}]");
             }
@@ -447,8 +451,8 @@ public sealed class WheelContactPointsTests
         Assert.NotNull(definition);
 
         var drawable = game.Scene3D.GameObjects.CreateObject(definition!, player);
-        var startZ = game.TerrainLogic.GetGroundHeight(550f, 150f);
-        drawable.SetTranslation(new Vector3(550f, 150f, startZ));
+        var startZ = game.TerrainLogic.GetGroundHeight(550f * S, 150f * S);
+        drawable.SetTranslation(new Vector3(550f * S, 150f * S, startZ));
 
         game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
         game.StartRun();
@@ -473,8 +477,8 @@ public sealed class WheelContactPointsTests
         game.Update(Array.Empty<InputMessage>());
 
         var position = drawable.Translation;
-        var eye = new Vector3(position.X - 40f, position.Y - 50f, position.Z + 45f);
-        var look = new Vector3(position.X, position.Y - 6f, position.Z - 3f);
+        var eye = new Vector3(position.X - (40f * S), position.Y - (50f * S), position.Z + (45f * S));
+        var look = new Vector3(position.X, position.Y - (6f * S), position.Z - (3f * S));
         game.Scene3D.Camera.SetLookAt(eye, look, Vector3.UnitZ);
         game.Panel.EnsureFrame(new Rectangle(0, 0, 1280, 800));
         game.Render();
