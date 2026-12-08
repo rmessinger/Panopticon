@@ -7,6 +7,48 @@ namespace Panopticon.Terrain.Decals;
 
 internal static class TerrainDecalMesher
 {
+    internal static TerrainDecalMesh BuildShadow(HeightMap heightMap, Vector2 center, Vector2 halfExtents)
+    {
+        var vertices = new List<RoadShaderResources.RoadVertex>();
+        var indices = new List<uint>();
+        var origin = heightMap.GetPosition(0, 0);
+        var minX = Math.Max(0, (int)MathF.Floor((center.X - halfExtents.X - origin.X) / HeightMap.HorizontalScale));
+        var minY = Math.Max(0, (int)MathF.Floor((center.Y - halfExtents.Y - origin.Y) / HeightMap.HorizontalScale));
+        var maxX = Math.Min(heightMap.Width - 1, (int)MathF.Ceiling((center.X + halfExtents.X - origin.X) / HeightMap.HorizontalScale));
+        var maxY = Math.Min(heightMap.Height - 1, (int)MathF.Ceiling((center.Y + halfExtents.Y - origin.Y) / HeightMap.HorizontalScale));
+        if (minX >= maxX || minY >= maxY)
+        {
+            return new TerrainDecalMesh([], []);
+        }
+
+        var width = (uint)(maxX - minX + 1);
+        for (var y = minY; y <= maxY; y++)
+        {
+            for (var x = minX; x <= maxX; x++)
+            {
+                var position = heightMap.GetPosition(x, y);
+                vertices.Add(new RoadShaderResources.RoadVertex
+                {
+                    Position = position,
+                    Normal = heightMap.Normals[x, y],
+                    UV = new Vector2((position.X - center.X + halfExtents.X) / (2 * halfExtents.X),
+                        (position.Y - center.Y + halfExtents.Y) / (2 * halfExtents.Y)),
+                });
+            }
+        }
+
+        for (var y = minY; y < maxY; y++)
+        {
+            for (var x = minX; x < maxX; x++)
+            {
+                var index = (uint)(y - minY) * width + (uint)(x - minX);
+                indices.AddRange([index + 1, index + width, index, index + 1, index + width + 1, index + width]);
+            }
+        }
+
+        return new TerrainDecalMesh(vertices.ToArray(), indices.ToArray());
+    }
+
     internal static TerrainDecalMesh Build(HeightMap heightMap, IReadOnlyList<TerrainDecal> decals, Func<int, int, bool> flipped = null)
     {
         var vertices = new List<RoadShaderResources.RoadVertex>();
