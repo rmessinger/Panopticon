@@ -174,15 +174,12 @@ public sealed class BridgeSurface
 
         var distance = Vector3.Distance(anchorStart, anchorEnd);
         var lengthSpan = lengths[1];
-        var spanLength = distance - lengths[0] - lengths[^1];
-
         if (lengthSpan <= 1f)
         {
             return null;
         }
 
-        var numSpans = (int)(spanLength / lengthSpan);
-        var totalLength = lengths[0] + (lengthSpan * numSpans) + lengths[^1];
+        var (numSpans, totalLength) = FitSpans(distance, lengths[0], lengthSpan, lengths[^1]);
 
         if (totalLength <= 1f)
         {
@@ -1522,6 +1519,18 @@ public sealed class BridgeSurface
     /// Exact convex-polygon overlap test (separating-axis theorem over both polygons'
     /// edge normals); triangles and lattice quads are convex, so this is decisive.
     /// </summary>
+    /// <summary>
+    /// Number of span pieces that fit between the two landings, and the unscaled length of
+    /// the resulting bridge. The caller stretches that length to the anchor distance.
+    /// A route shorter than both landings by more than one span would give a negative count,
+    /// shrinking the total and stretching the landings past the anchors, so the count stops at zero.
+    /// </summary>
+    internal static (int Spans, float TotalLength) FitSpans(float distance, float lengthLeft, float lengthSpan, float lengthRight)
+    {
+        var spans = Math.Max(0, (int)((distance - lengthLeft - lengthRight) / lengthSpan));
+        return (spans, lengthLeft + (lengthSpan * spans) + lengthRight);
+    }
+
     internal static bool ConvexPolygonsOverlap(IReadOnlyList<Vector2> a, IReadOnlyList<Vector2> b)
     {
         if (a.Count < 3 || b.Count < 3)
