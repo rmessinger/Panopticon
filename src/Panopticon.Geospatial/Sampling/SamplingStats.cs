@@ -62,6 +62,30 @@ public sealed class SamplingStats
         }
     }
 
+    public void Merge(SamplingStats other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        SampleCount += other.SampleCount;
+        FailedSampleCount += other.FailedSampleCount;
+        NoDataFillCount += other.NoDataFillCount;
+        OutsideFillCount += other.OutsideFillCount;
+        AffectedBounds = AffectedBounds is { } bounds
+            ? other.AffectedBounds is { } otherBounds ? bounds.Union(otherBounds) : bounds
+            : other.AffectedBounds;
+
+        for (var i = 0; i < _kernelCounts.Length; i++)
+        {
+            _kernelCounts[i] += other._kernelCounts[i];
+        }
+
+        MergeRange(other._minSourceGsdX, other._maxSourceGsdX, ref _minSourceGsdX, ref _maxSourceGsdX);
+        MergeRange(other._minSourceGsdY, other._maxSourceGsdY, ref _minSourceGsdY, ref _maxSourceGsdY);
+        MergeRange(other._minOutputSpacingX, other._maxOutputSpacingX, ref _minOutputSpacingX, ref _maxOutputSpacingX);
+        MergeRange(other._minOutputSpacingY, other._maxOutputSpacingY, ref _minOutputSpacingY, ref _maxOutputSpacingY);
+        MergeRange(other._minGsdRatioX, other._maxGsdRatioX, ref _minGsdRatioX, ref _maxGsdRatioX);
+        MergeRange(other._minGsdRatioY, other._maxGsdRatioY, ref _minGsdRatioY, ref _maxGsdRatioY);
+    }
+
     /// <summary>Samples recorded so far that selected the given kernel.</summary>
     public long GetKernelSampleCount(SampleKernel kernel)
     {
@@ -143,5 +167,11 @@ public sealed class SamplingStats
         minResult = min;
         maxResult = max;
         return true;
+    }
+
+    private static void MergeRange(double otherMin, double otherMax, ref double min, ref double max)
+    {
+        min = Math.Min(min, otherMin);
+        max = Math.Max(max, otherMax);
     }
 }

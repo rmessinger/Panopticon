@@ -82,6 +82,29 @@ public class SamplingStatsTests
     }
 
     [Fact]
+    public void Merge_CombinesCountersRangesAndAffectedBounds()
+    {
+        var combined = new SamplingStats();
+        combined.Record(Sampled(Selection(SampleKernel.Bilinear, 10d, 12d, 10d, 12d)), Footprint(0d, 0d, 10d, 10d));
+        var worker = new SamplingStats();
+        worker.Record(Failed(Selection(SampleKernel.AreaWeighted, 20d, 18d, 40d, 36d), (2, 1)), Footprint(20d, 0d, 30d, 10d));
+
+        combined.Merge(worker);
+
+        Assert.Equal(2, combined.SampleCount);
+        Assert.Equal(1, combined.FailedSampleCount);
+        Assert.Equal(2, combined.NoDataFillCount);
+        Assert.Equal(1, combined.OutsideFillCount);
+        Assert.Equal(1, combined.GetKernelSampleCount(SampleKernel.Bilinear));
+        Assert.Equal(1, combined.GetKernelSampleCount(SampleKernel.AreaWeighted));
+        Assert.True(combined.TryGetObservedSourceGsdXMeters(out var min, out var max));
+        Assert.Equal(10d, min);
+        Assert.Equal(20d, max);
+        Assert.Equal(20d, combined.AffectedBounds!.MinEasting);
+        Assert.Equal(30d, combined.AffectedBounds.MaxEasting);
+    }
+
+    [Fact]
     public void Record_SkipsNonFiniteObservations()
     {
         var stats = new SamplingStats();
