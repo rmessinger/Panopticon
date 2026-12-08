@@ -220,6 +220,39 @@ public static class RuntimeBridge
     }
 
     /// <summary>
+    /// Runtime copy of a generated-building layer's mesh geometry in meters: vertex positions and
+    /// segment bounds convert by the legacy scale at this boundary; normals, indices, and material
+    /// variants are unchanged. Building metadata stays in its source units.
+    /// </summary>
+    public static IReadOnlyList<BuildingMeshChunk> MaterializeBuildingMeshes(BuildingLayerSet buildings)
+    {
+        ArgumentNullException.ThrowIfNull(buildings);
+
+        var metersPerGameUnit = UnitConversionPolicy.GeneralsFeetToMeters;
+
+        return buildings.MeshChunks
+            .Select(chunk => new BuildingMeshChunk(
+                chunk.ChunkX,
+                chunk.ChunkY,
+                chunk.Segments.Select(segment => new BuildingMeshSegment(
+                    segment.MaterialVariant,
+                    segment.Vertices.Select(vertex => vertex with
+                    {
+                        X = vertex.X * metersPerGameUnit,
+                        Y = vertex.Y * metersPerGameUnit,
+                        Z = vertex.Z * metersPerGameUnit,
+                    }).ToArray(),
+                    segment.Indices,
+                    segment.MinX * metersPerGameUnit,
+                    segment.MinY * metersPerGameUnit,
+                    segment.MinZ * metersPerGameUnit,
+                    segment.MaxX * metersPerGameUnit,
+                    segment.MaxY * metersPerGameUnit,
+                    segment.MaxZ * metersPerGameUnit)).ToArray()))
+            .ToArray();
+    }
+
+    /// <summary>
     /// Builds the navigation impassability feed from chunk core mask bits. Returns false with a
     /// null feed when any chunk lacks masks (heights-only legacy sources); the caller then falls
     /// back to BlendTileData. The Unbuildable bit is carried in the model but deliberately not

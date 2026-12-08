@@ -4,6 +4,8 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Content;
 using Panopticon.Content.Importing.Maps;
+using Panopticon.Content.Importing.MapSources;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Rendering;
 using Panopticon.Graphics.Shaders;
@@ -25,6 +27,9 @@ namespace Panopticon.Tests.Graphics.Rendering;
 [Collection("GraphicsTests")]
 public sealed class GeneratedBuildingRendererLifecycleTests
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     [GraphicsFact]
     public void ConstructorFailureAtSegmentN_DisposesAllCreatedHandlesAndNeverPublishes()
     {
@@ -53,7 +58,7 @@ public sealed class GeneratedBuildingRendererLifecycleTests
         try
         {
             Assert.Throws<InjectedSegmentFailureException>(() =>
-                _ = new GeneratedBuildingRenderer(LoadContext(graphics), layer));
+                _ = new GeneratedBuildingRenderer(LoadContext(graphics), RuntimeBridge.MaterializeBuildingMeshes(layer)));
         }
         finally
         {
@@ -95,7 +100,7 @@ public sealed class GeneratedBuildingRendererLifecycleTests
         GeneratedBuildingRenderer renderer;
         try
         {
-            renderer = new GeneratedBuildingRenderer(LoadContext(graphics), layer);
+            renderer = new GeneratedBuildingRenderer(LoadContext(graphics), RuntimeBridge.MaterializeBuildingMeshes(layer));
         }
         finally
         {
@@ -144,7 +149,7 @@ public sealed class GeneratedBuildingRendererLifecycleTests
             Chunk(0, 0, Segment(-1, -1, -10, 20, 1, -5)),
             Chunk(1, 1, Segment(30, -1, -10, 40, 1, -5)));
 
-        using var renderer = new GeneratedBuildingRenderer(LoadContext(graphics), layer);
+        using var renderer = new GeneratedBuildingRenderer(LoadContext(graphics), RuntimeBridge.MaterializeBuildingMeshes(layer));
         renderer.Attach(pipeline);
 
         var frame = RenderRealFrame(pipeline, game);
@@ -181,13 +186,13 @@ public sealed class GeneratedBuildingRendererLifecycleTests
         // The only auxiliary condition on the path is the clipping-plane conjunction
         // (_culled[i] && BoundingBox.Intersects(plane) != Back); assert both sides of it.
         var keptByPlane = RebuildItems(crossing, outside);
-        keptByPlane.FilterVisible(frustum, new Plane(Vector3.UnitZ, 12f), null, -1);
+        keptByPlane.FilterVisible(frustum, new Plane(Vector3.UnitZ, 12f * S), null, -1);
         Assert.Contains(
             crossing.DebugName,
             keptByPlane.CulledItemIndices.Select(index => keptByPlane[index].DebugName));
 
         var culledByPlane = RebuildItems(crossing, outside);
-        culledByPlane.FilterVisible(frustum, new Plane(Vector3.UnitZ, 3f), null, -1);
+        culledByPlane.FilterVisible(frustum, new Plane(Vector3.UnitZ, 3f * S), null, -1);
         Assert.Empty(culledByPlane.CulledItemIndices);
     }
 
