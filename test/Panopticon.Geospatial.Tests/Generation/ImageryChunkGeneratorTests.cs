@@ -3,6 +3,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
@@ -115,6 +116,60 @@ public class ImageryChunkGeneratorTests
         Assert.Equal(
             serialDiagnostics.Items.Select(GeoImportCliDiagnosticText),
             parallelDiagnostics.Items.Select(GeoImportCliDiagnosticText));
+    }
+
+    [Fact]
+    public void ImageryCacheMissHitInputKeyChangesAndCorruptionRegeneration()
+    {
+        var grid = CreateGrid();
+        var imagery = LatticeImagery(3, southUp: true);
+        var policy = new SamplingOptions();
+        var cacheDirectory = Path.Combine(Path.GetTempPath(), "panopticon-imagery-cache-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(cacheDirectory);
+
+        try
+        {
+            var cache = new ImageryChunkCache(cacheDirectory, grid!, imagery, policy, 1);
+            var stats = new SamplingStats();
+            Assert.False(cache.TryRead(0, 0, out _, out _));
+            var generated = CreateGenerator().Generate(grid!, imagery, policy, 0, 0, 1, stats);
+            Assert.NotNull(generated);
+            cache.Store(generated!, stats.Snapshot());
+
+            var warmCache = new ImageryChunkCache(cacheDirectory, grid!, imagery, policy, 1);
+            Assert.True(warmCache.TryRead(0, 0, out var cached, out var cachedStats));
+            Assert.Equal(generated!.Png.ToArray(), cached!.Png.ToArray());
+            Assert.Equal(generated.PngSha256Hex, cached.PngSha256Hex);
+            Assert.Equal(stats.SampleCount, cachedStats!.SampleCount);
+            Assert.Equal(stats.NoDataFillCount, cachedStats.NoDataFillCount);
+
+            var entry = Directory.GetFiles(cacheDirectory, "*.png").Single();
+            File.WriteAllBytes(entry, [1, 2, 3]);
+            var corruptCache = new ImageryChunkCache(cacheDirectory, grid!, imagery, policy, 1);
+            Assert.False(corruptCache.TryRead(0, 0, out _, out _));
+            var regeneratedStats = new SamplingStats();
+            var regenerated = CreateGenerator().Generate(grid!, imagery, policy, 0, 0, 1, regeneratedStats);
+            Assert.NotNull(regenerated);
+            corruptCache.Store(regenerated!, regeneratedStats.Snapshot());
+            var repairedCache = new ImageryChunkCache(cacheDirectory, grid!, imagery, policy, 1);
+            Assert.True(repairedCache.TryRead(0, 0, out var repaired, out _));
+            Assert.Equal(generated.Png.ToArray(), repaired!.Png.ToArray());
+
+            var baseKey = ImageryChunkCache.ComputeKey(grid!, imagery, policy, 1, 0, 0);
+            Assert.NotEqual(baseKey, ImageryChunkCache.ComputeKey(grid!, LatticeImagery(3, true, bandOneOverride: 88d), policy, 1, 0, 0));
+            Assert.NotEqual(baseKey, ImageryChunkCache.ComputeKey(grid!, imagery, policy, 2, 0, 0));
+            Assert.NotEqual(baseKey, ImageryChunkCache.ComputeKey(grid!, imagery, new SamplingOptions(maxFootprintCells: 100), 1, 0, 0));
+
+            var twoChunkGrid = CreateGrid(widthMeters: 2560d);
+            var twoChunkRaster = LatticeImagery(3, true, chunksX: 2);
+            Assert.NotEqual(
+                ImageryChunkCache.ComputeKey(twoChunkGrid!, twoChunkRaster, policy, 1, 0, 0),
+                ImageryChunkCache.ComputeKey(twoChunkGrid!, twoChunkRaster, policy, 1, 1, 0));
+        }
+        finally
+        {
+            Directory.Delete(cacheDirectory, recursive: true);
+        }
     }
 
     [Fact]

@@ -14,9 +14,14 @@ public sealed record GeoImportOptions
     public GeoImportOptions(
         bool force = false,
         GeospatialImportLimits? limits = null,
-        IEnumerable<IStagedPayloadValidator>? stagedValidators = null)
+        IEnumerable<IStagedPayloadValidator>? stagedValidators = null,
+        string? imageryCacheDirectory = null)
     {
         Limits = limits ?? new GeospatialImportLimits();
+        if (imageryCacheDirectory is not null)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(imageryCacheDirectory);
+        }
 
         List<IStagedPayloadValidator> copiedValidators;
         if (stagedValidators is null)
@@ -39,6 +44,7 @@ public sealed record GeoImportOptions
         }
 
         Force = force;
+        ImageryCacheDirectory = imageryCacheDirectory;
         StagedValidators = new ReadOnlyCollection<IStagedPayloadValidator>(copiedValidators);
     }
 
@@ -50,6 +56,9 @@ public sealed record GeoImportOptions
     public bool Force { get; }
 
     public GeospatialImportLimits Limits { get; }
+
+    /// <summary>Optional directory for input-keyed encoded imagery chunks.</summary>
+    public string? ImageryCacheDirectory { get; }
 
     /// <summary>Copied ordered staged validators; empty when none are declared.</summary>
     public IReadOnlyList<IStagedPayloadValidator> StagedValidators { get; }

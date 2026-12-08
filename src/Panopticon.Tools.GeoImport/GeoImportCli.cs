@@ -80,7 +80,7 @@ public static class GeoImportCli
             var result = GeospatialImporter.Run(
                 options.ManifestPath,
                 options.OutputDirectory,
-                new GeoImportOptions(force: options.Force),
+                new GeoImportOptions(force: options.Force, imageryCacheDirectory: options.ImageryCacheDirectory),
                 cancellationToken);
 
             WriteDiagnostics(result.Diagnostics, standardOut, errorOut);
@@ -758,6 +758,9 @@ public static class GeoImportCli
 
         [Option('f', "force", HelpText = "Replace an existing output directory, always retaining a backup.")]
         public bool Force { get; set; }
+
+        [Option("imagery-cache", HelpText = "Optional directory for input-keyed encoded imagery chunk caching.")]
+        public string? ImageryCacheDirectory { get; set; }
     }
 
     [Verb("report", HelpText = "Prints a summary of one validated payload directory.")]

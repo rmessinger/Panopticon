@@ -115,7 +115,13 @@ public static class GeospatialImporter
             cancellationToken.ThrowIfCancellationRequested();
 
             var output = ImportChunkGeneration.Run(
-                plan, writer.StagedFiles, writer.StageDirectory, diagnostics, options.Limits, cancellationToken);
+                plan,
+                writer.StagedFiles,
+                writer.StageDirectory,
+                diagnostics,
+                options.Limits,
+                cancellationToken,
+                options.ImageryCacheDirectory);
 
             if (output is null)
             {
