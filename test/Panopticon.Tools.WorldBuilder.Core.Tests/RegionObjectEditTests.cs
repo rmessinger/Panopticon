@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Tools.WorldBuilder.Core;
 using Xunit;
@@ -9,6 +10,9 @@ namespace Panopticon.Tests.Tools.WorldBuilder.Core;
 
 public sealed class RegionObjectEditTests
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private static MapObject NewObject(float x, float y = 0, float z = 0, string type = "TestObject")
     {
         return new MapObject(new Vector3(x, y, z), 0f, RoadType.None, type);
@@ -276,8 +280,8 @@ public sealed class RegionObjectEditTests
     {
         var map = CreateTestMap();
         var objectsList = map.MapFile.ObjectsList!;
-        var near = NewObject(10, 10, 0);
-        var far = NewObject(100, 100, 0);
+        var near = NewObject(10f * S, 10f * S, 0);
+        var far = NewObject(100f * S, 100f * S, 0);
         objectsList.AddObjects([near, far]);
 
         var tool = new SelectTool();
@@ -287,10 +291,10 @@ public sealed class RegionObjectEditTests
         // Click at (15, 10, 0): dist = 5 (< 20 selection radius)
         tool.OnPointerDown(new ViewportPointerEvent
         {
-            Position = new Vector2(15, 10),
+            Position = new Vector2(15f * S, 10f * S),
             EventType = ViewportPointerEventType.Down,
             Button = ViewportMouseButton.Left,
-            WorldPosition = new Vector3(15, 10, 0),
+            WorldPosition = new Vector3(15f * S, 10f * S, 0),
         }, map);
 
         Assert.Same(near, tool.SelectedObject);
@@ -299,10 +303,10 @@ public sealed class RegionObjectEditTests
         // Click at (50, 50, 0): dist to near is ~56.5, dist to far is ~70.7 (> 20)
         tool.OnPointerDown(new ViewportPointerEvent
         {
-            Position = new Vector2(50, 50),
+            Position = new Vector2(50f * S, 50f * S),
             EventType = ViewportPointerEventType.Down,
             Button = ViewportMouseButton.Left,
-            WorldPosition = new Vector3(50, 50, 0),
+            WorldPosition = new Vector3(50f * S, 50f * S, 0),
         }, map);
 
         Assert.Null(tool.SelectedObject);
@@ -314,8 +318,8 @@ public sealed class RegionObjectEditTests
     {
         var map = CreateTestMap();
         var objectsList = map.MapFile.ObjectsList!;
-        var obj1 = NewObject(30, 30, 0);
-        var obj2 = NewObject(40, 40, 0);
+        var obj1 = NewObject(30f * S, 30f * S, 0);
+        var obj2 = NewObject(40f * S, 40f * S, 0);
         objectsList.AddObjects([obj1, obj2]);
 
         var tool = new SelectTool();
@@ -323,18 +327,18 @@ public sealed class RegionObjectEditTests
         // 1. Sub-threshold drag: down at (0,0,0), move to (10,10,0) (dist ~14.14 < 20), up at (10,10,0)
         tool.OnPointerDown(new ViewportPointerEvent
         {
-            Position = new Vector2(0, 0),
+            Position = new Vector2(0f * S, 0f * S),
             EventType = ViewportPointerEventType.Down,
             Button = ViewportMouseButton.Left,
-            WorldPosition = new Vector3(0, 0, 0),
+            WorldPosition = new Vector3(0f * S, 0f * S, 0),
         }, map);
 
         tool.OnPointerMove(new ViewportPointerEvent
         {
-            Position = new Vector2(10, 10),
+            Position = new Vector2(10f * S, 10f * S),
             EventType = ViewportPointerEventType.Move,
             Button = ViewportMouseButton.Left,
-            WorldPosition = new Vector3(10, 10, 0),
+            WorldPosition = new Vector3(10f * S, 10f * S, 0),
         }, map);
 
         Assert.False(tool.IsRegionDragActive);
@@ -342,10 +346,10 @@ public sealed class RegionObjectEditTests
 
         tool.OnPointerUp(new ViewportPointerEvent
         {
-            Position = new Vector2(10, 10),
+            Position = new Vector2(10f * S, 10f * S),
             EventType = ViewportPointerEventType.Up,
             Button = ViewportMouseButton.Left,
-            WorldPosition = new Vector3(10, 10, 0),
+            WorldPosition = new Vector3(10f * S, 10f * S, 0),
         }, map);
 
         Assert.Empty(tool.SelectedObjects);
@@ -353,31 +357,31 @@ public sealed class RegionObjectEditTests
         // 2. Drag beyond threshold: down at (20,20,0), move to (50,50,0) (dist ~42.4 > 20)
         tool.OnPointerDown(new ViewportPointerEvent
         {
-            Position = new Vector2(20, 20),
+            Position = new Vector2(20f * S, 20f * S),
             EventType = ViewportPointerEventType.Down,
             Button = ViewportMouseButton.Left,
-            WorldPosition = new Vector3(20, 20, 0),
+            WorldPosition = new Vector3(20f * S, 20f * S, 0),
         }, map);
 
         tool.OnPointerMove(new ViewportPointerEvent
         {
-            Position = new Vector2(50, 50),
+            Position = new Vector2(50f * S, 50f * S),
             EventType = ViewportPointerEventType.Move,
             Button = ViewportMouseButton.Left,
-            WorldPosition = new Vector3(50, 50, 0),
+            WorldPosition = new Vector3(50f * S, 50f * S, 0),
         }, map);
 
         Assert.True(tool.IsRegionDragActive);
         Assert.NotNull(tool.CurrentDragRectangle);
-        Assert.Equal(new Vector2(20, 20), tool.CurrentDragRectangle.Value.Min);
-        Assert.Equal(new Vector2(50, 50), tool.CurrentDragRectangle.Value.Max);
+        Assert.Equal(new Vector2(20f * S, 20f * S), tool.CurrentDragRectangle.Value.Min);
+        Assert.Equal(new Vector2(50f * S, 50f * S), tool.CurrentDragRectangle.Value.Max);
 
         tool.OnPointerUp(new ViewportPointerEvent
         {
-            Position = new Vector2(50, 50),
+            Position = new Vector2(50f * S, 50f * S),
             EventType = ViewportPointerEventType.Up,
             Button = ViewportMouseButton.Left,
-            WorldPosition = new Vector3(50, 50, 0),
+            WorldPosition = new Vector3(50f * S, 50f * S, 0),
         }, map);
 
         Assert.False(tool.IsRegionDragActive);

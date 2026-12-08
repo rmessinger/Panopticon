@@ -1,4 +1,5 @@
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Tools.WorldBuilder.Core;
 using Xunit.Abstractions;
@@ -12,7 +13,9 @@ namespace Panopticon.Tests.Tools.WorldBuilder.Core;
 /// </summary>
 public sealed class HeightBrushRegionDeltaTests
 {
-    private const float HorizontalScale = 10f;
+    private const float HorizontalScale = Panopticon.Terrain.HeightMap.HorizontalScale;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
     private const int DefaultRadius = 3;
     private const int MiB = 1024 * 1024;
 
@@ -100,8 +103,8 @@ public sealed class HeightBrushRegionDeltaTests
         var heightMapData = editorMap.MapFile.HeightMapData!;
         var preStroke = Snapshot(heightMapData);
 
-        var farNegative = new Vector3(-100000f, -100000f, 0f);
-        var farPositive = new Vector3(100000f, 100000f, 0f);
+        var farNegative = new Vector3(-100000f * S, -100000f * S, 0f);
+        var farPositive = new Vector3(100000f * S, 100000f * S, 0f);
         var tool = NewTool(HeightBrushMode.Mound, DefaultRadius);
         tool.OnPointerDown(Event(ViewportPointerEventType.Down, farNegative), editorMap);
         tool.OnPointerMove(Event(ViewportPointerEventType.Move, farPositive), editorMap);
@@ -200,8 +203,8 @@ public sealed class HeightBrushRegionDeltaTests
         (heightMapData.Elevations.GetLength(0) / 2, heightMapData.Elevations.GetLength(1) / 2);
 
     private static Vector3 CellWorld(HeightMapData heightMapData, (int x, int y) cell, float offset) => new(
-        (cell.x - (int)heightMapData.BorderWidth) * HorizontalScale + offset,
-        (cell.y - (int)heightMapData.BorderWidth) * HorizontalScale + offset,
+        (cell.x - (int)heightMapData.BorderWidth) * HorizontalScale + offset * S,
+        (cell.y - (int)heightMapData.BorderWidth) * HorizontalScale + offset * S,
         0f);
 
     private static ushort[,] Snapshot(HeightMapData heightMapData) => (ushort[,])heightMapData.Elevations.Clone();

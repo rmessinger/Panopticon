@@ -1,4 +1,5 @@
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Tools.WorldBuilder.Core;
 
@@ -10,7 +11,9 @@ namespace Panopticon.Tests.Tools.WorldBuilder.Core;
 /// </summary>
 public sealed class LayerRegionDeltaTests
 {
-    private const float HorizontalScale = 10f;
+    private const float HorizontalScale = Panopticon.Terrain.HeightMap.HorizontalScale;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
     private const ushort PaintIndex = 9;
     private const float MeshStrength = 0.5f;
     private const ushort MeshTarget = 2000;
@@ -91,7 +94,7 @@ public sealed class LayerRegionDeltaTests
     {
         var editorMap = NewMap(32);
         var tiles = editorMap.MapFile.BlendTileData.Tiles;
-        var far = new Vector3(-100000f, -100000f, 0f);
+        var far = new Vector3(-100000f * S, -100000f * S, 0f);
 
         var tool = new PaintSingleTileTool { SelectedTileIndex = PaintIndex };
         tool.OnPointerDown(Event(ViewportPointerEventType.Down, far), editorMap);
@@ -281,8 +284,8 @@ public sealed class LayerRegionDeltaTests
     {
         var borderWidth = (int)editorMap.MapFile.HeightMapData!.BorderWidth;
         return new Vector3(
-            (cell.x - borderWidth) * HorizontalScale + 5f,
-            (cell.y - borderWidth) * HorizontalScale + 5f,
+            (cell.x - borderWidth) * HorizontalScale + 5f * S,
+            (cell.y - borderWidth) * HorizontalScale + 5f * S,
             0f);
     }
 
