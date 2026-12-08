@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Panopticon.Content;
@@ -82,6 +83,9 @@ public sealed class Terrain : DisposableBase
 
     public TerrainDecalStore Decals { get; } = new();
     private readonly TerrainDecalRenderer _decalRenderer;
+    public ShadowDecalStore ShadowDecals { get; } = new();
+    private readonly ShadowDecalRenderer _shadowDecalRenderer;
+    private readonly HashSet<uint> _seenShadowDecals = new();
     internal int DecalMeshBuildCount => _decalRenderer.MeshBuildCount;
 
     private float _causticsIndex;
@@ -96,6 +100,7 @@ public sealed class Terrain : DisposableBase
     {
         Map = mapFile;
         AddDisposeAction(Decals.Clear);
+        AddDisposeAction(() => ShadowDecals.Clear());
 
         HeightMap = heightMap;
 
@@ -172,6 +177,7 @@ public sealed class Terrain : DisposableBase
             OnDemandTextureLoader.DataRole);
 
         _decalRenderer = AddDisposable(new TerrainDecalRenderer(loadContext, heightMap, Decals, scene));
+        _shadowDecalRenderer = AddDisposable(new ShadowDecalRenderer(loadContext, heightMap, ShadowDecals, scene));
 
         _streaming = RequiresStreaming(HeightMap);
         if (_streaming)
@@ -880,9 +886,10 @@ public sealed class Terrain : DisposableBase
         return HeightMap.GetHeight(x, y);
     }
 
-    internal void Update(WaterSettings waterSettings, in TimeInterval time, GraphicsSettings settings, Camera camera = null)
+    internal void Update(WaterSettings waterSettings, in TimeInterval time, GraphicsSettings settings, Camera camera = null, bool gameDataShadowDecals = true)
     {
         _decalRenderer.Update(settings);
+        _shadowDecalRenderer.Update(settings, gameDataShadowDecals);
         RadiusCursorDecals.Update(time);
 
         _materialConstantsBuffer.Value.CausticTextureIndex = waterSettings.IsRenderCaustics
@@ -896,4 +903,25 @@ public sealed class Terrain : DisposableBase
             UpdateStreamedPatches(camera);
         }
     }
+
+    internal void BeginShadowDecalSync() => _seenShadowDecals.Clear();
+
+    internal void RegisterShadowDecal(uint id, string texture, Vector2 center, Vector2 halfExtents)
+    {
+        _seenShadowDecals.Add(id);
+        ShadowDecals.Set(id, texture, center, halfExtents);
+    }
+
+    internal void UpdateShadowDecals(GraphicsSettings settings, bool gameDataEnabled) =>
+        _shadowDecalRenderer.Update(settings, gameDataEnabled);
+
+    internal void EndShadowDecalSync()
+    {
+        foreach (var decal in ShadowDecals.Entries.Where(decal => !_seenShadowDecals.Contains(decal.Id)).ToArray())
+        {
+            ShadowDecals.Remove(decal.Id);
+        }
+    }
+
+    internal void RemoveShadowDecal(uint id) => ShadowDecals.Remove(id);
 }

@@ -45,6 +45,7 @@ public class W3dModelDraw : DrawModule
 
     /// <summary>Active model instance, or null before the first condition state is applied.</summary>
     internal ModelInstance ActiveModelInstanceOrNull => _activeModelDrawConditionState?.Model;
+    internal ModelConditionState ActiveConditionState => _activeConditionState;
 
     public override IEnumerable<BitArray<ModelConditionFlag>> ModelConditionStates
     {

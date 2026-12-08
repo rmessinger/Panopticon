@@ -27,6 +27,7 @@ internal static class TerrainDecalMesher
             for (var x = minX; x <= maxX; x++)
             {
                 var position = heightMap.GetPosition(x, y);
+                position.Z += heightMap.GetHeight(x, y) + heightMap.VerticalScale / 10f;
                 vertices.Add(new RoadShaderResources.RoadVertex
                 {
                     Position = position,

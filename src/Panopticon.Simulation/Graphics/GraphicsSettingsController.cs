@@ -103,7 +103,8 @@ internal sealed class GraphicsSettingsController
             requested.RealisticProportions,
             effectivePrefilteredTerrainTextures,
             effectiveDecalLimit,
-            requested.TerrainDecalLighting);
+            requested.TerrainDecalLighting,
+            requested.ShadowDecals);
     }
 
     /// <summary>

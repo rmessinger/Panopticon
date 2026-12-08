@@ -25,6 +25,7 @@ using Panopticon.Rendering;
 using Panopticon.Scripting;
 using Panopticon.Settings;
 using Panopticon.Terrain;
+using Panopticon.Terrain.Decals;
 using Panopticon.Terrain.Roads;
 using Veldrid;
 using Player = Panopticon.Logic.Player;
@@ -577,7 +578,8 @@ public sealed class Scene3D : DisposableBase, IScene3D
             _orderGeneratorSystem.Update(gameTime, _orderGeneratorInputHandler.KeyModifiers);
         }
 
-        Terrain?.Update(Waters, gameTime, Game.EffectiveGraphicsSettings, Camera);
+        Terrain?.Update(Waters, gameTime, Game.EffectiveGraphicsSettings, Camera,
+            Game.AssetStore.GameData.Current.UseShadowDecals);
 
         ParticleSystemManager?.Update(gameTime);
 
@@ -588,6 +590,21 @@ public sealed class Scene3D : DisposableBase, IScene3D
 
     public void BuildRenderList(RenderList renderList, Camera camera, in TimeInterval gameTime)
     {
+        if (Terrain != null)
+        {
+            Terrain.BeginShadowDecalSync();
+            foreach (var gameObject in GameObjects.Objects)
+            {
+                if (gameObject.Client is Drawable drawable)
+                {
+                    UpdateShadowDecal(drawable);
+                }
+            }
+
+            Terrain.EndShadowDecalSync();
+            Terrain.UpdateShadowDecals(Game.EffectiveGraphicsSettings, Game.AssetStore.GameData.Current.UseShadowDecals);
+        }
+
         if (ShowWater)
         {
             WaterAreas.BuildRenderList(renderList);
@@ -620,6 +637,19 @@ public sealed class Scene3D : DisposableBase, IScene3D
         }
 
         _orderGeneratorSystem.BuildRenderList(renderList, camera, gameTime);
+    }
+
+    private void UpdateShadowDecal(Drawable drawable)
+    {
+        var shadow = drawable.EffectiveShadow(out var texture, out var sizeX, out var sizeY);
+        var position = drawable.GameObject.Transform.Translation;
+        var hasBounds = drawable.TryGetModelSpaceBounds(out var bounds);
+        var decal = ShadowDecalRegistration.Create(drawable.ID, shadow, texture, sizeX, sizeY,
+            new Vector2(position.X, position.Y), hasBounds ? bounds : null, drawable.DrawableGeometryInfo.MajorRadius);
+        if (decal != null)
+        {
+            Terrain.RegisterShadowDecal(decal.Id, decal.Texture, decal.Center, decal.HalfExtents);
+        }
     }
 
     // This is for drawing 2D elements which depend on the Scene3D, e.g tooltips and health bars.

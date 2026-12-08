@@ -142,6 +142,31 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
 
     public Geometry DrawableGeometryInfo => GameObject?.Geometry ?? Definition.Geometry;
 
+    internal ObjectShadowType EffectiveShadow(out string texture, out float sizeX, out float sizeY)
+    {
+        texture = Definition.ShadowTexture;
+        sizeX = Definition.ShadowSizeX;
+        sizeY = Definition.ShadowSizeY;
+        foreach (var module in DrawModules)
+        {
+            if (module is not W3dModelDraw modelDraw || modelDraw.ActiveConditionState == null)
+            {
+                continue;
+            }
+
+            var state = modelDraw.ActiveConditionState;
+            if (state.Shadow != ObjectShadowType.None)
+            {
+                texture = string.IsNullOrEmpty(state.ShadowTexture) ? texture : state.ShadowTexture;
+                sizeX = state.ShadowSizeX == 0 ? sizeX : state.ShadowSizeX;
+                sizeY = state.ShadowSizeY == 0 ? sizeY : state.ShadowSizeY;
+                return state.Shadow;
+            }
+        }
+
+        return Definition.Shadow;
+    }
+
     // TODO(Port): Implement this.
     public bool ShadowsEnabled { get; set; }
 
