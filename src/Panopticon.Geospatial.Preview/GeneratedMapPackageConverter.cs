@@ -1017,12 +1017,14 @@ public static class GeneratedMapPackageConverter
                 continue;
             }
 
+            // The resident map format stores object positions and angles as float32, and
+            // the import gate rejects any value that would not survive that storage.
             objects.Add(new PlacedObject(
                 feature.FeatureId,
-                GameXy(position.X),
-                GameXy(position.Y),
-                GameZ(position.Z),
-                placement.OrientationDegrees * Math.PI / 180d,
+                GameXy((float)position.X),
+                GameXy((float)position.Y),
+                GameZ((float)position.Z),
+                (float)(placement.OrientationDegrees * Math.PI / 180d),
                 new AssetReference(LegacyAssetScope, placement.ObjectDefinition),
                 0u,
                 new Dictionary<string, MapPropertyValue>()));
@@ -1399,10 +1401,14 @@ public static class GeneratedMapPackageConverter
                 continue;
             }
 
-            var start = line.Positions[0].Coordinate;
-            var end = line.Positions[1].Coordinate;
+            // Endpoints snap to float32: the resident map format stores object positions as
+            // float32 and the import gate rejects any position that would not survive it.
+            var startX = (double)(float)line.Positions[0].Coordinate.X;
+            var startY = (double)(float)line.Positions[0].Coordinate.Y;
+            var endX = (double)(float)line.Positions[1].Coordinate.X;
+            var endY = (double)(float)line.Positions[1].Coordinate.Y;
 
-            if (start.X == end.X && start.Y == end.Y)
+            if (startX == endX && startY == endY)
             {
                 diagnostics.Add(new GeneratedMapPackageNotice(
                     GeneratedMapPackageDiagnosticCodes.BridgeLineDegenerate,
@@ -1415,7 +1421,7 @@ public static class GeneratedMapPackageConverter
             // angle carries the planar bearing from start to end stored exactly as the
             // float32 angle the resident format keeps, and Z comes from the quantized chunk
             // heights this converter writes.
-            var orientation = (double)(float)Math.Atan2(end.Y - start.Y, end.X - start.X);
+            var orientation = (double)(float)Math.Atan2(endY - startY, endX - startX);
             var pairIndex = pairs + 1;
 
             // The generated-provenance property is the runtime marker that scopes bridge
@@ -1441,18 +1447,18 @@ public static class GeneratedMapPackageConverter
 
             objects.Add(new PlacedObject(
                 $"Bridge_{pairIndex}_Start",
-                GameXy(start.X),
-                GameXy(start.Y),
-                GameZ(SampleLatticeHeight(chunks, latticeWidth, latticeHeight, start.X, start.Y)),
+                GameXy(startX),
+                GameXy(startY),
+                GameZ(SampleLatticeHeight(chunks, latticeWidth, latticeHeight, startX, startY)),
                 orientation,
                 new AssetReference(LegacyAssetScope, rule.BridgeTemplate),
                 (uint)Panopticon.Data.Map.RoadType.BridgeStart,
                 provenance));
             objects.Add(new PlacedObject(
                 $"Bridge_{pairIndex}_End",
-                GameXy(end.X),
-                GameXy(end.Y),
-                GameZ(SampleLatticeHeight(chunks, latticeWidth, latticeHeight, end.X, end.Y)),
+                GameXy(endX),
+                GameXy(endY),
+                GameZ(SampleLatticeHeight(chunks, latticeWidth, latticeHeight, endX, endY)),
                 orientation,
                 new AssetReference(LegacyAssetScope, rule.BridgeTemplate),
                 (uint)Panopticon.Data.Map.RoadType.BridgeEnd,

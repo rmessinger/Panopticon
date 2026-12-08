@@ -418,7 +418,7 @@ public sealed class GeneratedMapPackageConverterTests
         Assert.Equal(MapQuantityUnit.GameUnit, placed.X.Unit);
         Assert.Equal(MapQuantityFrame.MapLocalXy, placed.X.Frame);
         Assert.Equal(MapQuantityFrame.MapLocalZ, placed.Z.Frame);
-        Assert.Equal(90d * Math.PI / 180d, placed.OrientationRadians);
+        Assert.Equal((double)(float)(90d * Math.PI / 180d), placed.OrientationRadians);
         Assert.Equal("legacy", placed.Type.Scope);
         Assert.Equal("TreeOak", placed.Type.Name);
         Assert.Equal(0u, placed.RoadType);
@@ -1392,6 +1392,62 @@ public sealed class GeneratedMapPackageConverterTests
         Assert.Equal("Bridge_2_End", objects[4].StableId);
         Assert.Equal("Bridge_3_Start", objects[5].StableId);
         Assert.Equal("Bridge_3_End", objects[6].StableId);
+    }
+
+    [Fact]
+    public void ObjectCandidates_SnapPositionAndAngleToFloat32()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        const double x = 0.33805677862813466;
+        const double y = 1687.4031000526186;
+        const double z = 29.28147559568097;
+        var features = new[]
+        {
+            PreviewPayloadFixture.ObjectCandidate("tree-0", x, y, z, "TreeOak", 90d),
+        }.ToList();
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var placed = Assert.Single(new PackageReader(target).Read().Objects!.Objects);
+        Assert.Equal((double)(float)x, placed.X.Value);
+        Assert.Equal((double)(float)y, placed.Y.Value);
+        Assert.Equal((double)(float)z, placed.Z.Value);
+        Assert.Equal((double)(float)(Math.PI / 2d), placed.OrientationRadians);
+    }
+
+    [Fact]
+    public void BridgeRules_SnapEndpointPositionsToFloat32()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        const double startX = 668.4513931185419;
+        const double startY = 1936.1311376792698;
+        const double endX = 847.6936259544381;
+        const double endY = 1999.3018318765753;
+        var features = new[]
+        {
+            PreviewPayloadFixture.Annotation("bridge-a", BridgeLine(startX, startY, endX, endY)),
+        }.ToList();
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(
+            reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap(), bridgeRules: [new BridgeRule("vectors")]);
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var objects = new PackageReader(target).Read().Objects!.Objects;
+        Assert.Equal(2, objects.Count);
+        Assert.All(objects, placed =>
+        {
+            Assert.Equal((double)(float)placed.X.Value, placed.X.Value);
+            Assert.Equal((double)(float)placed.Y.Value, placed.Y.Value);
+        });
+        Assert.Equal((double)(float)startX, objects[0].X.Value);
+        Assert.Equal((double)(float)endY, objects[1].Y.Value);
     }
 
     [Fact]
