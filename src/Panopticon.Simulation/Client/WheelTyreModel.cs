@@ -7,6 +7,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Panopticon.Content;
 using Panopticon.Content.Importing;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Content.Importing.W3d;
 using Panopticon.Content.Loaders;
 using Panopticon.Graphics;
@@ -18,13 +19,15 @@ namespace Panopticon.Client;
 /// The tyre meshes of one model, CPU-imported once and shared by every drawable of that model.
 /// Each tyre carries a bounding sphere in its vertex space that encloses every imported vertex.
 /// A failed import is permanent for the model and logged once. Each tyre also carries its rest
-/// envelope (contact and effective radius in model units), computed once from the bind-pose
+/// envelope (contact and effective radius in meters), computed once from the bind-pose
 /// hierarchy.
 /// </summary>
 internal sealed class WheelTyreModel
 {
+    private const float MetersPerLegacyUnit = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     /// <summary>Added to every tyre sphere radius so the vertex check tolerates float rounding.</summary>
-    private const float BoundSlack = 1e-3f;
+    private const float BoundSlack = 1e-3f * MetersPerLegacyUnit;
 
     private static readonly ConditionalWeakTable<Model, WheelTyreModel> Entries = new();
 
@@ -51,7 +54,7 @@ internal sealed class WheelTyreModel
     /// </summary>
     internal Vector3[]? RestContacts { get; }
 
-    /// <summary>Per-tyre effective radius in model units: ring mid-height above its rest contact.</summary>
+    /// <summary>Per-tyre effective radius in meters: ring mid-height above its rest contact.</summary>
     internal float[]? EffectiveRadii { get; }
 
     /// <summary>True when <see cref="RestContacts"/> was computed for exactly four tyres.</summary>

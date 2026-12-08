@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using ImGuiNET;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Logic.AI;
 using Panopticon.Mathematics;
 using Panopticon.Utilities;
@@ -59,10 +60,10 @@ public sealed class Locomotor : IPersistableObject
 
     /// <summary>
     /// Snap margin for the generated-bridge movement surface (WP1029): a vehicle whose
-    /// current Z is within this distance of a generated bridge's roadway height rides
+    /// current Z is within this distance (15 legacy units in meters) of a generated bridge's roadway height rides
     /// the deck; anything farther below (gorge) or above never snaps.
     /// </summary>
-    private const float GeneratedBridgeSnapMargin = 15f;
+    private const float GeneratedBridgeSnapMargin = 15f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>
     /// Whether this locomotor's vehicle is currently riding a generated bridge roadway.

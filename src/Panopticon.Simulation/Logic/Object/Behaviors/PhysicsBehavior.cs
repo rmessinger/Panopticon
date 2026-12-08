@@ -3,6 +3,7 @@ using System.Linq;
 using System.Numerics;
 using ImGuiNET;
 using Panopticon.Audio;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Ini;
 using Panopticon.Diagnostics.Util;
 using Panopticon.Mathematics;
@@ -64,7 +65,7 @@ public class PhysicsBehavior : UpdateModule, ICollideModule
     /// Snap margin for the generated-bridge movement surface (WP1029): mirrors the
     /// locomotor's gate so both agree on when a vehicle rides the deck.
     /// </summary>
-    private const float GeneratedBridgeSnapMargin = 15f;
+    private const float GeneratedBridgeSnapMargin = 15f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>
     /// Resolves the effective ground height at the XY point: raw terrain, or the nearest

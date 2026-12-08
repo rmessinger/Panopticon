@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using Panopticon.Client;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Ini;
 using Panopticon.Mathematics;
 
@@ -137,7 +138,7 @@ public class W3dTruckDrawModuleData : W3dModelDrawModuleData
             { "RotationDamping", (parser, x) => x.RotationDamping = parser.ParseFloat() },
 
             { "PowerslideRotationAddition", (parser, x) => x.PowerslideRotationAddition = parser.ParseFloat() },
-            { "TireRotationMultiplier", (parser, x) => x.TireRotationMultiplier = parser.ParseFloat() },
+            { "TireRotationMultiplier", (parser, x) => x.TireRotationMultiplier = (float)UnitConversionPolicy.ScaleInverseLength(parser.ParseFloat()) },
             { "RightFrontTireBone", (parser, x) => x.RightFrontTireBone = parser.ParseBoneName() },
             { "RightFrontTireBone2", (parser, x) => x.RightFrontTireBone2 = parser.ParseBoneName() },
             { "LeftFrontTireBone", (parser, x) => x.LeftFrontTireBone = parser.ParseBoneName() },

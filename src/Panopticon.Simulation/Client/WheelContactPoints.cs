@@ -3,6 +3,7 @@
 using System;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Content.Loaders;
 using Panopticon.Graphics;
 
@@ -18,18 +19,20 @@ namespace Panopticon.Client;
 /// </summary>
 internal sealed class WheelContactPoints
 {
+    private const float MetersPerLegacyUnit = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     /// <summary>Tyres per vehicle that the four-contact pose fits.</summary>
     internal const int TyreCount = 4;
 
-    /// <summary>Vertices within this height of the tyre's lowest instance-space vertex form its contact band.</summary>
-    private const float ContactBandHeight = 0.5f;
+    /// <summary>Vertices within this height (0.5 legacy units, in meters) of the tyre's lowest instance-space vertex form its contact band.</summary>
+    private const float ContactBandHeight = 0.5f * MetersPerLegacyUnit;
 
     private const int MinimumBandVertices = 3;
 
-    private const float MinimumContactSpacing = 1e-3f;
+    private const float MinimumContactSpacing = 1e-3f * MetersPerLegacyUnit;
 
-    /// <summary>Largest distance from the spanning line at which four contacts still count as collinear.</summary>
-    private const float CollinearTolerance = 1e-2f;
+    /// <summary>Largest distance (0.01 legacy units, in meters) from the spanning line at which four contacts still count as collinear.</summary>
+    private const float CollinearTolerance = 1e-2f * MetersPerLegacyUnit;
 
     /// <summary>
     /// Falsification toggle for the rest envelope: false resolves contacts from the posed, spinning

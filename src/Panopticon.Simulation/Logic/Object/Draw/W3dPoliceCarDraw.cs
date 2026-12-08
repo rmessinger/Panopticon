@@ -1,3 +1,4 @@
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Ini;
 
 namespace Panopticon.Logic.Object;
@@ -14,7 +15,7 @@ public sealed class W3dPoliceCarDrawModuleData : W3dModelDrawModuleData
         .Concat(new IniParseTable<W3dPoliceCarDrawModuleData>
         {
             { "PowerslideRotationAddition", (parser, x) => x.PowerslideRotationAddition = parser.ParseFloat() },
-            { "TireRotationMultiplier", (parser, x) => x.TireRotationMultiplier = parser.ParseFloat() },
+            { "TireRotationMultiplier", (parser, x) => x.TireRotationMultiplier = (float)UnitConversionPolicy.ScaleInverseLength(parser.ParseFloat()) },
             { "RightFrontTireBone", (parser, x) => x.RightFrontTireBone = parser.ParseBoneName() },
             { "LeftFrontTireBone", (parser, x) => x.LeftFrontTireBone = parser.ParseBoneName() },
             { "RightRearTireBone", (parser, x) => x.RightRearTireBone = parser.ParseBoneName() },
