@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Mathematics;
 using Panopticon.Terrain;
@@ -10,6 +11,9 @@ namespace Panopticon.Simulation.Tests.Terrain;
 
 public sealed class TerrainPickingTests
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private static HeightMap CreateHeightMap(int width, int height, uint borderWidth = 0, Func<int, int, ushort>? elevationFunc = null)
     {
         var elevations = new ushort[width + 1, height + 1];
@@ -81,14 +85,14 @@ public sealed class TerrainPickingTests
         var testPoints = new[]
         {
             new Vector2(0f, 0f),
-            new Vector2(15f, 25f),
-            new Vector2(73.4f, 48.9f),
-            new Vector2(159.9f, 159.9f)
+            new Vector2(15f * S, 25f * S),
+            new Vector2(73.4f * S, 48.9f * S),
+            new Vector2(159.9f * S, 159.9f * S)
         };
 
         foreach (var point in testPoints)
         {
-            var ray = new Ray(new Vector3(point.X, point.Y, 500f), -Vector3.UnitZ);
+            var ray = new Ray(new Vector3(point.X, point.Y, 500f * S), -Vector3.UnitZ);
             var hit = TerrainHeightfieldRay.Intersect(map, ray);
 
             Assert.NotNull(hit);
@@ -105,15 +109,15 @@ public sealed class TerrainPickingTests
         var map = CreateHeightMap(33, 33, borderWidth: 1, (x, y) => (ushort)(50 + 2 * x + 3 * y));
         var minPos = map.GetPosition(0, 0);
 
-        for (var sampleX = 10f; sampleX < 250f; sampleX += 37.3f)
+        for (var sampleX = 10f * S; sampleX < 250f * S; sampleX += 37.3f * S)
         {
-            for (var sampleY = 15f; sampleY < 250f; sampleY += 41.7f)
+            for (var sampleY = 15f * S; sampleY < 250f * S; sampleY += 41.7f * S)
             {
                 var cellX = (sampleX - minPos.X) / HeightMap.HorizontalScale;
                 var cellY = (sampleY - minPos.Y) / HeightMap.HorizontalScale;
                 var expectedZ = (50f + 2f * cellX + 3f * cellY) * map.VerticalScale;
 
-                var ray = new Ray(new Vector3(sampleX, sampleY, 800f), -Vector3.UnitZ);
+                var ray = new Ray(new Vector3(sampleX, sampleY, 800f * S), -Vector3.UnitZ);
                 var hit = TerrainHeightfieldRay.Intersect(map, ray);
 
                 Assert.NotNull(hit);
@@ -133,8 +137,8 @@ public sealed class TerrainPickingTests
         // Heightfield picking must evaluate source ground directly without GPU dependencies.
         var map = CreateHeightMap(257, 257, borderWidth: 0, (x, y) => (ushort)((x + y) * 2));
 
-        var farTargetWorld = new Vector3(2345.6f, 2189.4f, 0f);
-        var rayOrigin = new Vector3(farTargetWorld.X - 30f, farTargetWorld.Y - 40f, 600f);
+        var farTargetWorld = new Vector3(2345.6f * S, 2189.4f * S, 0f);
+        var rayOrigin = new Vector3(farTargetWorld.X - 30f * S, farTargetWorld.Y - 40f * S, 600f * S);
         var rayDir = Vector3.Normalize(new Vector3(30f, 40f, -600f));
         var ray = new Ray(rayOrigin, rayDir);
 
@@ -178,20 +182,20 @@ public sealed class TerrainPickingTests
         var cornerAndEdgeRays = new List<Ray>
         {
             // Corners
-            new(new Vector3(minX + 0.5f, minY + 0.5f, 400f), -Vector3.UnitZ),
-            new(new Vector3(maxX - 0.5f, minY + 0.5f, 400f), -Vector3.UnitZ),
-            new(new Vector3(minX + 0.5f, maxY - 0.5f, 400f), -Vector3.UnitZ),
-            new(new Vector3(maxX - 0.5f, maxY - 0.5f, 400f), -Vector3.UnitZ),
+            new(new Vector3(minX + 0.5f * S, minY + 0.5f * S, 400f * S), -Vector3.UnitZ),
+            new(new Vector3(maxX - 0.5f * S, minY + 0.5f * S, 400f * S), -Vector3.UnitZ),
+            new(new Vector3(minX + 0.5f * S, maxY - 0.5f * S, 400f * S), -Vector3.UnitZ),
+            new(new Vector3(maxX - 0.5f * S, maxY - 0.5f * S, 400f * S), -Vector3.UnitZ),
 
             // Edges
-            new(new Vector3(minX + 0.1f, minY + 50f, 400f), -Vector3.UnitZ),
-            new(new Vector3(maxX - 0.1f, minY + 50f, 400f), -Vector3.UnitZ),
-            new(new Vector3(minX + 50f, minY + 0.1f, 400f), -Vector3.UnitZ),
-            new(new Vector3(minX + 50f, maxY - 0.1f, 400f), -Vector3.UnitZ),
+            new(new Vector3(minX + 0.1f * S, minY + 50f * S, 400f * S), -Vector3.UnitZ),
+            new(new Vector3(maxX - 0.1f * S, minY + 50f * S, 400f * S), -Vector3.UnitZ),
+            new(new Vector3(minX + 50f * S, minY + 0.1f * S, 400f * S), -Vector3.UnitZ),
+            new(new Vector3(minX + 50f * S, maxY - 0.1f * S, 400f * S), -Vector3.UnitZ),
 
             // Diagonal across map
-            new(new Vector3(minX - 20f, minY - 20f, 500f), Vector3.Normalize(new Vector3(maxX - minX + 40f, maxY - minY + 40f, -400f))),
-            new(new Vector3(maxX + 20f, maxY + 20f, 500f), Vector3.Normalize(new Vector3(-(maxX - minX + 40f), -(maxY - minY + 40f), -400f)))
+            new(new Vector3(minX - 20f * S, minY - 20f * S, 500f * S), Vector3.Normalize(new Vector3(maxX - minX + 40f * S, maxY - minY + 40f * S, -400f * S))),
+            new(new Vector3(maxX + 20f * S, maxY + 20f * S, 500f * S), Vector3.Normalize(new Vector3(-(maxX - minX + 40f * S), -(maxY - minY + 40f * S), -400f * S)))
         };
 
         foreach (var ray in cornerAndEdgeRays)
@@ -229,23 +233,23 @@ public sealed class TerrainPickingTests
         var testRays = new List<Ray>
         {
             // Rays starting outside entering diagonally
-            new(new Vector3(minX - 50f, minY + 80f, 400f), Vector3.Normalize(new Vector3(200f, 50f, -300f))),
-            new(new Vector3(maxX + 60f, maxY - 40f, 350f), Vector3.Normalize(new Vector3(-180f, -70f, -250f))),
-            new(new Vector3(minX + 120f, minY - 40f, 300f), Vector3.Normalize(new Vector3(40f, 150f, -220f))),
-            new(new Vector3(minX + 90f, maxY + 50f, 450f), Vector3.Normalize(new Vector3(-30f, -160f, -380f))),
+            new(new Vector3(minX - 50f * S, minY + 80f * S, 400f * S), Vector3.Normalize(new Vector3(200f, 50f, -300f))),
+            new(new Vector3(maxX + 60f * S, maxY - 40f * S, 350f * S), Vector3.Normalize(new Vector3(-180f, -70f, -250f))),
+            new(new Vector3(minX + 120f * S, minY - 40f * S, 300f * S), Vector3.Normalize(new Vector3(40f, 150f, -220f))),
+            new(new Vector3(minX + 90f * S, maxY + 50f * S, 450f * S), Vector3.Normalize(new Vector3(-30f, -160f, -380f))),
 
             // Rays starting inside traversing multiple cells
-            new(new Vector3(minX + 25f, minY + 30f, 250f), Vector3.Normalize(new Vector3(100f, 120f, -150f))),
-            new(new Vector3(minX + 150f, minY + 150f, 280f), Vector3.Normalize(new Vector3(-80f, -60f, -120f))),
-            new(new Vector3(minX + 70f, minY + 180f, 260f), Vector3.Normalize(new Vector3(90f, -100f, -140f))),
+            new(new Vector3(minX + 25f * S, minY + 30f * S, 250f * S), Vector3.Normalize(new Vector3(100f, 120f, -150f))),
+            new(new Vector3(minX + 150f * S, minY + 150f * S, 280f * S), Vector3.Normalize(new Vector3(-80f, -60f, -120f))),
+            new(new Vector3(minX + 70f * S, minY + 180f * S, 260f * S), Vector3.Normalize(new Vector3(90f, -100f, -140f))),
 
             // Shallow angle rays
-            new(new Vector3(minX + 10f, minY + 100f, 220f), Vector3.Normalize(new Vector3(150f, 20f, -40f))),
-            new(new Vector3(maxX - 10f, minY + 120f, 220f), Vector3.Normalize(new Vector3(-140f, -10f, -35f))),
+            new(new Vector3(minX + 10f * S, minY + 100f * S, 220f * S), Vector3.Normalize(new Vector3(150f, 20f, -40f))),
+            new(new Vector3(maxX - 10f * S, minY + 120f * S, 220f * S), Vector3.Normalize(new Vector3(-140f, -10f, -35f))),
 
             // Rays crossing cell diagonals
-            new(new Vector3(minX + 45f, minY + 45f, 300f), Vector3.Normalize(new Vector3(50f, 50f, -200f))),
-            new(new Vector3(minX + 115f, minY + 85f, 300f), Vector3.Normalize(new Vector3(-50f, 50f, -200f)))
+            new(new Vector3(minX + 45f * S, minY + 45f * S, 300f * S), Vector3.Normalize(new Vector3(50f, 50f, -200f))),
+            new(new Vector3(minX + 115f * S, minY + 85f * S, 300f * S), Vector3.Normalize(new Vector3(-50f, 50f, -200f)))
         };
 
         foreach (var ray in testRays)
@@ -276,22 +280,22 @@ public sealed class TerrainPickingTests
         var missingRays = new[]
         {
             // Pointing away vertically
-            new Ray(new Vector3(50f, 50f, 200f), Vector3.UnitZ),
+            new Ray(new Vector3(50f * S, 50f * S, 200f * S), Vector3.UnitZ),
 
             // Parallel above terrain
-            new Ray(new Vector3(-50f, 50f, 500f), Vector3.UnitX),
+            new Ray(new Vector3(-50f * S, 50f * S, 500f * S), Vector3.UnitX),
 
             // Parallel below terrain pointing down
-            new Ray(new Vector3(50f, 50f, -100f), -Vector3.UnitZ),
+            new Ray(new Vector3(50f * S, 50f * S, -100f * S), -Vector3.UnitZ),
 
             // Outside bounds pointing away horizontally
-            new Ray(new Vector3(-50f, 50f, 100f), -Vector3.UnitX),
-            new Ray(new Vector3(50f, -50f, 100f), -Vector3.UnitY),
-            new Ray(new Vector3(250f, 50f, 100f), Vector3.UnitX),
-            new Ray(new Vector3(50f, 250f, 100f), Vector3.UnitY),
+            new Ray(new Vector3(-50f * S, 50f * S, 100f * S), -Vector3.UnitX),
+            new Ray(new Vector3(50f * S, -50f * S, 100f * S), -Vector3.UnitY),
+            new Ray(new Vector3(250f * S, 50f * S, 100f * S), Vector3.UnitX),
+            new Ray(new Vector3(50f * S, 250f * S, 100f * S), Vector3.UnitY),
 
             // Skew ray passing completely over terrain
-            new Ray(new Vector3(-100f, -100f, 800f), Vector3.Normalize(new Vector3(1f, 1f, 0f)))
+            new Ray(new Vector3(-100f * S, -100f * S, 800f * S), Vector3.Normalize(new Vector3(1f, 1f, 0f)))
         };
 
         foreach (var ray in missingRays)
@@ -309,21 +313,21 @@ public sealed class TerrainPickingTests
         var degenerateRays = new[]
         {
             // Zero direction
-            new Ray(new Vector3(50f, 50f, 200f), Vector3.Zero),
+            new Ray(new Vector3(50f * S, 50f * S, 200f * S), Vector3.Zero),
 
             // Near-zero direction
-            new Ray(new Vector3(50f, 50f, 200f), new Vector3(1e-15f, 1e-15f, 1e-15f)),
+            new Ray(new Vector3(50f * S, 50f * S, 200f * S), new Vector3(1e-15f, 1e-15f, 1e-15f)),
 
             // NaN components
-            new Ray(new Vector3(float.NaN, 50f, 200f), -Vector3.UnitZ),
-            new Ray(new Vector3(50f, 50f, 200f), new Vector3(0f, float.NaN, -1f)),
+            new Ray(new Vector3(float.NaN, 50f * S, 200f * S), -Vector3.UnitZ),
+            new Ray(new Vector3(50f * S, 50f * S, 200f * S), new Vector3(0f, float.NaN, -1f)),
 
             // Infinite components
-            new Ray(new Vector3(float.PositiveInfinity, 50f, 200f), -Vector3.UnitZ),
-            new Ray(new Vector3(50f, 50f, 200f), new Vector3(0f, 0f, float.NegativeInfinity)),
+            new Ray(new Vector3(float.PositiveInfinity, 50f * S, 200f * S), -Vector3.UnitZ),
+            new Ray(new Vector3(50f * S, 50f * S, 200f * S), new Vector3(0f, 0f, float.NegativeInfinity)),
 
             // Parallel outside grid
-            new Ray(new Vector3(-100f, 50f, 100f), Vector3.UnitY)
+            new Ray(new Vector3(-100f * S, 50f * S, 100f * S), Vector3.UnitY)
         };
 
         foreach (var ray in degenerateRays)

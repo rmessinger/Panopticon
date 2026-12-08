@@ -8,6 +8,7 @@ using System.Numerics;
 using System.Reflection;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Rendering.Instancing;
@@ -27,6 +28,9 @@ namespace Panopticon.Tests.Terrain;
 [Collection("SerialGameTests")]
 public sealed class EditorInstancingDisposeTests
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const int RepeatedObjectCount = 1000;
 
     private const int SmallObjectCount = 5;
@@ -39,7 +43,7 @@ public sealed class EditorInstancingDisposeTests
 
     private const int LatticeSize = PlayableSize + (2 * BorderWidth) + 1;
 
-    private const float Spacing = 20f;
+    private const float Spacing = 20f * S;
 
     private const int Columns = 142;
 
@@ -47,7 +51,7 @@ public sealed class EditorInstancingDisposeTests
 
     private const uint ViewportHeight = 800;
 
-    private const float CameraHeight = 3000f;
+    private const float CameraHeight = 3000f * S;
 
     private static readonly TimeSpan DisposeBound = TimeSpan.FromSeconds(120);
 
