@@ -411,7 +411,14 @@ internal static class GeneratedBridgeCorridorPlanner
         return heightMap.GetHeight(world.X, world.Y);
     }
 
-    private static bool InBounds(float x, float y, float maxX, float maxY) => x >= 0f && x <= maxX && y >= 0f && y <= maxY;
+    /// <summary>
+    /// Slack for the map-extent test: a toe that lands exactly on the map edge can sit a few
+    /// float units outside it once the metric scale and the route projection round it.
+    /// </summary>
+    private const float ExtentTolerance = HeightMap.HorizontalScale * 1e-4f;
+
+    private static bool InBounds(float x, float y, float maxX, float maxY) =>
+        x >= -ExtentTolerance && x <= maxX + ExtentTolerance && y >= -ExtentTolerance && y <= maxY + ExtentTolerance;
 
     private static double RoomFor(BridgeRoute route, double benchStartS, bool outwardIsNegativeS, double lateralMin, double lateralMax, double step, float maxX, float maxY)
     {
