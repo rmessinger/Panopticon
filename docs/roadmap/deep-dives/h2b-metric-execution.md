@@ -123,3 +123,45 @@ Real-asset conversion evidence: headless importer suites run with the Generals i
 - The detail label still reads "world units" (`src/Panopticon.Tools.TestHarness/ScenarioCaptureRunner.cs:1162`) while the values are meters. This is a label only.
 - `run4-strict-installed.log` also contains an earlier summary with 1 failed and 1 passed. The log does not record its cause. The Run 4 result above comes from the rerun at tip.
 - Printed conversions and the camera height are rounded in the logs. They agree to print precision only; the manifest carries the tolerance-checked values.
+
+## Rebase onto generated terrain
+
+The cutover branch was rebased onto main `63f997b5e`. The 54 commits after the audit base landed in legacy units and were converted at their boundaries before the gates ran again. Tip: `7cfe9312d`.
+
+| Area | Disposition |
+|---|---|
+| Generated bridges (`Terrain/Bridge*`, `Terrain/GeneratedBridge*`) | Lengths, clearances, and thresholds in meters. The landing-band fallback plans in the converter's legacy game units from the sourced legacy endpoints and raw elevations, so it stays bit-identical to a converter-graded package. |
+| Corridor plan limits | Band comparisons apply the exact tie rule through a small slack: a lattice point on a limit counts as inside for inclusive tests and as outside for strict ones. Legacy float32 route rounding left 34 and 11 exact-tie shoulder targets out of the two diagonal golden routes; they are targets now. Region counts on the axis and edge routes are unchanged. |
+| Supported-asset fingerprint | Recorded again for the metric W3D import. |
+| Wheel pose, bridge snap, tire roll | Lengths in meters; `TireRotationMultiplier` parses as an inverse length. |
+| Generated buildings | `RuntimeBridge.MaterializeBuildingMeshes` converts mesh geometry at the interchange boundary; building metadata stays in game units. |
+| WorldBuilder and B4a proofs | Selection radius, `CenterOn`, proof sites, and benchmark spacing in meters; persisted identity compares the persisted legacy coordinates. |
+| INI defaults | `CloseEnoughDist`, `DefaultStructureRubbleHeight`, and the recoil defaults convert with their parse sites. |
+
+Two limits follow from single-precision meters. `HeightMap.GetTilePosition` and the editor tools' cell lookup truncate, so a nominally lattice-exact coordinate can read one cell low; proofs index the lattice or use cell centres. A runtime-authored position does not round-trip bit-exactly through the legacy float format; comparisons across a legacy save use `MapObject.LegacyPosition`.
+
+The B4a installed proof runs the Release TestHarness worker and reuses an existing binary. After a source change, delete `bin/Release` first or the proof checks a stale build.
+
+### Validation at the rebased tip
+
+Command: `dotnet test src --filter Category!=Interactive` at `7cfe9312d` with both installs.
+
+| Project | Total | Passed | Failed | Skipped |
+|---|---|---|---|---|
+| Panopticon.Simulation.Tests | 3777 | 3758 | 11 | 8 |
+| Panopticon.Geospatial.Tests | 1324 | 1324 | 0 | 0 |
+| Panopticon.Tools.ReplaySketch.Tests | 530 | 530 | 0 | 0 |
+| Panopticon.Geospatial.Preview.Tests | 117 | 117 | 0 | 0 |
+| Panopticon.Tools.WorldBuilder.Core.Tests | 115 | 115 | 0 | 0 |
+| Panopticon.Tools.WorldBuilder.GeospatialImport.Tests | 97 | 97 | 0 | 0 |
+| Panopticon.Mathematics.Tests | 53 | 53 | 0 | 0 |
+
+| Failure class | Count | Basis |
+|---|---|---|
+| Known failures | 9 | `test/known-failures.json` TF-01 to TF-09 |
+| Pre-existing on main `63f997b5e` | 2 | `AsyncPathRequestTests.PendingHandle_DestroyedRequesterIsCancelledByDrain` (timeout) and `GeneratedPackageBridgeHandoffTests.DozerLateralCrossing` (west edge centroid gate 0.9084 before the cutover, 0.2765 m after). Both fail on main with the same assertion. |
+| Deterministic failures beyond these | 0 | none; no determinism-enforcing test failed |
+
+The 8 skips are the same as on main: `LoadGeneralsMaps` (30 minutes), two `SaveFileTests` (game files required), `ScriptConditionsTests.TestCounter`, two `P0_3` and two `P2_ScenarioMatrixTests` stubs.
+
+Local gates at the same tip: `dotnet build src` reports 0 errors. `scripts/check_brace_newline.py` and `dotnet format --verify-no-changes` each flag the same three files as origin/main (`MockedGameTest.cs`, `UnitPackageRetainedIniSlicer.cs`, `MapInterchangeBuildingValidationTests.cs`); the rebase adds no finding.

@@ -106,6 +106,7 @@ Source conversion applies once at each source boundary, with the inverse on lega
 | Generals INI parse, map read/write, W3D/glTF/NIF import, replay and save read/write | 0.3048 (one foot; `UnitConversionPolicy.GeneralsFeetToMeters`) |
 | BFME, BFME II, RotWK | 0.3048, provisional compatibility scale, not a measured calibration |
 | EE2 unit import | similarity scale of the profile source distance: mixed profile 12 x 0.3048 = 3.6576 m; reference profiles 18.2505 x 0.3048 = 5.5627524 m |
+| Generated map packages (geospatial import): the interchange, the package converter, and building metadata stay in game units; `RuntimeBridge` converts object positions and building meshes | 0.3048 (the Generals scale) |
 
 Entry point: `UnitConversionPolicy` in
 `src/Panopticon.Simulation/Content/Importing/Units/Materialization/UnitConversionPolicy.cs`,
