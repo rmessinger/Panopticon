@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Terrain;
 using Xunit;
 
@@ -15,6 +16,9 @@ namespace Panopticon.Tests.Terrain;
 /// </summary>
 public sealed class GeneratedBridgeTrimGeometryTests
 {
+    // Metric cutover scale: the cap weld grid and ear area threshold are in meters.
+    private const double S = UnitConversionPolicy.GeneralsFeetToMeters;
+
     [Fact]
     public void ClipBelowPlane_AllInside_KeepsVertexOrderWithoutCrossings()
     {
@@ -77,23 +81,23 @@ public sealed class GeneratedBridgeTrimGeometryTests
     [Fact]
     public void BuildCaps_PerturbedSquareRing_WeldsEndpointAndCapsTwoTriangles()
     {
-        // The (2.00004, 2.00003) endpoint sits inside the 1e-4 weld key of (2, 2).
+        // Legacy-unit ring in meters. The (2.00004, 2.00003) endpoint sits inside the 1e-4 legacy weld key of (2, 2).
         var segments = new[]
         {
-            ((0d, 0d), (2d, 0d)),
-            ((2d, 0d), (2d, 2d)),
-            ((2.00004d, 2.00003d), (0d, 2d)),
-            ((0d, 2d), (0d, 0d)),
+            ((0d, 0d), (2d * S, 0d)),
+            ((2d * S, 0d), (2d * S, 2d * S)),
+            ((2.00004d * S, 2.00003d * S), (0d, 2d * S)),
+            ((0d, 2d * S), (0d, 0d)),
         };
 
-        var caps = GeneratedBridgeTrimGeometry.BuildCaps(segments, 5d);
+        var caps = GeneratedBridgeTrimGeometry.BuildCaps(segments, 5d * S);
 
         Assert.Equal(1, caps.Loops);
         Assert.Equal(0, caps.OpenChains);
         Assert.Equal(0, caps.NonManifoldNodes);
-        Assert.Equal(4d, caps.Area);
+        Assert.Equal(4d * S * S, caps.Area, 12);
         Assert.Equal(2, caps.Triangles.Count);
-        Assert.All(caps.Triangles, triangle => Assert.All(new[] { triangle.A, triangle.B, triangle.C }, vertex => Assert.Equal(5d, vertex.Y)));
+        Assert.All(caps.Triangles, triangle => Assert.All(new[] { triangle.A, triangle.B, triangle.C }, vertex => Assert.Equal(5d * S, vertex.Y)));
         Assert.All(caps.Triangles, triangle => Assert.Equal(0, triangle.LoopIndex));
 
         foreach (var triangle in caps.Triangles)
@@ -104,7 +108,7 @@ public sealed class GeneratedBridgeTrimGeometryTests
         }
 
         var summed = caps.Triangles.Sum(triangle => 0.5d * Math.Abs(((triangle.B.X - triangle.A.X) * (triangle.C.Z - triangle.A.Z)) - ((triangle.B.Z - triangle.A.Z) * (triangle.C.X - triangle.A.X))));
-        Assert.Equal(4d, summed, 9);
+        Assert.Equal(4d * S * S, summed, 12);
     }
 
     [Fact]

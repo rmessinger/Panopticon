@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -35,8 +36,11 @@ namespace Panopticon.Tests.Terrain;
 [Collection("SerialGameTests")]
 public sealed class GeneratedBridgeCorridorGateTests
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const double S = UnitConversionPolicy.GeneralsFeetToMeters;
+
     // Half a notch: a full notch below the deck passes, a coplanar row fails.
-    private const double MinSeamGap = BridgeLandingBand.ElevationStep / 2d;
+    private const double MinSeamGap = BridgeLandingBand.ElevationStepMeters / 2d;
 
     [GameFact(SageGame.CncGenerals)]
     public void InstalledFixture_LoadedCorridor_PassesTheGeometricGates()
@@ -57,25 +61,25 @@ public sealed class GeneratedBridgeCorridorGateTests
 
             var plan = bridge.CorridorPlan;
             Assert.NotNull(plan);
-            Assert.Equal(1101.25, plan!.DatumZ, 1e-9);
+            Assert.Equal(1101.25d * S, plan!.DatumZ, 1e-9);
 
             var terrain = TerrainTriangles(map);
             var roadwayTris = built.Roadway.Select(ToPlaneTri).ToList();
 
             var seamRows = new List<double>();
-            seamRows.Add(300d);
+            seamRows.Add(300d * S);
 
             for (var step = 0; step <= 15; step++)
             {
-                seamRows.Add(302.5d + (step * 0.5d));
+                seamRows.Add((302.5d + (step * 0.5d)) * S);
             }
 
             for (var step = 0; step <= 15; step++)
             {
-                seamRows.Add(990d + (step * 0.5d));
+                seamRows.Add((990d + (step * 0.5d)) * S);
             }
 
-            seamRows.Add(1000d);
+            seamRows.Add(1000d * S);
 
             var seamMax = 0d;
             var seamMin = double.PositiveInfinity;
@@ -85,7 +89,7 @@ public sealed class GeneratedBridgeCorridorGateTests
                 var rowMax = 0d;
                 for (var k = 0; k <= 134; k++)
                 {
-                    var x = 516d + (k * 0.5d);
+                    var x = (516d + (k * 0.5d)) * S;
                     var deck = DeckZ(built.Roadway, roadwayTris, x, rowY);
                     if (deck is null)
                     {
@@ -103,23 +107,23 @@ public sealed class GeneratedBridgeCorridorGateTests
                         lowSeams.Add($"({x}, {rowY}) terrain {ground} deck {deck.Value} gap {gap}");
                     }
 
-                    Assert.True(gap <= 0.05, $"seam at ({x}, {rowY}) terrain {ground} deck {deck.Value} gap {gap} rowMax {rowMax} seamMax {seamMax}.");
+                    Assert.True(gap <= 0.05 * S, $"seam at ({x}, {rowY}) terrain {ground} deck {deck.Value} gap {gap} rowMax {rowMax} seamMax {seamMax}.");
                 }
             }
 
             Assert.True(lowSeams.Count == 0, $"seam below minimum: {lowSeams.Count} stations: {string.Join("; ", lowSeams)}.");
-            Assert.InRange(seamMax, 0.03, 0.05);
-            Assert.InRange(seamMin, 0.03, 0.05);
+            Assert.InRange(seamMax, 0.03 * S, 0.05 * S);
+            Assert.InRange(seamMin, 0.03 * S, 0.05 * S);
 
             var flushTargets = plan.Targets.Where(target => target.Region == GeneratedBridgeCorridorRegion.Flush).ToList();
             Assert.Equal(36, flushTargets.Count);
-            var expectedFlushZ = plan.DatumZ - BridgeLandingBand.ElevationStep;
+            var expectedFlushZ = plan.DatumZ - BridgeLandingBand.ElevationStepMeters;
             var flushMismatches = new List<string>();
 
             foreach (var target in flushTargets)
             {
                 var stored = (double)map.GetHeight(target.X, target.Y);
-                if (Math.Abs(stored - expectedFlushZ) > 1e-6)
+                if (Math.Abs(stored - expectedFlushZ) > 1e-5 * expectedFlushZ)
                 {
                     flushMismatches.Add($"({target.X}, {target.Y}) stored {stored} expected {expectedFlushZ}");
                 }
@@ -132,33 +136,33 @@ public sealed class GeneratedBridgeCorridorGateTests
             {
                 for (var x = 510; x <= 590; x++)
                 {
-                    var deck = DeckZ(built.Roadway, roadwayTris, x, y);
+                    var deck = DeckZ(built.Roadway, roadwayTris, x * S, y * S);
                     if (deck is null)
                     {
                         continue;
                     }
 
-                    var ground = TerrainZ(terrain, x, y);
+                    var ground = TerrainZ(terrain, x * S, y * S);
                     var clearance = deck.Value - ground;
                     clearanceMin = Math.Min(clearanceMin, clearance);
-                    Assert.True(clearance >= 0.98, $"clearance at ({x}, {y}) deck {deck.Value} terrain {ground} clearance {clearance} min {clearanceMin}.");
+                    Assert.True(clearance >= 0.98 * S, $"clearance at ({x}, {y}) deck {deck.Value} terrain {ground} clearance {clearance} min {clearanceMin}.");
                 }
             }
 
-            Assert.InRange(clearanceMin, 1.00, 1.03);
+            Assert.InRange(clearanceMin, 1.00 * S, 1.03 * S);
 
             for (var y = 300; y <= 1000; y++)
             {
                 for (var x = 510; x <= 590; x++)
                 {
-                    var deck = DeckZ(built.Roadway, roadwayTris, x, y);
+                    var deck = DeckZ(built.Roadway, roadwayTris, x * S, y * S);
                     if (deck is null)
                     {
                         continue;
                     }
 
-                    var ground = TerrainZ(terrain, x, y);
-                    Assert.True(ground <= deck.Value + 0.05, $"through deck at ({x}, {y}) terrain {ground} deck {deck.Value}.");
+                    var ground = TerrainZ(terrain, x * S, y * S);
+                    Assert.True(ground <= deck.Value + (0.05 * S), $"through deck at ({x}, {y}) terrain {ground} deck {deck.Value}.");
                 }
             }
 
@@ -173,17 +177,17 @@ public sealed class GeneratedBridgeCorridorGateTests
             var doubles = 0;
             for (var xi = 0; xi < 65; xi++)
             {
-                var x = 517.5d + xi;
+                var x = (517.5d + xi) * S;
                 for (var yi = 0; yi < 694; yi++)
                 {
-                    var y = 303.5d + yi;
+                    var y = (303.5d + yi) * S;
                     var cover = Coverage(roadwayTris, x, y);
                     if (cover < 1)
                     {
                         holes++;
                     }
 
-                    var nearJoint = joints.Any(joint => Math.Abs(y - joint) <= 1.0d);
+                    var nearJoint = joints.Any(joint => Math.Abs(y - joint) <= 1.0d * S);
                     if (!nearJoint && InteriorCount(roadwayTris, x, y) >= 2)
                     {
                         doubles++;
@@ -199,8 +203,8 @@ public sealed class GeneratedBridgeCorridorGateTests
                 for (var j = 0; j < map.Height; j++)
                 {
                     var position = map.GetPosition(i, j);
-                    var inX = position.X >= 510f && position.X <= 590f;
-                    var atToe = Math.Abs(position.Y - 0f) <= 1e-6f || Math.Abs(position.Y - 1300f) <= 1e-6f;
+                    var inX = position.X >= 510f * S && position.X <= 590f * S;
+                    var atToe = Math.Abs(position.Y - 0f) <= 1e-6f || Math.Abs(position.Y - (1300f * S)) <= 1e-5f * (1300f * S);
                     if (!inX || !atToe)
                     {
                         continue;
@@ -209,7 +213,7 @@ public sealed class GeneratedBridgeCorridorGateTests
                     var applied = (double)map.GetHeight(i, j);
                     var original = (double)pristine[i, j];
                     var difference = Math.Abs(applied - original);
-                    Assert.True(difference <= 1e-6, $"toe continuity at ({position.X}, {position.Y}) pristine {original} applied {applied} diff {difference}.");
+                    Assert.True(difference <= 1e-6 * S, $"toe continuity at ({position.X}, {position.Y}) pristine {original} applied {applied} diff {difference}.");
                 }
             }
 
@@ -218,8 +222,8 @@ public sealed class GeneratedBridgeCorridorGateTests
                 for (var j = 0; j < map.Height; j++)
                 {
                     var position = map.GetPosition(i, j);
-                    var beside = position.X <= 460f || position.X >= 640f;
-                    var inY = position.Y >= 0f && position.Y <= 1300f;
+                    var beside = position.X <= 460f * S || position.X >= 640f * S;
+                    var inY = position.Y >= 0f && position.Y <= 1300f * S;
                     if (!beside || !inY)
                     {
                         continue;
@@ -228,7 +232,7 @@ public sealed class GeneratedBridgeCorridorGateTests
                     var applied = (double)map.GetHeight(i, j);
                     var original = (double)pristine[i, j];
                     var difference = Math.Abs(applied - original);
-                    Assert.True(difference <= 1e-6, $"untouched at ({position.X}, {position.Y}) pristine {original} applied {applied} diff {difference}.");
+                    Assert.True(difference <= 1e-6 * S, $"untouched at ({position.X}, {position.Y}) pristine {original} applied {applied} diff {difference}.");
                 }
             }
 
@@ -240,12 +244,12 @@ public sealed class GeneratedBridgeCorridorGateTests
             // elevation steps to a pair. Valid for any native profile.
             Assert.NotNull(plan);
 
-            var elevationStep = BridgeLandingBand.ElevationStep;
+            var elevationStep = BridgeLandingBand.ElevationStepMeters;
 
             // Measured regression ceiling for this fixture, not an analytic guarantee: the
             // largest measured pair step over all rows and both sides is at most 7.6
             // (measured 7.2656 on 2026-11-26; the formula's fixture ceiling is 7.57).
-            var fixtureCeiling = 7.6d;
+            var fixtureCeiling = 7.6d * S;
 
             foreach (var y in Enumerable.Range(0, 131).Select(k => k * 10d))
             {
@@ -260,7 +264,7 @@ public sealed class GeneratedBridgeCorridorGateTests
 
                     for (var c = 0; c < columns.Length; c++)
                     {
-                        var tile = map.GetTilePosition(new Vector2((float)columns[c], (float)y));
+                        var tile = LatticeAt(map, columns[c], y);
                         Assert.NotNull(tile);
 
                         var key = tile!.Value;
@@ -337,15 +341,15 @@ public sealed class GeneratedBridgeCorridorGateTests
             var roadway = layout!.Roadway;
             var roadwayTris = roadway.Select(ToPlaneTri).ToList();
 
-            var south = ClearanceCrossing(game, roadway, roadwayTris, terrain, 550d, 300d, 1d);
-            var north = ClearanceCrossing(game, roadway, roadwayTris, terrain, 550d, 1000d, -1d);
+            var south = ClearanceCrossing(game, roadway, roadwayTris, terrain, 550d * S, 300d * S, 1d);
+            var north = ClearanceCrossing(game, roadway, roadwayTris, terrain, 550d * S, 1000d * S, -1d);
             Assert.NotNull(south);
             Assert.NotNull(north);
 
-            var summary = $"south distance {south!.Value.DistanceFromEnd:F2} (roadway edge y {south.Value.EdgeY:F2}, crossing y {south.Value.CrossingY:F2}); north distance {north!.Value.DistanceFromEnd:F2} (roadway edge y {north.Value.EdgeY:F2}, crossing y {north.Value.CrossingY:F2}); the gate is 18.";
+            var summary = $"south distance {south!.Value.DistanceFromEnd:F2} (roadway edge y {south.Value.EdgeY:F2}, crossing y {south.Value.CrossingY:F2}); north distance {north!.Value.DistanceFromEnd:F2} (roadway edge y {north.Value.EdgeY:F2}, crossing y {north.Value.CrossingY:F2}); the gate is 18 legacy units.";
 
-            Assert.True(south.Value.DistanceFromEnd <= 18d, $"deck-end centreline clearance, south: {summary}");
-            Assert.True(north.Value.DistanceFromEnd <= 18d, $"deck-end centreline clearance, north: {summary}");
+            Assert.True(south.Value.DistanceFromEnd <= 18d * S, $"deck-end centreline clearance, south: {summary}");
+            Assert.True(north.Value.DistanceFromEnd <= 18d * S, $"deck-end centreline clearance, north: {summary}");
         }, withRules: true);
     }
 
@@ -368,7 +372,7 @@ public sealed class GeneratedBridgeCorridorGateTests
             var roadway = layout!.Roadway;
             var roadwayTris = roadway.Select(ToPlaneTri).ToList();
 
-            foreach (var (endY, inward, endName) in new[] { (300d, 1d, "south"), (1000d, -1d, "north") })
+            foreach (var (endY, inward, endName) in new[] { (300d * S, 1d, "south"), (1000d * S, -1d, "north") })
             {
                 var worstFromEdge = -1d;
                 var worstStation = 0d;
@@ -376,7 +380,7 @@ public sealed class GeneratedBridgeCorridorGateTests
                 var worstCrossingY = 0d;
                 var worstPresentUntil = 0d;
 
-                for (var station = 516.5d; station <= 582.5d; station += 0.5d)
+                for (var station = 516.5d * S; station <= 582.5d * S; station += 0.5d * S)
                 {
                     var crossing = ClearanceCrossing(game, roadway, roadwayTris, terrain, station, endY, inward);
 
@@ -403,7 +407,7 @@ public sealed class GeneratedBridgeCorridorGateTests
 
                 var worstFromEnd = Math.Abs(worstCrossingY - endY);
                 Assert.True(
-                    worstFromEdge <= 18d,
+                    worstFromEdge <= 18d * S,
                     $"{endName} full-width clearance gate: the worst station is x {worstStation:F1} with {worstFromEdge:F2} game units from its own roadway edge (roadway edge y {worstEdgeY:F2}, crossing y {worstCrossingY:F2}, roadway present until y {worstPresentUntil:F2}); the same crossing is {worstFromEnd:F2} game units from the deck model endpoint y {endY}; the gate is 18.");
             }
         }, withRules: true);
@@ -428,13 +432,13 @@ public sealed class GeneratedBridgeCorridorGateTests
             var roadway = layout!.Roadway;
             var roadwayTris = roadway.Select(ToPlaneTri).ToList();
 
-            foreach (var (endY, inward, endName, expectedEdgeY) in new[] { (300d, 1d, "south", 322.60d), (1000d, -1d, "north", 977.40d) })
+            foreach (var (endY, inward, endName, expectedEdgeY) in new[] { (300d * S, 1d, "south", 322.60d * S), (1000d * S, -1d, "north", 977.40d * S) })
             {
                 var deepest = -1d;
                 var deepestStation = 0d;
                 var deepestEdgeY = 0d;
 
-                for (var station = 516.5d; station <= 582.5d; station += 0.5d)
+                for (var station = 516.5d * S; station <= 582.5d * S; station += 0.5d * S)
                 {
                     var edge = RoadwayEdge(roadway, roadwayTris, station, endY, inward);
 
@@ -457,9 +461,9 @@ public sealed class GeneratedBridgeCorridorGateTests
                     deepest >= 0d,
                     $"{endName} taper recording: no station had a roadway within 60 units inward of the deck model endpoint y {endY}.");
 
-                Assert.InRange(deepest, 22.60d - 0.05d, 22.60d + 0.05d);
-                Assert.Equal(582.5d, deepestStation, 5);
-                Assert.InRange(deepestEdgeY, expectedEdgeY - 0.05d, expectedEdgeY + 0.05d);
+                Assert.InRange(deepest, 22.60d * S - (0.05d * S), 22.60d * S + (0.05d * S));
+                Assert.Equal(582.5d * S, deepestStation, 5);
+                Assert.InRange(deepestEdgeY, expectedEdgeY - (0.05d * S), expectedEdgeY + (0.05d * S));
             }
         }, withRules: true);
     }
@@ -484,11 +488,11 @@ public sealed class GeneratedBridgeCorridorGateTests
         var lastFail = -1d;
         var presentUntil = edgeY.Value;
 
-        for (var offset = 0d; ; offset += 0.1d)
+        for (var offset = 0d; ; offset += 0.1d * S)
         {
             var y = edgeY.Value + (inward * offset);
 
-            if (inward > 0d ? y > 650d : y < 650d)
+            if (inward > 0d ? y > 650d * S : y < 650d * S)
             {
                 break;
             }
@@ -503,13 +507,13 @@ public sealed class GeneratedBridgeCorridorGateTests
 
             presentUntil = y;
 
-            if (deck.Value - TerrainZ(terrain, stationX, y) < 0.98d)
+            if (deck.Value - TerrainZ(terrain, stationX, y) < 0.98d * S)
             {
                 lastFail = offset;
             }
         }
 
-        var crossingOffset = lastFail < 0d ? 0d : lastFail + 0.1d;
+        var crossingOffset = lastFail < 0d ? 0d : lastFail + (0.1d * S);
         var crossingY = edgeY.Value + (inward * crossingOffset);
 
         return (edgeY.Value, crossingY, Math.Abs(crossingY - endY), presentUntil);
@@ -518,12 +522,12 @@ public sealed class GeneratedBridgeCorridorGateTests
     /// <summary>The roadway end edge at one station: the first y going inward where the roadway is defined; null when none within 60 units.</summary>
     private static double? RoadwayEdge(IReadOnlyList<BridgeSurface.BridgeRawFace> roadway, List<PlaneTri> roadwayTris, double stationX, double endY, double inward)
     {
-        var edgeY = endY - (inward * 10d);
+        var edgeY = endY - (inward * 10d * S);
         var guard = 0;
 
         while (DeckZ(roadway, roadwayTris, stationX, edgeY) is null)
         {
-            edgeY += inward * 0.1d;
+            edgeY += inward * 0.1d * S;
 
             if (++guard > 600)
             {
@@ -577,7 +581,7 @@ public sealed class GeneratedBridgeCorridorGateTests
                 var maxX = Math.Max(Math.Max(p00.X, p10.X), Math.Max(p01.X, p11.X));
                 var minY = Math.Min(Math.Min(p00.Y, p10.Y), Math.Min(p01.Y, p11.Y));
                 var maxY = Math.Max(Math.Max(p00.Y, p10.Y), Math.Max(p01.Y, p11.Y));
-                if (maxX < 470d || minX > 630d || maxY < -10d || minY > 1310d)
+                if (maxX < 470d * S || minX > 630d * S || maxY < -10d * S || minY > 1310d * S)
                 {
                     continue;
                 }
@@ -747,6 +751,12 @@ public sealed class GeneratedBridgeCorridorGateTests
             Weights(x, y, out var w0, out var w1, out var w2);
             return w0 >= -tolerance && w1 >= -tolerance && w2 >= -tolerance;
         }
+    }
+
+    /// <summary>Lattice node at a legacy game-unit position (10 units per lattice step), indexed directly so float rounding of the metric position cannot shift it.</summary>
+    private static (int X, int Y)? LatticeAt(HeightMap heightMap, double legacyX, double legacyY)
+    {
+        return (heightMap.BorderWidth + (int)Math.Round(legacyX / 10d), heightMap.BorderWidth + (int)Math.Round(legacyY / 10d));
     }
 
     private static void WithLoadedGame(Action<Game> body, bool withRules)

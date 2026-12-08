@@ -7,6 +7,7 @@ using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Terrain;
 using Xunit;
@@ -21,13 +22,16 @@ namespace Panopticon.Tests.Terrain;
 /// </summary>
 public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHelper output)
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const double S = UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const int SamplesPerAxis = 200;
 
-    private const double CorridorCentre = 990d;
+    private const double CorridorCentre = 990d * S;
 
-    private const double HalfWidth = 15d;
+    private const double HalfWidth = 15d * S;
 
-    private const double HalfRouteLength = 400d;
+    private const double HalfRouteLength = 400d * S;
 
     private const int SweepLayoutCount = 256;
 
@@ -114,7 +118,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
     public void AxisAlignedRoute_PlanMatchesTheWholeLatticeOutput()
     {
         var heightMap = CreateMap();
-        var route = new BridgeRoute(new Vector2(990f, 590f), new Vector2(990f, 1390f));
+        var route = new BridgeRoute(new Vector2((float)(990d * S), (float)(590d * S)), new Vector2((float)(990d * S), (float)(1390d * S)));
         var plan = PlanOrFail(heightMap, route, HalfWidth);
 
         Report("axis", plan);
@@ -148,7 +152,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
     public void RouteRunningPastTheLatticeEdge_PlanIsClippedAndApplies()
     {
         var heightMap = CreateMap();
-        var route = new BridgeRoute(new Vector2(1960f, 790f), new Vector2(1960f, 1190f));
+        var route = new BridgeRoute(new Vector2((float)(1960d * S), (float)(790d * S)), new Vector2((float)(1960d * S), (float)(1190d * S)));
         var plan = PlanOrFail(heightMap, route, HalfWidth);
         var latticeMaxX = (heightMap.Width - 1) * HeightMap.HorizontalScale;
 
@@ -169,7 +173,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         var heightMap = CreateMap();
         var plans = new[]
         {
-            PlanOrFail(heightMap, new BridgeRoute(new Vector2(990f, 590f), new Vector2(990f, 1390f)), HalfWidth),
+            PlanOrFail(heightMap, new BridgeRoute(new Vector2((float)(990d * S), (float)(590d * S)), new Vector2((float)(990d * S), (float)(1390d * S))), HalfWidth),
             PlanOrFail(heightMap, PythagoreanRoute(3, 4, 5), HalfWidth),
         };
         var expected = new[] { AxisGolden, Diagonal34Golden };
@@ -192,9 +196,9 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         var heightMap = CreateMap();
         var plans = new[]
         {
-            PlanOrFail(heightMap, new BridgeRoute(new Vector2(990f, 590f), new Vector2(990f, 1390f)), HalfWidth),
+            PlanOrFail(heightMap, new BridgeRoute(new Vector2((float)(990d * S), (float)(590d * S)), new Vector2((float)(990d * S), (float)(1390d * S))), HalfWidth),
             PlanOrFail(heightMap, PythagoreanRoute(3, 4, 5), HalfWidth),
-            PlanOrFail(heightMap, PythagoreanRoute(5, 12, 13, 1080d, 1080d), HalfWidth),
+            PlanOrFail(heightMap, PythagoreanRoute(5, 12, 13, 1080d * S, 1080d * S), HalfWidth),
         };
         var expected = new[] { AxisGolden, Diagonal34Golden, Steep512OffsetGolden };
 
@@ -226,7 +230,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
             for (var k = 0; k < layoutsPerMap; k++)
             {
                 var route = RandomRoute(random);
-                var halfWidth = random.Next(10, 40);
+                var halfWidth = random.Next(10, 40) * S;
                 var plan = GeneratedBridgeCorridorPlanner.TryPlan(heightMap, LayoutFor(heightMap, route, halfWidth), out var reason);
 
                 if (plan == null)
@@ -256,7 +260,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
     public void RouteWithoutRoomForAnApproach_IsUnsupported()
     {
         var heightMap = CreateMap();
-        var route = new BridgeRoute(new Vector2(20f, 990f), new Vector2(620f, 990f));
+        var route = new BridgeRoute(new Vector2((float)(20d * S), (float)(990d * S)), new Vector2((float)(620d * S), (float)(990d * S)));
 
         var plan = GeneratedBridgeCorridorPlanner.TryPlan(heightMap, LayoutFor(heightMap, route, HalfWidth), out var reason);
 
@@ -273,8 +277,9 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         {
             for (var j = 0; j < SamplesPerAxis; j++)
             {
-                var x = i * (double)HeightMap.HorizontalScale;
-                var y = j * (double)HeightMap.HorizontalScale;
+                // Legacy game units: the elevation integers are unitless golden data.
+                var x = i * 10d;
+                var y = j * 10d;
                 var rough = ((i * 37) + (j * 91)) % 17;
                 var height = 1000d + (0.05d * x) + (0.03d * y) + (0.05d * rough);
                 elevations[i, j] = (ushort)Math.Round(height / BridgeLandingBand.ElevationStep, MidpointRounding.AwayFromZero);
@@ -325,8 +330,8 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         var scale = deckLength / length;
 
         return new BridgeRoute(
-            new Vector2(startX, startY),
-            new Vector2((float)(startX + (dx * scale)), (float)(startY + (dy * scale))));
+            new Vector2((float)(startX * S), (float)(startY * S)),
+            new Vector2((float)((startX + (dx * scale)) * S), (float)((startY + (dy * scale)) * S)));
     }
 
     private static BridgeRoute PythagoreanRoute(int dx, int dy, int hypotenuse, double centreX = CorridorCentre, double centreY = CorridorCentre)
@@ -349,9 +354,9 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
             0,
             0,
             0,
-            new Vector3(-2000f, -2000f, (float)datum - 4f),
-            new Vector3(2000f, -2000f, (float)datum + 4f),
-            new Vector3(-2000f, 2000f, (float)datum - 4f));
+            new Vector3(-2000f * (float)S, -2000f * (float)S, (float)datum - (4f * (float)S)),
+            new Vector3(2000f * (float)S, -2000f * (float)S, (float)datum + (4f * (float)S)),
+            new Vector3(-2000f * (float)S, 2000f * (float)S, (float)datum - (4f * (float)S)));
 
         return new GeneratedBridgeLayout
         {
@@ -450,9 +455,9 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         [
             ("flush", 0d, 0d),
             ("under-deck", plan.Route.Length / 2d, 0d),
-            ("bench", -20d, 0d),
-            ("approach", plan.ApproachStart.ToeS + 20d, 0d),
-            ("shoulder", plan.Route.Length / 2d, plan.LateralMax + 25d),
+            ("bench", -20d * S, 0d),
+            ("approach", plan.ApproachStart.ToeS + (20d * S), 0d),
+            ("shoulder", plan.Route.Length / 2d, plan.LateralMax + (25d * S)),
         ];
     }
 

@@ -8,6 +8,7 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -36,11 +37,14 @@ namespace Panopticon.Tests.Terrain;
 [Collection("SerialGameTests")]
 public sealed class GeneratedBridgeDeckModelTests
 {
-    private const double DatumZ = 1101.25d;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
-    private static readonly Vector2 RouteStart = new(550f, 300f);
+    private const double DatumZ = 1101.25d * S;
 
-    private static readonly Vector2 RouteEnd = new(550f, 1000f);
+    private static readonly Vector2 RouteStart = new(550f * S, 300f * S);
+
+    private static readonly Vector2 RouteEnd = new(550f * S, 1000f * S);
 
     [GameFact(SageGame.CncGenerals)]
     public void InstalledConcrete_DeckModelTrianglesAreTheLayoutTriangles()
@@ -145,7 +149,7 @@ public sealed class GeneratedBridgeDeckModelTests
                     else
                     {
                         Assert.NotNull(actual);
-                        Assert.True(MathF.Abs(actual!.Value - expected) <= 1e-3f, $"surface {actual} vs roadway plane {expected} at ({x}, {y}).");
+                        Assert.True(MathF.Abs(actual!.Value - expected) <= 1e-3f * S, $"surface {actual} vs roadway plane {expected} at ({x}, {y}).");
                     }
                 }
             }
@@ -194,16 +198,16 @@ public sealed class GeneratedBridgeDeckModelTests
         var attribute = new GeneratedBridgeVertexAttributes(Vector3.UnitZ, null, null);
         var layout = new GeneratedBridgeLayout
         {
-            Route = new BridgeRoute(Vector2.Zero, new Vector2(0f, 10f)),
+            Route = new BridgeRoute(Vector2.Zero, new Vector2(0f, 10f * S)),
             DatumZ = DatumZ,
             Faces = [face],
             FaceKinds = [GeneratedBridgeFaceKind.Original],
             VertexAttributes = [attribute, attribute],
             Roadway = [],
             RoadwayStartS = 0d,
-            RoadwayEndS = 10d,
+            RoadwayEndS = 10d * S,
             RoadwayMinN = 0d,
-            RoadwayMaxN = 1d,
+            RoadwayMaxN = 1d * S,
             Trim = EmptyTrim(),
         };
 
