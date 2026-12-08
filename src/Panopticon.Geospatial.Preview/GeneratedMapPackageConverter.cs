@@ -1018,12 +1018,14 @@ public static class GeneratedMapPackageConverter
             }
 
             // The resident map format stores object positions and angles as float32, and
-            // the import gate rejects any value that would not survive that storage.
+            // the import gate rejects any value that would not survive that storage. Map object Z is
+            // a height above the terrain (the engine adds the ground height at load), so a draped
+            // candidate is written at zero rather than at its absolute terrain height.
             objects.Add(new PlacedObject(
                 feature.FeatureId,
                 GameXy((float)position.X),
                 GameXy((float)position.Y),
-                GameZ((float)position.Z),
+                GameZ(0d),
                 (float)(placement.OrientationDegrees * Math.PI / 180d),
                 new AssetReference(LegacyAssetScope, placement.ObjectDefinition),
                 0u,

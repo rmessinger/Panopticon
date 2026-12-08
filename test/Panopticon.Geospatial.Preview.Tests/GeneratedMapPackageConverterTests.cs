@@ -414,7 +414,7 @@ public sealed class GeneratedMapPackageConverterTests
         Assert.Equal("tree-0", placed.StableId);
         Assert.Equal(512d, placed.X.Value);
         Assert.Equal(768d, placed.Y.Value);
-        Assert.Equal(1050d, placed.Z.Value);
+        Assert.Equal(0d, placed.Z.Value);
         Assert.Equal(MapQuantityUnit.GameUnit, placed.X.Unit);
         Assert.Equal(MapQuantityFrame.MapLocalXy, placed.X.Frame);
         Assert.Equal(MapQuantityFrame.MapLocalZ, placed.Z.Frame);
@@ -1415,7 +1415,7 @@ public sealed class GeneratedMapPackageConverterTests
         var placed = Assert.Single(new PackageReader(target).Read().Objects!.Objects);
         Assert.Equal((double)(float)x, placed.X.Value);
         Assert.Equal((double)(float)y, placed.Y.Value);
-        Assert.Equal((double)(float)z, placed.Z.Value);
+        Assert.Equal(0d, placed.Z.Value);
         Assert.Equal((double)(float)(Math.PI / 2d), placed.OrientationRadians);
     }
 
