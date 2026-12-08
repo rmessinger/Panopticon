@@ -10,6 +10,7 @@ using System.Security.Cryptography;
 using System.Threading;
 using Panopticon.Client;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -61,16 +62,16 @@ public sealed class GeneratedPackageBridgeTraversalTests
     private const string ExternalCaptureRoot = "/mnt/pit2/Network Storage/temp";
 
     /// <summary>Gorge band of the fixture terrain, in game units (lattice rows 61..67).</summary>
-    private const float GorgeMinY = 610f;
+    private const float GorgeMinY = 610f * S;
 
-    private const float GorgeMaxY = 670f;
+    private const float GorgeMaxY = 670f * S;
 
     /// <summary>
     /// Static full-span camera height: above the follow-camera void band on this Z≈1000
     /// map (empirically probed: 140 voids from unstreamed terrain, 460 renders the span,
     /// 660 shows the map-edge void) and wide enough to frame the 700-unit span.
     /// </summary>
-    private const float CaptureCameraHeight = 460f;
+    private const float CaptureCameraHeight = 460f * S;
 
     private const int CaptureWidth = 1280;
 
@@ -91,6 +92,9 @@ public sealed class GeneratedPackageBridgeTraversalTests
     private static readonly (double X, double Y)[] BridgeEndpoints = [(550d, 300d), (550d, 1000d)];
 
     private const string DozerDefinitionName = "AmericaVehicleDozer";
+
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     [Fact]
     public void UnsupportedTemplatePackage_ReloadCarriesGradedLandingHeights()
@@ -201,7 +205,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 var axis = anchorEnd - anchorStart;
                 var axisLength = axis.Length();
                 var axisDirection = axis / axisLength;
-                var bandMax = (MathF.Abs(anchorEnd.Z - anchorStart.Z) * 1.5f) + 10f;
+                var bandMax = (MathF.Abs(anchorEnd.Z - anchorStart.Z) * 1.5f) + (10f * S);
 
                 foreach (var face in rawFaces)
                 {
@@ -221,7 +225,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     var anchorLineZ = anchorStart.Z + ((anchorEnd.Z - anchorStart.Z) * anchorT);
                     var anchorRelativeZ = centroid.Z - anchorLineZ;
 
-                    if (MathF.Abs(worldNormalZ) <= 0.5f || anchorRelativeZ <= -15f || anchorRelativeZ >= bandMax)
+                    if (MathF.Abs(worldNormalZ) <= 0.5f || anchorRelativeZ <= -15f * S || anchorRelativeZ >= bandMax)
                     {
                         continue;
                     }
@@ -260,7 +264,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 var membershipPlan = bridge.TryPlanClearance(game.TerrainLogic.HeightMap);
                 Assert.True(membershipPlan != null, "supported bridge must produce a clearance plan.");
                 Assert.Equal(oracleRoadway.Count, membershipPlan.RoadwayFaceCount);
-                Assert.Equal(oracleArea, membershipPlan.RoadwayProjectedArea, 0.5f);
+                Assert.Equal(oracleArea, membershipPlan.RoadwayProjectedArea, 0.5f * S * S);
                 Assert.Equal(oracleHash, membershipPlan.RoadwayFaceIdentityHash);
                 Console.WriteLine(
                     "r3-g8 oracle coverage: roadway faces " + oracleRoadway.Count + ", projected area " + oracleArea.ToString("F1", CultureInfo.InvariantCulture)
@@ -381,9 +385,9 @@ public sealed class GeneratedPackageBridgeTraversalTests
                                 overallArea += ShoelaceArea(SplitAtZeroContour(clipped, clearances));
 
                                 var zoneY = clipped.Average(point => point.Y);
-                                var zone = zoneY < 460f
+                                var zone = zoneY < 460f * S
                                     ? "south-bank"
-                                    : zoneY >= 840f
+                                    : zoneY >= 840f * S
                                         ? "north-bank"
                                         : NearestSeamZone(zoneY);
 
@@ -420,21 +424,21 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 // the acceptance bound).
                 foreach (var (label, yMin, yMax) in new[]
                          {
-                             ("south bank", 300f, 460f),
-                             ("north bank", 840f, 1000f),
-                             ("seam 440", 435f, 445f),
-                             ("seam 580", 575f, 585f),
-                             ("seam 720", 715f, 725f),
-                             ("seam 860", 855f, 865f),
+                             ("south bank", 300f * S, 460f * S),
+                             ("north bank", 840f * S, 1000f * S),
+                             ("seam 440", 435f * S, 445f * S),
+                             ("seam 580", 575f * S, 585f * S),
+                             ("seam 720", 715f * S, 725f * S),
+                             ("seam 860", 855f * S, 865f * S),
                          })
                 {
                     var samples = new List<float>();
                     var oracleMinX = oracleRoadway.Min(face => face.MinXy.X);
                     var oracleMaxX = oracleRoadway.Max(face => face.MaxXy.X);
 
-                    for (var y = yMin; y <= yMax; y += 5f)
+                    for (var y = yMin; y <= yMax; y += 5f * S)
                     {
-                        for (var x = MathF.Ceiling(oracleMinX); x <= oracleMaxX; x += 5f)
+                        for (var x = MathF.Ceiling(oracleMinX); x <= oracleMaxX; x += 5f * S)
                         {
                             var samplePoint = new Vector2(x, y);
                             BridgeSurface.BridgeRawFace? containing = null;
@@ -483,10 +487,10 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 // grid the converter stores). BorderWidth is a lattice count.
                 foreach (var (latticeX, latticeY) in new[] { (35, 30), (75, 30), (35, 100), (75, 100), (55, 10), (55, 115), (20, 64) })
                 {
-                    var expected = ResidentGridHeight(PayloadHeight(latticeX, latticeY));
+                    var expected = ResidentGridHeight(PayloadHeight(latticeX, latticeY)) * S;
                     var actual = heightMap.GetHeight(latticeX + (int)borderWidth, latticeY + (int)borderWidth);
                     Assert.True(
-                        MathF.Abs(actual - expected) <= 0.04f,
+                        MathF.Abs(actual - expected) <= 0.04f * S,
                         $"lattice ({latticeX}, {latticeY}) outside footprint+ring changed: {actual:F4} vs payload {expected:F4}.");
                 }
 
@@ -703,7 +707,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
     {
         foreach (var seam in new[] { 440f, 580f, 720f, 860f })
         {
-            if (MathF.Abs(y - seam) <= 5f)
+            if (MathF.Abs(y - seam * S) <= 5f * S)
             {
                 return "seam-" + seam.ToString("F0", CultureInfo.InvariantCulture);
             }
@@ -755,9 +759,9 @@ public sealed class GeneratedPackageBridgeTraversalTests
             game.LoadMap(packageOff, [], GameType.SinglePlayer);
             {
                 Assert.Empty(game.Scene3D.Bridges);
-                Assert.Null(game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f, 650f));
+                Assert.Null(game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f * S, 650f * S));
 
-                var beforeTrace = RunDozerTraversal(game, (550f, 150f), (550f, 1100f));
+                var beforeTrace = RunDozerTraversal(game, (550f * S, 150f * S), (550f * S, 1100f * S));
                 var beforeMid = beforeTrace.Where(sample => sample.Y > GorgeMinY && sample.Y < GorgeMaxY).ToList();
 
                 if (beforeMid.Count > 0)
@@ -765,7 +769,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     var lowest = beforeMid.Min(sample => sample.Z);
                     Console.WriteLine(
                         $"r3-g8 BEFORE (no bridge surface): gorge-band samples {beforeMid.Count}, lowest dozer Z {lowest.ToString("F1", CultureInfo.InvariantCulture)} " +
-                        $"(deck approx 1090; the dozer dips {lowest < 1070f}); max |dz| per frame " +
+                        $"(deck approx 1090; the dozer dips {lowest < 1070f * S}); max |dz| per frame " +
                         $"{MaxZStep(beforeTrace).ToString("F2", CultureInfo.InvariantCulture)}");
                 }
                 else
@@ -797,8 +801,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
 
                 for (var y = 240f; y <= 1060f; y += 20f)
                 {
-                    var terrainZ = game.TerrainLogic.HeightMap.GetHeight(550f, y);
-                    var deckZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f, y);
+                    var terrainZ = game.TerrainLogic.HeightMap.GetHeight(550f * S, y * S);
+                    var deckZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f * S, y * S);
                     Console.WriteLine(
                         $"r3-g8 profile y={y.ToString("F0", CultureInfo.InvariantCulture)} terrain {terrainZ.ToString("F2", CultureInfo.InvariantCulture)} deck {(deckZ?.ToString("F2", CultureInfo.InvariantCulture) ?? "none")}");
                 }
@@ -820,8 +824,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     {
                         foreach (var x in new[] { 530f, 550f, 570f })
                         {
-                            var deckZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(x, y);
-                            var gradedZ = game.TerrainLogic.HeightMap.GetHeight(x, y);
+                            var deckZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(x * S, y * S);
+                            var gradedZ = game.TerrainLogic.HeightMap.GetHeight(x * S, y * S);
                             Assert.True(deckZ.HasValue, $"no deck surface at ({x:F0}, {y:F0}) on the {label} landing.");
                             var gap = deckZ.Value - gradedZ;
                             Console.WriteLine(
@@ -834,25 +838,25 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 // piece boundaries.
                 foreach (var seamY in new[] { 440f, 580f, 720f, 860f })
                 {
-                    var before = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f, seamY - 3f);
-                    var after = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f, seamY + 3f);
+                    var before = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f * S, (seamY - 3f) * S);
+                    var after = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f * S, (seamY + 3f) * S);
                     Assert.True(before.HasValue && after.HasValue, $"no deck surface across the piece seam at y≈{seamY:F0}.");
                     Assert.True(
-                        MathF.Abs(after.Value - before.Value) <= 3f,
+                        MathF.Abs(after.Value - before.Value) <= 3f * S,
                         $"piece seam step {after.Value - before.Value:F2} at y≈{seamY:F0} (before {before.Value:F2}, after {after.Value:F2}) exceeds 3.");
                 }
 
                 // The bridge registered its roadway surface: mid-span queries resolve high
                 // above the gorge floor (terrain 920.75 there, deck around 1090).
-                var midSpanSurfaceZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f, 650f);
+                var midSpanSurfaceZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f * S, 650f * S);
                 Assert.True(midSpanSurfaceZ.HasValue, "the bridge surface must cover the mid-span XY.");
-                Assert.True(midSpanSurfaceZ.Value > 1050f, $"mid-span surface Z {midSpanSurfaceZ.Value} must sit near deck height, not gorge terrain.");
+                Assert.True(midSpanSurfaceZ.Value > 1050f * S, $"mid-span surface Z {midSpanSurfaceZ.Value} must sit near deck height, not gorge terrain.");
 
-                var trace = RunDozerTraversal(game, (550f, 150f), (550f, 1100f));
+                var trace = RunDozerTraversal(game, (550f * S, 150f * S), (550f * S, 1100f * S));
 
                 // The dozer crossed the whole span.
                 var maxY = trace.Max(sample => sample.Y);
-                Assert.True(maxY > 1060f, $"the dozer reached only y={maxY}; it must cross the bridge toward (550, 1100).");
+                Assert.True(maxY > 1060f * S, $"the dozer reached only y={maxY}; it must cross the bridge toward (550, 1100).");
 
                 var gorgeSamples = trace.Where(sample => sample.Y > GorgeMinY && sample.Y < GorgeMaxY).ToList();
                 Assert.True(gorgeSamples.Count > 0, "the dozer never entered the gorge band; it must drive across the span.");
@@ -863,36 +867,36 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     Assert.True(sample.SurfaceZ.HasValue, $"no bridge surface at ({sample.X:F1}, {sample.Y:F1}) mid-span.");
                     var delta = sample.Z - sample.SurfaceZ.Value;
                     Assert.True(
-                        MathF.Abs(delta) <= 5f,
+                        MathF.Abs(delta) <= 5f * S,
                         $"dozer Z {sample.Z:F2} vs deck {sample.SurfaceZ.Value:F2} at y={sample.Y:F1} (frame {sample.Frame}); the vehicle must stay on the deck within ±5.");
                 }
 
                 var lowestOnDeck = gorgeSamples.Min(sample => sample.Z);
-                var gorgeTerrainZ = game.TerrainLogic.HeightMap.GetHeight(550f, 640f);
+                var gorgeTerrainZ = game.TerrainLogic.HeightMap.GetHeight(550f * S, 640f * S);
                 Assert.True(
-                    lowestOnDeck > gorgeTerrainZ + 50f,
+                    lowestOnDeck > gorgeTerrainZ + 50f * S,
                     $"dozer lowest gorge Z {lowestOnDeck:F1} against gorge terrain {gorgeTerrainZ:F1}; the vehicle dipped into the gorge.");
 
                 // No Z discontinuity above 3 units per logic frame across the whole run.
                 var maxStep = MaxZStep(trace);
-                Assert.True(maxStep <= 3f, $"max per-frame Z step {maxStep:F2} exceeds the 3-unit discontinuity bound.");
+                Assert.True(maxStep <= 3f * S, $"max per-frame Z step {maxStep:F2} exceeds the 3-unit discontinuity bound.");
 
                 // Contact clearance mid-span: Translation.Z - surface Z within [-1, +3].
                 var contact = gorgeSamples.Select(sample => sample.Z - sample.SurfaceZ!.Value).ToList();
                 Assert.True(
-                    contact.All(delta => delta is >= -1f and <= 3f),
+                    contact.All(delta => delta is >= -1f * S and <= 3f * S),
                     $"contact clearance mid-span outside [-1, +3]: [{contact.Min():F2}, {contact.Max():F2}].");
 
                 // Exit transition: post-correction the deck parallels the anchor line and
                 // ends ≈1.5 units above the graded north landing ramp — the vehicle steps
                 // down onto graded terrain instead of the previous 19/35-unit drop.
-                var exitSamples = trace.Where(sample => sample.Y > 1040f && sample.Y < 1090f).ToList();
+                var exitSamples = trace.Where(sample => sample.Y > 1040f * S && sample.Y < 1090f * S).ToList();
                 Assert.True(exitSamples.Count > 0, "the dozer never reached the north landing.");
                 foreach (var sample in exitSamples)
                 {
                     var terrainZ = game.TerrainLogic.HeightMap.GetHeight(sample.X, sample.Y);
                     Assert.True(
-                        MathF.Abs(sample.Z - terrainZ) <= 8f,
+                        MathF.Abs(sample.Z - terrainZ) <= 8f * S,
                         $"exit Z {sample.Z:F2} vs terrain {terrainZ:F2} at y={sample.Y:F1}; the vehicle must return to (graded) terrain.");
                 }
 
@@ -904,7 +908,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     var independentZ = independent!.GetSurfaceZ(sample.X, sample.Y);
                     Assert.True(independentZ.HasValue, $"independent surface missing at ({sample.X:F1}, {sample.Y:F1}).");
                     Assert.True(
-                        MathF.Abs(sample.Z - independentZ.Value) <= 5f,
+                        MathF.Abs(sample.Z - independentZ.Value) <= 5f * S,
                         $"independent contact: dozer {sample.Z:F2} vs reconstructed deck {independentZ.Value:F2} at y={sample.Y:F1}.");
                 }
 
@@ -918,7 +922,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 // sampled at ±15 lateral must match the vehicle Z within ±5.
                 foreach (var sample in gorgeSamples)
                 {
-                    foreach (var offset in new[] { -15f, 15f })
+                    foreach (var offset in new[] { -15f * S, 15f * S })
                     {
                         var lateralX = sample.X + offset;
 
@@ -930,7 +934,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                         var lateralZ = independent.GetSurfaceZ(lateralX, sample.Y);
                         Assert.True(lateralZ.HasValue, $"no deck surface at lateral sample ({lateralX:F1}, {sample.Y:F1}).");
                         Assert.True(
-                            MathF.Abs(sample.Z - lateralZ.Value) <= 5f,
+                            MathF.Abs(sample.Z - lateralZ.Value) <= 5f * S,
                             $"lateral surface sample: vehicle Z {sample.Z:F2} vs deck {lateralZ.Value:F2} at ({lateralX:F1}, {sample.Y:F1}).");
                     }
                 }
@@ -940,11 +944,11 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 var player2 = game.Scene3D.LocalPlayer ?? game.Scene3D.Players[0];
                 var dozer2Definition = game.AssetStore.ObjectDefinitions.GetByName(DozerDefinitionName);
                 var dozer2 = game.Scene3D.GameObjects.CreateObject(dozer2Definition!, player2);
-                var northZ = game.TerrainLogic.HeightMap.GetHeight(550f, 1100f);
-                dozer2.SetTranslation(new Vector3(550f, 1100f, northZ));
+                var northZ = game.TerrainLogic.HeightMap.GetHeight(550f * S, 1100f * S);
+                dozer2.SetTranslation(new Vector3(550f * S, 1100f * S, northZ));
 
                 player2.SelectUnits([dozer2]);
-                var order2 = Order.CreateMoveOrder(game.Scene3D.GetPlayerIndex(player2), new Vector3(550f, 150f, 0f));
+                var order2 = Order.CreateMoveOrder(game.Scene3D.GetPlayerIndex(player2), new Vector3(550f * S, 150f * S, 0f));
                 new OrderProcessor(game).Process([order2]);
 
                 var traceReverse = new List<TraceSample>(4096);
@@ -958,14 +962,14 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     var surfaceZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(position.X, position.Y);
                     traceReverse.Add(new TraceSample(frame, position.X, position.Y, position.Z, terrainZ, surfaceZ));
 
-                    if (position.Y <= 152f)
+                    if (position.Y <= 152f * S)
                     {
                         break;
                     }
                 }
 
                 var reverseMaxYDistance = traceReverse.Min(sample => sample.Y);
-                Assert.True(reverseMaxYDistance < 340f, $"the reverse dozer only reached y={reverseMaxYDistance:F1}; it must cross back toward (550, 150).");
+                Assert.True(reverseMaxYDistance < 340f * S, $"the reverse dozer only reached y={reverseMaxYDistance:F1}; it must cross back toward (550, 150).");
 
                 var reverseGorge = traceReverse.Where(sample => sample.Y > GorgeMinY && sample.Y < GorgeMaxY).ToList();
                 Assert.True(reverseGorge.Count > 0, "the reverse dozer never entered the gorge band.");
@@ -973,19 +977,19 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 {
                     Assert.True(sample.SurfaceZ.HasValue, $"no bridge surface under the reverse dozer at ({sample.X:F1}, {sample.Y:F1}).");
                     Assert.True(
-                        MathF.Abs(sample.Z - sample.SurfaceZ.Value) <= 5f,
+                        MathF.Abs(sample.Z - sample.SurfaceZ.Value) <= 5f * S,
                         $"reverse dozer Z {sample.Z:F2} vs deck {sample.SurfaceZ.Value:F2} at y={sample.Y:F1}.");
                 }
 
                 var reverseStep = MaxZStep(traceReverse);
-                Assert.True(reverseStep <= 3f, $"reverse max per-frame Z step {reverseStep:F2} exceeds the 3-unit discontinuity bound.");
+                Assert.True(reverseStep <= 3f * S, $"reverse max per-frame Z step {reverseStep:F2} exceeds the 3-unit discontinuity bound.");
 
                 var reverseIndependent = traceReverse.Select(sample => (sample, deckZ: independent!.GetSurfaceZ(sample.X, sample.Y))).ToList();
                 foreach (var (sample, deckZ) in reverseIndependent.Where(pair => pair.sample.SurfaceZ.HasValue))
                 {
                     Assert.True(deckZ.HasValue, $"independent surface missing at ({sample.X:F1}, {sample.Y:F1}) reverse.");
                     Assert.True(
-                        MathF.Abs(sample.Z - deckZ.Value) <= 5f,
+                        MathF.Abs(sample.Z - deckZ.Value) <= 5f * S,
                         $"reverse independent contact: dozer {sample.Z:F2} vs deck {deckZ.Value:F2} at y={sample.Y:F1}.");
                 }
 
@@ -1025,7 +1029,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
             var definition = game.AssetStore.ObjectDefinitions.GetByName(DozerDefinitionName);
             Assert.NotNull(definition);
             var dozer = game.Scene3D.GameObjects.CreateObject(definition!, player);
-            dozer.SetTranslation(new Vector3(550f, 150f, game.TerrainLogic.GetGroundHeight(550f, 150f)));
+            dozer.SetTranslation(new Vector3(550f * S, 150f * S, game.TerrainLogic.GetGroundHeight(550f * S, 150f * S)));
             game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
             game.StartRun();
             game.EnableFixedLogicTimestep();
@@ -1057,8 +1061,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
             Console.WriteLine(
                 $"r3-g10 wheel-roll: measured tire radii apothem {apothem:F4}, circumradius {circumradius:F4}; " +
                 $"TireRotationMultiplier {multiplier:F4} rad per world unit.");
-            Assert.InRange(apothem, 3.30f, 3.35f);
-            Assert.InRange(circumradius, 3.58f, 3.62f);
+            Assert.InRange(apothem, 3.30f * S, 3.35f * S);
+            Assert.InRange(circumradius, 3.58f * S, 3.62f * S);
 
             // Independent reading of the roll: the tire bones' animated quaternions, never the
             // W3dTruckDraw property.
@@ -1067,11 +1071,11 @@ public sealed class GeneratedPackageBridgeTraversalTests
             player.SelectUnits([dozer]);
             new OrderProcessor(game).Process([Order.CreateMoveOrder(
                 game.Scene3D.GetPlayerIndex(player),
-                new Vector3(550f, 1100f, 0f))]);
+                new Vector3(550f * S, 1100f * S, 0f))]);
 
             // The bridge landing starts at Y 300 and the gorge band is Y 610-670, so the ground leg
             // is raw terrain and the deck leg is the span above the gorge.
-            const float GroundMaxY = 240f;
+            const float GroundMaxY = 240f * S;
             var groundLeg = new TravelLeg("ground (raw terrain)");
             var deckLeg = new TravelLeg("bridge deck (gorge band)");
             var brakingLeg = new TravelLeg("braking window");
@@ -1109,12 +1113,12 @@ public sealed class GeneratedPackageBridgeTraversalTests
 
                 previous = position;
                 previousRoll = roll.Radians;
-                if (!brakingWindowStarted && position.Y >= 1050f)
+                if (!brakingWindowStarted && position.Y >= 1050f * S)
                 {
                     brakingWindowStarted = true;
                 }
 
-                if (position.Y >= 1098f)
+                if (position.Y >= 1098f * S)
                 {
                     finished = true;
                     totalFrames++;
@@ -1142,12 +1146,12 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 var settlePosition = dozer.Translation;
                 brakingLeg.Add(settlePosition - lastSettlePosition, dozer.Yaw, roll.Radians - previousRoll);
                 previousRoll = roll.Radians;
-                stillFrames = (settlePosition - lastSettlePosition).Length() < 0.01f ? stillFrames + 1 : 0;
+                stillFrames = (settlePosition - lastSettlePosition).Length() < 0.01f * S ? stillFrames + 1 : 0;
                 lastSettlePosition = settlePosition;
             }
 
             Assert.True(stillFrames >= 15, $"dozer did not settle within 900 frames; last position {lastSettlePosition}.");
-            Assert.True(brakingLeg.ForwardTravel > 3f, "braking window must exercise real coasting travel.");
+            Assert.True(brakingLeg.ForwardTravel > 3f * S, "braking window must exercise real coasting travel.");
             brakingLeg.AssertEngineRate(multiplier, apothem, circumradius, 0.05f);
             var settledRoll = roll.Radians;
 
@@ -1198,7 +1202,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
             Assert.True(interleavedChange < 1e-5f, $"roll changed by {interleavedChange:F6} rad on repeated renders without logic advance.");
 
             var teleportBefore = roll.Radians;
-            dozer.SetTranslation(new Vector3(200f, 150f, game.TerrainLogic.GetGroundHeight(200f, 150f)));
+            dozer.SetTranslation(new Vector3(200f * S, 150f * S, game.TerrainLogic.GetGroundHeight(200f * S, 150f * S)));
             for (var frame = 0; frame < 10; frame++)
             {
                 game.Update(Array.Empty<InputMessage>());
@@ -1212,8 +1216,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
 
             // Turning legs with a cadence contrast: leg A renders every frame, leg B every 10th, so
             // the bone quaternion is refreshed sparsely; both must still satisfy the engine rate.
-            const float LegATargetX = 450f;
-            const float LegATargetY = 400f;
+            const float LegATargetX = 450f * S;
+            const float LegATargetY = 400f * S;
             var legA = new TravelLeg("turning leg A (render every frame)");
             var legAPrevious = dozer.Translation;
             var legAPreviousRoll = roll.Radians;
@@ -1237,10 +1241,10 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 legA.Add(position - legAPrevious, dozer.Yaw, roll.Radians - legAPreviousRoll);
                 legAPreviousRoll = roll.Radians;
                 legAPrevious = position;
-                legAStillFrames = (position - legALastPosition).Length() < 0.01f ? legAStillFrames + 1 : 0;
+                legAStillFrames = (position - legALastPosition).Length() < 0.01f * S ? legAStillFrames + 1 : 0;
                 legALastPosition = position;
                 var remaining = new Vector3(LegATargetX - position.X, LegATargetY - position.Y, 0f).Length();
-                if (remaining <= 15f || legAStillFrames >= 15)
+                if (remaining <= 15f * S || legAStillFrames >= 15)
                 {
                     legAFinished = true;
                     legAFrames++;
@@ -1252,8 +1256,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
             legA.AssertEngineRate(multiplier, apothem, circumradius, 0.10f);
             Assert.InRange(MathF.Abs(roll.Radians - truckDraw.TireRollRadians), 0f, 1e-2f);
 
-            const float LegBTargetX = 200f;
-            const float LegBTargetY = 150f;
+            const float LegBTargetX = 200f * S;
+            const float LegBTargetY = 150f * S;
             var legB = new TravelLeg("turning leg B (render every 10th frame)");
             var legBPrevious = dozer.Translation;
             var legBPreviousRoll = roll.Radians;
@@ -1280,10 +1284,10 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 legB.Add(position - legBPrevious, dozer.Yaw, roll.Radians - legBPreviousRoll);
                 legBPreviousRoll = roll.Radians;
                 legBPrevious = position;
-                legBStillFrames = (position - legBLastPosition).Length() < 0.01f ? legBStillFrames + 1 : 0;
+                legBStillFrames = (position - legBLastPosition).Length() < 0.01f * S ? legBStillFrames + 1 : 0;
                 legBLastPosition = position;
                 var remaining = new Vector3(LegBTargetX - position.X, LegBTargetY - position.Y, 0f).Length();
-                if (remaining <= 15f || legBStillFrames >= 15)
+                if (remaining <= 15f * S || legBStillFrames >= 15)
                 {
                     legBFinished = true;
                     legBFrames++;
@@ -1301,7 +1305,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
             // reversing); the printed delta records the signed phase change in radians.
             var reverseStart = dozer.Translation;
             var reverseTarget = reverseStart
-                - (new Vector3(MathF.Cos(dozer.Yaw), MathF.Sin(dozer.Yaw), 0f) * 60f);
+                - (new Vector3(MathF.Cos(dozer.Yaw), MathF.Sin(dozer.Yaw), 0f) * (60f * S));
             var reverseRollBefore = roll.Radians;
             var probeFrames = 0;
             var probeStillFrames = 0;
@@ -1320,7 +1324,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 probeFrames++;
 
                 var position = dozer.Translation;
-                probeStillFrames = (position - probeLastPosition).Length() < 0.01f ? probeStillFrames + 1 : 0;
+                probeStillFrames = (position - probeLastPosition).Length() < 0.01f * S ? probeStillFrames + 1 : 0;
                 probeLastPosition = position;
             }
 
@@ -1378,7 +1382,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 var definition = game.AssetStore.ObjectDefinitions.GetByName(DozerDefinitionName);
                 Assert.NotNull(definition);
                 var dozer = game.Scene3D.GameObjects.CreateObject(definition!, player);
-                dozer.SetTranslation(new Vector3(550f, 150f, game.TerrainLogic.GetGroundHeight(550f, 150f)));
+                dozer.SetTranslation(new Vector3(550f * S, 150f * S, game.TerrainLogic.GetGroundHeight(550f * S, 150f * S)));
                 game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
                 game.StartRun();
                 game.EnableFixedLogicTimestep();
@@ -1410,7 +1414,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 // Bepu branch inside PhysicsBehavior.ApplyForce). With no move order the
                 // locomotor stays idle and IsMotive never filters the force.
                 var forward = new Vector3(MathF.Cos(dozer.Yaw), MathF.Sin(dozer.Yaw), 0f);
-                physics.ApplyForce(forward * (6f * physics.Mass));
+                physics.ApplyForce(forward * (6f * S * physics.Mass));
 
                 var pullFrames = 0;
                 var settledFrames = 0;
@@ -1424,7 +1428,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     var position = dozer.Translation;
                     if (pullFrames > 30)
                     {
-                        settledFrames = (position - lastPosition).Length() < 0.01f ? settledFrames + 1 : 0;
+                        settledFrames = (position - lastPosition).Length() < 0.01f * S ? settledFrames + 1 : 0;
                         if (settledFrames >= 15)
                         {
                             break;
@@ -1442,7 +1446,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 Console.WriteLine(
                     $"r3-g10 wheel-roll: bepu impulse pull travel {projectedTravel:F2} roll {pullRoll:F3} rad expected {expectedRoll:F3} rad.");
                 Assert.True(
-                    projectedTravel > 10f,
+                    projectedTravel > 10f * S,
                     $"Bepu impulse pull moved the body only {projectedTravel:F2} units (start {startTranslation}, final {finalTranslation}); the body did not genuinely move.");
                 Assert.True(pullRoll > 2f, $"Bepu impulse pull roll {pullRoll:F3} rad must exceed 2 radians (travel exceeds 10 units).");
                 Assert.True(
@@ -1462,9 +1466,9 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 var pushFrom = dozer.Translation;
                 var rollBeforePush = truckDraw.TireRollRadians;
                 dozer.SetTranslation(new Vector3(
-                    pushFrom.X + 80f,
+                    pushFrom.X + 80f * S,
                     pushFrom.Y,
-                    game.TerrainLogic.GetGroundHeight(pushFrom.X + 80f, pushFrom.Y)));
+                    game.TerrainLogic.GetGroundHeight(pushFrom.X + 80f * S, pushFrom.Y)));
                 var pushedTo = dozer.Translation;
 
                 float rollAfterFirst = 0f;
@@ -1495,7 +1499,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     $"r3-g10 wheel-roll: bepu external push (+80 X) roll change after frame 1 {pushRollChangeFirst:F4} rad, after frame 10 {pushRollChangeLast:F4} rad; " +
                     $"post-push drift travel {driftTravel:F4} (expected roll {driftRoll:F4} rad).");
                 Assert.True(pushRollChangeFirst < 1e-3f, $"Bepu external push produced roll change {pushRollChangeFirst:F4} rad on the first frame.");
-                Assert.True(MathF.Abs(driftTravel) < 1f, $"the body traveled {driftTravel:F2} units on its own after the push; the 80-unit relocation must not become travel.");
+                Assert.True(MathF.Abs(driftTravel) < 1f * S, $"the body traveled {driftTravel:F2} units on its own after the push; the 80-unit relocation must not become travel.");
                 Assert.True(
                     MathF.Abs(pushRollChangeLast - driftRoll) <= 1e-3f + (0.15f * MathF.Abs(driftRoll)),
                     $"post-push roll change {pushRollChangeLast:F4} rad is not explained by the real drift travel {driftTravel:F4} (expected {driftRoll:F4} rad).");
@@ -1550,7 +1554,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
             var definition = game.AssetStore.ObjectDefinitions.GetByName(DozerDefinitionName);
             Assert.NotNull(definition);
             var dozer = game.Scene3D.GameObjects.CreateObject(definition!, player);
-            dozer.SetTranslation(new Vector3(550f, 150f, game.TerrainLogic.GetGroundHeight(550f, 150f)));
+            dozer.SetTranslation(new Vector3(550f * S, 150f * S, game.TerrainLogic.GetGroundHeight(550f * S, 150f * S)));
             // Face the +Y target from the start so the ground window is a straight drive with the
             // left side of the vehicle square to the world-axis camera.
             dozer.SetOrientation(MathF.PI / 2f);
@@ -1578,14 +1582,14 @@ public sealed class GeneratedPackageBridgeTraversalTests
             var resolver = new WheelContactPoints();
             var windows = new[]
             {
-                new CaptureWindow("ground", 200f, 260f),
+                new CaptureWindow("ground", 200f * S, 260f * S),
                 new CaptureWindow("bridge", GorgeMinY, GorgeMaxY),
             };
 
             player.SelectUnits([dozer]);
             new OrderProcessor(game).Process([Order.CreateMoveOrder(
                 game.Scene3D.GetPlayerIndex(player),
-                new Vector3(550f, 1100f, 0f))]);
+                new Vector3(550f * S, 1100f * S, 0f))]);
 
             // World-axis follow camera on the vehicle's left side (view along +X, deck long axis +Y
             // runs across the frame, front of the dozer at image-left).
@@ -1602,7 +1606,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 if (index < 0)
                 {
                     previous = position;
-                    if (windows[1].Frames.Count > 0 && position.Y >= 800f)
+                    if (windows[1].Frames.Count > 0 && position.Y >= 800f * S)
                     {
                         break;
                     }
@@ -1618,8 +1622,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 }
 
                 var window = windows[index];
-                var eye = position + new Vector3(-42f, -10f, 15f);
-                var look = position + new Vector3(0f, 0f, -2f);
+                var eye = position + new Vector3(-42f * S, -10f * S, 15f * S);
+                var look = position + new Vector3(0f, 0f, -2f * S);
                 game.Scene3D.Camera.SetLookAt(eye, look, Vector3.UnitZ);
                 game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
                 game.Render();
@@ -1644,7 +1648,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                         var contact = instance != null ? Vector3.Transform(localContacts[i], instance.GetWorldMatrix()) : localContacts[i];
                         var contactSurface = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(contact.X, contact.Y);
                         gaps[i] = contactSurface != null ? contact.Z - contactSurface.Value : float.NaN;
-                        if (contactSurface != null && MathF.Abs(gaps[i]) <= 3.0f)
+                        if (contactSurface != null && MathF.Abs(gaps[i]) <= 3.0f * S)
                         {
                             contactsOnDeck++;
                         }
@@ -1693,12 +1697,12 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     Assert.True((double)onDeckRows / rows.Count >= 0.90, $"bridge: on deck {onDeckRows}/{rows.Count}; support needs at least 90 percent.");
                     var deckAboveTerrain = rows.Select(row => row.SurfaceZ!.Value - row.TerrainZ).OrderBy(value => value).ToList();
                     var median = deckAboveTerrain[deckAboveTerrain.Count / 2];
-                    Assert.True(median > 5f, $"bridge: median deck above terrain {median:F2}; support needs more than 5.");
+                    Assert.True(median > 5f * S, $"bridge: median deck above terrain {median:F2}; support needs more than 5.");
                 }
                 else
                 {
                     Assert.All(rows, row => Assert.Null(row.SurfaceZ));
-                    Assert.All(rows, row => Assert.InRange(MathF.Abs(row.Position.Z - row.TerrainZ), 0f, 2.5f));
+                    Assert.All(rows, row => Assert.InRange(MathF.Abs(row.Position.Z - row.TerrainZ), 0f, 2.5f * S));
                 }
 
                 var csv = new List<string>
@@ -1855,7 +1859,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 Directory.CreateDirectory(userRoot);
                 var windows = new[]
                 {
-                    new CaptureWindow("landing-" + mode, 200f, 260f),
+                    new CaptureWindow("landing-" + mode, 200f * S, 260f * S),
                     new CaptureWindow("deck-" + mode, GorgeMinY, GorgeMaxY),
                 };
                 var rows = windows.ToDictionary(window => window.Name, _ => new List<PoseRow>());
@@ -1874,7 +1878,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 var definition = game.AssetStore.ObjectDefinitions.GetByName(DozerDefinitionName);
                 Assert.NotNull(definition);
                 var dozer = game.Scene3D.GameObjects.CreateObject(definition!, player);
-                dozer.SetTranslation(new Vector3(550f, 150f, game.TerrainLogic.GetGroundHeight(550f, 150f)));
+                dozer.SetTranslation(new Vector3(550f * S, 150f * S, game.TerrainLogic.GetGroundHeight(550f * S, 150f * S)));
                 dozer.SetOrientation(MathF.PI / 2f);
                 game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
                 game.StartRun();
@@ -1905,7 +1909,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 player.SelectUnits([dozer]);
                 new OrderProcessor(game).Process([Order.CreateMoveOrder(
                     game.Scene3D.GetPlayerIndex(player),
-                    new Vector3(550f, 1100f, 0f))]);
+                    new Vector3(550f * S, 1100f * S, 0f))]);
 
                 var totalFrames = 0;
                 var previous = dozer.Translation;
@@ -1921,7 +1925,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     if (index < 0)
                     {
                         previous = position;
-                        if (windows[1].Frames.Count > 0 && position.Y >= 800f)
+                        if (windows[1].Frames.Count > 0 && position.Y >= 800f * S)
                         {
                             break;
                         }
@@ -1937,8 +1941,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
                     }
 
                     var window = windows[index];
-                    var eye = position + new Vector3(-42f, -10f, 15f);
-                    var look = position + new Vector3(0f, 0f, -2f);
+                    var eye = position + new Vector3(-42f * S, -10f * S, 15f * S);
+                    var look = position + new Vector3(0f, 0f, -2f * S);
                     game.Scene3D.Camera.SetLookAt(eye, look, Vector3.UnitZ);
                     game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
                     game.Render();
@@ -2130,7 +2134,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 }
 
                 Assert.True(
-                    maxTx <= 1e-3f && maxTy <= 1e-3f && maxTz <= 1e-3f && maxRoll <= 1e-3f,
+                    maxTx <= 1e-3f * S && maxTy <= 1e-3f * S && maxTz <= 1e-3f * S && maxRoll <= 1e-3f,
                     $"control vs fix {kind}: route divergence exceeds 1e-3: tx {maxTx:F6}, ty {maxTy:F6}, tz {maxTz:F6}, roll_rad {maxRoll:F6}.");
                 Log(
                     $"r3-g10 pose-compare: control vs fix {kind}: rows {control.Count}={fix.Count}, max |d tx| {maxTx:F6}, max |d ty| {maxTy:F6}, "
@@ -2143,12 +2147,12 @@ public sealed class GeneratedPackageBridgeTraversalTests
             var fixDeck = byName["deck-fix"];
             var controlDeckRange = controlDeck.Max(row => row.LiftZ) - controlDeck.Min(row => row.LiftZ);
             var fixDeckRange = fixDeck.Max(row => row.LiftZ) - fixDeck.Min(row => row.LiftZ);
-            Assert.True(controlDeckRange >= 0.15f, $"control deck: lift_z range {controlDeckRange:F4} is below the documented red floor 0.15.");
-            Assert.True(fixDeckRange <= 0.005f, $"fix deck: lift_z range {fixDeckRange:F5} is above the fix ceiling 0.005.");
+            Assert.True(controlDeckRange >= 0.15f * S, $"control deck: lift_z range {controlDeckRange:F4} is below the documented red floor 0.15.");
+            Assert.True(fixDeckRange <= 0.005f * S, $"fix deck: lift_z range {fixDeckRange:F5} is above the fix ceiling 0.005.");
             var controlLandingOsc = DetrendedOscillationMax(byName["landing-control"].Select(row => row.LiftZ).ToArray());
             var fixLandingOsc = DetrendedOscillationMax(byName["landing-fix"].Select(row => row.LiftZ).ToArray());
-            Assert.True(controlLandingOsc >= 0.08f, $"control landing: detrended lift oscillation {controlLandingOsc:F4} is below the documented red floor 0.08.");
-            Assert.True(fixLandingOsc <= 0.02f, $"fix landing: detrended lift oscillation {fixLandingOsc:F4} is above the fix ceiling 0.02.");
+            Assert.True(controlLandingOsc >= 0.08f * S, $"control landing: detrended lift oscillation {controlLandingOsc:F4} is below the documented red floor 0.08.");
+            Assert.True(fixLandingOsc <= 0.02f * S, $"fix landing: detrended lift oscillation {fixLandingOsc:F4} is above the fix ceiling 0.02.");
 
             // The visible octagonal corners dip about 0.274 below the envelope plane at corner-down
             // phases; this records that dip, it does not hide it.
@@ -2156,8 +2160,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
             {
                 for (var i = 0; i < WheelContactPoints.TyreCount; i++)
                 {
-                    Assert.InRange(row.EnvelopeGaps[i], -0.01f, 0.05f);
-                    Assert.InRange(row.MeshCornerDepths[i], -0.32f, 0.05f);
+                    Assert.InRange(row.EnvelopeGaps[i], -0.01f * S, 0.05f * S);
+                    Assert.InRange(row.MeshCornerDepths[i], -0.32f * S, 0.05f * S);
                 }
             }
 
@@ -2287,8 +2291,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 Assert.True(dozerDefinition != null, $"definition {DozerDefinitionName} not found.");
 
                 var dozer = game.Scene3D.GameObjects.CreateObject(dozerDefinition!, player);
-                var startZ = game.TerrainLogic.GetGroundHeight(550f, 150f);
-                dozer.SetTranslation(new Vector3(550f, 150f, startZ));
+                var startZ = game.TerrainLogic.GetGroundHeight(550f * S, 150f * S);
+                dozer.SetTranslation(new Vector3(550f * S, 150f * S, startZ));
 
                 game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
 
@@ -2298,11 +2302,11 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 // ground-level clamp bakes a Z≈120 map model into the offset math, which on
                 // this Z≈1000 map parks the eye outside the map or in the terrain void.
                 var eye = angleName == "side"
-                    ? new Vector3(1400f, 650f, 1620f)
-                    : new Vector3(0f, 40f, 1680f);
+                    ? new Vector3(1400f * S, 650f * S, 1620f * S)
+                    : new Vector3(0f, 40f * S, 1680f * S);
                 var lookTarget = angleName == "side"
-                    ? new Vector3(550f, 650f, 1110f)
-                    : new Vector3(600f, 640f, 1115f);
+                    ? new Vector3(550f * S, 650f * S, 1110f * S)
+                    : new Vector3(600f * S, 640f * S, 1115f * S);
 
                 game.StartRun();
                 game.EnableFixedLogicTimestep();
@@ -2321,15 +2325,15 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 }
 
                 player.SelectUnits([dozer]);
-                var order = Order.CreateMoveOrder(game.Scene3D.GetPlayerIndex(player), new Vector3(550f, 1100f, 0f));
+                var order = Order.CreateMoveOrder(game.Scene3D.GetPlayerIndex(player), new Vector3(550f * S, 1100f * S, 0f));
                 new OrderProcessor(game).Process([order]);
                 var tracePath = Path.Combine(framesRoot, $"position-trace-{angleName}-v2.csv");
                 var cameraPath = Path.Combine(framesRoot, $"camera-{angleName}-v2.txt");
                 var traceLines = new List<string> { "frame,x,y,z,terrain_z,surface_z" };
 
-                const float captureStepTransition = 20f;
-                const float captureStepMidspan = 60f;
-                var nextCaptureY = 160f;
+                const float captureStepTransition = 20f * S;
+                const float captureStepMidspan = 60f * S;
+                var nextCaptureY = 160f * S;
                 var captured = 0;
 
                 for (var frame = 0; frame < MaxCaptureFrames; frame++)
@@ -2351,13 +2355,13 @@ public sealed class GeneratedPackageBridgeTraversalTests
                         FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, pngPath);
                         captured++;
 
-                        var step = nextCaptureY < 340f || nextCaptureY > 960f
+                        var step = nextCaptureY < 340f * S || nextCaptureY > 960f * S
                             ? captureStepTransition
                             : captureStepMidspan;
                         nextCaptureY += step;
                     }
 
-                    if (position.Y >= 1098f)
+                    if (position.Y >= 1098f * S)
                     {
                         break;
                     }
@@ -2555,7 +2559,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
         var terrainZ = game.TerrainLogic.HeightMap.GetHeight(position.X, position.Y);
         Assert.Null(game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(position.X, position.Y));
         Assert.True(
-            MathF.Abs(position.Z - terrainZ) <= 5f,
+            MathF.Abs(position.Z - terrainZ) <= 5f * S,
             $"legacy-map vehicle Z {position.Z:F2} vs raw terrain {terrainZ:F2} at ({position.X:F1}, {position.Y:F1}); legacy behavior changed.");
         Console.WriteLine(
             $"r3-g8 legacy vehicle near bridge: Z {position.Z.ToString("F2", CultureInfo.InvariantCulture)} vs terrain {terrainZ.ToString("F2", CultureInfo.InvariantCulture)} (raw behavior kept)");
@@ -2725,7 +2729,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
         /// </summary>
         internal void AssertEngineRate(float multiplier, float apothem, float circumradius, float tolerance)
         {
-            Assert.True(ForwardTravel > 10f, $"{_name}: forward travel {ForwardTravel:F2} must exceed 10.");
+            Assert.True(ForwardTravel > 10f * S, $"{_name}: forward travel {ForwardTravel:F2} must exceed 10.");
             var expected = multiplier * ForwardTravel;
             Assert.InRange(RollRadians, expected * (1f - tolerance), expected * (1f + tolerance));
             var apothemRatio = (apothem * RollRadians) / ContactTravel;
@@ -2743,8 +2747,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
     {
         var position = dozer.Translation;
         game.Scene3D.Camera.SetLookAt(
-            new Vector3(position.X - 40f, position.Y - 50f, position.Z + 45f),
-            new Vector3(position.X, position.Y - 6f, position.Z - 3f),
+            new Vector3(position.X - 40f * S, position.Y - 50f * S, position.Z + 45f * S),
+            new Vector3(position.X, position.Y - 6f * S, position.Z - 3f * S),
             Vector3.UnitZ);
         game.Panel.EnsureFrame(new Rectangle(0, 0, 1280, 800));
         game.Render();
@@ -2790,7 +2794,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
             var surfaceZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(position.X, position.Y);
             trace.Add(new TraceSample(frame, position.X, position.Y, position.Z, terrainZ, surfaceZ));
 
-            if (position.Y >= goal.Y - 2f)
+            if (position.Y >= goal.Y - (2f * S))
             {
                 break;
             }

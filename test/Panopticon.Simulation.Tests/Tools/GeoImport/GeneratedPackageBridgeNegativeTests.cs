@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -43,6 +44,9 @@ public sealed class GeneratedPackageBridgeNegativeTests
 {
     private const string DozerDefinitionName = "AmericaVehicleDozer";
 
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     [GameFact(SageGame.CncGenerals)]
     public void WithoutCorrection_NorthExitGapReturns_FalsifyingTheFix()
     {
@@ -78,12 +82,12 @@ public sealed class GeneratedPackageBridgeNegativeTests
 
                     for (var y = 975f; y <= 995f; y += 5f)
                     {
-                        var deckZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f, y);
-                        var terrainZ = game.TerrainLogic.HeightMap.GetHeight(550f, y);
+                        var deckZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f * S, y * S);
+                        var terrainZ = game.TerrainLogic.HeightMap.GetHeight(550f * S, y * S);
                         Assert.True(deckZ.HasValue, $"no deck at y={y:F0} even uncorrected.");
                         var gap = deckZ.Value - terrainZ;
                         Assert.True(
-                            gap >= 15f,
+                            gap >= 15f * S,
                             $"uncorrected north exit gap only {gap:F2} at y={y:F0} (deck {deckZ.Value:F2} vs terrain {terrainZ:F2}); the falsification expected the doubled-pitch drop to return.");
                         Console.WriteLine(
                             $"r3-g8 falsified (correction off) y={y.ToString("F0", CultureInfo.InvariantCulture)}: deck {deckZ.Value.ToString("F2", CultureInfo.InvariantCulture)} terrain {terrainZ.ToString("F2", CultureInfo.InvariantCulture)} gap {gap.ToString("F2", CultureInfo.InvariantCulture)}");
@@ -96,14 +100,14 @@ public sealed class GeneratedPackageBridgeNegativeTests
 
                     var dozerDefinition = game.AssetStore.ObjectDefinitions.GetByName(DozerDefinitionName);
                     var dozer = game.Scene3D.GameObjects.CreateObject(dozerDefinition!, player);
-                    dozer.SetTranslation(new Vector3(550f, 150f, game.TerrainLogic.HeightMap.GetHeight(550f, 150f)));
+                    dozer.SetTranslation(new Vector3(550f * S, 150f * S, game.TerrainLogic.HeightMap.GetHeight(550f * S, 150f * S)));
 
                     game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
                     game.StartRun();
                     game.EnableFixedLogicTimestep();
 
                     player.SelectUnits([dozer]);
-                    var order = Order.CreateMoveOrder(game.Scene3D.GetPlayerIndex(player), new Vector3(550f, 1100f, 0f));
+                    var order = Order.CreateMoveOrder(game.Scene3D.GetPlayerIndex(player), new Vector3(550f * S, 1100f * S, 0f));
                     new OrderProcessor(game).Process([order]);
 
                     float? lastOnDeckGap = null;
@@ -122,12 +126,12 @@ public sealed class GeneratedPackageBridgeNegativeTests
                             lastOnDeckGap = onDeck.Value - terrainZ;
                         }
 
-                        if (position.Y > 990f)
+                        if (position.Y > 990f * S)
                         {
                             sawExitRegion = true;
                         }
 
-                        if (position.Y >= 1098f)
+                        if (position.Y >= 1098f * S)
                         {
                             break;
                         }
@@ -136,7 +140,7 @@ public sealed class GeneratedPackageBridgeNegativeTests
                     Assert.True(sawExitRegion, "the dozer never crossed the north exit region.");
                     Assert.True(lastOnDeckGap.HasValue, "the dozer never rode the deck with the correction disabled.");
                     Assert.True(
-                        lastOnDeckGap.Value >= 15f,
+                        lastOnDeckGap.Value >= 15f * S,
                         $"uncorrected last on-deck gap only {lastOnDeckGap.Value:F2} above terrain; the falsification expects the doubled-pitch drop.");
                     Console.WriteLine(
                         $"r3-g8 falsified (correction off): final on-deck height above terrain {lastOnDeckGap.Value.ToString("F2", CultureInfo.InvariantCulture)} (the corrected run keeps this under 8).");
@@ -185,26 +189,26 @@ public sealed class GeneratedPackageBridgeNegativeTests
             player.DisableAI();
 
             var dozerDefinition = game.AssetStore.ObjectDefinitions.GetByName(DozerDefinitionName);
-            var deckAtGorge = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f, 650f);
+            var deckAtGorge = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(550f * S, 650f * S);
             Assert.True(deckAtGorge.HasValue, "the generated deck must exist mid-span for this negative pair.");
 
             // BESIDE: x=600 is outside the roadway cross-width; the surface query must
             // return null there and the vehicle must follow raw terrain.
             var beside = game.Scene3D.GameObjects.CreateObject(dozerDefinition!, player);
-            var besideStartZ = game.TerrainLogic.HeightMap.GetHeight(600f, 650f);
-            beside.SetTranslation(new Vector3(600f, 650f, besideStartZ));
+            var besideStartZ = game.TerrainLogic.HeightMap.GetHeight(600f * S, 650f * S);
+            beside.SetTranslation(new Vector3(600f * S, 650f * S, besideStartZ));
 
             // BELOW: on the gorge floor under the deck; the surface exists at this XY but
             // the vehicle is far below it and must NOT be snapped up.
             var below = game.Scene3D.GameObjects.CreateObject(dozerDefinition!, player);
-            var belowStartZ = game.TerrainLogic.HeightMap.GetHeight(550f, 650f);
-            below.SetTranslation(new Vector3(550f, 650f, belowStartZ));
+            var belowStartZ = game.TerrainLogic.HeightMap.GetHeight(550f * S, 650f * S);
+            below.SetTranslation(new Vector3(550f * S, 650f * S, belowStartZ));
 
             game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
             game.StartRun();
             game.EnableFixedLogicTimestep();
 
-            Assert.Null(game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(600f, 650f));
+            Assert.Null(game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(600f * S, 650f * S));
 
             for (var frame = 0; frame < 40; frame++)
             {
@@ -215,13 +219,13 @@ public sealed class GeneratedPackageBridgeNegativeTests
             Assert.Null(game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(besidePosition.X, besidePosition.Y));
             var besideTerrainZ = game.TerrainLogic.HeightMap.GetHeight(besidePosition.X, besidePosition.Y);
             Assert.True(
-                MathF.Abs(besidePosition.Z - besideTerrainZ) <= 5f,
+                MathF.Abs(besidePosition.Z - besideTerrainZ) <= 5f * S,
                 $"beside-bridge vehicle Z {besidePosition.Z:F2} vs raw terrain {besideTerrainZ:F2}; the outside vehicle must follow raw terrain.");
 
             var belowPosition = below.Translation;
             var belowTerrainZ = game.TerrainLogic.HeightMap.GetHeight(belowPosition.X, belowPosition.Y);
             Assert.True(
-                MathF.Abs(belowPosition.Z - belowTerrainZ) <= 5f,
+                MathF.Abs(belowPosition.Z - belowTerrainZ) <= 5f * S,
                 $"below-bridge vehicle Z {belowPosition.Z:F2} vs gorge terrain {belowTerrainZ:F2}; the body must not snap up to the deck at {deckAtGorge.Value:F2}.");
 
             Console.WriteLine(

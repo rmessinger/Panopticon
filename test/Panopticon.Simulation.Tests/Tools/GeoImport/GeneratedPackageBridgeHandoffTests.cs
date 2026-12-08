@@ -10,6 +10,7 @@ using Panopticon.Client;
 using Panopticon.Content;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Content.Importing.W3d;
 using Panopticon.Content.Loaders;
 using Panopticon.Data.Map;
@@ -48,9 +49,12 @@ public sealed class GeneratedPackageBridgeHandoffTests
 {
     private const string DozerDefinitionName = "AmericaVehicleDozer";
 
-    private const double GateAbsCentroid = 0.50d;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
-    private const double GateFootprintMin = -0.50d;
+    private const double GateAbsCentroid = 0.50d * S;
+
+    private const double GateFootprintMin = -0.50d * S;
 
     private const double GateTiltChangeDegrees = 1.0d;
 
@@ -64,10 +68,10 @@ public sealed class GeneratedPackageBridgeHandoffTests
     {
         WithLoadedGame((game, _) =>
         {
-            var run = Record(game, new Vector3(550f, 150f, 0f), new Vector3(550f, 1380f, 0f), position => position.Y >= 1376f, 1500);
+            var run = Record(game, new Vector3(550f * S, 150f * S, 0f), new Vector3(550f * S, 1380f * S, 0f), position => position.Y >= 1376f * S, 1500);
 
             Assert.True(run.ReachedGoal, $"the run stopped early at y {run.Frames[^1].Origin.Y}.");
-            Assert.True(run.Frames[^1].Origin.Y >= 1376f, $"the dozer reached only y {run.Frames[^1].Origin.Y}.");
+            Assert.True(run.Frames[^1].Origin.Y >= 1376f * S, $"the dozer reached only y {run.Frames[^1].Origin.Y}.");
 
             // The ALL window: from the first frame through the last frame at which any band
             // vertex is still at or before the north toe (y 1300).
@@ -75,7 +79,7 @@ public sealed class GeneratedPackageBridgeHandoffTests
 
             for (var index = 0; index < run.Frames.Count; index++)
             {
-                if (run.Frames[index].Tyres.Any(tyre => tyre.Band.Any(vertex => vertex.Y <= 1300d)))
+                if (run.Frames[index].Tyres.Any(tyre => tyre.Band.Any(vertex => vertex.Y <= 1300d * S)))
                 {
                     lastToe = index;
                 }
@@ -123,7 +127,7 @@ public sealed class GeneratedPackageBridgeHandoffTests
     {
         WithLoadedGame((game, _) =>
         {
-            var run = Record(game, new Vector3(550f, 1380f, 0f), new Vector3(550f, 120f, 0f), null, 1500);
+            var run = Record(game, new Vector3(550f * S, 1380f * S, 0f), new Vector3(550f * S, 120f * S, 0f), null, 1500);
 
             // The ALL window: from the first frame at which any band vertex has entered the
             // corridor (y at most 1300) through the last frame.
@@ -131,7 +135,7 @@ public sealed class GeneratedPackageBridgeHandoffTests
 
             for (var index = 0; index < run.Frames.Count && firstToe < 0; index++)
             {
-                if (run.Frames[index].Tyres.Any(tyre => tyre.Band.Any(vertex => vertex.Y <= 1300d)))
+                if (run.Frames[index].Tyres.Any(tyre => tyre.Band.Any(vertex => vertex.Y <= 1300d * S)))
                 {
                     firstToe = index;
                 }
@@ -148,22 +152,22 @@ public sealed class GeneratedPackageBridgeHandoffTests
     {
         WithLoadedGame((game, _) =>
         {
-            var run = Record(game, new Vector3(430f, 150f, 0f), new Vector3(670f, 150f, 0f), position => position.X >= 660f, 600);
+            var run = Record(game, new Vector3(430f * S, 150f * S, 0f), new Vector3(670f * S, 150f * S, 0f), position => position.X >= 660f * S, 600);
 
             Assert.True(run.ReachedGoal, $"the run stopped early at x {run.Frames[^1].Origin.X}.");
-            Assert.True(run.Frames[^1].Origin.X >= 660f, $"the dozer reached only x {run.Frames[^1].Origin.X}.");
+            Assert.True(run.Frames[^1].Origin.X >= 660f * S, $"the dozer reached only x {run.Frames[^1].Origin.X}.");
 
             var westFrames = new List<int>();
             var eastFrames = new List<int>();
 
             for (var index = 0; index < run.Frames.Count; index++)
             {
-                if (run.Frames[index].Tyres.Any(tyre => tyre.Band.Any(vertex => vertex.X >= 465d && vertex.X <= 515d)))
+                if (run.Frames[index].Tyres.Any(tyre => tyre.Band.Any(vertex => vertex.X >= 465d * S && vertex.X <= 515d * S)))
                 {
                     westFrames.Add(index);
                 }
 
-                if (run.Frames[index].Tyres.Any(tyre => tyre.Band.Any(vertex => vertex.X >= 585d && vertex.X <= 635d)))
+                if (run.Frames[index].Tyres.Any(tyre => tyre.Band.Any(vertex => vertex.X >= 585d * S && vertex.X <= 635d * S)))
                 {
                     eastFrames.Add(index);
                 }
@@ -209,7 +213,7 @@ public sealed class GeneratedPackageBridgeHandoffTests
                 {
                     // Both runs go to the frame limit so the traces have the same length; the
                     // dozer parks at its goal well before the limit.
-                    return Record(game, new Vector3(550f, 150f, 0f), new Vector3(550f, 1380f, 0f), null, 1500);
+                    return Record(game, new Vector3(550f * S, 150f * S, 0f), new Vector3(550f * S, 1380f * S, 0f), null, 1500);
                 }
                 finally
                 {
@@ -228,7 +232,7 @@ public sealed class GeneratedPackageBridgeHandoffTests
                 var off = poseOff.Frames[index].Origin;
                 var on = poseOn.Frames[index].Origin;
                 Assert.True(
-                    MathF.Abs(off.X - on.X) <= 1e-5f && MathF.Abs(off.Y - on.Y) <= 1e-5f && MathF.Abs(off.Z - on.Z) <= 1e-5f,
+                    MathF.Abs(off.X - on.X) <= 1e-5f * S && MathF.Abs(off.Y - on.Y) <= 1e-5f * S && MathF.Abs(off.Z - on.Z) <= 1e-5f * S,
                     $"logic trace diverges at frame {index}: pose-off ({off.X}, {off.Y}, {off.Z}) pose-on ({on.X}, {on.Y}, {on.Z}).");
             }
 
@@ -247,7 +251,7 @@ public sealed class GeneratedPackageBridgeHandoffTests
 
         for (var index = 0; index < run.Frames.Count; index++)
         {
-            if (run.Frames[index].Tyres.Any(tyre => tyre.Band.Any(vertex => vertex.Y <= 1300d)))
+            if (run.Frames[index].Tyres.Any(tyre => tyre.Band.Any(vertex => vertex.Y <= 1300d * S)))
             {
                 lastToe = index;
             }
@@ -416,8 +420,8 @@ public sealed class GeneratedPackageBridgeHandoffTests
             game.Update(Array.Empty<InputMessage>());
 
             var position = dozer.Translation;
-            var eye = new Vector3(position.X - 40f, position.Y - 50f, position.Z + 45f);
-            var look = new Vector3(position.X, position.Y - 6f, position.Z - 3f);
+            var eye = new Vector3(position.X - 40f * S, position.Y - 50f * S, position.Z + 45f * S);
+            var look = new Vector3(position.X, position.Y - 6f * S, position.Z - 3f * S);
             game.Scene3D.Camera.SetLookAt(eye, look, Vector3.UnitZ);
             game.Panel.EnsureFrame(new Rectangle(0, 0, 1280, 800));
             game.Render();
@@ -502,7 +506,7 @@ public sealed class GeneratedPackageBridgeHandoffTests
                 minZ = MathF.Min(minZ, vertex.Z);
             }
 
-            var band = world.Where(vertex => vertex.Z <= minZ + 0.5f).ToArray();
+            var band = world.Where(vertex => vertex.Z <= minZ + 0.5f * S).ToArray();
             double centroidX = 0d;
             double centroidY = 0d;
             double centroidZ = 0d;
@@ -728,7 +732,7 @@ public sealed class GeneratedPackageBridgeHandoffTests
                 var minY = Math.Min(Math.Min(p00.Y, p10.Y), Math.Min(p01.Y, p11.Y));
                 var maxY = Math.Max(Math.Max(p00.Y, p10.Y), Math.Max(p01.Y, p11.Y));
 
-                if (maxX < 400d || minX > 700d || maxY < -10d || minY > 1450d)
+                if (maxX < 400d * S || minX > 700d * S || maxY < -10d * S || minY > 1450d * S)
                 {
                     continue;
                 }
@@ -748,8 +752,8 @@ public sealed class GeneratedPackageBridgeHandoffTests
 
         foreach (var triangle in triangles)
         {
-            var first = (int)Math.Floor(triangle.MinY / 10d);
-            var last = (int)Math.Floor(triangle.MaxY / 10d);
+            var first = (int)Math.Floor(triangle.MinY / (10d * S));
+            var last = (int)Math.Floor(triangle.MaxY / (10d * S));
 
             for (var cell = first; cell <= last; cell++)
             {
@@ -768,7 +772,7 @@ public sealed class GeneratedPackageBridgeHandoffTests
 
     private static double TerrainZ(Dictionary<int, List<PlaneTri>> buckets, double x, double y)
     {
-        var cell = (int)Math.Floor(y / 10d);
+        var cell = (int)Math.Floor(y / (10d * S));
 
         for (var neighbour = cell - 1; neighbour <= cell + 1; neighbour++)
         {
