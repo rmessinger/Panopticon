@@ -8,6 +8,7 @@ using System.Linq;
 using System.Numerics;
 using System.Threading;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -43,8 +44,11 @@ namespace Panopticon.Tests.Tools.GeoImport;
 [Collection("SerialGameTests")]
 public sealed class GeneratedPackageBridgeLoadTests
 {
-    /// <summary>Above the 900-1500 terrain-void camera band framing needs; the bridge close-up sits below it (docs/screenshots.md).</summary>
-    private const float CameraHeight = 700f;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
+    /// <summary>Above the 900-1500 terrain-void camera band framing needs; the bridge close-up sits below it (docs/screenshots.md). Legacy 700 units in meters.</summary>
+    private const float CameraHeight = 700f * S;
 
     /// <summary>
     /// Operator capture root, mounted on the agent host only; absent in the MCP container.
@@ -52,8 +56,8 @@ public sealed class GeneratedPackageBridgeLoadTests
     /// </summary>
     private const string ExternalCaptureRoot = "/mnt/pit2/Network Storage/temp";
 
-    /// <summary>The staged bridge-a midpoint, in game units.</summary>
-    private static readonly Vector2 BridgeALookAt = new(550f, 650f);
+    /// <summary>The staged bridge-a midpoint (legacy 550, 650 units), in meters.</summary>
+    private static readonly Vector2 BridgeALookAt = new(550f * S, 650f * S);
 
     private static readonly (double X, double Y)[] BridgeAEndpoints = [(550d, 300d), (550d, 1000d)];
 
@@ -180,9 +184,9 @@ public sealed class GeneratedPackageBridgeLoadTests
 
                 foreach (var endpoint in BridgeAEndpoints.Concat(BridgeBEndpoints))
                 {
-                    var nearest = towers.Min(tower => PlanarDistance(tower.Translation, new Vector3((float)endpoint.X, (float)endpoint.Y, 0f)));
+                    var nearest = towers.Min(tower => PlanarDistance(tower.Translation, new Vector3((float)endpoint.X * S, (float)endpoint.Y * S, 0f)));
                     Assert.True(
-                        nearest < 120f,
+                        nearest < 120f * S,
                         $"No bridge tower spawns near the line endpoint ({endpoint.X}, {endpoint.Y}); nearest tower is {nearest} units away.");
                 }
 
