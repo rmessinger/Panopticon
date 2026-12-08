@@ -71,6 +71,53 @@ public class ImageryChunkGeneratorTests
     }
 
     [Fact]
+    public void ParallelRowsMatchSerialPngBytesAndSamplingStatistics()
+    {
+        var grid = CreateGrid();
+        Assert.NotNull(grid);
+        var imagery = LatticeImagery(bandCount: 3, southUp: true, noDataCell: (Column: 66, Row: 68));
+        var serialStats = new SamplingStats();
+        var parallelStats = new SamplingStats();
+        var generator = CreateGenerator();
+
+        var serial = generator.Generate(grid!, imagery, new SamplingOptions(noData: NoDataPolicy.Constant, noDataConstantMeters: 11d), 0, 0, 1, serialStats, maxDegreeOfParallelism: 1);
+        var parallel = generator.Generate(grid!, imagery, new SamplingOptions(noData: NoDataPolicy.Constant, noDataConstantMeters: 11d), 0, 0, 1, parallelStats, maxDegreeOfParallelism: 4);
+
+        Assert.NotNull(serial);
+        Assert.NotNull(parallel);
+        Assert.Equal(serial!.Png.ToArray(), parallel!.Png.ToArray());
+        Assert.Equal(serialStats.SampleCount, parallelStats.SampleCount);
+        Assert.Equal(serialStats.NoDataFillCount, parallelStats.NoDataFillCount);
+        Assert.Equal(serialStats.OutsideFillCount, parallelStats.OutsideFillCount);
+        Assert.Equal(serialStats.AffectedBounds, parallelStats.AffectedBounds);
+        foreach (var kernel in Enum.GetValues<SampleKernel>())
+        {
+            Assert.Equal(serialStats.GetKernelSampleCount(kernel), parallelStats.GetKernelSampleCount(kernel));
+        }
+    }
+
+    [Fact]
+    public void ParallelRowsReportOnlyTheFirstSerialOrderFailure()
+    {
+        var grid = CreateGrid();
+        Assert.NotNull(grid);
+        var imagery = LatticeImagery(3, southUp: true);
+        var policy = new SamplingOptions();
+        var serialDiagnostics = new GeoDiagnosticBag();
+        var parallelDiagnostics = new GeoDiagnosticBag();
+        var transformer = new RowFailureTransformer();
+
+        Assert.Null(new ImageryChunkGenerator(transformer).Generate(
+            grid!, imagery, policy, 0, 0, 1, diagnostics: serialDiagnostics, maxDegreeOfParallelism: 1));
+        Assert.Null(new ImageryChunkGenerator(transformer).Generate(
+            grid!, imagery, policy, 0, 0, 1, diagnostics: parallelDiagnostics, maxDegreeOfParallelism: 4));
+
+        Assert.Equal(
+            serialDiagnostics.Items.Select(GeoImportCliDiagnosticText),
+            parallelDiagnostics.Items.Select(GeoImportCliDiagnosticText));
+    }
+
+    [Fact]
     public void FourBandSourcesStoreTheStraightAlphaChannel()
     {
         var grid = CreateGrid();
@@ -529,6 +576,24 @@ public class ImageryChunkGeneratorTests
     private static ImageryChunkGenerator CreateGenerator()
     {
         return new ImageryChunkGenerator(SamplingTestSupport.IdentityTransformer());
+    }
+
+    private static string GeoImportCliDiagnosticText(GeoDiagnostic diagnostic)
+    {
+        return $"{diagnostic.Code}|{diagnostic.Stage}|{diagnostic.Severity}|{diagnostic.Message}|{diagnostic.Detail?.Message}";
+    }
+
+    private sealed class RowFailureTransformer : ICoordinateTransformer
+    {
+        public Vector2d Transform(Vector2d point, CoordinateSystemId source, CoordinateSystemId target)
+        {
+            if (point.Y > OriginNorthing + 1260d)
+            {
+                throw new InvalidOperationException("synthetic row failure");
+            }
+
+            return point;
+        }
     }
 
     private static LocalMapGrid? CreateGrid(double widthMeters = 1280d, double heightMeters = 1280d)
