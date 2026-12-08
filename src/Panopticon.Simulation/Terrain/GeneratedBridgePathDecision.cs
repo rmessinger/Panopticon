@@ -40,7 +40,7 @@ internal sealed record GeneratedBridgePathDecision
     {
         ArgumentNullException.ThrowIfNull(heightMap);
 
-        return (heightMap.Width - (heightMap.MaxXCoordinate / HeightMap.HorizontalScale)) / 2;
+        return (heightMap.Width - (int)MathF.Round(heightMap.MaxXCoordinate / HeightMap.HorizontalScale)) / 2;
     }
 
     public static GeneratedBridgePathDecision Decide(Bridge bridge, HeightMap heightMap)
@@ -49,10 +49,10 @@ internal sealed record GeneratedBridgePathDecision
         ArgumentNullException.ThrowIfNull(heightMap);
 
         // A marked package can never be left with ungraded landings: an off-grid map has no band to plan.
-        if (Math.Abs(heightMap.VerticalScale - BridgeLandingBand.ElevationStep) > 1e-9)
+        if (Math.Abs(heightMap.VerticalScale - BridgeLandingBand.ElevationStepMeters) > 1e-9)
         {
             throw new InvalidDataException(
-                $"generated bridge path plan needs the 16-bit height grid (vertical scale {heightMap.VerticalScale} differs from {BridgeLandingBand.ElevationStep}).");
+                $"generated bridge path plan needs the 16-bit height grid (vertical scale {heightMap.VerticalScale} differs from {BridgeLandingBand.ElevationStepMeters}).");
         }
 
         if (bridge.MapObject is null || !GeneratedBridgePathHandoff.IsMarked(bridge.MapObject))
@@ -119,14 +119,16 @@ internal sealed record GeneratedBridgePathDecision
         var border = Border(heightMap);
         var width = heightMap.Width + 1 - (2 * border);
         var height = heightMap.Height + 1 - (2 * border);
-        var start = bridge.StartPoint;
-        var end = bridge.EndPoint;
+        var start = bridge.LegacyStartPoint;
+        var end = bridge.LegacyEndPoint;
 
+        // The rule is the converter's and runs in its legacy game units: raw elevations on the legacy
+        // height step and the sourced legacy endpoints keep the fallback bit-identical to a converter-graded package.
         return BridgeLandingBand.Plan(
-            (x, y) => heightMap.GetHeight(x + border, y + border),
+            (x, y) => heightMap.GetElevation(x + border, y + border) * heightMap.LegacyVerticalScale,
             width,
             height,
-            HeightMap.HorizontalScale,
+            HeightMap.LegacyHorizontalScale,
             [((double)start.X, (double)start.Y, (double)end.X, (double)end.Y)]);
     }
 }

@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 
 namespace Panopticon.Terrain;
 
@@ -15,36 +16,45 @@ namespace Panopticon.Terrain;
 /// </summary>
 internal static class GeneratedBridgeCorridorPlanner
 {
-    /// <summary>
-    /// Level bench between a deck end and its approach.
-    /// </summary>
-    public const double BenchLength = 40d;
+    private const double MetersPerLegacyUnit = UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>
-    /// Clearance kept below the datum under the deck.
+    /// Level bench between a deck end and its approach: 40 legacy units.
     /// </summary>
-    public const double UnderDeckClearance = 0.98d;
+    public const double BenchLength = 40d * MetersPerLegacyUnit;
+
+    /// <summary>
+    /// Clearance kept below the datum under the deck: 0.98 legacy units.
+    /// </summary>
+    public const double UnderDeckClearance = 0.98d * MetersPerLegacyUnit;
 
     /// <summary>
     /// The first under-deck row inward of each flush pair: the lattice interpolates in a straight
     /// line between the flush row and this row over one lattice step, so this row must be deep
-    /// enough that <see cref="UnderDeckClearance"/> holds by 18 units inward of the deck end
-    /// (measured on the supported model: 0.98 gives 19.7 units, 1.30 gives 17.4).
+    /// enough that <see cref="UnderDeckClearance"/> holds by 18 legacy units inward of the deck end
+    /// (measured on the supported model in legacy units: 0.98 gives 19.7, 1.30 gives 17.4).
     /// </summary>
-    public const double FirstCutRowClearance = 1.30d;
+    public const double FirstCutRowClearance = 1.30d * MetersPerLegacyUnit;
 
     /// <summary>
-    /// Clearance kept below the roadway plane on flush rows. The datum lies on the elevation grid, so an
+    /// Clearance kept below the roadway plane on flush rows, 0.01 legacy units. The datum lies on the elevation grid, so an
     /// un-margined flush target stores the deck height itself wherever the roadway plane rounds onto it;
     /// the value is small enough to stay within one elevation notch and large enough that flooring never
     /// lands on the deck.
     /// </summary>
-    public const double FlushSeamClearance = 0.01d;
+    public const double FlushSeamClearance = 0.01d * MetersPerLegacyUnit;
 
     /// <summary>
-    /// The measured continuous blend width of the tyre pose.
+    /// The measured continuous blend width of the tyre pose: 40 legacy units.
     /// </summary>
-    public const double PoseBlendDistance = 40d;
+    public const double PoseBlendDistance = 40d * MetersPerLegacyUnit;
+
+    /// <summary>
+    /// Tolerance in elevation steps for flooring a metric height onto the elevation grid: the
+    /// single-precision metric height of an on-grid lattice sample sits up to 0.0012 steps below
+    /// its elevation, so a bare floor would drop it one notch.
+    /// </summary>
+    private const double GridFloorToleranceSteps = 2e-3;
 
     /// <summary>
     /// The smallest feather width at which all four tyres stay within 0.5 of support across both
@@ -62,7 +72,13 @@ internal static class GeneratedBridgeCorridorPlanner
 
         var mean = ((double)heightMap.GetHeight(start.X, start.Y) + heightMap.GetHeight(end.X, end.Y)) / 2d;
 
-        return Math.Floor(mean / BridgeLandingBand.ElevationStep) * BridgeLandingBand.ElevationStep;
+        return FloorToElevation(mean) * BridgeLandingBand.ElevationStepMeters;
+    }
+
+    /// <summary>Elevation index of a metric height floored to the elevation grid.</summary>
+    internal static int FloorToElevation(double heightMeters)
+    {
+        return (int)Math.Floor((heightMeters / BridgeLandingBand.ElevationStepMeters) + GridFloorToleranceSteps);
     }
 
     /// <summary>
@@ -75,9 +91,9 @@ internal static class GeneratedBridgeCorridorPlanner
 
         unsupportedReason = null;
 
-        if (Math.Abs(heightMap.VerticalScale - BridgeLandingBand.ElevationStep) > 1e-9)
+        if (Math.Abs(heightMap.VerticalScale - BridgeLandingBand.ElevationStepMeters) > 1e-9)
         {
-            unsupportedReason = $"height-map-is-not-on-16-bit-grid (vertical scale {heightMap.VerticalScale} differs from {BridgeLandingBand.ElevationStep})";
+            unsupportedReason = $"height-map-is-not-on-16-bit-grid (vertical scale {heightMap.VerticalScale} differs from {BridgeLandingBand.ElevationStepMeters})";
             return null;
         }
 
@@ -208,7 +224,7 @@ internal static class GeneratedBridgeCorridorPlanner
             }
         }
 
-        var maxHeight = 65535d * BridgeLandingBand.ElevationStep;
+        var maxHeight = 65535d * BridgeLandingBand.ElevationStepMeters;
 
         foreach (var target in targets)
         {
@@ -259,7 +275,7 @@ internal static class GeneratedBridgeCorridorPlanner
                     continue;
                 }
 
-                var wanted = (int)Math.Floor(target.Height / BridgeLandingBand.ElevationStep);
+                var wanted = FloorToElevation(target.Height);
                 var stored = (int)Math.Round((double)heightMap.GetHeight(target.X, target.Y) / heightMap.VerticalScale);
 
                 if (wanted == stored)
@@ -395,9 +411,9 @@ internal static class GeneratedBridgeCorridorPlanner
         return heightMap.GetHeight(world.X, world.Y);
     }
 
-    private static bool InBounds(float x, float y, int maxX, int maxY) => x >= 0f && x <= maxX && y >= 0f && y <= maxY;
+    private static bool InBounds(float x, float y, float maxX, float maxY) => x >= 0f && x <= maxX && y >= 0f && y <= maxY;
 
-    private static double RoomFor(BridgeRoute route, double benchStartS, bool outwardIsNegativeS, double lateralMin, double lateralMax, double step, int maxX, int maxY)
+    private static double RoomFor(BridgeRoute route, double benchStartS, bool outwardIsNegativeS, double lateralMin, double lateralMax, double step, float maxX, float maxY)
     {
         var diagonal = Math.Sqrt((double)maxX * maxX + (double)maxY * maxY);
         var maxMultiple = (int)Math.Ceiling(diagonal / step);

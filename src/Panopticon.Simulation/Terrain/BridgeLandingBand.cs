@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Panopticon.Content.Importing.Units.Materialization;
 
 namespace Panopticon.Terrain;
 
@@ -14,6 +15,8 @@ namespace Panopticon.Terrain;
 /// Deck targets come from pre-grading heights, which holds because <see cref="Plan"/>
 /// only reads through its sampler; writing through <see cref="ToElevation"/> is what
 /// makes the runtime fallback bit-identical to a package the converter graded.
+/// The rule and its constants are in the converter's legacy game units; the runtime fallback feeds it legacy inputs
+/// (GeneratedBridgePathDecision.PlanLandingBand) so it stays bit-identical to a converter-graded package.
 /// </summary>
 public static class BridgeLandingBand
 {
@@ -31,6 +34,9 @@ public static class BridgeLandingBand
 
     /// <summary>The resident 16-bit height grid step, in game height units per elevation.</summary>
     public const double ElevationStep = 0.0390625d;
+
+    /// <summary>The same step in meters: the runtime vertical scale of a 16-bit height map.</summary>
+    public const double ElevationStepMeters = ElevationStep * UnitConversionPolicy.GeneralsFeetToMeters;
 
     private const double LowestQuotient = -0.5d;
 
