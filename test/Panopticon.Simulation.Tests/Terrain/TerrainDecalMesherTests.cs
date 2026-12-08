@@ -12,15 +12,17 @@ public sealed class TerrainDecalMesherTests
     [Fact]
     public void ShadowMesh_UsesFullTextureCoordinatesAndDrapesToTerrain()
     {
-        var heights = new HeightMap(MapFile.CreateEmpty(8, 8, 1, 0).HeightMapData);
+        var map = MapFile.CreateEmpty(8, 8, 1, 0);
+        map.HeightMapData.Elevations[2, 2] = 3;
+        var heights = new HeightMap(map.HeightMapData);
         var mesh = TerrainDecalMesher.BuildShadow(heights, new Vector2(30, 30), new Vector2(10, 10));
         Assert.Equal(new Vector2(0, 0), mesh.Vertices[0].UV);
         Assert.Equal(new Vector2(1, 1), mesh.Vertices[^1].UV);
         foreach (var vertex in mesh.Vertices)
         {
-            var x = (int)(vertex.Position.X / HeightMap.HorizontalScale);
-            var y = (int)(vertex.Position.Y / HeightMap.HorizontalScale);
-            Assert.Equal(heights.GetHeight(x, y), vertex.Position.Z);
+            var tile = heights.GetTilePosition(vertex.Position);
+            Assert.NotNull(tile);
+            Assert.Equal(heights.GetHeight(tile.Value.X, tile.Value.Y) + heights.VerticalScale / 10f, vertex.Position.Z);
         }
     }
 
