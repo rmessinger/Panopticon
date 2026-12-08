@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -23,6 +24,9 @@ namespace Panopticon.Geospatial.Preview.Tests;
 
 public sealed class GeneratedMapPackageConverterTests
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const string MapName = "fixture-map";
     private const string HeightQuantizationPrefix = GeneratedMapPackageDiagnosticCodes.HeightQuantization + ":";
     private const string HeightQuantizationSummaryPrefix = GeneratedMapPackageDiagnosticCodes.HeightQuantizationSummary + ":";
@@ -972,8 +976,13 @@ public sealed class GeneratedMapPackageConverterTests
         {
             for (var latticeX = 0; latticeX < model.Layout.LatticeWidth; latticeX++)
             {
+                // Payload heights are game units; resident heights are meters. Single-precision
+                // products of the two scales differ in the last bits, so the comparison is relative.
+                var expectedMeters = expected(latticeX, latticeY) * S;
                 var resident = heights.Elevations[latticeX, latticeY] * heights.VerticalScale;
-                Assert.Equal(expected(latticeX, latticeY), resident);
+                Assert.True(
+                    MathF.Abs(resident - expectedMeters) <= 1e-5f * MathF.Max(1f, MathF.Abs(expectedMeters)),
+                    $"Resident height {resident} m at lattice ({latticeX}, {latticeY}) differs from {expectedMeters} m.");
             }
         }
     }
