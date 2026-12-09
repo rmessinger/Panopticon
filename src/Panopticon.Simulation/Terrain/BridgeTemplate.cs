@@ -37,7 +37,7 @@ public sealed class BridgeTemplate : BaseAsset
         { "ScaffoldObjectName", (parser, x) => x.ScaffoldObjectName = parser.ParseAssetReference() },
         { "ScaffoldSupportObjectName", (parser, x) => x.ScaffoldSupportObjectName = parser.ParseAssetReference() },
 
-        { "TransitionEffectsHeight", (parser, x) => x.TransitionEffectsHeight = parser.ParseFloat() },
+        { "TransitionEffectsHeight", (parser, x) => x.TransitionEffectsHeight = parser.ParseDistanceFloat() },
         { "NumFXPerType", (parser, x) => x.NumFXPerType = parser.ParseInteger() },
         { "DamagedToSound", (parser, x) => x.DamagedToSound = parser.ParseAssetReference() },
         { "RepairedToSound", (parser, x) => x.RepairedToSound = parser.ParseAssetReference() },

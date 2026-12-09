@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Graphics.Shaders;
 using Panopticon.Mathematics;
 
@@ -9,7 +10,7 @@ namespace Panopticon.Terrain.Roads;
 
 internal abstract class RoadSegmentMesher
 {
-    protected const float HeightBias = 0.1f;
+    protected const float HeightBias = 0.1f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     protected RoadSegmentMesher(IRoadSegment segment, RoadTemplate template)
     {
@@ -49,6 +50,8 @@ internal abstract class RoadSegmentMesher
 
 internal abstract class TerrainAwareRoadSegmentMesher : RoadSegmentMesher
 {
+    private const float SectionLength = 10f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     protected sealed class InsertPosition
     {
         public Vector3 Position { get; set; }
@@ -135,7 +138,7 @@ internal abstract class TerrainAwareRoadSegmentMesher : RoadSegmentMesher
         var segmentVector = endWithZ - startWithZ;
         var distanceWithZ = Vector3.Distance(startWithZ, endWithZ);
 
-        var sectionCount = Math.Max(1, (int)(distanceWithZ / 10));
+        var sectionCount = Math.Max(1, (int)(distanceWithZ / SectionLength));
 
         // generate candidate positions for cutting the road segment
         var positionCandidates = new List<InsertPosition>();
@@ -153,7 +156,7 @@ internal abstract class TerrainAwareRoadSegmentMesher : RoadSegmentMesher
         }
 
         // choose which of those to use (don't need additional triangles where the road segment is unbumpy)
-        const float createNewVerticesHeightDeltaThreshold = 0.001f;
+        const float createNewVerticesHeightDeltaThreshold = 0.001f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
         var usefulPositions = new List<InsertPosition>();
         usefulPositions.Add(positionCandidates[0]);
         for (int i = 1; i < sectionCount; ++i)
@@ -195,7 +198,7 @@ internal abstract class TerrainAwareRoadSegmentMesher : RoadSegmentMesher
         var toBorder = ToTopBorder(p.RelativeProgress);
 
         // find relevant height of points along this cross section of the road
-        var sections = Math.Max(1, (int)(toBorder.Length() / 10));
+        var sections = Math.Max(1, (int)(toBorder.Length() / SectionLength));
         var maxHeight = heightMap.GetUpperHeight(mid.X, mid.Y);
         var pTop = p.Position;
         var pBottom = p.Position;

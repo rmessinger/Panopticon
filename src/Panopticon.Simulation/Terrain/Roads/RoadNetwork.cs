@@ -2,12 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 
 namespace Panopticon.Terrain.Roads;
 
 internal sealed class RoadNetwork
 {
+    private const float DegenerateSegmentSquaredLength = 0.01f * (float)UnitConversionPolicy.GeneralsFeetToMeters * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private readonly List<IRoadSegment> _segments;
 
     public RoadTemplate Template { get; }
@@ -173,7 +176,7 @@ internal sealed class RoadNetwork
         var isStart = incomingEdge.Start.Position == node.Position;
         var fromEndPoint = isStart ? edgeSegment.End : edgeSegment.Start;
         var segmentVector = (edgeSegment.EndPosition - edgeSegment.StartPosition) * (isStart ? 1 : -1);
-        var direction = segmentVector.LengthSquared() < 0.01f ? Vector3.UnitX : Vector3.Normalize(segmentVector);
+        var direction = segmentVector.LengthSquared() < DegenerateSegmentSquaredLength ? Vector3.UnitX : Vector3.Normalize(segmentVector);
 
         return new IncomingRoadData(
             incomingEdge,
