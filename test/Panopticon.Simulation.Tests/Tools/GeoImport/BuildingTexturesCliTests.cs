@@ -101,7 +101,8 @@ public sealed class BuildingTexturesCliTests
                 image.SaveAsJpeg(stream);
             }
 
-            return new { asset_id = "Asset" + index, role, maps = new { basecolor = role + ".jpg" }, tile_size_meters = 2.5, url = "https://example.invalid/" + role };
+            var tileSizeMeters = role == "roof_slate" ? 1.5 : role == "roof_clay" ? 1.0 : 2.5;
+            return new { asset_id = "Asset" + index, role, maps = new { basecolor = role + ".jpg" }, tile_size_meters = tileSizeMeters, url = "https://example.invalid/" + role };
         }).ToArray();
         File.WriteAllText(Path.Combine(root, "materials.json"), JsonSerializer.Serialize(new { license = "CC0-1.0", materials }));
         File.WriteAllText(Path.Combine(root, "LICENSES.md"), "Synthetic test licence.\n");

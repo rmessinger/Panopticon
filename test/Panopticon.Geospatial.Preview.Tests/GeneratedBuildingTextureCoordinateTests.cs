@@ -34,14 +34,16 @@ public sealed class GeneratedBuildingTextureCoordinateTests
                     var baseVertices = quad.Where(vertex => vertex.Z == building.BaseZ).DistinctBy(vertex => (vertex.X, vertex.Y)).OrderBy(vertex => vertex.U).ToArray();
                     Assert.Equal(2, baseVertices.Length);
                     var edgeLength = Math.Sqrt(Math.Pow(baseVertices[1].X - baseVertices[0].X, 2) + Math.Pow(baseVertices[1].Y - baseVertices[0].Y, 2));
-                    Assert.Equal(edgeLength * metres / 2.5d, Math.Abs(baseVertices[1].U - baseVertices[0].U), 9);
+                    var tile = GeneratedBuildingMaterialVariants.TextureTileMeters(segment.MaterialVariant);
+                    Assert.Equal(edgeLength * metres / tile, Math.Abs(baseVertices[1].U - baseVertices[0].U), 9);
                 }
 
                 foreach (var vertex in segment.Vertices.Chunk(3)
                              .Where(triangle => triangle.All(vertex => vertex.Z <= building.EaveZ))
                              .SelectMany(triangle => triangle))
                 {
-                    Assert.True(Math.Abs((vertex.Z == building.BaseZ ? 0d : (building.EaveZ - building.BaseZ) * metres / 2.5d) - vertex.V) < 1e-8,
+                    var tile = GeneratedBuildingMaterialVariants.TextureTileMeters(segment.MaterialVariant);
+                    Assert.True(Math.Abs((vertex.Z == building.BaseZ ? 0d : (building.EaveZ - building.BaseZ) * metres / tile) - vertex.V) < 1e-8,
                         $"Wall vertex z={vertex.Z}, base={building.BaseZ}, eave={building.EaveZ}, v={vertex.V}.");
                 }
             }
@@ -51,9 +53,10 @@ public sealed class GeneratedBuildingTextureCoordinateTests
         var firstWall = Segments(layers, firstBuilding).First(segment => segment.MaterialVariant < 4);
         var firstBasePair = firstWall.Vertices.Take(6).Where(vertex => vertex.Z == firstBuilding.BaseZ).DistinctBy(vertex => (vertex.X, vertex.Y)).OrderBy(vertex => vertex.U).ToArray();
         var expectedEdgeGameUnits = Math.Sqrt(Math.Pow(firstBasePair[1].X - firstBasePair[0].X, 2) + Math.Pow(firstBasePair[1].Y - firstBasePair[0].Y, 2));
-        Assert.True(Math.Abs(expectedEdgeGameUnits * metres / 2.5d - Math.Abs(firstBasePair[1].U - firstBasePair[0].U)) <= Tolerance,
+        var firstWallTile = GeneratedBuildingMaterialVariants.TextureTileMeters(firstWall.MaterialVariant);
+        Assert.True(Math.Abs(expectedEdgeGameUnits * metres / firstWallTile - Math.Abs(firstBasePair[1].U - firstBasePair[0].U)) <= Tolerance,
             "The first wall quad's U span follows its analytically measured footprint edge.");
-        Assert.Equal(100d * metres / 2.5d, Math.Abs(firstBasePair[1].U - firstBasePair[0].U), 9);
+        Assert.Equal(100d * metres / firstWallTile, Math.Abs(firstBasePair[1].U - firstBasePair[0].U), 9);
         Assert.Equal(0d, firstBasePair[0].V, 9);
     }
 
@@ -64,8 +67,10 @@ public sealed class GeneratedBuildingTextureCoordinateTests
         var building = Assert.Single(layers.Buildings, item => item.RoofRule == "Flat");
         foreach (var vertex in Segments(layers, building).Where(segment => segment.MaterialVariant >= 4).SelectMany(segment => segment.Vertices))
         {
-            Assert.Equal(vertex.X * metres / 3d, vertex.U, 9);
-            Assert.Equal(vertex.Y * metres / 3d, vertex.V, 9);
+            var tile = GeneratedBuildingMaterialVariants.TextureTileMeters(
+                Segments(layers, building).First(segment => segment.MaterialVariant >= 4).MaterialVariant);
+            Assert.Equal(vertex.X * metres / tile, vertex.U, 9);
+            Assert.Equal(vertex.Y * metres / tile, vertex.V, 9);
         }
     }
 
@@ -73,13 +78,15 @@ public sealed class GeneratedBuildingTextureCoordinateTests
     public void GableSlopes_CarryGroundPlaneTextureCoordinates()
     {
         var (layers, metres) = ConvertLayers();
-        var building = Assert.Single(layers.Buildings, item => item.RoofRule == "Gabled");
+        var building = layers.Buildings.First(item => item.RoofRule == "Gabled");
         var vertices = Segments(layers, building).Where(segment => segment.MaterialVariant >= 4).SelectMany(segment => segment.Vertices).ToArray();
         Assert.NotEmpty(vertices);
         foreach (var vertex in vertices)
         {
-            Assert.Equal(vertex.X * metres / 3d, vertex.U, 9);
-            Assert.Equal(vertex.Y * metres / 3d, vertex.V, 9);
+            var tile = GeneratedBuildingMaterialVariants.TextureTileMeters(
+                Segments(layers, building).First(segment => segment.MaterialVariant >= 4).MaterialVariant);
+            Assert.Equal(vertex.X * metres / tile, vertex.U, 9);
+            Assert.Equal(vertex.Y * metres / tile, vertex.V, 9);
         }
     }
 
@@ -87,7 +94,7 @@ public sealed class GeneratedBuildingTextureCoordinateTests
     public void GableEnds_CarryWallTextureCoordinates()
     {
         var (layers, metres) = ConvertLayers();
-        var building = Assert.Single(layers.Buildings, item => item.RoofRule == "Gabled");
+        var building = layers.Buildings.First(item => item.RoofRule == "Gabled");
         var ends = Segments(layers, building).Where(segment => segment.MaterialVariant < 4)
             .SelectMany(segment => segment.Vertices.Chunk(3))
             .Where(triangle => triangle.Any(vertex => vertex.Z > building.EaveZ))
@@ -99,7 +106,9 @@ public sealed class GeneratedBuildingTextureCoordinateTests
             var bases = triangle.Where(vertex => vertex.Z == building.EaveZ).ToArray();
             Assert.Equal(2, bases.Length);
             Assert.All(bases, vertex => Assert.Equal(0d, vertex.V, 9));
-            Assert.Equal((apex.Z - building.EaveZ) * metres / 2.5d, apex.V, 9);
+            var wallSegment = Segments(layers, building).First(segment => segment.MaterialVariant < 4);
+            var tile = GeneratedBuildingMaterialVariants.TextureTileMeters(wallSegment.MaterialVariant);
+            Assert.Equal((apex.Z - building.EaveZ) * metres / tile, apex.V, 9);
             var start = bases.OrderBy(vertex => vertex.U).First();
             var end = bases.OrderBy(vertex => vertex.U).Last();
             var dx = end.X - start.X;
@@ -107,9 +116,27 @@ public sealed class GeneratedBuildingTextureCoordinateTests
             var length = Math.Sqrt(dx * dx + dy * dy);
             var dirX = dx / length;
             var dirY = dy / length;
-            var expectedU = ((apex.X - start.X) * dirX + (apex.Y - start.Y) * dirY) * metres / 2.5d;
+            var expectedU = ((apex.X - start.X) * dirX + (apex.Y - start.Y) * dirY) * metres / tile;
             Assert.Equal(expectedU, apex.U, 9);
         }
+    }
+
+    [Fact]
+    public void GabledRoofs_UseDifferentScalesForSlateAndClayVariants()
+    {
+        var (layers, metres) = ConvertLayers();
+        var gabled = layers.Buildings.Where(building => building.RoofRule == "Gabled").ToArray();
+        var slate = Assert.Single(gabled, building => building.MaterialVariant is 0 or 2);
+        var clay = Assert.Single(gabled, building => building.MaterialVariant is 1 or 3);
+        var slateSegment = Segments(layers, slate).First(segment => segment.MaterialVariant >= 4);
+        var claySegment = Segments(layers, clay).First(segment => segment.MaterialVariant >= 4);
+        var slateTile = GeneratedBuildingMaterialVariants.TextureTileMeters(slateSegment.MaterialVariant);
+        var clayTile = GeneratedBuildingMaterialVariants.TextureTileMeters(claySegment.MaterialVariant);
+        Assert.NotEqual(slateTile, clayTile);
+        var slateVertex = slateSegment.Vertices.First(vertex => vertex.X != 0 || vertex.Y != 0);
+        var clayVertex = claySegment.Vertices.First(vertex => vertex.X != 0 || vertex.Y != 0);
+        Assert.Equal(slateVertex.X * metres / slateTile, slateVertex.U, 9);
+        Assert.Equal(clayVertex.X * metres / clayTile, clayVertex.U, 9);
     }
 
     [Fact]
@@ -134,6 +161,7 @@ public sealed class GeneratedBuildingTextureCoordinateTests
         var features = new[]
         {
             Region("gable", Square(100, 100, 160, 160), Attributes("residential")),
+            Region("g1", Square(180, 100, 240, 160), Attributes("residential")),
             Region("flat", LShape(300, 100), Attributes("industrial")),
         };
         PreviewPayloadFixture.CreatePayload(scratch.Root, features: features.ToList());
