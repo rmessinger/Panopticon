@@ -165,3 +165,43 @@ Command: `dotnet test src --filter Category!=Interactive` at `7cfe9312d` with bo
 The 8 skips are the same as on main: `LoadGeneralsMaps` (30 minutes), two `SaveFileTests` (game files required), `ScriptConditionsTests.TestCounter`, two `P0_3` and two `P2_ScenarioMatrixTests` stubs.
 
 Local gates at the same tip: `dotnet build src` reports 0 errors. `scripts/check_brace_newline.py` and `dotnet format --verify-no-changes` each flag the same three files as origin/main (`MockedGameTest.cs`, `UnitPackageRetainedIniSlicer.cs`, `MapInterchangeBuildingValidationTests.cs`); the rebase adds no finding.
+
+## Rebase onto R5 groups 1 to 14
+
+The cutover branch was rebased onto main `b7644608b`. The 14 commits after `63f997b5e` landed in legacy units and were converted at their boundaries before the gates ran again. Tip: `df80782bf`.
+
+| Area | Disposition |
+|---|---|
+| Shadow decals (`Drawable.EffectiveShadow`, `Terrain/Decals/ShadowDecal*`) | `ShadowOffsetX/Y` and the condition-state `ShadowSizeX/Y` parse as distances, like the object `ShadowSizeX/Y`. Registration and the shadow mesh work in meters. |
+| Generated water | The converter, the interchange, and the package stay in game units. Fixtures assert runtime levels and areas in meters through `ScaleLength` and `ScaleArea`. |
+| Sedan proofs and captures | Package values, receipts, and gates stay in game units. Runtime call sites scale with `UnitConversionPolicy`, and runtime values are unscaled where they are compared with game units or recorded. Brush edits pass the cell centre in meters. |
+| Native roads, imagery resampling, B4b benchmark | Main's changes carry no runtime length to convert; unchanged. |
+
+The opt-in flows were converted by static reading and then run against scratch directories, reading the mounted operator roots. The bridges, trees, roads, decal-shadow, and gable-end flows pass at `df80782bf`. `SedanNativeRoadsProofTests` fails its aerial strip-share gate (85.15% against the 90% floor): `RoadTemplate.RoadWidth` is an INI length that this branch does not convert, so road meshes are wider than the authored strips. The water proof writes under its operator root and did not run.
+
+### Validation at the rebased tip
+
+Command: `dotnet test src --filter Category!=Interactive` at `df80782bf` with both installs.
+
+| Project | Total | Passed | Failed | Skipped |
+|---|---|---|---|---|
+| Panopticon.Simulation.Tests | 3877 | 3856 | 10 | 11 |
+| Panopticon.Geospatial.Tests | 1357 | 1357 | 0 | 0 |
+| Panopticon.Tools.ReplaySketch.Tests | 530 | 530 | 0 | 0 |
+| Panopticon.Geospatial.Preview.Tests | 156 | 156 | 0 | 0 |
+| Panopticon.Tools.WorldBuilder.Core.Tests | 115 | 115 | 0 | 0 |
+| Panopticon.Tools.WorldBuilder.GeospatialImport.Tests | 98 | 97 | 1 | 0 |
+| Panopticon.Mathematics.Tests | 53 | 53 | 0 | 0 |
+
+| Failure class | Count | Basis |
+|---|---|---|
+| Known failures | 9 | `test/known-failures.json` TF-01 to TF-09 |
+| Pre-existing on main `b7644608b` | 1 | `GeneratedPackageBridgeHandoffTests.DozerLateralCrossing` fails on main with the same assertion (MCP run `20261208T203942Z-04b0048c`, the main tree). |
+| Shared temp root | 1 | `WorldBuilderGeospatialImportTests.Import_ReturnsDirtyUnsavedPackageDocument_MatchingOpenPackageOfSamePackage` compares the `/tmp/panopticon-worldbuilder-import-*` roots before and after its import; another worktree's run created and removed roots in between. It passes alone at the same tip. |
+| Deterministic failures beyond these | 0 | none; no determinism-enforcing test failed |
+
+The 11 skips are the 8 from the earlier tip plus `InstalledEe2DdfUnit_ResolutionAndRecordRoundTrip_ValidatesNonVacuously` (no EE2 install), `SedanWaterProofTests.RoutineDiscovery_ReportsOptInSkip`, and `GeneratedPackageGableEndsCaptureTests` (capture directory unset).
+
+Local gates at the same tip: `dotnet build src` reports 0 errors. `scripts/check_brace_newline.py` flags `MockedGameTest.cs:97` and `UnitPackageRetainedIniSlicer.cs:82`, the same two findings as main `b7644608b`. `dotnet format --verify-no-changes` flags `MapInterchangeBuildingValidationTests.cs:315` and `:316` (xUnit2013), a file this rebase does not touch. The rebase adds no finding.
+
+Opt-in run at the same tip: `dotnet test test/Panopticon.Simulation.Tests --no-build` filtered to the bridges, trees, roads, native roads, decal-shadow, and gable-end proof classes, with each output variable set to a scratch directory: 5 passed, 1 failed (`SedanNativeRoadsProofTests`, see above).
