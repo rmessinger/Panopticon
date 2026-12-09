@@ -18,10 +18,10 @@ namespace Panopticon.Geospatial.Preview;
 // Builds the generated-building layer from the ORIGINAL payload emissions (the same list
 // BuildVectorLayers consumes, before provenance dedupe): one building per (SourceId,
 // FeatureId), one part per source part stable id, heights with counted median fallbacks,
-// conservative-skirt terrain seating, and flat or prototype-gabled roofs triangulated with
-// the NTS PolygonTriangulator. Every grouping and emission order is sorted explicitly so
-// identical inputs produce identical BuildingLayerSet instances and therefore
-// byte-identical packages.
+// conservative-skirt terrain seating, flat roofs triangulated with the NTS PolygonTriangulator,
+// and gabled roofs split where the ridge line crosses the footprint, with vertical gable ends.
+// Every grouping and emission order is sorted explicitly so identical inputs produce
+// identical BuildingLayerSet instances and therefore byte-identical packages.
 public static class GeneratedBuildingBuilder
 {
     private const string CleabsAttribute = "cleabs";
@@ -760,88 +760,147 @@ public static class GeneratedBuildingBuilder
         var centroid = AreaCentroid(hull);
         var axis = LongerMinimumRectangleAxis(hull);
         var perpendicular = new LocalPoint(-axis.Y, axis.X);
-        var projections = new double[hull.Length];
+        var across = new double[hull.Length];
         var maxPerpendicular = 0d;
 
         for (var index = 0; index < hull.Length; index++)
         {
             var dx = hull[index].X - centroid.X;
             var dy = hull[index].Y - centroid.Y;
-            projections[index] = (dx * axis.X) + (dy * axis.Y);
-            maxPerpendicular = Math.Max(maxPerpendicular, Math.Abs((dx * perpendicular.X) + (dy * perpendicular.Y)));
+            across[index] = (dx * perpendicular.X) + (dy * perpendicular.Y);
+            maxPerpendicular = Math.Max(maxPerpendicular, Math.Abs(across[index]));
         }
 
         var ridgeZ = eaveZ + (Math.Tan(GableSlopeRadians) * maxPerpendicular);
-        var sMin = projections.Min();
-        var sMax = projections.Max();
-        var tolerance = 1e-9d * Math.Max(1d, sMax - sMin);
+        var nodes = new List<RoofNode>(hull.Length + 2);
+        var gableEnds = new List<GableEnd>(4);
 
         for (var index = 0; index < hull.Length; index++)
         {
             var next = (index + 1) % hull.Length;
-            var p = hull[index];
-            var q = hull[next];
-            var sp = projections[index];
-            var sq = projections[next];
+            var here = across[index];
+            var there = across[next];
 
-            // An edge perpendicular to the ridge collapses onto the vertical gable plane,
-            // which the gable-end triangle owns; skip it here to avoid a coincident face.
-            if (sp == sq)
+            if (here == 0d)
+            {
+                nodes.Add(new RoofNode(hull[index], ridgeZ, index));
+                gableEnds.Add(new GableEnd((index - 1 + hull.Length) % hull.Length, hull[index]));
+                gableEnds.Add(new GableEnd(index, hull[index]));
+            }
+            else
+            {
+                nodes.Add(new RoofNode(hull[index], eaveZ, index));
+            }
+
+            if (here == 0d || there == 0d || (here > 0d) == (there > 0d))
             {
                 continue;
             }
 
-            var ridgeP = new LocalPoint(centroid.X + (axis.X * sp), centroid.Y + (axis.Y * sp));
-            var ridgeQ = new LocalPoint(centroid.X + (axis.X * sq), centroid.Y + (axis.Y * sq));
-            AppendUpwardTriangle(roofTriangles, At(p, eaveZ), At(q, eaveZ), At(ridgeQ, ridgeZ));
-            AppendUpwardTriangle(roofTriangles, At(p, eaveZ), At(ridgeQ, ridgeZ), At(ridgeP, ridgeZ));
+            var fraction = here / (here - there);
+            var crossing = new LocalPoint(
+                hull[index].X + ((hull[next].X - hull[index].X) * fraction),
+                hull[index].Y + ((hull[next].Y - hull[index].Y) * fraction));
+            nodes.Add(new RoofNode(crossing, ridgeZ, -1));
+            gableEnds.Add(new GableEnd(index, crossing));
         }
 
-        AppendGableEndTriangle(wallTriangles, hull, projections, sMin, tolerance, eaveZ, ridgeZ, centroid, axis, new LocalPoint(-axis.X, -axis.Y));
-        AppendGableEndTriangle(wallTriangles, hull, projections, sMax, tolerance, eaveZ, ridgeZ, centroid, axis, axis);
+        var ridgeIndices = new List<int>(2);
+
+        for (var index = 0; index < nodes.Count; index++)
+        {
+            if (nodes[index].Z == ridgeZ)
+            {
+                ridgeIndices.Add(index);
+            }
+        }
+
+        // A convex footprint crosses the ridge line exactly twice; anything else is kept closed as a flat roof.
+        if (ridgeIndices.Count != 2)
+        {
+            AppendFlatRoof(roofTriangles, polygon, eaveZ);
+            return;
+        }
+
+        var first = ridgeIndices[0];
+        var second = ridgeIndices[1];
+        var chainA = nodes.GetRange(first, second - first + 1);
+        var chainB = nodes.GetRange(second, nodes.Count - second);
+        chainB.AddRange(nodes.GetRange(0, first + 1));
+
+        if (ChainEdgeKey(chainB, eaveZ) < ChainEdgeKey(chainA, eaveZ))
+        {
+            (chainA, chainB) = (chainB, chainA);
+        }
+
+        AppendChainRoof(roofTriangles, chainA, eaveZ, ridgeZ);
+        AppendChainRoof(roofTriangles, chainB, eaveZ, ridgeZ);
+
+        var orderedGableEnds = gableEnds
+            .OrderBy(gable => ((gable.Apex.X - centroid.X) * axis.X) + ((gable.Apex.Y - centroid.Y) * axis.Y))
+            .ThenBy(gable => gable.EdgeIndex);
+
+        foreach (var gable in orderedGableEnds)
+        {
+            var edge = gable.EdgeIndex;
+            var p = hull[edge];
+            var q = hull[(edge + 1) % hull.Length];
+            var closingEdge = edge == hull.Length - 1;
+            AppendGableEndTriangle(
+                wallTriangles,
+                closingEdge ? q : p,
+                gable.Apex,
+                closingEdge ? p : q,
+                eaveZ,
+                ridgeZ,
+                centroid);
+        }
     }
 
-    private static void AppendGableEndTriangle(
-        List<MeshTriangle> triangles,
-        LocalPoint[] hull,
-        double[] projections,
-        double target,
-        double tolerance,
-        double eaveZ,
-        double ridgeZ,
-        LocalPoint centroid,
-        LocalPoint axis,
-        LocalPoint away)
+    private static int ChainEdgeKey(List<RoofNode> chain, double eaveZ)
     {
-        var first = -1;
-        var last = -1;
-
-        for (var index = 0; index < hull.Length; index++)
+        for (var index = 0; index + 1 < chain.Count; index++)
         {
-            if (Math.Abs(projections[index] - target) > tolerance)
+            if (chain[index].Z == eaveZ && chain[index + 1].Z == eaveZ)
             {
-                continue;
+                return chain[index].HullIndex;
             }
-
-            if (first < 0)
-            {
-                first = index;
-            }
-
-            last = index;
         }
 
-        if (first < 0 || last == first)
+        return int.MaxValue;
+    }
+
+    // Chain is [ridge, eave..., ridge]; the eave run is fanned from the far ridge node.
+    private static void AppendChainRoof(List<MeshTriangle> triangles, List<RoofNode> chain, double eaveZ, double ridgeZ)
+    {
+        var start = chain[0];
+        var end = chain[^1];
+        var eaveSteps = chain.Count - 2;
+
+        if (eaveSteps <= 0)
         {
             return;
         }
 
-        var start = hull[first];
-        var end = hull[last];
-        var ridgeX = centroid.X + (axis.X * target);
-        var ridgeY = centroid.Y + (axis.Y * target);
+        for (var index = eaveSteps - 1; index >= 1; index--)
+        {
+            AppendUpwardTriangle(triangles, At(chain[index].Point, eaveZ), At(chain[index + 1].Point, eaveZ), At(end.Point, ridgeZ));
+        }
+
+        AppendUpwardTriangle(triangles, At(chain[1].Point, eaveZ), At(end.Point, ridgeZ), At(start.Point, ridgeZ));
+    }
+
+    private static void AppendGableEndTriangle(
+        List<MeshTriangle> triangles,
+        LocalPoint start,
+        LocalPoint apex,
+        LocalPoint end,
+        double eaveZ,
+        double ridgeZ,
+        LocalPoint centroid)
+    {
         var a = new BuildingVertex(start.X, start.Y, eaveZ, 0d, 0d, 0d);
-        var b = new BuildingVertex(ridgeX, ridgeY, ridgeZ, 0d, 0d, 0d);
+        var b = new BuildingVertex(apex.X, apex.Y, ridgeZ, 0d, 0d, 0d);
         var c = new BuildingVertex(end.X, end.Y, eaveZ, 0d, 0d, 0d);
         var cross = Cross3(a, b, c);
         var lengthSquared = (cross.X * cross.X) + (cross.Y * cross.Y) + (cross.Z * cross.Z);
@@ -851,7 +910,11 @@ public static class GeneratedBuildingBuilder
             return;
         }
 
-        if ((cross.X * away.X) + (cross.Y * away.Y) < 0d)
+        // Facing is judged against the footprint centroid, so every hull edge and either winding gets an outward end.
+        var awayX = ((a.X + c.X) / 2d) - centroid.X;
+        var awayY = ((a.Y + c.Y) / 2d) - centroid.Y;
+
+        if ((cross.X * awayX) + (cross.Y * awayY) < 0d)
         {
             (b, c) = (c, b);
             cross = (-cross.X, -cross.Y, -cross.Z);
@@ -1193,6 +1256,10 @@ public static class GeneratedBuildingBuilder
     }
 
     private readonly record struct LocalPoint(double X, double Y);
+
+    private readonly record struct RoofNode(LocalPoint Point, double Z, int HullIndex);
+
+    private readonly record struct GableEnd(int EdgeIndex, LocalPoint Apex);
 
     private readonly record struct LocalRing(LocalPoint[] Points);
 
