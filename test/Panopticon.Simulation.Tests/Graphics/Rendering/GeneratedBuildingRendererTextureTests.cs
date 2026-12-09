@@ -93,6 +93,55 @@ public sealed class GeneratedBuildingRendererTextureTests
     }
 
     [GraphicsFact]
+    public void BindingsSharingAFile_UploadOneTextureAndKeepOneMaterialPerBinding()
+    {
+        using var graphics = new TestGraphicsContext();
+        var game = new TestGraphicsGame(graphics);
+        game.Panel.EnsureFrame(new Rectangle(0, 0, 160, 120));
+        using var pipeline = new RenderPipeline(game);
+        var loadContext = LoadContext(graphics);
+        var bindings = new[]
+        {
+            new BuildingTextureBinding(0, "shared.rgba", 2, 2, 2, 1.0),
+            new BuildingTextureBinding(2, "shared.rgba", 2, 2, 2, 1.0),
+            new BuildingTextureBinding(4, "shared.rgba", 2, 2, 2, 1.0),
+            new BuildingTextureBinding(1, "other.rgba", 2, 2, 2, 1.0),
+        };
+        var files = new[]
+        {
+            TextureFile() with { Name = "shared.rgba" },
+            TextureFile() with { Name = "other.rgba" },
+        };
+        var layer = new BuildingLayerSet([], [Chunk(0, 0, Segment(0), Segment(2), Segment(4))],
+            new BuildingTextureSet(files, bindings));
+        var created = new List<Texture>();
+        GeneratedBuildingRenderer.TestTextureCreated = created.Add;
+        GeneratedBuildingRenderer renderer;
+        try
+        {
+            renderer = new GeneratedBuildingRenderer(loadContext, layer);
+        }
+        finally
+        {
+            GeneratedBuildingRenderer.TestTextureCreated = null;
+        }
+
+        using (renderer)
+        {
+            renderer.Attach(pipeline);
+            var items = RenderRealFrame(pipeline, game).Opaque;
+            Assert.Equal(2, renderer.BoundTextureCount);
+            Assert.Equal(2, created.Count);
+            Assert.Equal(3, items.Count);
+            Assert.All(items, item =>
+            {
+                var variant = int.Parse(item.DebugName[(item.DebugName.LastIndexOf("variant ", StringComparison.Ordinal) + 8)..]);
+                Assert.NotSame(GeneratedBuildingRenderer.CreateForwardMaterial(loadContext, variant), item.Material);
+            });
+        }
+    }
+
+    [GraphicsFact]
     public void Dispose_ReleasesTexturesMaterialsAndSegmentHandles()
     {
         using var graphics = new TestGraphicsContext();

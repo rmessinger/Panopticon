@@ -17,7 +17,8 @@ namespace Panopticon.Graphics.Rendering;
 internal sealed class GeneratedBuildingTextureLibrary : DisposableBase
 {
     private readonly Dictionary<int, Entry> _entries = new();
-    public int Count => _entries.Count;
+    private readonly Dictionary<string, Texture> _textures = new();
+    public int Count => _textures.Count;
 
     public GeneratedBuildingTextureLibrary(GraphicsLoadContext loadContext, BuildingTextureSet? textures)
     {
@@ -28,20 +29,15 @@ internal sealed class GeneratedBuildingTextureLibrary : DisposableBase
 
         try
         {
-            foreach (var binding in textures.Bindings)
+            // Material variants sharing a file reuse its uploaded GPU texture.
+            var boundTextureNames = textures.Bindings.Select(binding => binding.Texture).ToHashSet();
+            foreach (var file in textures.Files.Where(file => boundTextureNames.Contains(file.Name) && file.Encoding == "rgba8"))
             {
-                var file = textures.Files.FirstOrDefault(candidate => candidate.Name == binding.Texture);
-                var fileIsRgba8 = file is not null && file.Encoding == "rgba8";
-                var fileBytesMatch = file is not null && file.Width > 0 && file.Height > 0 &&
+                var fileBytesMatch = file.Width > 0 && file.Height > 0 &&
                     (long)file.Width * file.Height * 4 == file.Bytes.Length;
-                var bindingValuesValid =
-                    float.IsFinite((float)binding.TintRed) && binding.TintRed > 0 &&
-                    float.IsFinite((float)binding.TintGreen) && binding.TintGreen > 0 &&
-                    float.IsFinite((float)binding.TintBlue) && binding.TintBlue > 0 &&
-                    float.IsFinite((float)binding.AmbientFraction) && binding.AmbientFraction > 0;
-                if (!fileIsRgba8 || !fileBytesMatch || !bindingValuesValid)
+                if (!fileBytesMatch)
                 {
-                    throw new InvalidDataException($"Invalid generated building texture file '{binding.Texture}'.");
+                    throw new InvalidDataException($"Invalid generated building texture file '{file.Name}'.");
                 }
 
                 using var baseImage = ImageSharp.LoadPixelData<Rgba32>(file.Bytes, file.Width, file.Height);
@@ -54,6 +50,7 @@ internal sealed class GeneratedBuildingTextureLibrary : DisposableBase
                     texture = AddDisposable(imageTexture.CreateDeviceTexture(loadContext.GraphicsDevice, loadContext.GraphicsDevice.ResourceFactory));
                     texture.Name = $"GeneratedBuilding texture {file.Name}";
                     GeneratedBuildingRenderer.TestTextureCreated?.Invoke(texture);
+                    _textures.Add(file.Name, texture);
                 }
                 finally
                 {
@@ -64,6 +61,24 @@ internal sealed class GeneratedBuildingTextureLibrary : DisposableBase
                             image.Dispose();
                         }
                     }
+                }
+            }
+
+            foreach (var binding in textures.Bindings)
+            {
+                var bindingValuesValid =
+                    float.IsFinite((float)binding.TintRed) && binding.TintRed > 0 &&
+                    float.IsFinite((float)binding.TintGreen) && binding.TintGreen > 0 &&
+                    float.IsFinite((float)binding.TintBlue) && binding.TintBlue > 0 &&
+                    float.IsFinite((float)binding.AmbientFraction) && binding.AmbientFraction > 0;
+                if (!bindingValuesValid)
+                {
+                    throw new InvalidDataException($"Invalid generated building texture binding '{binding.MaterialVariant}'.");
+                }
+
+                if (!_textures.TryGetValue(binding.Texture, out var texture))
+                {
+                    throw new InvalidDataException($"Invalid generated building texture binding '{binding.MaterialVariant}': unknown or non-rgba8 file '{binding.Texture}'.");
                 }
 
                 var material = loadContext.ShaderResources.FixedFunction.CreateTransientMaterial(
