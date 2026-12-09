@@ -901,15 +901,115 @@ public static class MapPackageManifestValidator
             diagnostics.Add(new MapPackageDiagnostic(
                 MapPackageDiagnostic.BuildingLayer,
                 "Building layer has no mesh chunk list."));
+        }
+        else
+        {
+            var seenChunks = new HashSet<(int X, int Y)>();
+            foreach (var mesh in entry.MeshChunks)
+            {
+                ValidateBuildingMesh(mesh, seenChunks, diagnostics);
+            }
+        }
+
+        ValidateBuildingTextures(entry, diagnostics);
+    }
+
+    private static void ValidateBuildingTextures(MapPackageBuildingsEntry entry, List<MapPackageDiagnostic> diagnostics)
+    {
+        if ((entry.Textures is null) != (entry.TextureBindings is null))
+        {
+            diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, "Building texture files and bindings must both be present or both be absent."));
             return;
         }
 
-        var seenChunks = new HashSet<(int X, int Y)>();
-        foreach (var mesh in entry.MeshChunks)
+        if (entry.Textures is null)
         {
-            ValidateBuildingMesh(mesh, seenChunks, diagnostics);
+            return;
+        }
+
+        if (entry.Textures.Count == 0 || entry.TextureBindings!.Count == 0)
+        {
+            diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, "Building texture files and bindings must both be non-empty."));
+        }
+
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var rgbaNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var texture in entry.Textures)
+        {
+            if (texture is null)
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.NullComponent, "A building texture entry is null."));
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(texture.Name) || texture.Name is "." or ".." || texture.Name.Contains('/') || texture.Name.Contains('\\'))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture name '{texture.Name}' is invalid."));
+            }
+
+            if (!names.Add(texture.Name))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture name '{texture.Name}' is duplicated."));
+            }
+
+            if (texture.Path != MapPackageFormat.BuildingTexturePath(texture.Name))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture path '{texture.Path}' does not match its name."));
+            }
+
+            if (texture.Encoding == MapPackageFormat.EncodingRgba8)
+            {
+                rgbaNames.Add(texture.Name);
+                if (texture.Width is < 1 or > 4096 || texture.Height is < 1 or > 4096 || texture.ByteLength != (long)texture.Width * texture.Height * 4)
+                {
+                    diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"RGBA8 building texture '{texture.Name}' has invalid dimensions or byte length."));
+                }
+            }
+            else if (texture.Encoding == MapPackageFormat.EncodingJson)
+            {
+                if (texture.Width != 0 || texture.Height != 0 || texture.ByteLength < 1 || texture.ByteLength > MapPackageFormat.MaxPackageFileBytes)
+                {
+                    diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"JSON building texture member '{texture.Name}' has invalid dimensions or byte length."));
+                }
+            }
+            else
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture encoding '{texture.Encoding}' is unsupported."));
+            }
+
+            if (!MapPackagePath.IsValidSha256(texture.Sha256))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.DigestInvalid, $"Building texture SHA-256 '{texture.Sha256}' must be 64 lowercase hex characters."));
+            }
+        }
+
+        var variants = new HashSet<int>();
+        foreach (var binding in entry.TextureBindings!)
+        {
+            if (binding is null)
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.NullComponent, "A building texture binding is null."));
+                continue;
+            }
+
+            if (binding.MaterialVariant < 0 || !variants.Add(binding.MaterialVariant))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture material variant {binding.MaterialVariant} is negative or duplicated."));
+            }
+
+            if (!rgbaNames.Contains(binding.Texture))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture binding names unknown or non-RGBA texture '{binding.Texture}'."));
+            }
+
+            if (!ValidTextureValue(binding.TileSizeMeters, 100))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture binding for variant {binding.MaterialVariant} has invalid tile size."));
+            }
         }
     }
+
+    private static bool ValidTextureValue(double value, double maximum) => double.IsFinite(value) && value > 0 && value <= maximum;
 
     private static void ValidateBuildingMesh(
         MapPackageBuildingMeshEntry mesh,

@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Tools.WorldBuilder.Core;
@@ -46,6 +47,28 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         }
 
         _fixture.Dispose();
+    }
+
+    [Fact]
+    public void CapturedGeneratedContent_RetainsBuildingTextures()
+    {
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "texture-retention")).Document!;
+        var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
+        var map = new PackageReader(reference).Read();
+        var buildingLayer = map.Buildings!;
+        var file = new BuildingTextureFile("base", "buildings/textures/base", "rgba8", 1, 1, [1, 2, 3, 4]);
+        var binding = new BuildingTextureBinding(0, "base", 2.5);
+        var interchange = map with
+        {
+            Buildings = new BuildingLayerSet(buildingLayer.Buildings, buildingLayer.MeshChunks, new BuildingTextureSet([file], [binding])),
+        };
+
+        var captured = GeneratedPackageContent.Capture(interchange, document.MapFile)!;
+        var rebuilt = interchange with { Buildings = null };
+        var applied = captured.ApplyTo(rebuilt);
+
+        Assert.Equal(binding, Assert.Single(applied.Buildings!.Textures!.Bindings));
+        Assert.Equal(file.Bytes, Assert.Single(applied.Buildings.Textures.Files).Bytes);
     }
 
     [Fact]

@@ -57,14 +57,7 @@ internal sealed class FixedFunctionShaderResources : ShaderSetBase
             constants.Shading.AlphaTestCoverage = true;
         }
 
-        if (Store.LinearColourSpace)
-        {
-            // Authored colours are sRGB-encoded; decode once at this upload boundary (WI-G6-02).
-            constants.Material.Ambient = SrgbTransfer.ToLinear(constants.Material.Ambient);
-            constants.Material.Diffuse = SrgbTransfer.ToLinear(constants.Material.Diffuse);
-            constants.Material.Specular = SrgbTransfer.ToLinear(constants.Material.Specular);
-            constants.Material.Emissive = SrgbTransfer.ToLinear(constants.Material.Emissive);
-        }
+        DecodeAuthoredColours(ref constants);
 
         var pipelineKey = new PipelineKey(
             cullMode,
@@ -115,6 +108,36 @@ internal sealed class FixedFunctionShaderResources : ShaderSetBase
         }
 
         return result;
+    }
+
+    private void DecodeAuthoredColours(ref MaterialConstantsType constants)
+    {
+        if (Store.LinearColourSpace)
+        {
+            // Authored colours are sRGB-encoded; decode once at this upload boundary (WI-G6-02).
+            constants.Material.Ambient = SrgbTransfer.ToLinear(constants.Material.Ambient);
+            constants.Material.Diffuse = SrgbTransfer.ToLinear(constants.Material.Diffuse);
+            constants.Material.Specular = SrgbTransfer.ToLinear(constants.Material.Specular);
+            constants.Material.Emissive = SrgbTransfer.ToLinear(constants.Material.Emissive);
+        }
+    }
+
+    /// <summary>Per-map textures must not enter game-lifetime caches, whose keys retain texture instances and whose sampler rebuild rebinds every cached set.</summary>
+    internal TransientFixedFunctionMaterial CreateTransientMaterial(
+        FaceCullMode cullMode, bool depthWriteEnabled, ComparisonKind depthComparison, bool blendEnabled,
+        BlendFactor sourceFactor, BlendFactor destinationColorFactor, BlendFactor destinationAlphaFactor,
+        in MaterialConstantsType materialConstants, Texture texture0, Texture texture1)
+    {
+        var constants = materialConstants;
+        DecodeAuthoredColours(ref constants);
+        var key = new PipelineKey(cullMode, depthWriteEnabled, depthComparison, blendEnabled,
+            sourceFactor, destinationColorFactor, destinationAlphaFactor, false);
+        var pipeline = GetCachedPipeline(key, _pipelineCache, Store.OutputDescription);
+        var singleSamplePipeline = Store.OutputDescription.SampleCount == TextureSampleCount.Count1
+            ? pipeline
+            : GetCachedPipeline(key, _singleSamplePipelineCache, Store.SingleSampleOutputDescription);
+        return new TransientFixedFunctionMaterial(this, pipeline, singleSamplePipeline, MaterialResourceLayout,
+            GetCachedMaterialConstantsBuffer(constants), texture0, texture1, _worldSampler, blendEnabled);
     }
 
     private Pipeline GetCachedInstancedPipeline(in PipelineKey pipelineKey)

@@ -213,6 +213,7 @@ public sealed class LegacyMapPackageImporter
         MapPackageBuildingsEntry? buildingsEntry = null;
         byte[]? buildingMetadataBytes = null;
         var buildingMeshBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var buildingTextureBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
 
         if (interchange.Buildings is { } buildingLayer && (buildingLayer.Buildings.Count > 0 || buildingLayer.MeshChunks.Count > 0))
         {
@@ -223,7 +224,7 @@ public sealed class LegacyMapPackageImporter
 
                 foreach (var meshChunk in buildingLayer.MeshChunks)
                 {
-                    var meshBytes = MapPackageBuildingCodec.EncodeMesh(meshChunk);
+                    var meshBytes = MapPackageBuildingCodec.EncodeMesh(meshChunk, includeTextureCoordinates: buildingLayer.Textures is not null);
                     var meshPath = MapPackageFormat.BuildingMeshPath(meshChunk.ChunkX, meshChunk.ChunkY);
                     buildingMeshBytes[meshPath] = meshBytes;
                     meshEntries.Add(new MapPackageBuildingMeshEntry(
@@ -238,13 +239,22 @@ public sealed class LegacyMapPackageImporter
                         meshChunk.Segments.Sum(s => s.Indices.Count)));
                 }
 
+                var textureEntries = buildingLayer.Textures?.Files.Select(file =>
+                {
+                    var path = MapPackageFormat.BuildingTexturePath(file.Name);
+                    buildingTextureBytes[path] = file.Bytes;
+                    return new MapPackageBuildingTextureEntry(file.Name, path, file.Encoding, file.Width, file.Height, file.Bytes.Length, ComputeSha256Hex(file.Bytes));
+                }).ToArray();
+                var textureBindings = buildingLayer.Textures?.Bindings.Select(MapPackageBuildingTextureBinding.FromModel).ToArray();
                 buildingsEntry = new MapPackageBuildingsEntry(
                     MapPackageFormat.BuildingsMetadataPath,
                     MapPackageFormat.EncodingJson,
                     buildingMetadataBytes.Length,
                     ComputeSha256Hex(buildingMetadataBytes),
                     buildingLayer.Buildings.Count,
-                    meshEntries);
+                    meshEntries,
+                    textureEntries,
+                    textureBindings);
             }
             catch (FormatException ex)
             {
@@ -280,7 +290,8 @@ public sealed class LegacyMapPackageImporter
             companionPayloads,
             vectorBytes,
             buildingMetadataBytes,
-            buildingMeshBytes);
+            buildingMeshBytes,
+            buildingTextureBytes);
 
         return MapPackageDirectoryWriter.Write(targetPackageRoot, manifest, payloadProvider);
     }
@@ -349,6 +360,7 @@ public sealed class LegacyMapPackageImporter
         private readonly byte[]? _vectorLayer;
         private readonly byte[]? _buildingMetadata;
         private readonly IReadOnlyDictionary<string, byte[]> _buildingMeshes;
+        private readonly IReadOnlyDictionary<string, byte[]> _buildingTextures;
 
         public InterchangePayloadProvider(
             Dictionary<(int X, int Y), Chunk> chunks,
@@ -356,7 +368,8 @@ public sealed class LegacyMapPackageImporter
             IReadOnlyDictionary<string, byte[]>? companions = null,
             byte[]? vectorLayer = null,
             byte[]? buildingMetadata = null,
-            IReadOnlyDictionary<string, byte[]>? buildingMeshes = null)
+            IReadOnlyDictionary<string, byte[]>? buildingMeshes = null,
+            IReadOnlyDictionary<string, byte[]>? buildingTextures = null)
         {
             _chunks = chunks;
             _retained = retained;
@@ -364,6 +377,7 @@ public sealed class LegacyMapPackageImporter
             _vectorLayer = vectorLayer;
             _buildingMetadata = buildingMetadata;
             _buildingMeshes = buildingMeshes ?? new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            _buildingTextures = buildingTextures ?? new Dictionary<string, byte[]>(StringComparer.Ordinal);
         }
 
         public float[] GetHeights(MapPackageLayerEntry entry)
@@ -412,5 +426,8 @@ public sealed class LegacyMapPackageImporter
 
         public byte[] GetBuildingMesh(MapPackageBuildingMeshEntry entry) =>
             _buildingMeshes.TryGetValue(entry.Path, out var bytes) ? bytes : [];
+
+        public byte[] GetBuildingTexture(MapPackageBuildingTextureEntry entry) =>
+            _buildingTextures.TryGetValue(entry.Path, out var bytes) ? bytes : [];
     }
 }

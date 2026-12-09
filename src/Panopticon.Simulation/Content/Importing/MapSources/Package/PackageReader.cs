@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -349,6 +350,16 @@ public sealed class PackageReader : IMapReader
                     meshResult.Diagnostics.Select(d => new MapInterchangeDiagnostic(d.Code, d.Message)).ToArray());
             }
 
+            if (buildingsEntry.TextureBindings is not null
+                && (meshResult.Payload!.Length < 8
+                    || BinaryPrimitives.ReadUInt32LittleEndian(meshResult.Payload.AsSpan(4, 4)) != MapPackageBuildingCodec.MeshFormatVersion))
+            {
+                throw new MapImportException(
+                [
+                    new MapInterchangeDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building mesh chunk ({meshEntry.ChunkX}, {meshEntry.ChunkY}) lacks texture coordinates."),
+                ]);
+            }
+
             BuildingMeshChunk chunk;
 
             try
@@ -381,6 +392,26 @@ public sealed class PackageReader : IMapReader
             meshChunks.Add(chunk);
         }
 
-        return new BuildingLayerSet(buildings, meshChunks);
+        if (buildingsEntry.TextureBindings is null)
+        {
+            return new BuildingLayerSet(buildings, meshChunks);
+        }
+
+        var textureFiles = new List<BuildingTextureFile>();
+        foreach (var textureEntry in buildingsEntry.Textures ?? [])
+        {
+            var textureResult = MapPackageChunkFileReader.ReadBuildingTexture(_packageRoot, textureEntry);
+
+            if (!textureResult.Success)
+            {
+                throw new MapImportException(
+                    textureResult.Diagnostics.Select(d => new MapInterchangeDiagnostic(d.Code, d.Message)).ToArray());
+            }
+
+            textureFiles.Add(new BuildingTextureFile(textureEntry.Name, textureEntry.Path, textureEntry.Encoding, textureEntry.Width, textureEntry.Height, textureResult.Payload!));
+        }
+
+        var textureSet = new BuildingTextureSet(textureFiles, buildingsEntry.TextureBindings.Select(binding => binding.ToModel()).ToArray());
+        return new BuildingLayerSet(buildings, meshChunks, textureSet);
     }
 }

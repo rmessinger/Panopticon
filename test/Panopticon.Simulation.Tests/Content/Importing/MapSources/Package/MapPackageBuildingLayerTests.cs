@@ -23,6 +23,192 @@ public sealed class MapPackageBuildingLayerTests
 
     private const string MeshPath = "buildings/chunk-0-0.bin";
 
+    private const string TexturePath = "buildings/textures/base.rgba";
+
+    [Fact]
+    public void TexturedBuildingLayer_WritesTextureFilesBindingsAndVersionTwoMeshes()
+    {
+        using var scratch = new ScratchRoot();
+        var layer = BuildTexturedLayer();
+        var target = Path.Combine(scratch.Root, "textured");
+
+        var result = LegacyMapPackageImporter.Import(BuildModel(layer), target);
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        Assert.Equal(layer.Textures!.Files[0].Bytes, File.ReadAllBytes(Path.Combine(target, TexturePath)));
+        Assert.Equal(layer.Textures.Files[1].Bytes, File.ReadAllBytes(Path.Combine(target, MapPackageFormat.BuildingTexturePath("provenance.json"))));
+        var manifest = ReadManifest(target).Buildings!;
+        Assert.Equal(2, manifest.Textures!.Count);
+        Assert.Equal(2, manifest.TextureBindings!.Count);
+        Assert.Equal(layer.Textures.Files[0].Bytes.Length, manifest.Textures[0].ByteLength);
+        Assert.Equal(Sha256Hex(layer.Textures.Files[0].Bytes), manifest.Textures[0].Sha256);
+        Assert.Equal(layer.Textures.Bindings, manifest.TextureBindings!.Select(binding => binding.ToModel()));
+        var mesh = File.ReadAllBytes(Path.Combine(target, MeshPath));
+        Assert.Equal("PBM1", Encoding.ASCII.GetString(mesh, 0, 4));
+        Assert.Equal((uint)MapPackageBuildingCodec.MeshFormatVersion, BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(4, 4)));
+    }
+
+    [Fact]
+    public void TexturedBuildingLayer_ReloadsAndResavesIdentically()
+    {
+        using var scratch = new ScratchRoot();
+        var first = Path.Combine(scratch.Root, "first");
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(BuildTexturedLayer()), first).Success);
+        var loaded = new PackageReader(first).Read().Buildings!;
+        var expectedTextures = BuildTexturedLayer().Textures!;
+        Assert.Equal(expectedTextures.Files.Select(file => (file.Name, file.Path, file.Encoding, file.Width, file.Height)), loaded.Textures!.Files.Select(file => (file.Name, file.Path, file.Encoding, file.Width, file.Height)));
+        Assert.Equal(expectedTextures.Files.Select(file => file.Bytes), loaded.Textures.Files.Select(file => file.Bytes));
+        Assert.Equal(expectedTextures.Bindings, loaded.Textures.Bindings);
+        Assert.Equal(
+            BuildTexturedLayer().MeshChunks[0].Segments[0].Vertices.Select(vertex => (vertex.U, vertex.V)),
+            loaded.MeshChunks[0].Segments[0].Vertices.Select(vertex => ((double)(float)vertex.U, (double)(float)vertex.V)));
+        var second = Path.Combine(scratch.Root, "second");
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(loaded), second).Success);
+        Assert.Equal(FileTreeDigests(first).Where(path => path.StartsWith("buildings/", StringComparison.Ordinal)),
+            FileTreeDigests(second).Where(path => path.StartsWith("buildings/", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void UntexturedBuildingLayer_WritesNoTextureMembers()
+    {
+        using var scratch = new ScratchRoot();
+        var target = Path.Combine(scratch.Root, "plain");
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(BuildBuildingLayer()), target).Success);
+        Assert.False(Directory.Exists(Path.Combine(target, "buildings", "textures")));
+        Assert.Null(ReadManifest(target).Buildings!.Textures);
+        Assert.Null(ReadManifest(target).Buildings!.TextureBindings);
+        var mesh = File.ReadAllBytes(Path.Combine(target, MeshPath));
+        Assert.Equal((uint)MapPackageBuildingCodec.LegacyMeshFormatVersion, BinaryPrimitives.ReadUInt32LittleEndian(mesh.AsSpan(4, 4)));
+    }
+
+    [Fact]
+    public void TamperedBuildingTexture_FailsToLoad()
+    {
+        using var scratch = new ScratchRoot();
+        var target = Path.Combine(scratch.Root, "tampered");
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(BuildTexturedLayer()), target).Success);
+        var file = Path.Combine(target, TexturePath);
+        var bytes = File.ReadAllBytes(file);
+        bytes[0] ^= 0xff;
+        File.WriteAllBytes(file, bytes);
+        Assert.Contains(Assert.Throws<MapImportException>(() => new PackageReader(target).Read()).Diagnostics, d => d.Code == MapPackageChunkDiagnostic.DigestMismatch);
+        File.WriteAllBytes(file, []);
+        Assert.Contains(Assert.Throws<MapImportException>(() => new PackageReader(target).Read()).Diagnostics, d => d.Code == MapPackageChunkDiagnostic.LengthMismatch);
+    }
+
+    [Fact]
+    public void TexturedLayer_RejectsVersionOneMeshes()
+    {
+        using var scratch = new ScratchRoot();
+        var target = Path.Combine(scratch.Root, "legacy-mesh");
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(BuildTexturedLayer()), target).Success);
+        var path = Path.Combine(target, MeshPath);
+        var legacy = MapPackageBuildingCodec.EncodeMesh(BuildBuildingLayer().MeshChunks[0]);
+        File.WriteAllBytes(path, legacy);
+        var root = JsonNode.Parse(File.ReadAllText(Path.Combine(target, MapPackageFormat.ManifestFileName)))!.AsObject();
+        root["buildings"]!["meshChunks"]![0]!["byteLength"] = legacy.Length;
+        root["buildings"]!["meshChunks"]![0]!["sha256"] = Sha256Hex(legacy);
+        File.WriteAllText(Path.Combine(target, MapPackageFormat.ManifestFileName), root.ToJsonString());
+        Assert.Contains(Assert.Throws<MapImportException>(() => new PackageReader(target).Read()).Diagnostics, d => d.Message.Contains("texture coordinates", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void InvalidTextureManifest_IsRejected()
+    {
+        using var scratch = new ScratchRoot();
+        var target = Path.Combine(scratch.Root, "manifest-source");
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(BuildTexturedLayer()), target).Success);
+        var original = File.ReadAllText(Path.Combine(target, MapPackageFormat.ManifestFileName));
+
+        foreach (Action<JsonObject> change in new Action<JsonObject>[]
+        {
+            root => root["buildings"]!["textures"]![0]!["path"] = "elsewhere/base.rgba",
+            root => root["buildings"]!["textures"]![0]!["byteLength"] = 15,
+            root => root["buildings"]!["textureBindings"]![0]!["texture"] = "missing",
+            root => root["buildings"]!["textureBindings"]![1]!["materialVariant"] = 0,
+            root => root["buildings"]!["textureBindings"] = new JsonArray(),
+        })
+        {
+            var document = JsonNode.Parse(original)!.AsObject();
+            change(document);
+            var (_, diagnostics) = MapPackageManifestJson.ParseAndValidate(document.ToJsonString());
+            Assert.NotEmpty(diagnostics);
+        }
+    }
+
+    [Fact]
+    public void DuplicateTexturePath_IsRejectedBeforeStaging()
+    {
+        using var scratch = new ScratchRoot();
+        var target = Path.Combine(scratch.Root, "duplicate-path");
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(BuildTexturedLayer()), Path.Combine(scratch.Root, "source")).Success);
+        var manifest = ReadManifest(Path.Combine(scratch.Root, "source"));
+        var textures = manifest.Buildings!.Textures!.Select(texture => texture with { Path = BuildingsPath }).ToArray();
+        manifest = manifest with { Buildings = manifest.Buildings with { Textures = textures } };
+        var result = MapPackageDirectoryWriter.Write(target, manifest, new EmptyPayloadProvider());
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == MapPackageDiagnostic.PathInvalid);
+    }
+
+    [Fact]
+    public void Writer_VerifiesStagedBuildingTextures()
+    {
+        using var scratch = new ScratchRoot();
+        var source = Path.Combine(scratch.Root, "source");
+        var target = Path.Combine(scratch.Root, "target");
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(BuildTexturedLayer()), source).Success);
+        var manifest = ReadManifest(source);
+
+        var result = MapPackageDirectoryWriter.Write(target, manifest, new DirectoryPayloadProvider(source));
+
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code is MapPackageChunkDiagnostic.LengthMismatch or MapPackageChunkDiagnostic.DigestMismatch);
+        Assert.False(Directory.Exists(target));
+    }
+
+    private static BuildingLayerSet BuildTexturedLayer()
+    {
+        var baseBytes = Enumerable.Range(0, 16).Select(value => (byte)value).ToArray();
+        var files = new BuildingTextureFile[]
+        {
+            new("base.rgba", TexturePath, MapPackageFormat.EncodingRgba8, 2, 2, baseBytes),
+            new("provenance.json", MapPackageFormat.BuildingTexturePath("provenance.json"), MapPackageFormat.EncodingJson, 0, 0, Encoding.UTF8.GetBytes("{\"source\":\"test\"}")),
+        };
+        var bindings = new BuildingTextureBinding[]
+        {
+            new(0, "base.rgba", 2.5),
+            new(4, "base.rgba", 1.5),
+        };
+        var basic = BuildBuildingLayer();
+        return new BuildingLayerSet(basic.Buildings, basic.MeshChunks, new BuildingTextureSet(files, bindings));
+    }
+
+    private sealed class EmptyPayloadProvider : IMapPackagePayloadProvider
+    {
+        public float[] GetHeights(MapPackageLayerEntry entry) => [];
+        public byte[] GetMaterials(MapPackageLayerEntry entry) => [];
+        public byte[] GetMasks(MapPackageLayerEntry entry) => [];
+        public byte[] GetImagery(MapPackageLayerEntry entry) => [];
+        public byte[] GetRetainedSection(MapPackageRetainedEntry entry) => [];
+    }
+
+    private sealed class DirectoryPayloadProvider(string root) : IMapPackagePayloadProvider
+    {
+        private byte[] Read(string path) => File.ReadAllBytes(Path.Combine(root, path));
+        public float[] GetHeights(MapPackageLayerEntry entry)
+        {
+            Assert.True(MapPackageChunkCodec.TryDecodeHeights(Read(entry.Path), out var samples, out _));
+            return samples!;
+        }
+        public byte[] GetMaterials(MapPackageLayerEntry entry) => Read(entry.Path);
+        public byte[] GetMasks(MapPackageLayerEntry entry) => Read(entry.Path);
+        public byte[] GetImagery(MapPackageLayerEntry entry) => Read(entry.Path);
+        public byte[] GetRetainedSection(MapPackageRetainedEntry entry) => Read(entry.Path);
+        public byte[] GetBuildingMetadata(MapPackageBuildingsEntry entry) => Read(entry.Path);
+        public byte[] GetBuildingMesh(MapPackageBuildingMeshEntry entry) => Read(entry.Path);
+        public byte[] GetBuildingTexture(MapPackageBuildingTextureEntry entry) => [];
+    }
+
     [Fact]
     public void BuildingLayer_WritesVersionThreeAndReloadsWithIdenticalBytes()
     {
@@ -154,6 +340,69 @@ public sealed class MapPackageBuildingLayerTests
         var outOfRange = (byte[])bytes.Clone();
         BinaryPrimitives.WriteUInt32LittleEndian(outOfRange.AsSpan(outOfRange.Length - 4), 99u);
         Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DecodeMesh(outOfRange, 0, 0));
+    }
+
+    [Fact]
+    public void MeshEncode_WithTextureCoordinates_WritesVersionTwoAndRoundTrips()
+    {
+        var chunk = TextureCoordinateChunk();
+        var bytes = MapPackageBuildingCodec.EncodeMesh(chunk, includeTextureCoordinates: true);
+        Assert.Equal((uint)MapPackageBuildingCodec.MeshFormatVersion, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4)));
+        Assert.Equal(12 + 36 + (32 * 4) + (4 * 6), bytes.Length);
+
+        var decoded = MapPackageBuildingCodec.DecodeMesh(bytes, 0, 0);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(chunk.Segments[0].Vertices[i].U, decoded.Segments[0].Vertices[i].U, 6);
+            Assert.Equal(chunk.Segments[0].Vertices[i].V, decoded.Segments[0].Vertices[i].V, 6);
+        }
+    }
+
+    [Fact]
+    public void MeshDecode_AcceptsVersionOneWithZeroTextureCoordinates()
+    {
+        var chunk = TextureCoordinateChunk();
+        var decoded = MapPackageBuildingCodec.DecodeMesh(MapPackageBuildingCodec.EncodeMesh(chunk), 0, 0);
+
+        for (var i = 0; i < 4; i++)
+        {
+            var source = chunk.Segments[0].Vertices[i];
+            var result = decoded.Segments[0].Vertices[i];
+            Assert.Equal(source.X, result.X);
+            Assert.Equal(source.Y, result.Y);
+            Assert.Equal(source.Z, result.Z);
+            Assert.Equal(source.NormalX, result.NormalX);
+            Assert.Equal(source.NormalY, result.NormalY);
+            Assert.Equal(source.NormalZ, result.NormalZ);
+            Assert.Equal(0d, result.U);
+            Assert.Equal(0d, result.V);
+        }
+    }
+
+    [Fact]
+    public void MeshDecode_RejectsUnknownFormatVersion()
+    {
+        var bytes = MapPackageBuildingCodec.EncodeMesh(TextureCoordinateChunk(), includeTextureCoordinates: true);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), 3);
+
+        Assert.Contains("unsupported", Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DecodeMesh(bytes, 0, 0)).Message);
+    }
+
+    [Fact]
+    public void MeshDecode_RejectsNonFiniteTextureCoordinate()
+    {
+        var bytes = MapPackageBuildingCodec.EncodeMesh(TextureCoordinateChunk(), includeTextureCoordinates: true);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(12 + 36 + 24), 0x7FC00000);
+
+        Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DecodeMesh(bytes, 0, 0));
+    }
+
+    private static BuildingMeshChunk TextureCoordinateChunk()
+    {
+        var original = BuildBuildingLayer().MeshChunks[0].Segments[0];
+        var vertices = original.Vertices.Select((vertex, index) =>
+            new BuildingVertex(vertex.X, vertex.Y, vertex.Z, vertex.NormalX, vertex.NormalY, vertex.NormalZ, index == 0 ? 0.25d : 1.25d, index == 0 ? 1.75d : 2.5d)).ToArray();
+        return new BuildingMeshChunk(0, 0, [new BuildingMeshSegment(original.MaterialVariant, vertices, original.Indices, original.MinX, original.MinY, original.MinZ, original.MaxX, original.MaxY, original.MaxZ)]);
     }
 
     private static string WriteBuildingPackage(ScratchRoot scratch, string name)
@@ -331,7 +580,7 @@ public sealed class MapPackageBuildingLayerTests
         string.Join(";", attributes.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value));
 
     private static string VertexText(BuildingVertex vertex) =>
-        string.Join(" ", new[] { vertex.X, vertex.Y, vertex.Z, vertex.NormalX, vertex.NormalY, vertex.NormalZ }.Select(Bits));
+        string.Join(" ", new[] { vertex.X, vertex.Y, vertex.Z, vertex.NormalX, vertex.NormalY, vertex.NormalZ, vertex.U, vertex.V }.Select(Bits));
 
     private static string Bits(double value) => BitConverter.DoubleToInt64Bits(value).ToString("x16", CultureInfo.InvariantCulture);
 

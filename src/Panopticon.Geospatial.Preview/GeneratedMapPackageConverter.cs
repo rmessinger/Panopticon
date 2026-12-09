@@ -68,7 +68,8 @@ public static class GeneratedMapPackageConverter
         IReadOnlyList<BridgeRule>? bridgeRules = null,
         CancellationToken cancellationToken = default,
         IReadOnlyList<string>? selectedWaterSourceIds = null,
-        IReadOnlyList<RoadRule>? roadRules = null)
+        IReadOnlyList<RoadRule>? roadRules = null,
+        string? buildingTexturesDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
@@ -194,6 +195,23 @@ public static class GeneratedMapPackageConverter
             return Failed(buildingConflicts);
         }
 
+        // The building-texture opt-in is absent by default: no texture set is built and the package stays byte-for-byte the one the pre-texture converter produced.
+        if (buildingTexturesDirectory is not null)
+        {
+            if (buildings is null)
+            {
+                return Failed([Notice(GeneratedMapPackageDiagnosticCodes.BuildingTexturesInvalid, "The payload has no generated buildings to texture; no package was written.")]);
+            }
+
+            if (!GeneratedBuildingTextures.TryLoad(buildingTexturesDirectory, out var textures, out var textureError))
+            {
+                return Failed([Notice(GeneratedMapPackageDiagnosticCodes.BuildingTexturesInvalid, $"{textureError}; no package was written.")]);
+            }
+
+            buildings = new BuildingLayerSet(buildings.Buildings, buildings.MeshChunks, textures);
+            buildingDiagnostics = [.. buildingDiagnostics, Notice(GeneratedMapPackageDiagnosticCodes.BuildingTexturesApplied, $"Carried {textures.Files.Count} texture files, {textures.Files.Count - 1} base-colour maps, and {textures.Bindings.Count} material bindings.")];
+        }
+
         var (features, provenanceFeatures, dedupeDiagnostics, sourceConflicts) = DedupeFeatures(sourceFeatures);
 
         if (sourceConflicts.Count > 0)
@@ -309,6 +327,11 @@ public static class GeneratedMapPackageConverter
         if (waterPlans.Count > 0)
         {
             limitations = [.. limitations, WaterCarveLimitation];
+        }
+
+        if (buildingTexturesDirectory is not null)
+        {
+            limitations = [.. limitations, "Building textures carry base colour only; normal and roughness maps are not shipped."];
         }
 
         if (heightQuantizer.ChangedCount > 0)
