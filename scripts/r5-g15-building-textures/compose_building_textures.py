@@ -69,7 +69,13 @@ def shot_sources(shot):
     return sources
 
 
-def plan_targets(receipt, viewer_dir, version, date):
+def reference_path(viewer_dir, shot_name, version, date):
+    return os.path.join(
+        viewer_dir,
+        f"trackr-r5-g15-building-textures-reference-vs-{shot_name}-{version}-{date}.png")
+
+
+def plan_targets(receipt, viewer_dir, version, date, reference=None, reference_shot="street-brick"):
     plan = []
     for shot in receipt["shots"]:
         name = shot["name"]
@@ -80,6 +86,12 @@ def plan_targets(receipt, viewer_dir, version, date):
         for source in shot_sources(shot):
             plan.append({"target": os.path.join(frames_dir(viewer_dir, version), os.path.basename(source)),
                          "kind": "copy", "source": source})
+        if reference and name == reference_shot:
+            plan.append({"target": reference_path(viewer_dir, name, version, date),
+                         "kind": "reference-composite", "shot": shot, "date": date,
+                         "reference": reference})
+    if reference and not any(shot["name"] == reference_shot for shot in receipt["shots"]):
+        raise ValueError(f"reference shot not found in proof receipt: {reference_shot}")
     return plan
 
 
@@ -119,6 +131,46 @@ def build_composite(shot, date, crop):
     return canvas
 
 
+def reference_panel_size(reference):
+    width, height = reference.size
+    panel_height = round(PANEL * height / width)
+    return PANEL, panel_height
+
+
+def centre_crop_aspect(image, aspect):
+    width, height = image.size
+    current_aspect = width / height
+    if current_aspect > aspect:
+        cropped_width = round(height * aspect)
+        left = (width - cropped_width) // 2
+        return image.crop((left, 0, left + cropped_width, height))
+    cropped_height = round(width / aspect)
+    top = (height - cropped_height) // 2
+    return image.crop((0, top, width, top + cropped_height))
+
+
+def build_reference_composite(shot, date, reference_path):
+    reference = Image.open(reference_path).convert("RGB")
+    panel_size = reference_panel_size(reference)
+    reference = reference.resize(panel_size, Image.LANCZOS)
+    textured = Image.open(shot["textured"]["path"]).convert("RGB")
+    aspect = panel_size[0] / panel_size[1]
+    textured = centre_crop_aspect(textured, aspect).resize(panel_size, Image.LANCZOS)
+    canvas_height = PANEL_TOP + panel_size[1] + CAPTION_GAP + CAPTION_HEIGHT + BOTTOM_MARGIN
+    canvas = Image.new("RGB", (CANVAS_SIZE[0], canvas_height), BACKGROUND)
+    draw = ImageDraw.Draw(canvas)
+    header = f"Sedan buildings, {shot['name']}: R3-01 reference (left) versus Panopticon (right), {date}"
+    draw.text((MARGIN, 14), header, fill=HEADER_COLOR, font=ImageFont.load_default(20))
+    canvas.paste(reference, (MARGIN, PANEL_TOP))
+    right_x = MARGIN + PANEL + GAP
+    canvas.paste(textured, (right_x, PANEL_TOP))
+    caption_y = PANEL_TOP + panel_size[1] + CAPTION_GAP
+    font = ImageFont.load_default(16)
+    draw.text((MARGIN, caption_y), "R3-01 reference", fill=CAPTION_COLOR, font=font)
+    draw.text((right_x, caption_y), f"Panopticon {shot['name']}", fill=CAPTION_COLOR, font=font)
+    return canvas
+
+
 def execute_plan(plan):
     for directory in sorted({os.path.dirname(entry["target"]) for entry in plan}):
         os.makedirs(directory, exist_ok=True)
@@ -126,6 +178,8 @@ def execute_plan(plan):
     for entry in plan:
         if entry["kind"] == "copy":
             shutil.copyfile(entry["source"], entry["target"])
+        elif entry["kind"] == "reference-composite":
+            build_reference_composite(entry["shot"], entry["date"], entry["reference"]).save(entry["target"])
         else:
             build_composite(entry["shot"], entry["date"], entry["kind"] == "crop").save(entry["target"])
         written.append(entry["target"])
@@ -150,12 +204,21 @@ def main(argv=None):
                         help="date stamp in output file names, for example 20261209")
     parser.add_argument("--version", default="v1",
                         help="version token in output file names (default: v1)")
+    parser.add_argument("--reference",
+                        help="optional R3-01 reference image for a reference-versus-Panopticon composite")
+    parser.add_argument("--reference-shot", default="street-brick",
+                        help="shot name paired with --reference (default: street-brick)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print target paths without writing anything")
     args = parser.parse_args(argv)
 
     receipt = load_receipt(args.run)
-    plan = plan_targets(receipt, args.viewer_dir, args.version, args.date)
+    if args.reference and not os.path.isfile(args.reference):
+        parser.error(f"reference image not found: {args.reference}")
+    try:
+        plan = plan_targets(receipt, args.viewer_dir, args.version, args.date, args.reference, args.reference_shot)
+    except ValueError as error:
+        parser.error(str(error))
 
     if args.dry_run:
         for entry in plan:

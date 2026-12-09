@@ -17,6 +17,7 @@ spec.loader.exec_module(composer)
 DATE = "20261209"
 PLAIN_COLOR = (220, 40, 40)
 TEXTURED_COLOR = (40, 70, 220)
+REFERENCE_COLOR = (180, 120, 60)
 # Layout literals matching the script constants: 16 + 760 + 16 + 760 + 16 wide,
 # 48 + 8 + 760 + 4 + 24 + 8 tall.
 CANVAS = (1568, 852)
@@ -87,6 +88,14 @@ class ComposerTests(unittest.TestCase):
 
     def crop_path(self, name):
         return self.viewer / f"trackr-r5-g15-building-textures-{name}-crop-v1-{DATE}.png"
+
+    def reference_path(self, name="street-brick"):
+        return self.viewer / f"trackr-r5-g15-building-textures-reference-vs-{name}-v1-{DATE}.png"
+
+    def make_reference(self):
+        path = self.root / "r3-01-reference.png"
+        Image.new("RGB", (1024, 768), REFERENCE_COLOR).save(path)
+        return path
 
     def copies_dir(self):
         return self.viewer / "frames" / "r5-g15-building-textures-v1"
@@ -163,6 +172,52 @@ class ComposerTests(unittest.TestCase):
         self.assertFalse(self.viewer.exists())
         self.assertIn(f"would write: {self.full_path('aerial')}", output)
         self.assertIn(f"would write: {self.crop_path('aerial')}", output)
+
+    def test_reference_composite_uses_reference_and_textured_panels(self):
+        self.add_shot("street-brick")
+        self.write_receipt()
+        reference = self.make_reference()
+        status, output = self.run_main(extra=("--reference", str(reference)))
+        self.assertEqual(0, status)
+        target = self.reference_path()
+        self.assertIn(f"{target} ", output)
+        composite = Image.open(target)
+        self.assertEqual((1568, 662), composite.size)
+        self.assertEqual(REFERENCE_COLOR, composite.getpixel((composer.MARGIN, PANEL_TOP)))
+        self.assertEqual(REFERENCE_COLOR, composite.getpixel((composer.MARGIN + 759, PANEL_TOP + 569)))
+        right_x = composer.MARGIN + composer.PANEL + composer.GAP
+        self.assertEqual(TEXTURED_COLOR, composite.getpixel((right_x, PANEL_TOP)))
+        self.assertEqual(TEXTURED_COLOR, composite.getpixel((right_x + 759, PANEL_TOP + 569)))
+
+    def test_existing_reference_target_blocks_every_write(self):
+        self.add_shot("street-brick")
+        self.write_receipt()
+        reference = self.make_reference()
+        self.viewer.mkdir(parents=True)
+        blocker = self.reference_path()
+        blocker.write_bytes(b"existing reference")
+        before = sorted(str(path.relative_to(self.viewer)) for path in self.viewer.rglob("*"))
+        status, output = self.run_main(extra=("--reference", str(reference)))
+        self.assertEqual(2, status)
+        self.assertIn(f"exists: {blocker}", output)
+        self.assertEqual(before, sorted(str(path.relative_to(self.viewer)) for path in self.viewer.rglob("*")))
+        self.assertFalse(self.full_path("street-brick").exists())
+
+    def test_reference_target_is_in_dry_run_plan(self):
+        self.add_shot("street-brick")
+        self.write_receipt()
+        reference = self.make_reference()
+        status, output = self.run_main(extra=("--reference", str(reference), "--dry-run"))
+        self.assertEqual(0, status)
+        self.assertIn(f"would write: {self.reference_path()}", output)
+        self.assertFalse(self.viewer.exists())
+
+    def test_without_reference_no_reference_composite_is_written(self):
+        self.add_shot("street-brick")
+        self.write_receipt()
+        status, _ = self.run_main()
+        self.assertEqual(0, status)
+        self.assertFalse(self.reference_path().exists())
 
     def test_optional_frames_copied_when_present(self):
         self.add_shot("aerial", optional=True)
