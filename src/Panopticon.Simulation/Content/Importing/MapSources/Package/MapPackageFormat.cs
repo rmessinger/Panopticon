@@ -29,6 +29,10 @@ public static class MapPackageFormat
 
     public const string BuildingsMetadataPath = "buildings/buildings.json";
 
+    public const string BuildingTexturesPathPrefix = "buildings/textures/";
+
+    public static string BuildingTexturePath(string name) => BuildingTexturesPathPrefix + name;
+
     public static string BuildingMeshPath(int chunkX, int chunkY) =>
         $"buildings/chunk-{chunkX.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{chunkY.ToString(System.Globalization.CultureInfo.InvariantCulture)}.bin";
 

@@ -24,6 +24,23 @@ public sealed class MapInterchangeBuildingValidationTests
     }
 
     [Fact]
+    public void BuildingTextures_AreValidated()
+    {
+        var file = new BuildingTextureFile("surface", "buildings/textures/surface", "rgba8", 1, 1, [1, 2, 3, 4]);
+        var binding = new BuildingTextureBinding(0, "surface", 1, 1, 1, 1);
+        var basic = BuildLayer();
+        var valid = new BuildingLayerSet(basic.Buildings, basic.MeshChunks, new BuildingTextureSet([file], [binding]));
+        Assert.Empty(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), valid)));
+
+        Assert.Contains(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), WithTextures(valid, [binding with { Texture = "missing" }], [file]))), diagnostic => diagnostic.Code == MapInterchangeDiagnostic.BuildingLayer);
+        Assert.Contains(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), WithTextures(valid, [binding, binding], [file]))), diagnostic => diagnostic.Code == MapInterchangeDiagnostic.BuildingLayer);
+        Assert.Contains(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), WithTextures(valid, [binding], [file with { Bytes = [1] }]))), diagnostic => diagnostic.Code == MapInterchangeDiagnostic.BuildingLayer);
+    }
+
+    private static BuildingLayerSet WithTextures(BuildingLayerSet layer, IReadOnlyList<BuildingTextureBinding> bindings, IReadOnlyList<BuildingTextureFile> files) =>
+        new(layer.Buildings, layer.MeshChunks, new BuildingTextureSet(files, bindings));
+
+    [Fact]
     public void MeshSegment_NonFiniteTextureCoordinate_IsRejected()
     {
         var valid = WithLayer(BuildValidModel(), BuildLayer());
