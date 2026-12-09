@@ -3,9 +3,9 @@ using System.Numerics;
 
 namespace Panopticon.Graphics.Rendering;
 
-internal static class GeneratedBuildingPalette
+public static class GeneratedBuildingPalette
 {
-    // Variants 0..3 are wall and gable-end materials; 4..7 are roof materials. Colours are sRGB.
+    // Variants 0..3 are wall and gable-end materials; 4..7 are roof materials. Colours are sRGB and also serve as the average albedo targets of textured walls.
     private static readonly Vector3[] Colours =
     [
         new(0.72f, 0.64f, 0.55f),
