@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
 using Panopticon.Geospatial.Grid;
@@ -46,6 +47,9 @@ internal static partial class SedanRoadsProofFlow
 
     /// <summary>Pixels of dilation around each projected corridor cell for terrain blending and filtering.</summary>
     private const int CorridorDilationPixels = 3;
+
+    // Metric cutover scale: proof distances are authored in legacy game units.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     private static readonly string[] Variants = ["roads-off", "roads-dirt", "roads-paved"];
 
@@ -246,8 +250,8 @@ internal static partial class SedanRoadsProofFlow
                     view.SetPitch(pitch);
                 }
 
-                view.SnapHeightAboveGround(shot.Height);
-                view.LookAt(new Vector3(shot.LookAt, 0f));
+                view.SnapHeightAboveGround(shot.Height * S);
+                view.LookAt(new Vector3(shot.LookAt * S, 0f));
                 for (var i = 0; i < 3; i++)
                 {
                     game.Panel.EnsureFrame(new Rectangle(0, 0, FrameSize, FrameSize));
@@ -295,7 +299,7 @@ internal static partial class SedanRoadsProofFlow
                 lookAt = new[] { shot.LookAt.X, shot.LookAt.Y },
                 size = FrameSize,
                 viewProjection = Rows(byVariant["roads-off"].ViewProjection),
-                cameraPosition = new[] { byVariant["roads-off"].Position.X, byVariant["roads-off"].Position.Y, byVariant["roads-off"].Position.Z },
+                cameraPosition = new[] { UnitConversionPolicy.UnscaleLength(byVariant["roads-off"].Position.X), UnitConversionPolicy.UnscaleLength(byVariant["roads-off"].Position.Y), UnitConversionPolicy.UnscaleLength(byVariant["roads-off"].Position.Z) },
                 frames = byVariant.ToDictionary(pair => pair.Key, pair => new { pair.Value.Path, pair.Value.Sha256, pair.Value.BrightShare }),
                 corridorMaskPixels = mask.Count(value => value),
                 corridorDilationPixels = CorridorDilationPixels,
@@ -353,7 +357,7 @@ internal static partial class SedanRoadsProofFlow
 
     private static Vector2? Project(Panopticon.Graphics.Cameras.Camera camera, Game game, float x, float y)
     {
-        var screen = camera.WorldToScreenPoint(new Vector3(x, y, game.TerrainLogic.GetGroundHeight(x, y)));
+        var screen = camera.WorldToScreenPoint(new Vector3(x * S, y * S, game.TerrainLogic.GetGroundHeight(x * S, y * S)));
         return screen.Z is < 0 or > 1 ? null : new Vector2(screen.X, screen.Y);
     }
 
