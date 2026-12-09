@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data;
 using Panopticon.Data.Map;
 using Panopticon.Mods.BuiltIn;
@@ -81,16 +82,21 @@ public sealed class InstalledPlayerStartContractTests(ITestOutputHelper output)
             {
                 var position = start.Position;
                 var terrain = heightMap.GetHeight(position.X, position.Y);
-                var delta = position.Z - terrain;
+                // The runtime reads meters; the contract rows and classification stay in game units, so unscale once here.
+                var gameX = (float)UnitConversionPolicy.UnscaleLength(position.X);
+                var gameY = (float)UnitConversionPolicy.UnscaleLength(position.Y);
+                var gameZ = (float)UnitConversionPolicy.UnscaleLength(position.Z);
+                var gameTerrain = (float)UnitConversionPolicy.UnscaleLength(terrain);
+                var delta = gameZ - gameTerrain;
                 rows.Add(new PlayerStartRow(
                     mapName,
                     WaypointName(start),
-                    position.X,
-                    position.Y,
-                    position.Z,
-                    terrain,
+                    gameX,
+                    gameY,
+                    gameZ,
+                    gameTerrain,
                     delta,
-                    Classify(position.Z, delta)));
+                    Classify(gameZ, delta)));
             }
         });
 
