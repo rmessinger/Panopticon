@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -121,7 +122,7 @@ public class GeoImportPackageCliTests
         Assert.Equal((ushort)4, map.PolygonTriggers!.Version);
         var trigger = Assert.Single(map.PolygonTriggers.Triggers);
         Assert.True(trigger.IsWater);
-        Assert.All(trigger.Points, point => Assert.Equal(12, point.Z));
+        Assert.All(trigger.Points, point => Assert.Equal((float)UnitConversionPolicy.ScaleLength(12), point.Z));
         Assert.Contains(Lines(standardOut), line => line.Contains("GEO-PKG-027", StringComparison.Ordinal)
             && line.Contains("method=survey", StringComparison.Ordinal)
             && line.Contains("evidence=operator-evidence", StringComparison.Ordinal)
@@ -252,7 +253,7 @@ public class GeoImportPackageCliTests
 
         var map = ToNativeMap(new PackageReader(optInPackage).Read());
         var trigger = Assert.Single(map.PolygonTriggers!.Triggers);
-        Assert.All(trigger.Points, point => Assert.Equal(12, point.Z));
+        Assert.All(trigger.Points, point => Assert.Equal((float)UnitConversionPolicy.ScaleLength(12), point.Z));
 
         var first = PackageMembers(firstPackage);
         var second = PackageMembers(secondPackage);

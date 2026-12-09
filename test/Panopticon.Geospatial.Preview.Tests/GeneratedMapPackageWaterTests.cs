@@ -9,6 +9,7 @@ using System.Threading;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -24,6 +25,9 @@ namespace Panopticon.Geospatial.Preview.Tests;
 
 public sealed class GeneratedMapPackageWaterTests
 {
+    // Metric cutover scale: fixture distances are authored in legacy game units; runtime values are meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const float FlatHeight = 1000f;
 
     private const int LatticeMax = 2 * ChunkLayout.IntervalsPerChunk;
@@ -140,10 +144,11 @@ public sealed class GeneratedMapPackageWaterTests
             var c = vertices[indices[index + 2]];
             totalArea += Math.Abs(((double)(b.X - a.X) * (c.Y - a.Y)) - ((double)(b.Y - a.Y) * (c.X - a.X))) / 2d;
             var centroid = (a + b + c) / 3f;
-            Assert.False(centroid.X > 39 && centroid.X < 61 && centroid.Y > 39 && centroid.Y < 61);
+            Assert.False(centroid.X > 39 * S && centroid.X < 61 * S && centroid.Y > 39 * S && centroid.Y < 61 * S);
         }
 
-        Assert.Equal(6000d, totalArea);
+        var expectedArea = UnitConversionPolicy.ScaleArea(6000d);
+        Assert.True(Math.Abs(totalArea - expectedArea) <= expectedArea * 1e-6, $"triangulated area {totalArea}, expected {expectedArea}.");
     }
 
     // A negative level needs a bed below zero, so the origin moves down until the bed fits.
