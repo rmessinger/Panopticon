@@ -75,23 +75,26 @@ def reference_path(viewer_dir, shot_name, version, date):
         f"trackr-r5-g15-building-textures-reference-vs-{shot_name}-{version}-{date}.png")
 
 
-def plan_targets(receipt, viewer_dir, version, date, reference=None, reference_shot="street-brick"):
+def plan_targets(receipt, viewer_dir, version, date, reference=None, reference_shot="street-brick",
+                 reference_only=False):
     plan = []
-    for shot in receipt["shots"]:
-        name = shot["name"]
-        plan.append({"target": composite_path(viewer_dir, name, version, date, False),
-                     "kind": "composite", "shot": shot, "date": date})
-        plan.append({"target": composite_path(viewer_dir, name, version, date, True),
-                     "kind": "crop", "shot": shot, "date": date})
-        for source in shot_sources(shot):
-            plan.append({"target": os.path.join(frames_dir(viewer_dir, version), os.path.basename(source)),
-                         "kind": "copy", "source": source})
-        if reference and name == reference_shot:
-            plan.append({"target": reference_path(viewer_dir, name, version, date),
-                         "kind": "reference-composite", "shot": shot, "date": date,
-                         "reference": reference})
-    if reference and not any(shot["name"] == reference_shot for shot in receipt["shots"]):
-        raise ValueError(f"reference shot not found in proof receipt: {reference_shot}")
+    if not reference_only:
+        for shot in receipt["shots"]:
+            name = shot["name"]
+            plan.append({"target": composite_path(viewer_dir, name, version, date, False),
+                         "kind": "composite", "shot": shot, "date": date})
+            plan.append({"target": composite_path(viewer_dir, name, version, date, True),
+                         "kind": "crop", "shot": shot, "date": date})
+            for source in shot_sources(shot):
+                plan.append({"target": os.path.join(frames_dir(viewer_dir, version), os.path.basename(source)),
+                             "kind": "copy", "source": source})
+    if reference:
+        shot = next((shot for shot in receipt["shots"] if shot["name"] == reference_shot), None)
+        if shot is None:
+            raise ValueError(f"reference shot not found in proof receipt: {reference_shot}")
+        plan.append({"target": reference_path(viewer_dir, shot["name"], version, date),
+                     "kind": "reference-composite", "shot": shot, "date": date,
+                     "reference": reference})
     return plan
 
 
@@ -137,25 +140,19 @@ def reference_panel_size(reference):
     return PANEL, panel_height
 
 
-def centre_crop_aspect(image, aspect):
+def top_crop_aspect(image, aspect):
     width, height = image.size
-    current_aspect = width / height
-    if current_aspect > aspect:
-        cropped_width = round(height * aspect)
-        left = (width - cropped_width) // 2
-        return image.crop((left, 0, left + cropped_width, height))
     cropped_height = round(width / aspect)
-    top = (height - cropped_height) // 2
-    return image.crop((0, top, width, top + cropped_height))
+    return image.crop((0, 0, width, min(height, cropped_height)))
 
 
 def build_reference_composite(shot, date, reference_path):
     reference = Image.open(reference_path).convert("RGB")
+    reference_aspect = reference.width / reference.height
     panel_size = reference_panel_size(reference)
     reference = reference.resize(panel_size, Image.LANCZOS)
     textured = Image.open(shot["textured"]["path"]).convert("RGB")
-    aspect = panel_size[0] / panel_size[1]
-    textured = centre_crop_aspect(textured, aspect).resize(panel_size, Image.LANCZOS)
+    textured = top_crop_aspect(textured, reference_aspect).resize(panel_size, Image.LANCZOS)
     canvas_height = PANEL_TOP + panel_size[1] + CAPTION_GAP + CAPTION_HEIGHT + BOTTOM_MARGIN
     canvas = Image.new("RGB", (CANVAS_SIZE[0], canvas_height), BACKGROUND)
     draw = ImageDraw.Draw(canvas)
@@ -208,6 +205,8 @@ def main(argv=None):
                         help="optional R3-01 reference image for a reference-versus-Panopticon composite")
     parser.add_argument("--reference-shot", default="street-brick",
                         help="shot name paired with --reference (default: street-brick)")
+    parser.add_argument("--reference-only", action="store_true",
+                        help="write only the reference composite (requires --reference)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print target paths without writing anything")
     args = parser.parse_args(argv)
@@ -215,8 +214,11 @@ def main(argv=None):
     receipt = load_receipt(args.run)
     if args.reference and not os.path.isfile(args.reference):
         parser.error(f"reference image not found: {args.reference}")
+    if args.reference_only and not args.reference:
+        parser.error("--reference-only requires --reference")
     try:
-        plan = plan_targets(receipt, args.viewer_dir, args.version, args.date, args.reference, args.reference_shot)
+        plan = plan_targets(receipt, args.viewer_dir, args.version, args.date, args.reference, args.reference_shot,
+                            args.reference_only)
     except ValueError as error:
         parser.error(str(error))
 
