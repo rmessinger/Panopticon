@@ -19,13 +19,16 @@ public sealed class TerrainDecalMesherTests
         var map = MapFile.CreateEmpty(8, 8, 1, 0);
         map.HeightMapData.Elevations[4, 4] = 3;
         var heights = new HeightMap(map.HeightMapData);
-        var mesh = TerrainDecalMesher.BuildShadow(heights, new Vector2(30, 30), new Vector2(10, 10));
-        Assert.Equal(new Vector2(0, 0), mesh.Vertices[0].UV);
-        Assert.Equal(new Vector2(1, 1), mesh.Vertices[^1].UV);
-        Assert.Equal(20, mesh.Vertices.Min(vertex => vertex.Position.X));
-        Assert.Equal(40, mesh.Vertices.Max(vertex => vertex.Position.X));
-        Assert.Equal(20, mesh.Vertices.Min(vertex => vertex.Position.Y));
-        Assert.Equal(40, mesh.Vertices.Max(vertex => vertex.Position.Y));
+        var center = new Vector2(30 * Scale, 30 * Scale);
+        var halfExtents = new Vector2(10 * Scale, 10 * Scale);
+        var mesh = TerrainDecalMesher.BuildShadow(heights, center, halfExtents);
+        // Metric float noise can leave the last corner a few ULPs past 1.
+        Assert.True((mesh.Vertices[0].UV - new Vector2(0, 0)).Length() <= 1e-6f, $"First UV was {mesh.Vertices[0].UV}.");
+        Assert.True((mesh.Vertices[^1].UV - new Vector2(1, 1)).Length() <= 1e-6f, $"Last UV was {mesh.Vertices[^1].UV}.");
+        Assert.Equal(center.X - halfExtents.X, mesh.Vertices.Min(vertex => vertex.Position.X));
+        Assert.Equal(center.X + halfExtents.X, mesh.Vertices.Max(vertex => vertex.Position.X));
+        Assert.Equal(center.Y - halfExtents.Y, mesh.Vertices.Min(vertex => vertex.Position.Y));
+        Assert.Equal(center.Y + halfExtents.Y, mesh.Vertices.Max(vertex => vertex.Position.Y));
         foreach (var vertex in mesh.Vertices)
         {
             Assert.Equal(heights.GetHeight(vertex.Position.X, vertex.Position.Y) + heights.VerticalScale / 10f, vertex.Position.Z);
