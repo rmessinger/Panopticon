@@ -32,6 +32,16 @@ public sealed class RoadTemplate : BaseAsset
         SetNameAndInstanceId(nameof(RoadTemplate), name);
     }
 
+    /// <summary>
+    /// Used in unit tests.
+    /// </summary>
+    internal RoadTemplate(string name, float roadWidth, float roadWidthInTexture)
+        : this(name)
+    {
+        RoadWidth = roadWidth;
+        RoadWidthInTexture = roadWidthInTexture;
+    }
+
     public LazyAssetReference<TextureAsset> Texture { get; private set; }
     public float RoadWidth { get; private set; }
     public float RoadWidthInTexture { get; private set; }

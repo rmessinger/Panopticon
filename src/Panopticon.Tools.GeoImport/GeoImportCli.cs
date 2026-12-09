@@ -320,6 +320,15 @@ public static class GeoImportCli
             return OperationalFailureExit;
         }
 
+        if (!TryParseRoadRules(options, out var roadRules, out var roadError))
+        {
+            errorOut.WriteLine(NormalizeWhitespace($"{GeneratedMapPackageDiagnosticCodes.RoadSelectionInvalid}: {roadError}"));
+            errorOut.WriteLine(
+                NormalizeWhitespace(
+                    $"package failed: the published payload at {options.PayloadDirectory} is unchanged"));
+            return OperationalFailureExit;
+        }
+
         try
         {
             var diagnostics = new GeoDiagnosticBag();
@@ -364,6 +373,23 @@ public static class GeoImportCli
                     }
                 }
 
+                if (roadRules is not null)
+                {
+                    var payloadSources = reader.Metadata.Features.Select(feature => feature.SourceId).ToHashSet(StringComparer.Ordinal);
+                    var missing = roadRules.Select(rule => rule.SourceId).Where(sourceId => !payloadSources.Contains(sourceId)).ToArray();
+
+                    if (missing.Length > 0)
+                    {
+                        errorOut.WriteLine(
+                            NormalizeWhitespace(
+                                $"{GeneratedMapPackageDiagnosticCodes.RoadSelectionInvalid}: the payload has no features from road source(s) {string.Join(", ", missing)}"));
+                        errorOut.WriteLine(
+                            NormalizeWhitespace(
+                                $"package failed: the published payload at {options.PayloadDirectory} is unchanged"));
+                        return OperationalFailureExit;
+                    }
+                }
+
                 var result = GeneratedMapPackageConverter.Convert(
                     reader,
                     mapName,
@@ -372,7 +398,8 @@ public static class GeoImportCli
                     skirmishSlots,
                     bridgeRules,
                     cancellationToken: cancellationToken,
-                    selectedWaterSourceIds: selectedWaterSourceIds);
+                    selectedWaterSourceIds: selectedWaterSourceIds,
+                    roadRules: roadRules);
 
                 if (!result.Success || result.PackageRoot is null)
                 {
@@ -581,6 +608,52 @@ public static class GeoImportCli
         return true;
     }
 
+    // The road opt-in follows the bridge opt-in: absent means no road rules and unchanged packages.
+    private static bool TryParseRoadRules(PackageOptions options, out IReadOnlyList<RoadRule>? rules, out string? error)
+    {
+        rules = null;
+        error = null;
+
+        if (options.RoadSource is null)
+        {
+            if (options.RoadTemplate is not null || options.RoadTemplateAttribute is not null)
+            {
+                error = "--road-template and --road-template-attribute require --road-source";
+                return false;
+            }
+
+            return true;
+        }
+
+        var sourceIds = options.RoadSource.Split(';', StringSplitOptions.None);
+
+        if (sourceIds.Any(string.IsNullOrWhiteSpace))
+        {
+            error = "road source entries must not be blank";
+            return false;
+        }
+
+        if (options.RoadTemplateAttribute is { } attribute && string.IsNullOrWhiteSpace(attribute))
+        {
+            error = "the road template attribute must not be blank";
+            return false;
+        }
+
+        var template = options.RoadTemplate ?? RoadRule.DefaultRoadTemplate;
+
+        if (!RoadRule.VerifiedTemplateNames.Contains(template, StringComparer.Ordinal))
+        {
+            error = $"road template '{template}' is not one of the verified templates: {string.Join(", ", RoadRule.VerifiedTemplateNames)}";
+            return false;
+        }
+
+        rules = sourceIds
+            .Distinct(StringComparer.Ordinal)
+            .Select(sourceId => new RoadRule(sourceId, template, options.RoadTemplateAttribute))
+            .ToArray();
+        return true;
+    }
+
     /// <summary>One-line summary of the validated payload: identity, chunk counts, features, checks.</summary>
     private static void WriteSummary(GeneratedMapPayloadMetadata metadata, GeneratedMapPayloadReport report, TextWriter standardOut)
     {
@@ -742,5 +815,14 @@ public static class GeoImportCli
 
         [Option("bridge-template", HelpText = "Verified engine bridge template for --bridge-source; defaults to Concrete.")]
         public string? BridgeTemplate { get; set; }
+
+        [Option("road-source", HelpText = "Road source IDs as a semicolon-separated list; every line of those sources becomes native engine road segments.")]
+        public string? RoadSource { get; set; }
+
+        [Option("road-template", HelpText = "Verified engine road template for --road-source; defaults to TwoLane.")]
+        public string? RoadTemplate { get; set; }
+
+        [Option("road-template-attribute", HelpText = "Feature attribute that, when present, names the verified road template for that feature instead of --road-template.")]
+        public string? RoadTemplateAttribute { get; set; }
     }
 }

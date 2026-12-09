@@ -67,7 +67,8 @@ public static class GeneratedMapPackageConverter
         IReadOnlyList<GeneratedMapSkirmishSlot>? skirmishSlots = null,
         IReadOnlyList<BridgeRule>? bridgeRules = null,
         CancellationToken cancellationToken = default,
-        IReadOnlyList<string>? selectedWaterSourceIds = null)
+        IReadOnlyList<string>? selectedWaterSourceIds = null,
+        IReadOnlyList<RoadRule>? roadRules = null)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
@@ -250,12 +251,21 @@ public static class GeneratedMapPackageConverter
             gradedLandingCells = landingGradingCells;
         }
 
+        // The road opt-in is absent by default: no road segments are emitted and the package
+        // stays byte-for-byte the one the pre-road converter produced.
+        var roadObjects = new List<PlacedObject>();
+
+        if (roadRules is { Count: > 0 } && !TryBuildRoadSegments(sourceFeatures, roadRules, roadObjects, bridgeDiagnostics))
+        {
+            return Failed(bridgeDiagnostics);
+        }
+
         var interchange = new MapInterchange(
             MapInterchange.CurrentSchemaVersion,
             new MapIdentity(mapName, MapSourceKind.Generated, null),
             BuildLayout(grid, chunks, latticeWidth, latticeHeight, (uint)mapArea),
             BuildBlend(metadata),
-            BuildObjects(features, bridgeObjects, skirmishWaypoints),
+            BuildObjects(features, [.. bridgeObjects, .. roadObjects], skirmishWaypoints),
             BuildWaypoints(features),
             BuildProvenance(metadata, provenanceFeatures),
             BuildImportReport(payloadReport),
@@ -1499,6 +1509,128 @@ public static class GeneratedMapPackageConverter
                 GeneratedMapPackageDiagnosticCodes.BridgeDuplicatesIgnored,
                 $"Ignored {duplicates.Count} duplicate bridge emission(s) for source parts already bridged: {string.Join(", ", distinctDuplicates)}.",
                 distinctDuplicates));
+        }
+
+        return true;
+    }
+
+    // Road emission keeps the Scene3D pairing contract (Scene3D.LoadObjects pairs the
+    // RoadStart object at index i with the RoadEnd object at index i+1), one pair per line
+    // segment. Shared vertices snap to the same float32 position, so the engine topology
+    // joins the segments of one line and the lines that meet at a junction.
+    private static bool TryBuildRoadSegments(
+        IReadOnlyList<GeneratedFeature> features,
+        IReadOnlyList<RoadRule> rules,
+        List<PlacedObject> objects,
+        List<GeneratedMapPackageNotice> diagnostics)
+    {
+        foreach (var rule in rules)
+        {
+            if (!RoadRule.VerifiedTemplateNames.Contains(rule.RoadTemplate, StringComparer.Ordinal))
+            {
+                diagnostics.Add(Notice(
+                    GeneratedMapPackageDiagnosticCodes.RoadTemplateInvalid,
+                    $"Road rule for source '{rule.SourceId}' names the unverified road template '{rule.RoadTemplate}'; no package was written."));
+                return false;
+            }
+        }
+
+        var segmentsPerTemplate = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var skipped = new List<string>();
+        var seen = new HashSet<(string SourceId, string StableId)>();
+
+        foreach (var feature in features)
+        {
+            var rule = rules.FirstOrDefault(candidate => string.Equals(candidate.SourceId, feature.SourceId, StringComparison.Ordinal));
+
+            if (rule is null || !seen.Add((feature.SourceId, StableIdOf(feature))))
+            {
+                continue;
+            }
+
+            var template = rule.RoadTemplate;
+
+            if (rule.TemplateAttribute is { } attribute && feature.Attributes.TryGetValue(attribute, out var named))
+            {
+                if (!RoadRule.VerifiedTemplateNames.Contains(named, StringComparer.Ordinal))
+                {
+                    diagnostics.Add(new GeneratedMapPackageNotice(
+                        GeneratedMapPackageDiagnosticCodes.RoadTemplateInvalid,
+                        $"Road feature '{StableIdOf(feature)}' names the unverified road template '{named}' in attribute '{attribute}'; no package was written.",
+                        [StableIdOf(feature)]));
+                    return false;
+                }
+
+                template = named;
+            }
+
+            if (feature.Geometry is not GeoLineString line)
+            {
+                skipped.Add($"{StableIdOf(feature)} ({feature.Geometry.GetType().Name} geometry)");
+                continue;
+            }
+
+            var points = new List<(float X, float Y)>(line.Positions.Count);
+
+            foreach (var position in line.Positions)
+            {
+                var point = ((float)position.Coordinate.X, (float)position.Coordinate.Y);
+
+                if (points.Count == 0 || points[^1] != point)
+                {
+                    points.Add(point);
+                }
+            }
+
+            if (points.Count < 2)
+            {
+                skipped.Add($"{StableIdOf(feature)} ({points.Count} distinct point(s))");
+                continue;
+            }
+
+            for (var index = 1; index < points.Count; index++)
+            {
+                var (startX, startY) = points[index - 1];
+                var (endX, endY) = points[index];
+                var orientation = MathF.Atan2(endY - startY, endX - startX);
+                var name = $"Road_{StableIdOf(feature)}_{index.ToString(CultureInfo.InvariantCulture)}";
+
+                objects.Add(new PlacedObject(
+                    $"{name}_Start",
+                    GameXy(startX),
+                    GameXy(startY),
+                    GameZ(0d),
+                    orientation,
+                    new AssetReference(LegacyAssetScope, template),
+                    (uint)Panopticon.Data.Map.RoadType.Start,
+                    new Dictionary<string, MapPropertyValue>()));
+                objects.Add(new PlacedObject(
+                    $"{name}_End",
+                    GameXy(endX),
+                    GameXy(endY),
+                    GameZ(0d),
+                    orientation,
+                    new AssetReference(LegacyAssetScope, template),
+                    (uint)Panopticon.Data.Map.RoadType.End,
+                    new Dictionary<string, MapPropertyValue>()));
+            }
+
+            segmentsPerTemplate[template] = segmentsPerTemplate.GetValueOrDefault(template) + points.Count - 1;
+        }
+
+        if (segmentsPerTemplate.Count > 0)
+        {
+            var counts = string.Join(", ", segmentsPerTemplate.Select(entry => $"{entry.Key} {entry.Value.ToString(CultureInfo.InvariantCulture)}"));
+            diagnostics.Add(Notice(
+                GeneratedMapPackageDiagnosticCodes.RoadSegmentsEmitted,
+                $"Emitted {segmentsPerTemplate.Values.Sum().ToString(CultureInfo.InvariantCulture)} road segment(s) ({counts})."));
+        }
+
+        if (skipped.Count > 0)
+        {
+            diagnostics.Add(Notice(
+                GeneratedMapPackageDiagnosticCodes.RoadFeaturesSkipped,
+                $"Skipped {skipped.Count.ToString(CultureInfo.InvariantCulture)} road feature(s): {string.Join(", ", skipped)}."));
         }
 
         return true;

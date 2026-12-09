@@ -635,7 +635,142 @@ public class GeoImportPackageCliTests
         Assert.Contains(Lines(errorOut), line => line.StartsWith("package failed: ", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Package_RoadSource_EmitsOnePairPerSegmentWithSharedJunctionPositions()
+    {
+        using var scratch = new CliScratchRoot();
+        StageRoadPayload(scratch.Root, "DirtPath1");
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--name", "roads", "--road-source", "roads", "--road-template", "TwoLaneDarkDotted", "--road-template-attribute", "roadTemplate"],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.True(exitCode == 0, errorOut.ToString());
+        var lines = Lines(standardOut);
+        Assert.Contains(lines, line => line.Contains("GEO-PKG-033", StringComparison.Ordinal) && line.Contains("3 road segment(s) (DirtPath1 1, TwoLaneDarkDotted 2)", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.Contains("GEO-PKG-034", StringComparison.Ordinal) && line.Contains("road-point", StringComparison.Ordinal));
+        var objects = new PackageReader(package).Read().Objects!.Objects;
+        Assert.Equal(6, objects.Count);
+
+        for (var index = 0; index < objects.Count; index += 2)
+        {
+            Assert.Equal((uint)RoadType.Start, objects[index].RoadType);
+            Assert.Equal((uint)RoadType.End, objects[index + 1].RoadType);
+            Assert.Equal(objects[index].Type.Name, objects[index + 1].Type.Name);
+            Assert.Equal(0d, objects[index].Z.Value);
+        }
+
+        Assert.Equal(["TwoLaneDarkDotted", "TwoLaneDarkDotted", "DirtPath1"], objects.Where((_, index) => index % 2 == 0).Select(placed => placed.Type.Name));
+        Assert.Equal((40d, 40d), (objects[1].X.Value, objects[1].Y.Value));
+        Assert.Equal((40d, 40d), (objects[2].X.Value, objects[2].Y.Value));
+        Assert.Equal((40d, 40d), (objects[4].X.Value, objects[4].Y.Value));
+    }
+
+    [Fact]
+    public void Package_WithoutRoadSource_PlacesNoRoadsAndOnlyObjectsDiffer()
+    {
+        using var scratch = new CliScratchRoot();
+        StageRoadPayload(scratch.Root, "DirtPath1");
+        var payload = Path.Combine(scratch.Root, "payload");
+        var off = Path.Combine(scratch.Root, "off");
+        var on = Path.Combine(scratch.Root, "on");
+
+        Assert.Equal(0, GeoImportCli.Run(["package", "--payload", payload, "--out", off, "--name", "roads"], new StringWriter(), new StringWriter(), CancellationToken.None, KnownCatalog));
+        Assert.Equal(0, GeoImportCli.Run(["package", "--payload", payload, "--out", on, "--name", "roads", "--road-source", "roads"], new StringWriter(), new StringWriter(), CancellationToken.None, KnownCatalog));
+
+        Assert.Empty(new PackageReader(off).Read().Objects?.Objects ?? []);
+        Assert.All(new PackageReader(on).Read().Objects!.Objects, placed => Assert.Equal(RoadRule.DefaultRoadTemplate, placed.Type.Name));
+        var offMembers = PackageMembers(off);
+        var onMembers = PackageMembers(on);
+        Assert.Equal(offMembers.Keys.Where(name => name.StartsWith("layers/", StringComparison.Ordinal)), onMembers.Keys.Where(name => name.StartsWith("layers/", StringComparison.Ordinal)));
+        Assert.All(
+            offMembers.Where(pair => pair.Key.StartsWith("layers/", StringComparison.Ordinal)),
+            pair => Assert.Equal(pair.Value, onMembers[pair.Key]));
+    }
+
+    [Fact]
+    public void Package_RoadFeatureNamingAnUnverifiedTemplate_FailsWithoutPublishing()
+    {
+        using var scratch = new CliScratchRoot();
+        StageRoadPayload(scratch.Root, "dirtpath1");
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--road-source", "roads", "--road-template-attribute", "roadTemplate"],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.NotEqual(0, exitCode);
+        Assert.False(Directory.Exists(package));
+        Assert.Contains(Lines(errorOut), line => line.Contains("GEO-PKG-035", StringComparison.Ordinal) && line.Contains("'dirtpath1'", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("missing-source", null, null, "no features from road source(s) missing-source")]
+    [InlineData("roads;;other", null, null, "must not be blank")]
+    [InlineData("roads", "NoSuchRoad", null, "is not one of the verified templates")]
+    [InlineData("roads", null, " ", "attribute must not be blank")]
+    [InlineData(null, "TwoLane", null, "require --road-source")]
+    [InlineData(null, null, "roadTemplate", "require --road-source")]
+    public void Package_InvalidRoadSelection_FailsWithTypedDiagnosticWithoutPublishing(string? sourceIds, string? template, string? attribute, string expected)
+    {
+        using var scratch = new CliScratchRoot();
+        StageRoadPayload(scratch.Root, "DirtPath1");
+        var package = Path.Combine(scratch.Root, "package");
+        var args = new List<string> { "package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package };
+        if (sourceIds is not null)
+        {
+            args.AddRange(["--road-source", sourceIds]);
+        }
+
+        if (template is not null)
+        {
+            args.AddRange(["--road-template", template]);
+        }
+
+        if (attribute is not null)
+        {
+            args.AddRange(["--road-template-attribute", attribute]);
+        }
+
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(args.ToArray(), standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(string.Empty, standardOut.ToString());
+        Assert.False(Directory.Exists(package));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("GEO-PKG-036:", StringComparison.Ordinal) && line.Contains(expected, StringComparison.Ordinal));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("package failed: ", StringComparison.Ordinal));
+    }
+
+    private static void StageRoadPayload(string root, string pathTemplate)
+    {
+        StagePayload(
+            root,
+            [
+                new(GeneratedFeatureKind.Annotation, Line((20d, 40d), (40d, 40d), (40d, 40d), (60d, 60d)), "roads", "road-main", "roads/road-main#0", -1),
+                new(GeneratedFeatureKind.Annotation, Line((40d, 40d), (40d, 80d)), "roads", "road-path", "roads/road-path#0", -1, new Dictionary<string, string> { ["roadTemplate"] = pathTemplate }),
+                new(GeneratedFeatureKind.Annotation, Line((10d, 10d), (10d, 10d)), "roads", "road-point", "roads/road-point#0", -1),
+            ]);
+    }
+
     private static void StageBridgePayload(string root)
+    {
+        StagePayload(
+            root,
+            [
+                new(GeneratedFeatureKind.Annotation, Line((20d, 40d), (60d, 40d)), "bridges", "bridge-straight", "bridges/bridge-straight#0", -1),
+                new(GeneratedFeatureKind.Annotation, Line((20d, 80d), (40d, 90d), (60d, 80d)), "bridges", "bridge-bent", "bridges/bridge-bent#0", -1),
+            ]);
+    }
+
+    private static void StagePayload(string root, List<GeneratedFeature> features)
     {
         var payloadRoot = Path.Combine(root, "payload");
         var diagnostics = new GeoDiagnosticBag();
@@ -650,11 +785,6 @@ public class GeoImportPackageCliTests
         Assert.NotNull(materials);
         Assert.NotNull(masks);
 
-        var features = new List<GeneratedFeature>
-        {
-            new(GeneratedFeatureKind.Annotation, Line((20d, 40d), (60d, 40d)), "bridges", "bridge-straight", "bridges/bridge-straight#0", -1),
-            new(GeneratedFeatureKind.Annotation, Line((20d, 80d), (40d, 90d), (60d, 80d)), "bridges", "bridge-bent", "bridges/bridge-bent#0", -1),
-        };
         var descriptors = new List<PayloadChunkDescriptor> { new(0, 0, terrain!, materials!, masks!, null) };
         var metadata = new GeneratedMapPayloadMetadata(
             new PayloadGridDefinition(1, 1, ReaderTestSupport.Transform(), ReaderTestSupport.PlayableArea(1, 1), null, new SlopeThresholds(45d, 15d)),
