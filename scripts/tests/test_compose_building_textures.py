@@ -174,7 +174,7 @@ class ComposerTests(unittest.TestCase):
         self.assertIn(f"would write: {self.crop_path('aerial')}", output)
 
     def test_reference_composite_uses_reference_and_textured_panels(self):
-        self.add_shot("street-brick")
+        self.add_shot("street-brick", gradient=True)
         self.write_receipt()
         reference = self.make_reference()
         status, output = self.run_main(extra=("--reference", str(reference)))
@@ -186,8 +186,10 @@ class ComposerTests(unittest.TestCase):
         self.assertEqual(REFERENCE_COLOR, composite.getpixel((composer.MARGIN, PANEL_TOP)))
         self.assertEqual(REFERENCE_COLOR, composite.getpixel((composer.MARGIN + 759, PANEL_TOP + 569)))
         right_x = composer.MARGIN + composer.PANEL + composer.GAP
-        self.assertEqual(TEXTURED_COLOR, composite.getpixel((right_x, PANEL_TOP)))
-        self.assertEqual(TEXTURED_COLOR, composite.getpixel((right_x + 759, PANEL_TOP + 569)))
+        textured = Image.open(self.frames_dir / "street-brick-textured.png")
+        expected = textured.crop((0, 0, 200, 150)).resize((760, 570), Image.LANCZOS)
+        actual = composite.crop((right_x, PANEL_TOP, right_x + 760, PANEL_TOP + 570))
+        self.assertIsNone(ImageChops.difference(expected, actual).getbbox())
 
     def test_existing_reference_target_blocks_every_write(self):
         self.add_shot("street-brick")
@@ -197,11 +199,29 @@ class ComposerTests(unittest.TestCase):
         blocker = self.reference_path()
         blocker.write_bytes(b"existing reference")
         before = sorted(str(path.relative_to(self.viewer)) for path in self.viewer.rglob("*"))
-        status, output = self.run_main(extra=("--reference", str(reference)))
+        status, output = self.run_main(extra=("--reference", str(reference), "--reference-only"))
         self.assertEqual(2, status)
         self.assertIn(f"exists: {blocker}", output)
         self.assertEqual(before, sorted(str(path.relative_to(self.viewer)) for path in self.viewer.rglob("*")))
         self.assertFalse(self.full_path("street-brick").exists())
+
+    def test_reference_only_writes_exactly_one_file(self):
+        self.add_shot("street-brick")
+        self.write_receipt()
+        reference = self.make_reference()
+        status, output = self.run_main(extra=("--reference", str(reference), "--reference-only"))
+        self.assertEqual(0, status)
+        self.assertIn(f"{self.reference_path()} ", output)
+        self.assertEqual([self.reference_path()], [path for path in self.viewer.rglob("*") if path.is_file()])
+
+    def test_reference_only_dry_run_lists_only_the_reference_composite(self):
+        self.add_shot("street-brick")
+        self.write_receipt()
+        reference = self.make_reference()
+        status, output = self.run_main(extra=("--reference", str(reference), "--reference-only", "--dry-run"))
+        self.assertEqual(0, status)
+        self.assertEqual([f"would write: {self.reference_path()}"], output.strip().splitlines())
+        self.assertFalse(self.viewer.exists())
 
     def test_reference_target_is_in_dry_run_plan(self):
         self.add_shot("street-brick")
