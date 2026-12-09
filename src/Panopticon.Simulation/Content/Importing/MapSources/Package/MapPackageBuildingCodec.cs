@@ -16,7 +16,11 @@ public static class MapPackageBuildingCodec
 {
     public const int DocumentVersion = 1;
 
-    public const int MeshFormatVersion = 1;
+    /// <summary>Version 1 stores position and normal in 24-byte vertices.</summary>
+    public const int LegacyMeshFormatVersion = 1;
+
+    /// <summary>Version 2 adds U and V in 32-byte vertices.</summary>
+    public const int MeshFormatVersion = 2;
 
     public const int MaxSegmentsPerChunk = 4096;
 
@@ -30,7 +34,9 @@ public static class MapPackageBuildingCodec
 
     private const int SegmentHeaderBytes = 36;
 
-    private const int VertexBytes = 24;
+    private const int LegacyVertexBytes = 24;
+
+    private const int VertexBytes = 32;
 
     private const int IndexBytes = 4;
 
@@ -92,7 +98,10 @@ public static class MapPackageBuildingCodec
         }
     }
 
-    public static byte[] EncodeMesh(BuildingMeshChunk chunk)
+    public static byte[] EncodeMesh(BuildingMeshChunk chunk) => EncodeMesh(chunk, includeTextureCoordinates: false);
+
+    /// <summary>When true, writes version 2 with texture coordinates; false writes the version 1 layout (position and normal only).</summary>
+    public static byte[] EncodeMesh(BuildingMeshChunk chunk, bool includeTextureCoordinates)
     {
         ArgumentNullException.ThrowIfNull(chunk);
         var segments = chunk.Segments;
@@ -111,11 +120,12 @@ public static class MapPackageBuildingCodec
         }
 
         ValidateChunkTotals(vertexTotal, indexTotal);
-        var total = ExpectedLength(segments.Count, vertexTotal, indexTotal);
+        var vertexBytes = includeTextureCoordinates ? VertexBytes : LegacyVertexBytes;
+        var total = ExpectedLength(segments.Count, vertexTotal, indexTotal, vertexBytes);
         var buffer = new byte[total];
         var span = buffer.AsSpan();
         MeshMagic.CopyTo(buffer, 0);
-        BinaryPrimitives.WriteUInt32LittleEndian(span[4..], MeshFormatVersion);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[4..], includeTextureCoordinates ? (uint)MeshFormatVersion : (uint)LegacyMeshFormatVersion);
         BinaryPrimitives.WriteUInt32LittleEndian(span[8..], (uint)segments.Count);
         var offset = MeshHeaderBytes;
         foreach (var segment in segments)
@@ -138,6 +148,11 @@ public static class MapPackageBuildingCodec
                 WriteFloat(span, ref offset, vertex.NormalX);
                 WriteFloat(span, ref offset, vertex.NormalY);
                 WriteFloat(span, ref offset, vertex.NormalZ);
+                if (includeTextureCoordinates)
+                {
+                    WriteFloat(span, ref offset, vertex.U);
+                    WriteFloat(span, ref offset, vertex.V);
+                }
             }
 
             foreach (var index in segment.Indices)
@@ -159,10 +174,12 @@ public static class MapPackageBuildingCodec
         }
 
         var formatVersion = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4));
-        if (formatVersion != MeshFormatVersion)
+        if (formatVersion is not (LegacyMeshFormatVersion or MeshFormatVersion))
         {
-            throw new FormatException($"Mesh format version {formatVersion} is unsupported; expected {MeshFormatVersion}.");
+            throw new FormatException($"Mesh format version {formatVersion} is unsupported; expected {LegacyMeshFormatVersion} or {MeshFormatVersion}.");
         }
+
+        var vertexBytes = formatVersion == MeshFormatVersion ? VertexBytes : LegacyVertexBytes;
 
         var segmentCount = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8));
         if (segmentCount is < 1 or > MaxSegmentsPerChunk)
@@ -195,10 +212,10 @@ public static class MapPackageBuildingCodec
             vertexTotal += vertexCount;
             indexTotal += indexCount;
             ValidateChunkTotals(vertexTotal, indexTotal);
-            walk += SegmentHeaderBytes + (long)vertexCount * VertexBytes + (long)indexCount * IndexBytes;
+            walk += SegmentHeaderBytes + (long)vertexCount * vertexBytes + (long)indexCount * IndexBytes;
         }
 
-        var expected = ExpectedLength((int)segmentCount, vertexTotal, indexTotal);
+        var expected = ExpectedLength((int)segmentCount, vertexTotal, indexTotal, vertexBytes);
         if (bytes.Length != expected || walk != expected)
         {
             throw new FormatException($"Mesh file length {bytes.Length} does not match the declared layout length {expected}.");
@@ -225,7 +242,7 @@ public static class MapPackageBuildingCodec
             var maxZ = double.NegativeInfinity;
             for (var v = 0; v < vertexCount; v++)
             {
-                var vertexSpan = bytes.AsSpan(cursor + v * VertexBytes, VertexBytes);
+                var vertexSpan = bytes.AsSpan(cursor + v * vertexBytes, vertexBytes);
                 var x = ReadFloat(vertexSpan);
                 var y = ReadFloat(vertexSpan[4..]);
                 var z = ReadFloat(vertexSpan[8..]);
@@ -237,7 +254,9 @@ public static class MapPackageBuildingCodec
                     throw new FormatException($"Mesh segment {s} vertex {v} has a zero-length normal.");
                 }
 
-                vertices[v] = new BuildingVertex(x, y, z, nx, ny, nz);
+                var u = formatVersion == MeshFormatVersion ? ReadFloat(vertexSpan[24..]) : 0d;
+                var textureV = formatVersion == MeshFormatVersion ? ReadFloat(vertexSpan[28..]) : 0d;
+                vertices[v] = new BuildingVertex(x, y, z, nx, ny, nz, u, textureV);
                 minX = Math.Min(minX, x);
                 minY = Math.Min(minY, y);
                 minZ = Math.Min(minZ, z);
@@ -252,7 +271,7 @@ public static class MapPackageBuildingCodec
                 throw new FormatException($"Mesh segment {s} header bounds do not equal the widened vertex bounds.");
             }
 
-            cursor += vertexCount * VertexBytes;
+            cursor += vertexCount * vertexBytes;
             var indices = new uint[indexCount];
             for (var i = 0; i < indexCount; i++)
             {
@@ -310,8 +329,8 @@ public static class MapPackageBuildingCodec
         }
     }
 
-    private static long ExpectedLength(int segmentCount, long vertexTotal, long indexTotal) =>
-        checked(MeshHeaderBytes + (long)segmentCount * SegmentHeaderBytes + vertexTotal * VertexBytes + indexTotal * IndexBytes);
+    private static long ExpectedLength(int segmentCount, long vertexTotal, long indexTotal, int vertexBytes) =>
+        checked(MeshHeaderBytes + (long)segmentCount * SegmentHeaderBytes + vertexTotal * vertexBytes + indexTotal * IndexBytes);
 
     private static void WriteFloat(Span<byte> span, ref int offset, double value)
     {

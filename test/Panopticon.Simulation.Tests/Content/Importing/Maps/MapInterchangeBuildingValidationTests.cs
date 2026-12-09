@@ -24,6 +24,23 @@ public sealed class MapInterchangeBuildingValidationTests
     }
 
     [Fact]
+    public void MeshSegment_NonFiniteTextureCoordinate_IsRejected()
+    {
+        var valid = WithLayer(BuildValidModel(), BuildLayer());
+        Assert.Empty(MapInterchangeValidator.Validate(valid));
+
+        var segment = BuildSegment(vertices:
+        [
+            new BuildingVertex(0, 0, 0, 0, 0, 1, double.NaN, 0),
+            Vertex(10, 0, 0),
+            Vertex(10, 8, 5),
+        ]);
+        var diagnostics = MapInterchangeValidator.Validate(WithSegment(segment));
+
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Message.Contains("texture coordinate", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void NullBuildingLayerIsSkipped()
     {
         Assert.Null(BuildValidModel().Buildings);
@@ -312,8 +329,8 @@ public sealed class MapInterchangeBuildingValidationTests
         attributes["building"] = "mutated";
 
         Assert.Empty(MapInterchangeValidator.Validate(model));
-        Assert.Equal(1, model.Buildings!.Buildings.Count);
-        Assert.Equal(1, model.Buildings.MeshChunks.Count);
+        Assert.Single(model.Buildings!.Buildings);
+        Assert.Single(model.Buildings.MeshChunks);
         Assert.Equal("yes", model.Buildings.Buildings[0].Attributes["building"]);
     }
 
