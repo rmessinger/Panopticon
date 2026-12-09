@@ -514,6 +514,13 @@ frame (ambient particles, water shimmer). For behavior-level A/B verification co
 trajectories instead (bit-identical when the simulation is unchanged); reserve pixel diffs for
 controlled scenes without ambient effects.
 
+Generated-building proofs gate frame changes on building surfaces by rasterizing mesh triangles
+with the shot camera; segment variants 0 to 3 are walls, and 4 to 7 are roofs. Surface classes are
+eroded by 2 pixels before luminance statistics, and scrolling water is excluded from change counts.
+`test/Panopticon.Simulation.Tests/Tools/GeoImport/SedanBuildingTexturesProofFlow.cs` and
+`SedanBuildingTexturesProofSurfaces.cs` are the reference implementation. Diagnostic frames
+`<shot>-surface-classes.png` and `<shot>-gate-masks.png` show surface classes and gated pixels.
+
 ## Recipe: NavigationDeadlock case captures (WI-N6 GIF record)
 
 The `NavigationDeadlock` scenario captures per-case frame sequences for
