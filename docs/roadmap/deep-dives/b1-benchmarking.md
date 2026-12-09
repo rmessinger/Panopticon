@@ -149,6 +149,10 @@ median bootstrap summaries because tick-time and allocation distributions are us
 
 The 10k-unit scenario is an anchor, not a ceiling. It stays in the suite even if later phases exceed it.
 
+### Recorded measurement: b1.b4b-import on the pinned Sedan area
+
+One run on one machine, an Intel Core Ultra 7 265K with 20 logical processors, measured a mean import time of 674.6 s over three repeats. `generateChunks` accounted for 99.4 to 99.5 percent of each repeat. The process-lifetime peak working set was 3.62 GiB. Method, tables, limits, and recipe are in [section 8.2](r-real-world-terrain.md#82-r5-phase-proof-and-b1-real-area-measurement).
+
 ## Environment capture
 
 Every run records:
