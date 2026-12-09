@@ -659,12 +659,8 @@ public sealed class Bridge : DisposableBase
 
         var distance = Vector3.Distance(startPositionWithHeight, endPositionWithHeight);
 
-        var spanLength = distance - lengthLeft - lengthRight;
-
         // There are zero or more spans in the bridge, as space permits.
-        var numSpans = (int)(spanLength / lengthSpan);
-
-        var totalLength = lengthLeft + (lengthSpan * numSpans) + lengthRight;
+        var (numSpans, totalLength) = BridgeSurface.FitSpans(distance, lengthLeft, lengthSpan, lengthRight);
         var scaleX = distance / totalLength;
 
         var rotationAroundZ = QuaternionUtility.CreateRotation(Vector3.UnitX, Vector3.Normalize(endPosition - startPosition));

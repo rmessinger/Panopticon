@@ -342,6 +342,23 @@ public sealed class BridgeSurfaceTests
         Assert.Null(terrainLogic.GetGeneratedBridgeSurfaceHeight(10f, 10f));
     }
 
+    [Theory]
+    [InlineData(85f, 0)]
+    [InlineData(115f, 0)]
+    [InlineData(200f, 2)]
+    public void FitSpans_ScaledPiecesSpanExactlyTheAnchorDistance(float distance, int expectedSpans)
+    {
+        const float Left = 60f;
+        const float Span = 30f;
+        const float Right = 60f;
+
+        var (spans, totalLength) = BridgeSurface.FitSpans(distance, Left, Span, Right);
+        var drawnLength = (Left + (Span * spans) + Right) * (distance / totalLength);
+
+        Assert.Equal(expectedSpans, spans);
+        Assert.Equal(distance, drawnLength, 3);
+    }
+
     [Fact]
     public void Bridge_HasGeneratedProvenance_DistinguishesOrigin()
     {
