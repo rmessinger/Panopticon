@@ -31,7 +31,9 @@ public sealed class GeneratedBuildingTextureSetTests
         Assert.True(GeneratedBuildingTextures.TryLoad(fixture.Root, out var set, out var error), error);
         Assert.NotNull(set);
         Assert.Equal(5, set!.Files.Count);
-        Assert.Equal(4, set.Files.Take(4).Count(file => file.Width == 512 && file.Height == 512 && file.Bytes.Length == 512 * 512 * 4));
+        Assert.Equal(4, set.Files.Take(4).Count(file => file.Width == 1024 && file.Height == 1024 && file.Bytes.Length == 4_194_304));
+        Assert.Equal(64, fixture.SourceDimensions[0].Width);
+        Assert.Equal(32, fixture.SourceDimensions[0].Height);
         Assert.Equal("provenance.json", set.Files[4].Name);
         Assert.All(set.Files, file => Assert.Equal(MapPackageFormat.BuildingTexturePath(file.Name), file.Path));
         using var provenance = JsonDocument.Parse(set.Files[4].Bytes);
@@ -47,8 +49,8 @@ public sealed class GeneratedBuildingTextureSetTests
         }
 
         var conversion = root.GetProperty("conversion");
-        Assert.Contains("Lanczos3", conversion.GetProperty("method").GetString());
-        Assert.Equal(512, conversion.GetProperty("size").GetInt32());
+        Assert.Equal("whole image resampled to a square tile, Lanczos3", conversion.GetProperty("method").GetString());
+        Assert.Equal(1024, conversion.GetProperty("size").GetInt32());
         Assert.Equal(8, set.Bindings.Count);
         var names = new[] { "wall_plaster.rgba8", "wall_brick.rgba8", "wall_plaster.rgba8", "wall_brick.rgba8", "roof_slate.rgba8", "roof_clay.rgba8", "roof_slate.rgba8", "roof_clay.rgba8" };
         for (var index = 0; index < 8; index++)
@@ -135,6 +137,17 @@ public sealed class GeneratedBuildingTextureSetTests
     }
 
     [Fact]
+    public void TryLoad_FailsWhenCatalogTileSizeDiffersFromMesh()
+    {
+        using var fixture = MaterialFixture.Create();
+        fixture.WriteCatalog(roofClayTileSize: 3.0);
+        Assert.False(GeneratedBuildingTextures.TryLoad(fixture.Root, out _, out var error));
+        Assert.Equal(
+            "materials.json tile_size_meters 3 for role 'roof_clay' differs from the mesh texture tile 1 m that the building texture coordinates are generated with.",
+            error);
+    }
+
+    [Fact]
     public void Convert_WithBuildingTextures_AttachesTheSetAndWritesVersionTwoMeshes()
     {
         using var materials = MaterialFixture.Create();
@@ -148,9 +161,9 @@ public sealed class GeneratedBuildingTextureSetTests
         Assert.Equal(5, result.Model!.Buildings!.Textures!.Files.Count);
         Assert.All(result.Model.Buildings.Textures!.Files.Take(4), file =>
         {
-            Assert.Equal(512, file.Width);
-            Assert.Equal(512, file.Height);
-            Assert.Equal(512 * 512 * 4, file.Bytes.Length);
+            Assert.Equal(1024, file.Width);
+            Assert.Equal(1024, file.Height);
+            Assert.Equal(4_194_304, file.Bytes.Length);
         });
         Assert.Equal(8, result.Model.Buildings.Textures.Bindings.Count);
         Assert.Contains(result.Notices, notice => notice.Code == GeneratedMapPackageDiagnosticCodes.BuildingTexturesApplied);
@@ -233,6 +246,7 @@ public sealed class GeneratedBuildingTextureSetTests
         private static readonly string[] Roles = ["wall_brick", "wall_plaster", "roof_slate", "roof_clay"];
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "opencode", Guid.NewGuid().ToString("N"));
         public byte[][] ImageBytes { get; } = new byte[4][];
+        public (int Width, int Height)[] SourceDimensions { get; } = new (int, int)[4];
         public Rgba32[] Colours { get; } = [new(110, 70, 40), new(150, 120, 90), new(80, 90, 100), new(130, 80, 55)];
 
         public static MaterialFixture Create()
@@ -252,6 +266,7 @@ public sealed class GeneratedBuildingTextureSetTests
         public void RecreateImage(int index)
         {
             var dimensions = index == 0 ? (Width: 64, Height: 32) : (Width: 32, Height: 32);
+            SourceDimensions[index] = dimensions;
             using var image = new Image<Rgba32>(dimensions.Width, dimensions.Height, Colours[index]);
             var path = Path.Combine(Root, Roles[index] + ".jpg");
             using (var stream = File.Create(path))
@@ -261,14 +276,14 @@ public sealed class GeneratedBuildingTextureSetTests
             ImageBytes[index] = File.ReadAllBytes(path);
         }
 
-        public void WriteCatalog(int count = 4, bool duplicateRole = false, bool directoryPart = false, bool missingBasecolor = false)
+        public void WriteCatalog(int count = 4, bool duplicateRole = false, bool directoryPart = false, bool missingBasecolor = false, double? roofClayTileSize = null)
         {
             var materials = Roles.Take(count).Select((role, index) => new
             {
                 asset_id = "Material" + index,
                 role,
                 maps = missingBasecolor && index == 0 ? (object)new { normal = "normal.jpg" } : new { basecolor = (directoryPart && index == 0 ? "sub/" : "") + role + ".jpg" },
-                tile_size_meters = 2.5,
+                tile_size_meters = role == "roof_slate" ? 1.5 : role == "roof_clay" ? roofClayTileSize ?? 1.0 : 2.5,
                 url = "https://example.invalid/" + role,
             }).ToList();
             if (duplicateRole)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
@@ -21,10 +22,10 @@ namespace Panopticon.Geospatial.Preview;
 /// <summary>Converts R3-01 base-colour materials into package textures and bindings. Only base colour ships.</summary>
 public static class GeneratedBuildingTextures
 {
-    public const int TextureSize = 512;
+    public const int TextureSize = 1024;
 
     private static readonly string[] Roles = ["wall_brick", "wall_plaster", "roof_slate", "roof_clay"];
-    private static readonly JsonSerializerOptions CatalogOptions = new() { PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions CatalogOptions = new() { PropertyNameCaseInsensitive = true, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private static readonly JsonSerializerOptions ProvenanceOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
 
     /// <summary>Loads the material catalog, resamples its base-colour maps, and creates variant bindings.</summary>
@@ -82,6 +83,13 @@ public static class GeneratedBuildingTextures
 
             var material = matches[0];
 
+            if (!HasMatchingMeshTileSize(role, material.TileSizeMeters, out var meshTileMeters))
+            {
+                return Fail(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"materials.json tile_size_meters {material.TileSizeMeters:R} for role '{role}' differs from the mesh texture tile {meshTileMeters:R} m that the building texture coordinates are generated with."), out error);
+            }
+
             if (material.Maps is null || string.IsNullOrWhiteSpace(material.Maps.Basecolor))
             {
                 return Fail($"Material for role '{role}' must specify a non-blank maps.basecolor file.", out error);
@@ -118,7 +126,7 @@ public static class GeneratedBuildingTextures
                 var height = image.Height;
                 image.Mutate(context => context.Resize(new ResizeOptions
                 {
-                    Mode = ResizeMode.Crop,
+                    Mode = ResizeMode.Stretch,
                     Size = new Size(TextureSize, TextureSize),
                     Sampler = KnownResamplers.Lanczos3,
                 }));
@@ -170,7 +178,7 @@ public static class GeneratedBuildingTextures
             new GeneratedBuildingTextureConversion(
                 "SixLabors.ImageSharp",
                 libraryVersion,
-                "centre square crop, Lanczos3 resample",
+                "whole image resampled to a square tile, Lanczos3",
                 "rgba8, row-major, top row first, opaque alpha",
                 TextureSize),
             textureRecords,
@@ -192,5 +200,13 @@ public static class GeneratedBuildingTextures
     {
         error = message;
         return false;
+    }
+
+    private static bool HasMatchingMeshTileSize(string role, double materialTileMeters, out double meshTileMeters)
+    {
+        var variant = Enumerable.Range(0, GeneratedBuildingMaterialVariants.VariantCount)
+            .First(candidate => GeneratedBuildingMaterialVariants.RoleOf(candidate) == role);
+        meshTileMeters = GeneratedBuildingMaterialVariants.TextureTileMeters(variant);
+        return double.IsFinite(materialTileMeters) && Math.Abs(materialTileMeters - meshTileMeters) <= 1e-9;
     }
 }
