@@ -55,11 +55,19 @@ public sealed class GeneratedBuildingTextureSetTests
         {
             Assert.Equal(index, set.Bindings[index].MaterialVariant);
             Assert.Equal(names[index], set.Bindings[index].Texture);
-            Assert.Equal(index < 4 ? .4 : 1, set.Bindings[index].AmbientFraction);
-            Assert.True(double.IsFinite(set.Bindings[index].TintRed) && set.Bindings[index].TintRed > 0);
-            Assert.True(double.IsFinite(set.Bindings[index].TintGreen) && set.Bindings[index].TintGreen > 0);
-            Assert.True(double.IsFinite(set.Bindings[index].TintBlue) && set.Bindings[index].TintBlue > 0);
+            Assert.Equal(index < 4 ? 2.5 : index is 4 or 6 ? 1.5 : 1.0, set.Bindings[index].TileSizeMeters);
         }
+
+        Assert.Equal(new[] { 2.5, 2.5, 2.5, 2.5, 1.5, 1.0, 1.5, 1.0 },
+            set.Bindings.Select(binding => binding.TileSizeMeters));
+        var provenanceBindings = root.GetProperty("bindings").EnumerateArray().ToArray();
+        Assert.Equal(8, provenanceBindings.Length);
+        Assert.All(provenanceBindings, binding => Assert.True(binding.TryGetProperty("tileSizeMeters", out _)));
+        Assert.All(provenanceBindings, binding =>
+        {
+            Assert.False(binding.TryGetProperty("tintRed", out _));
+            Assert.False(binding.TryGetProperty("ambientFraction", out _));
+        });
     }
 
     [Fact]
@@ -72,7 +80,7 @@ public sealed class GeneratedBuildingTextureSetTests
     }
 
     [Fact]
-    public void SolidColourSource_KeepsItsColourAndDerivesTheTint()
+    public void SolidColourSource_KeepsItsBaseColourAndUsesTheVariantTileSize()
     {
         using var fixture = MaterialFixture.Create();
         Assert.True(GeneratedBuildingTextures.TryLoad(fixture.Root, out var set, out _));
@@ -84,16 +92,7 @@ public sealed class GeneratedBuildingTextureSetTests
             Assert.InRange(Math.Abs(bytes[offset + 2] - fixture.Colours[0].B), 0, 1);
         }
 
-        using var sourceImage = Image.Load<Rgba32>(Path.Combine(fixture.Root, "wall_plaster.jpg"));
-        var source = sourceImage[0, 0];
-        var target = GeneratedBuildingPalette.ColorFor(0);
-        var meanRed = SrgbTransfer.ToLinear(source.R / 255f);
-        var meanGreen = SrgbTransfer.ToLinear(source.G / 255f);
-        var meanBlue = SrgbTransfer.ToLinear(source.B / 255f);
-        var binding = set.Bindings[0];
-        Assert.InRange(Math.Abs(binding.TintRed - SrgbTransfer.ToSrgb(SrgbTransfer.ToLinear(target.X) / meanRed)), 0, 1e-3);
-        Assert.InRange(Math.Abs(binding.TintGreen - SrgbTransfer.ToSrgb(SrgbTransfer.ToLinear(target.Y) / meanGreen)), 0, 1e-3);
-        Assert.InRange(Math.Abs(binding.TintBlue - SrgbTransfer.ToSrgb(SrgbTransfer.ToLinear(target.Z) / meanBlue)), 0, 1e-3);
+        Assert.Equal(2.5, set.Bindings[0].TileSizeMeters);
     }
 
     [Fact]

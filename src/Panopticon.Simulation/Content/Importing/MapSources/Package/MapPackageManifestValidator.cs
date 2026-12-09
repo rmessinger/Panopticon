@@ -1002,10 +1002,9 @@ public static class MapPackageManifestValidator
                 diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture binding names unknown or non-RGBA texture '{binding.Texture}'."));
             }
 
-            if (!ValidTextureValue(binding.TintRed, 64) || !ValidTextureValue(binding.TintGreen, 64) || !ValidTextureValue(binding.TintBlue, 64)
-                || !ValidTextureValue(binding.AmbientFraction, 4))
+            if (!ValidTextureValue(binding.TileSizeMeters, 100))
             {
-                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture binding for variant {binding.MaterialVariant} has invalid tint or ambient values."));
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture binding for variant {binding.MaterialVariant} has invalid tile size."));
             }
         }
     }

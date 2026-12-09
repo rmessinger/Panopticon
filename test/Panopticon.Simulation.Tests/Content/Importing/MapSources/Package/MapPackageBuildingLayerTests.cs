@@ -176,8 +176,8 @@ public sealed class MapPackageBuildingLayerTests
         };
         var bindings = new BuildingTextureBinding[]
         {
-            new(0, "base.rgba", 1, 1, 1, 1),
-            new(4, "base.rgba", 0.8, 0.8, 0.8, 0.5),
+            new(0, "base.rgba", 2.5),
+            new(4, "base.rgba", 1.5),
         };
         var basic = BuildBuildingLayer();
         return new BuildingLayerSet(basic.Buildings, basic.MeshChunks, new BuildingTextureSet(files, bindings));

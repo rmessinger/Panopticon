@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Numerics;
 
 namespace Panopticon.Geospatial.Preview;
 
@@ -28,18 +27,9 @@ internal sealed record GeneratedBuildingTextureProvenanceTexture(
     int SourceWidth,
     int SourceHeight,
     double SourceTileMeters,
-    string Sha256,
-    double MeanLinearRed,
-    double MeanLinearGreen,
-    double MeanLinearBlue);
+    string Sha256);
 
 internal sealed record GeneratedBuildingTextureProvenanceBinding(
     int MaterialVariant,
     string Texture,
-    double TargetRed,
-    double TargetGreen,
-    double TargetBlue,
-    double AmbientFraction,
-    double TintRed,
-    double TintGreen,
-    double TintBlue);
+    double TileSizeMeters);

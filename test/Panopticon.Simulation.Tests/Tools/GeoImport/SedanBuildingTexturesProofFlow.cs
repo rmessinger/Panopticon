@@ -713,13 +713,11 @@ internal static class SedanBuildingTexturesProofFlow
         Assert.Equal("json", provenanceFile.Encoding);
         Assert.Equal(8, textures.Bindings.Count);
         Assert.Equal(Enumerable.Range(0, 8), textures.Bindings.Select(binding => binding.MaterialVariant).Order());
+        var expectedTileSizes = new[] { 2.5, 2.5, 2.5, 2.5, 1.5, 1.0, 1.5, 1.0 };
         foreach (var binding in textures.Bindings)
         {
             Assert.Contains(binding.Texture, TextureNames);
-            Assert.True(double.IsFinite(binding.TintRed) && binding.TintRed > 0
-                && double.IsFinite(binding.TintGreen) && binding.TintGreen > 0
-                && double.IsFinite(binding.TintBlue) && binding.TintBlue > 0);
-            Assert.Equal(binding.MaterialVariant < 4 ? 0.4 : 1.0, binding.AmbientFraction);
+            Assert.Equal(expectedTileSizes[binding.MaterialVariant], binding.TileSizeMeters);
         }
 
         var eaveVertices = buildings.MeshChunks.SelectMany(chunk => chunk.Segments)
@@ -754,15 +752,12 @@ internal static class SedanBuildingTexturesProofFlow
             var digest = item.GetProperty("sha256").GetString()!;
             Assert.Equal(sourceDigests[name], sourceDigest);
             Assert.Equal(Sha256(file.Bytes), digest);
-            return new TextureReceipt(name, sourceDigest, digest,
-                item.GetProperty("meanLinearRed").GetDouble(),
-                item.GetProperty("meanLinearGreen").GetDouble(),
-                item.GetProperty("meanLinearBlue").GetDouble());
+            return new TextureReceipt(name, sourceDigest, digest);
         }).ToArray();
         return new ModelSummary(buildings.Buildings.Count, buildings.MeshChunks.Count,
             buildings.MeshChunks.SelectMany(chunk => chunk.Segments).Sum(segment => segment.Indices.Count / 3),
             textures.Bindings.OrderBy(binding => binding.MaterialVariant).Select(binding => new BindingReceipt(
-                binding.MaterialVariant, binding.Texture, binding.TintRed, binding.TintGreen, binding.TintBlue, binding.AmbientFraction)).ToArray(),
+                binding.MaterialVariant, binding.Texture, binding.TileSizeMeters)).ToArray(),
             root.GetProperty("license").GetString()!,
             new { size = conversion.GetProperty("size").GetInt32(), method = conversion.GetProperty("method").GetString() },
             textureSummary);
@@ -804,10 +799,7 @@ internal static class SedanBuildingTexturesProofFlow
             {
                 materialVariant = binding.MaterialVariant,
                 texture = binding.Texture,
-                tintRed = binding.TintRed,
-                tintGreen = binding.TintGreen,
-                tintBlue = binding.TintBlue,
-                ambientFraction = binding.AmbientFraction,
+                tileSizeMeters = binding.TileSizeMeters,
             }),
             provenance = new
             {
@@ -818,9 +810,6 @@ internal static class SedanBuildingTexturesProofFlow
                     name = texture.Name,
                     sourceSha256 = texture.SourceSha256,
                     sha256 = texture.Sha256,
-                    meanLinearRed = texture.MeanLinearRed,
-                    meanLinearGreen = texture.MeanLinearGreen,
-                    meanLinearBlue = texture.MeanLinearBlue,
                 }),
             },
             resaveIdentical,
@@ -854,9 +843,9 @@ internal static class SedanBuildingTexturesProofFlow
 
     private sealed record DeltaSummary(string[] Added, string[] Changed, string[] Removed);
 
-    private sealed record BindingReceipt(int MaterialVariant, string Texture, double TintRed, double TintGreen, double TintBlue, double AmbientFraction);
+    private sealed record BindingReceipt(int MaterialVariant, string Texture, double TileSizeMeters);
 
-    private sealed record TextureReceipt(string Name, string SourceSha256, string Sha256, double MeanLinearRed, double MeanLinearGreen, double MeanLinearBlue);
+    private sealed record TextureReceipt(string Name, string SourceSha256, string Sha256);
 
     private sealed record ModelSummary(int BuildingCount, int MeshChunkCount, int TriangleCount, BindingReceipt[] Bindings, string License, object Conversion, TextureReceipt[] Textures);
 
