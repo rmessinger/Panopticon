@@ -1301,8 +1301,9 @@ public static class GeneratedMapPackageConverter
 
     // The engine's player starts are MapObjects with the starred waypoint type name whose
     // waypointID/waypointName properties the runtime waypoint scanner reads (Waypoint.CreateWaypointMapObject,
-    // Scripting/Waypoints.cs); Scene3D resolves Player_{N}_Start 1-based. Z is sampled from the
-    // quantized chunk heights this converter writes, the same heights the resident height map carries.
+    // Scripting/Waypoints.cs); Scene3D resolves Player_{N}_Start 1-based. Player starts are terrain-relative with Z zero because
+    // Scene3D.CreateSkirmishPlayerStartingBuilding adds the terrain height once, the same contract as new-map starts;
+    // mapped waypoints keep absolute elevation.
     private static bool TryBuildSkirmishStarts(
         IReadOnlyList<GeneratedMapSkirmishSlot> slots,
         IReadOnlyList<Chunk> chunks,
@@ -1350,7 +1351,7 @@ public static class GeneratedMapPackageConverter
                 name,
                 GameXy(slot.X),
                 GameXy(slot.Y),
-                GameZ(SampleLatticeHeight(chunks, latticeWidth, latticeHeight, slot.X, slot.Y)),
+                GameZ(0d),
                 0d,
                 new AssetReference(LegacyAssetScope, Panopticon.Scripting.Waypoint.ObjectTypeName),
                 0u,
