@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics.Shaders;
 using Panopticon.Terrain;
@@ -11,7 +12,9 @@ namespace Panopticon.Tests.Terrain.Roads;
 
 public class RoadMiterTests
 {
-    private const float RoadWidth = 35f;
+    // Fixture distances are authored in legacy units; S converts them to runtime meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+    private const float RoadWidth = 35f * S;
     private const float RoadWidthInTexture = 0.9f;
 
     [Theory]
@@ -23,8 +26,8 @@ public class RoadMiterTests
     {
         var template = new RoadTemplate("TwoLaneDarkDotted", RoadWidth, RoadWidthInTexture);
         var topology = new RoadTopology();
-        topology.AddSegment(template, Road(new Vector3(0, 0, 0), RoadType.Start), Road(new Vector3(200, 0, 0), RoadType.End));
-        topology.AddSegment(template, Road(new Vector3(200, 0, 0), RoadType.Start), Road(new Vector3(foldX, foldY, 0), RoadType.End));
+        topology.AddSegment(template, Road(new Vector3(0, 0, 0), RoadType.Start), Road(new Vector3(200f * S, 0, 0), RoadType.End));
+        topology.AddSegment(template, Road(new Vector3(200f * S, 0, 0), RoadType.Start), Road(new Vector3(foldX * S, foldY * S, 0), RoadType.End));
 
         var heightMap = new HeightMap(HeightMapData.Create(0, new ushort[64, 64]));
         var halfWidth = RoadWidth * RoadWidthInTexture / 2f;
@@ -38,7 +41,7 @@ public class RoadMiterTests
             var vertices = new List<RoadShaderResources.RoadVertex>();
             segment.CreateMesher(template).GenerateMesh(heightMap, vertices, new List<ushort>());
             var worst = vertices.Max(vertex => DistanceToSegment(vertex.Position, segment.StartPosition, segment.EndPosition));
-            Assert.True(worst <= limit + 0.01f, $"A vertex lies {worst} units from its segment; the miter limit is {limit}.");
+            Assert.True(worst <= limit + 0.01f * S, $"A vertex lies {worst} meters from its segment; the miter limit is {limit}.");
         }
     }
 
