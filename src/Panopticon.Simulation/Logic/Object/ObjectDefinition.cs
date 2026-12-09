@@ -395,8 +395,8 @@ public class ObjectDefinition : BaseAsset
         { "IsAutoBuilt", (parser, x) => x.IsAutoBuilt = parser.ParseBoolean() },
         { "IsGrabbable", (parser, x) => x.IsGrabbable = parser.ParseBoolean() },
         { "IsHarvestable", (parser, x) => x.IsHarvestable = parser.ParseBoolean() },
-        { "ShadowOffsetX", (parser, x) => x.ShadowOffsetX = parser.ParseInteger() },
-        { "ShadowOffsetY", (parser, x) => x.ShadowOffsetY = parser.ParseInteger() },
+        { "ShadowOffsetX", (parser, x) => x.ShadowOffsetX = parser.ParseDistanceFloat() },
+        { "ShadowOffsetY", (parser, x) => x.ShadowOffsetY = parser.ParseDistanceFloat() },
         { "EvaEventDamagedFromShroudedSourceOwner", (parser, x) => x.EvaEventDamagedFromShroudedSourceOwner = parser.ParseAssetReference() },
         { "EvaEventDamagedByFireOwner", (parser, x) => x.EvaEventDamagedByFireOwner = parser.ParseAssetReference() },
         { "EvaEventAmbushed", (parser, x) => x.EvaEventAmbushed = parser.ParseAssetReference() },
@@ -1128,8 +1128,8 @@ public class ObjectDefinition : BaseAsset
     public bool IsHarvestable { get; private set; }
 
     [AddedIn(SageGame.Bfme)]
-    public int ShadowOffsetX { get; private set; }
-    public int ShadowOffsetY { get; private set; }
+    public float ShadowOffsetX { get; private set; }
+    public float ShadowOffsetY { get; private set; }
 
     [AddedIn(SageGame.Bfme)]
     public int SupplyOverride { get; private set; }

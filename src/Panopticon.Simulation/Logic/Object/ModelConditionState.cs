@@ -39,8 +39,8 @@ public class ModelConditionState : IConditionState<ModelConditionFlag>
         { "FXEvent", (parser, x) => x.FXEvents.Add(FXEvent.Parse(parser)) },
 
         { "Shadow", (parser, x) => x.Shadow = parser.ParseEnum<ObjectShadowType>() },
-        { "ShadowSizeX", (parser, x) => x.ShadowSizeX = parser.ParseInteger() },
-        { "ShadowSizeY", (parser, x) => x.ShadowSizeY = parser.ParseInteger() },
+        { "ShadowSizeX", (parser, x) => x.ShadowSizeX = parser.ParseDistanceFloat() },
+        { "ShadowSizeY", (parser, x) => x.ShadowSizeY = parser.ParseDistanceFloat() },
         { "ShadowTexture", (parser, x) => x.ShadowTexture = parser.ParseAssetReference() },
         { "ShadowMaxHeight", (parser, x) => x.ShadowMaxHeight = parser.ParseInteger() },
         { "ShadowOpacityStart", (parser, x) => x.ShadowOpacityStart = parser.ParseInteger() },
@@ -109,10 +109,10 @@ public class ModelConditionState : IConditionState<ModelConditionFlag>
     public ObjectShadowType Shadow { get; private set; }
 
     [AddedIn(SageGame.Bfme)]
-    public int ShadowSizeX { get; private set; }
+    public float ShadowSizeX { get; private set; }
 
     [AddedIn(SageGame.Bfme)]
-    public int ShadowSizeY { get; private set; }
+    public float ShadowSizeY { get; private set; }
 
     [AddedIn(SageGame.Bfme)]
     public string ShadowTexture { get; private set; }
