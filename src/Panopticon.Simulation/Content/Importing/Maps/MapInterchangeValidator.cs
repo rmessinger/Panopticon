@@ -1344,6 +1344,13 @@ public static class MapInterchangeValidator
                 positionsFinite = false;
             }
 
+            if (!double.IsFinite(vertex.U) || !double.IsFinite(vertex.V))
+            {
+                diagnostics.Add(new MapInterchangeDiagnostic(
+                    MapInterchangeDiagnostic.BuildingLayer,
+                    $"{subject} vertex {index} texture coordinate ({vertex.U}, {vertex.V}) is not finite."));
+            }
+
             if (!double.IsFinite(vertex.NormalX) || !double.IsFinite(vertex.NormalY) || !double.IsFinite(vertex.NormalZ))
             {
                 diagnostics.Add(new MapInterchangeDiagnostic(

@@ -156,6 +156,69 @@ public sealed class MapPackageBuildingLayerTests
         Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DecodeMesh(outOfRange, 0, 0));
     }
 
+    [Fact]
+    public void MeshEncode_WithTextureCoordinates_WritesVersionTwoAndRoundTrips()
+    {
+        var chunk = TextureCoordinateChunk();
+        var bytes = MapPackageBuildingCodec.EncodeMesh(chunk, includeTextureCoordinates: true);
+        Assert.Equal((uint)MapPackageBuildingCodec.MeshFormatVersion, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4)));
+        Assert.Equal(12 + 36 + (32 * 4) + (4 * 6), bytes.Length);
+
+        var decoded = MapPackageBuildingCodec.DecodeMesh(bytes, 0, 0);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(chunk.Segments[0].Vertices[i].U, decoded.Segments[0].Vertices[i].U, 6);
+            Assert.Equal(chunk.Segments[0].Vertices[i].V, decoded.Segments[0].Vertices[i].V, 6);
+        }
+    }
+
+    [Fact]
+    public void MeshDecode_AcceptsVersionOneWithZeroTextureCoordinates()
+    {
+        var chunk = TextureCoordinateChunk();
+        var decoded = MapPackageBuildingCodec.DecodeMesh(MapPackageBuildingCodec.EncodeMesh(chunk), 0, 0);
+
+        for (var i = 0; i < 4; i++)
+        {
+            var source = chunk.Segments[0].Vertices[i];
+            var result = decoded.Segments[0].Vertices[i];
+            Assert.Equal(source.X, result.X);
+            Assert.Equal(source.Y, result.Y);
+            Assert.Equal(source.Z, result.Z);
+            Assert.Equal(source.NormalX, result.NormalX);
+            Assert.Equal(source.NormalY, result.NormalY);
+            Assert.Equal(source.NormalZ, result.NormalZ);
+            Assert.Equal(0d, result.U);
+            Assert.Equal(0d, result.V);
+        }
+    }
+
+    [Fact]
+    public void MeshDecode_RejectsUnknownFormatVersion()
+    {
+        var bytes = MapPackageBuildingCodec.EncodeMesh(TextureCoordinateChunk(), includeTextureCoordinates: true);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), 3);
+
+        Assert.Contains("unsupported", Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DecodeMesh(bytes, 0, 0)).Message);
+    }
+
+    [Fact]
+    public void MeshDecode_RejectsNonFiniteTextureCoordinate()
+    {
+        var bytes = MapPackageBuildingCodec.EncodeMesh(TextureCoordinateChunk(), includeTextureCoordinates: true);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(12 + 36 + 24), 0x7FC00000);
+
+        Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DecodeMesh(bytes, 0, 0));
+    }
+
+    private static BuildingMeshChunk TextureCoordinateChunk()
+    {
+        var original = BuildBuildingLayer().MeshChunks[0].Segments[0];
+        var vertices = original.Vertices.Select((vertex, index) =>
+            new BuildingVertex(vertex.X, vertex.Y, vertex.Z, vertex.NormalX, vertex.NormalY, vertex.NormalZ, index == 0 ? 0.25d : 1.25d, index == 0 ? 1.75d : 2.5d)).ToArray();
+        return new BuildingMeshChunk(0, 0, [new BuildingMeshSegment(original.MaterialVariant, vertices, original.Indices, original.MinX, original.MinY, original.MinZ, original.MaxX, original.MaxY, original.MaxZ)]);
+    }
+
     private static string WriteBuildingPackage(ScratchRoot scratch, string name)
     {
         var packageDir = Path.Combine(scratch.Root, name);
@@ -331,7 +394,7 @@ public sealed class MapPackageBuildingLayerTests
         string.Join(";", attributes.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value));
 
     private static string VertexText(BuildingVertex vertex) =>
-        string.Join(" ", new[] { vertex.X, vertex.Y, vertex.Z, vertex.NormalX, vertex.NormalY, vertex.NormalZ }.Select(Bits));
+        string.Join(" ", new[] { vertex.X, vertex.Y, vertex.Z, vertex.NormalX, vertex.NormalY, vertex.NormalZ, vertex.U, vertex.V }.Select(Bits));
 
     private static string Bits(double value) => BitConverter.DoubleToInt64Bits(value).ToString("x16", CultureInfo.InvariantCulture);
 
