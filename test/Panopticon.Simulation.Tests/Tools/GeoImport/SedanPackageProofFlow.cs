@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Grid;
 using Panopticon.Geospatial.Interchange;
@@ -17,6 +18,7 @@ using Panopticon.Geospatial.Pipeline;
 using Panopticon.Geospatial.Preview;
 using Panopticon.Geospatial.Projection;
 using Panopticon.Logic.Map;
+using Panopticon.Terrain;
 using Panopticon.Tools.WorldBuilder.Core;
 using Panopticon.Tools.WorldBuilder.GeospatialImport;
 
@@ -399,7 +401,7 @@ internal static class SedanPackageProofFlow
 
         if (applied)
         {
-            ApplyMound(document, edit);
+            ApplyMound(document, edit, brushCentre, border);
             PlaceObject(document, edit);
         }
         else
@@ -622,7 +624,7 @@ internal static class SedanPackageProofFlow
 
             if (applied)
             {
-                ApplyMound(repeatDocument, edit);
+                ApplyMound(repeatDocument, edit, brushCentre, border);
                 PlaceObject(repeatDocument, edit);
             }
 
@@ -1252,14 +1254,19 @@ internal static class SedanPackageProofFlow
         return Path.Combine(folder, SidesListMember);
     }
 
-    private static void ApplyMound(EditorMap document, SedanPackageProofEdit edit)
+    private static void ApplyMound(EditorMap document, SedanPackageProofEdit edit, SedanPackageProofCell brushCentre, int border)
     {
         var brush = new HeightBrushTool { Mode = HeightBrushMode.Mound };
         brush.Brush.RadiusCells = edit.BrushRadiusCells;
         brush.Brush.Strength = edit.BrushStrength;
         brush.Brush.HeightDelta = edit.BrushHeightDelta;
 
-        var world = new Vector3(edit.BrushGameX, edit.BrushGameY, 0f);
+        // The brush tool reads meters; the edit names a lattice cell in game units, so the stroke passes
+        // that cell's centre in meters (a scaled game-unit corner would truncate one cell low).
+        var world = new Vector3(
+            (brushCentre.I - border + 0.5f) * HeightMap.HorizontalScale,
+            (brushCentre.J - border + 0.5f) * HeightMap.HorizontalScale,
+            0f);
         brush.OnPointerDown(PointerEvent(ViewportPointerEventType.Down, world), document);
         brush.OnPointerUp(PointerEvent(ViewportPointerEventType.Up, world), document);
     }
@@ -1267,7 +1274,10 @@ internal static class SedanPackageProofFlow
     private static void PlaceObject(EditorMap document, SedanPackageProofEdit edit)
     {
         var placer = new PlaceObjectTool { SelectedObjectType = edit.ObjectTypeName };
-        placer.OnPointerDown(PointerEvent(ViewportPointerEventType.Down, new Vector3(edit.ObjectGameX, edit.ObjectGameY, 0f)), document);
+        placer.OnPointerDown(PointerEvent(ViewportPointerEventType.Down, new Vector3(
+            edit.ObjectGameX * (float)UnitConversionPolicy.GeneralsFeetToMeters,
+            edit.ObjectGameY * (float)UnitConversionPolicy.GeneralsFeetToMeters,
+            0f)), document);
     }
 
     private static ViewportPointerEvent PointerEvent(ViewportPointerEventType eventType, Vector3 worldPosition) => new()
