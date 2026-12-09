@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial.Preview;
 using Panopticon.Graphics;
@@ -35,6 +36,9 @@ namespace Panopticon.Tests.Tools.GeoImport;
 [Collection("SerialGameTests")]
 public sealed class SkirmishStartHeightTests(ITestOutputHelper output)
 {
+    // Metric cutover scale: fixture distances are authored in legacy game units; runtime values are meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const string UsaFaction = "FactionAmerica";
 
     private const string GlaFaction = "FactionGLA";
@@ -100,15 +104,15 @@ public sealed class SkirmishStartHeightTests(ITestOutputHelper output)
 
             var usaStart = PackageWaypoint(first, PlayerOneStart);
             var glaStart = PackageWaypoint(first, PlayerTwoStart);
-            var usaTerrain = heightMap.GetHeight((float)DeclaredUsaX, (float)DeclaredUsaY);
-            var glaTerrain = heightMap.GetHeight((float)DeclaredGlaX, (float)DeclaredGlaY);
+            var usaTerrain = heightMap.GetHeight((float)(DeclaredUsaX * S), (float)(DeclaredUsaY * S));
+            var glaTerrain = heightMap.GetHeight((float)(DeclaredGlaX * S), (float)(DeclaredGlaY * S));
             output.WriteLine($"USA start Z {usaStart.Z}, terrain {usaTerrain}; GLA start Z {glaStart.Z}, terrain {glaTerrain}.");
 
             AssertNear(0d, usaStart.Z, $"{PlayerOneStart} Z must be terrain-relative zero");
             AssertNear(0d, glaStart.Z, $"{PlayerTwoStart} Z must be terrain-relative zero");
-            Assert.True(Math.Abs(usaTerrain) > ToleranceGameUnits, "The USA start sits on zero terrain.");
-            Assert.True(Math.Abs(glaTerrain) > ToleranceGameUnits, "The GLA start sits on zero terrain.");
-            Assert.True(Math.Abs(usaTerrain - glaTerrain) > DistinctHeightGameUnits, "The two starts sit on terrain within 0.5 game units of each other.");
+            Assert.True(Math.Abs(usaTerrain) > ToleranceGameUnits * S, "The USA start sits on zero terrain.");
+            Assert.True(Math.Abs(glaTerrain) > ToleranceGameUnits * S, "The GLA start sits on zero terrain.");
+            Assert.True(Math.Abs(usaTerrain - glaTerrain) > DistinctHeightGameUnits * S, "The two starts sit on terrain within 0.5 game units of each other.");
 
             var second = ImportAndSave(project, manifest, DeclaredSlots(), Path.Combine(scratch, "second"), MapNameA);
             Assert.Equal(usaStart, PackageWaypoint(second, PlayerOneStart));
@@ -145,12 +149,12 @@ public sealed class SkirmishStartHeightTests(ITestOutputHelper output)
             foreach (var name in new[] { "ridgepeak", "farpoint", PlayerOneStart })
             {
                 var waypoint = PackageWaypoint(package, name);
-                var terrain = heightMap.GetHeight((float)waypoint.X, (float)waypoint.Y);
+                var terrain = heightMap.GetHeight((float)UnitConversionPolicy.ScaleLength(waypoint.X), (float)UnitConversionPolicy.ScaleLength(waypoint.Y));
                 output.WriteLine($"{name}: X {waypoint.X}, Y {waypoint.Y}, Z {waypoint.Z}, terrain {terrain}.");
 
                 Assert.True(Math.Abs(waypoint.Z) > ToleranceGameUnits, $"{name} is zero; mapped elevation was dropped.");
                 Assert.True(
-                    Math.Abs(terrain - waypoint.Z) <= quantizationTolerance,
+                    Math.Abs(terrain - (float)UnitConversionPolicy.ScaleLength(waypoint.Z)) <= quantizationTolerance,
                     $"{name} does not keep its absolute elevation: terrain {terrain}, Z {waypoint.Z}, tolerance {quantizationTolerance}.");
             }
         }
@@ -175,9 +179,9 @@ public sealed class SkirmishStartHeightTests(ITestOutputHelper output)
             Assert.Equal(0, measured.Frame);
             AssertInheritsStartTerrainOnce(measured.Usa);
             AssertInheritsStartTerrainOnce(measured.Gla);
-            Assert.True(Math.Abs(measured.Usa.StartTerrain) > ToleranceGameUnits, "The USA start sits on zero terrain.");
-            Assert.True(Math.Abs(measured.Gla.StartTerrain) > ToleranceGameUnits, "The GLA start sits on zero terrain.");
-            Assert.True(Math.Abs(measured.Usa.StartTerrain - measured.Gla.StartTerrain) > DistinctHeightGameUnits, "The two starts sit on terrain within 0.5 game units of each other.");
+            Assert.True(Math.Abs(measured.Usa.StartTerrain) > ToleranceGameUnits * S, "The USA start sits on zero terrain.");
+            Assert.True(Math.Abs(measured.Gla.StartTerrain) > ToleranceGameUnits * S, "The GLA start sits on zero terrain.");
+            Assert.True(Math.Abs(measured.Usa.StartTerrain - measured.Gla.StartTerrain) > DistinctHeightGameUnits * S, "The two starts sit on terrain within 0.5 game units of each other.");
         }
         finally
         {
@@ -198,9 +202,9 @@ public sealed class SkirmishStartHeightTests(ITestOutputHelper output)
 
             var document = EditorMap.OpenPackage(first);
             var playerOne = document.MapFile.ObjectsList.Objects.Single(mapObject => IsWaypoint(mapObject, PlayerOneStart));
-            playerOne.Position = new Vector3(playerOne.Position.X, playerOne.Position.Y, (float)AuthoredOffset);
+            playerOne.Position = new Vector3(playerOne.Position.X, playerOne.Position.Y, (float)UnitConversionPolicy.ScaleLength(AuthoredOffset));
             document.MapFile.ObjectsList.AddObject(Waypoint.CreateWaypointMapObject(
-                new Vector3((float)EditorWaypointX, (float)EditorWaypointY, (float)EditorWaypointZ),
+                new Vector3((float)(EditorWaypointX * S), (float)(EditorWaypointY * S), (float)(EditorWaypointZ * S)),
                 EditorWaypointId,
                 EditorWaypointName));
 
@@ -210,12 +214,12 @@ public sealed class SkirmishStartHeightTests(ITestOutputHelper output)
             var measured = MeasureAfterStartRun(edited, Path.Combine(scratch, "user"));
 
             Assert.Equal(0, measured.Frame);
-            AssertNear(measured.Usa.BuildingTerrain + AuthoredOffset, measured.Usa.BuildingZ, "The USA building is not terrain plus the authored offset, once.");
+            AssertNear(measured.Usa.BuildingTerrain + (float)UnitConversionPolicy.ScaleLength(AuthoredOffset), measured.Usa.BuildingZ, "The USA building is not terrain plus the authored offset, once.");
             AssertNear(measured.Gla.BuildingTerrain, measured.Gla.BuildingZ, "The GLA building is not on terrain.");
             AssertNear(measured.Usa.BuildingZ, measured.Usa.UnitZ, "The USA starting unit does not inherit the building Z (terrain plus the authored offset, once).");
             AssertNear(measured.Gla.BuildingZ, measured.Gla.UnitZ, "The GLA starting unit does not inherit the building Z.");
             Assert.True(measured.EditorWaypointZ.HasValue, $"{EditorWaypointName} is absent from the scene.");
-            AssertNear(EditorWaypointZ, measured.EditorWaypointZ!.Value, $"{EditorWaypointName} Z changed.");
+            AssertNear(EditorWaypointZ * S, measured.EditorWaypointZ!.Value, $"{EditorWaypointName} Z changed.");
         }
         finally
         {
@@ -352,7 +356,7 @@ public sealed class SkirmishStartHeightTests(ITestOutputHelper output)
 
     private static void AssertNear(double expected, double actual, string message)
     {
-        Assert.True(Math.Abs(expected - actual) <= ToleranceGameUnits, $"{message}: expected {expected}, actual {actual}.");
+        Assert.True(Math.Abs(expected - actual) <= ToleranceGameUnits * S, $"{message}: expected {expected}, actual {actual}.");
     }
 
     private static bool IsWaypoint(MapObject mapObject, string name)

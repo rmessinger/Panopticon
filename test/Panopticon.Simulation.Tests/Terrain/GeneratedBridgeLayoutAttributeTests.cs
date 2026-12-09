@@ -7,6 +7,7 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -36,7 +37,10 @@ namespace Panopticon.Tests.Terrain;
 [Collection("SerialGameTests")]
 public sealed class GeneratedBridgeLayoutAttributeTests
 {
-    private const double DatumZ = 1101.25d;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
+    private const double DatumZ = 1101.25d * S;
 
     private const string LeftName = "BRIDGE_LEFT";
 
@@ -48,9 +52,9 @@ public sealed class GeneratedBridgeLayoutAttributeTests
 
     private const float RotationTexcoordTolerance = 1e-4f;
 
-    private static readonly Vector2 RouteStart = new(550f, 300f);
+    private static readonly Vector2 RouteStart = new(550f * S, 300f * S);
 
-    private static readonly Vector2 RouteEnd = new(550f, 1000f);
+    private static readonly Vector2 RouteEnd = new(550f * S, 1000f * S);
 
     [GameFact(SageGame.CncGenerals)]
     public void InstalledConcrete_EveryVertexHasUnitNormalAndTextureCoordinates()
@@ -168,8 +172,8 @@ public sealed class GeneratedBridgeLayoutAttributeTests
                     Assert.InRange(attributes.Normal.Y, 1f - NormalTolerance, 1f + NormalTolerance);
                     Assert.InRange(attributes.Normal.Z, -NormalTolerance, NormalTolerance);
                     Assert.NotNull(attributes.Uv0);
-                    Assert.InRange(attributes.Uv0!.Value.X, (float)(lateral / 10d) - NormalTolerance, (float)(lateral / 10d) + NormalTolerance);
-                    Assert.InRange(attributes.Uv0.Value.Y, (position.Z / 10f) - NormalTolerance, (position.Z / 10f) + NormalTolerance);
+                    Assert.InRange(attributes.Uv0!.Value.X, (float)(lateral / (10d * S)) - NormalTolerance, (float)(lateral / (10d * S)) + NormalTolerance);
+                    Assert.InRange(attributes.Uv0.Value.Y, (position.Z / (10f * S)) - NormalTolerance, (position.Z / (10f * S)) + NormalTolerance);
                     Assert.Null(attributes.Uv1);
                     Assert.True(vertex >= 0);
                 }
@@ -190,7 +194,7 @@ public sealed class GeneratedBridgeLayoutAttributeTests
             Assert.Null(reasonA);
             Assert.NotNull(layoutA);
 
-            var centre = new Vector3(550f, 650f, 0f);
+            var centre = new Vector3(550f * S, 650f * S, 0f);
             var rotation =
                 Matrix4x4.CreateTranslation(-centre) *
                 Matrix4x4.CreateRotationZ(MathF.PI / 6f) *
@@ -236,7 +240,7 @@ public sealed class GeneratedBridgeLayoutAttributeTests
     public void ClipWithSources_CrossingInterpolatesAttributes_AndKeptCornerKeepsSource()
     {
         var normals = new[] { new Vector3(0f, 0f, 1f), Vector3.Normalize(new Vector3(0.6f, 0f, 0.8f)), Vector3.Normalize(new Vector3(0f, 0.6f, 0.8f)) };
-        var positions = new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, 10f, 0f), new Vector3(10f, 0f, 0f) };
+        var positions = new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, 10f * S, 0f), new Vector3(10f * S, 0f, 0f) };
         var uv0 = new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f) };
         var uv1 = new[] { new Vector2(0.5f, 0.5f), new Vector2(0.25f, 0.75f), new Vector2(0.75f, 0.25f) };
 
@@ -257,7 +261,7 @@ public sealed class GeneratedBridgeLayoutAttributeTests
             mesh.MeshParts[0].TextureCoordinates0![index],
             mesh.MeshParts[0].TextureCoordinates1![index])).ToList();
 
-        const double yClip = 5d;
+        const double yClip = 5d * S;
         var polygon = positions.Select(position => (X: (double)position.X, Y: (double)position.Y, Z: (double)position.Z)).ToList();
         var crossings = new List<(double X, double Z)>();
         var sourced = GeneratedBridgeTrimGeometry.ClipBelowPlaneWithSources(polygon, yClip, crossings);

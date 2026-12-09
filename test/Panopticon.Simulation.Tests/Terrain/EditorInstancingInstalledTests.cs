@@ -10,6 +10,7 @@ using System.Numerics;
 using System.Reflection;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Rendering.Instancing;
@@ -36,6 +37,9 @@ namespace Panopticon.Tests.Terrain;
 [Collection("SerialGameTests")]
 public sealed class EditorInstancingInstalledTests
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const int ObjectCount = 20000;
 
     private const string RepeatedTypeName = "AmericaTankCrusader";
@@ -46,7 +50,7 @@ public sealed class EditorInstancingInstalledTests
 
     private const int LatticeSize = PlayableSize + (2 * BorderWidth) + 1;
 
-    private const float Spacing = 20f;
+    private const float Spacing = 20f * S;
 
     private const int Columns = 142;
 
@@ -54,7 +58,7 @@ public sealed class EditorInstancingInstalledTests
 
     private const uint ViewportHeight = 800;
 
-    private const float CameraHeight = 3000f;
+    private const float CameraHeight = 3000f * S;
 
     internal const string ArtifactRootVariable = "PANOPTICON_EDITOR_INSTANCING_ARTIFACT_ROOT";
 
@@ -141,10 +145,10 @@ public sealed class EditorInstancingInstalledTests
             var view = game.Scene3D.TacticalView;
             var cameraTargets = new Vector3[]
             {
-                new(2000f, 2000f, 0f),
-                new(1500f, 1500f, 0f),
-                new(2500f, 2500f, 0f),
-                new(2000f, 1500f, 0f),
+                new(2000f * S, 2000f * S, 0f),
+                new(1500f * S, 1500f * S, 0f),
+                new(2500f * S, 2500f * S, 0f),
+                new(2000f * S, 1500f * S, 0f),
             };
 
             var frameFiles = new string[cameraTargets.Length];
@@ -371,8 +375,8 @@ public sealed class EditorInstancingInstalledTests
         var originX = (worldWidth - spanX) / 2f;
         var originY = (worldWidth - spanY) / 2f;
 
-        var min = new Vector2(originX - 1f, originY - 1f);
-        var max = new Vector2(originX + 9 * Spacing + 1f, originY + 9 * Spacing + 1f);
+        var min = new Vector2(originX - 1f * S, originY - 1f * S);
+        var max = new Vector2(originX + 9 * Spacing + 1f * S, originY + 9 * Spacing + 1f * S);
         var expected = SelectTool.QueryInRectangle(objectsList, min, max);
         Assert.Equal(100, expected.Count);
         Assert.All(expected, o => Assert.Equal(RepeatedTypeName, o.TypeName));
@@ -419,7 +423,7 @@ public sealed class EditorInstancingInstalledTests
             beforePositions[obj] = obj.Position;
         }
 
-        var delta = new Vector3(10f, 20f, 0f);
+        var delta = new Vector3(10f * S, 20f * S, 0f);
         tool.MoveSelectionBy(editorMap, delta);
         Assert.True(editorMap.UndoStack.CanUndo);
         Assert.False(editorMap.UndoStack.CanRedo);

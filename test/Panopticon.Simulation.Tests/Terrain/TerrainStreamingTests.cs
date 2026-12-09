@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Mathematics;
 using Panopticon.Terrain;
@@ -13,6 +14,9 @@ namespace Panopticon.Simulation.Tests.Terrain;
 
 public sealed class TerrainStreamingTests
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private sealed class FakePatch
     {
         public CdlodSelectedNode Selected { get; }
@@ -24,6 +28,13 @@ public sealed class TerrainStreamingTests
             Selected = selected;
             Band = band;
         }
+    }
+
+    private static void AssertVectorNear(Vector3 expected, Vector3 actual)
+    {
+        var magnitude = MathF.Max(1f, MathF.Max(expected.Length(), actual.Length()));
+        var difference = Vector3.Distance(expected, actual);
+        Assert.True(difference <= 1e-5f * magnitude, $"Expected {expected}, actual {actual}, difference {difference}.");
     }
 
     private static HeightMap CreateSyntheticHeightMap(int width, int height, Func<int, int, ushort>? elevationFunc = null)
@@ -194,9 +205,9 @@ public sealed class TerrainStreamingTests
         var provider = new CachedHeightRangeProvider(map);
         var quadtree = new CdlodQuadtree(257, 257, provider, 256, 1.0f);
 
-        var view = Matrix4x4.CreateLookAt(new Vector3(1280f, 1280f, 400f), new Vector3(1280f, 1280f, 0f), Vector3.UnitY);
-        var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 4f, 1f, 1f, 5000f);
-        var camera = new CdlodCamera(new Vector3(1280f, 1280f, 400f), new BoundingFrustum(view * proj), 1f);
+        var view = Matrix4x4.CreateLookAt(new Vector3(1280f * S, 1280f * S, 400f * S), new Vector3(1280f * S, 1280f * S, 0f), Vector3.UnitY);
+        var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 4f, 1f, 1f * S, 5000f * S);
+        var camera = new CdlodCamera(new Vector3(1280f * S, 1280f * S, 400f * S), new BoundingFrustum(view * proj), 1f);
 
         var selection = quadtree.Select(camera);
         Assert.NotEmpty(selection.Nodes);
@@ -240,7 +251,7 @@ public sealed class TerrainStreamingTests
             {
                 var idx = k * 17 + i;
                 var raw = TerrainPatchGeometry.GetRawPosition(map, node, i, k);
-                Assert.Equal(raw, geomZero.Positions[idx]);
+                AssertVectorNear(raw, geomZero.Positions[idx]);
 
                 var isInterior = i > 0 && i < 16 && k > 0 && k < 16;
                 if (!isInterior)
@@ -253,21 +264,21 @@ public sealed class TerrainStreamingTests
 
                 if (!isOddX && !isOddY)
                 {
-                    Assert.Equal(raw, geomOne.Positions[idx]);
+                    AssertVectorNear(raw, geomOne.Positions[idx]);
                 }
                 else if (isOddX && !isOddY)
                 {
                     var p0 = TerrainPatchGeometry.GetRawPosition(map, node, i - 1, k);
                     var p1 = TerrainPatchGeometry.GetRawPosition(map, node, i + 1, k);
                     var expected = Vector3.Lerp(p0, p1, 0.5f);
-                    Assert.Equal(expected, geomOne.Positions[idx]);
+                    AssertVectorNear(expected, geomOne.Positions[idx]);
                 }
                 else if (!isOddX && isOddY)
                 {
                     var p0 = TerrainPatchGeometry.GetRawPosition(map, node, i, k - 1);
                     var p1 = TerrainPatchGeometry.GetRawPosition(map, node, i, k + 1);
                     var expected = Vector3.Lerp(p0, p1, 0.5f);
-                    Assert.Equal(expected, geomOne.Positions[idx]);
+                    AssertVectorNear(expected, geomOne.Positions[idx]);
                 }
                 else
                 {
@@ -276,7 +287,7 @@ public sealed class TerrainStreamingTests
                     var c01 = TerrainPatchGeometry.GetRawPosition(map, node, i - 1, k + 1);
                     var c11 = TerrainPatchGeometry.GetRawPosition(map, node, i + 1, k + 1);
                     var expected = (c00 + c10 + c01 + c11) * 0.25f;
-                    Assert.Equal(expected, geomOne.Positions[idx]);
+                    AssertVectorNear(expected, geomOne.Positions[idx]);
                 }
             }
         }
@@ -426,9 +437,9 @@ public sealed class TerrainStreamingTests
         const int capacity = 32;
         var quadtree = new CdlodQuadtree(size, size, provider, capacity, 1.0f);
 
-        var view = Matrix4x4.CreateLookAt(new Vector3(640f, 640f, 300f), new Vector3(640f, 640f, 0f), Vector3.UnitY);
-        var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 4f, 1f, 1f, 5000f);
-        var camera = new CdlodCamera(new Vector3(640f, 640f, 300f), new BoundingFrustum(view * proj), 1f);
+        var view = Matrix4x4.CreateLookAt(new Vector3(640f * S, 640f * S, 300f * S), new Vector3(640f * S, 640f * S, 0f), Vector3.UnitY);
+        var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 4f, 1f, 1f * S, 5000f * S);
+        var camera = new CdlodCamera(new Vector3(640f * S, 640f * S, 300f * S), new BoundingFrustum(view * proj), 1f);
 
         var selection = quadtree.Select(camera);
 

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Panopticon.Content.Importing.Units.Materialization;
 
 namespace Panopticon.Terrain;
 
@@ -11,6 +12,12 @@ namespace Panopticon.Terrain;
 /// </summary>
 internal static class GeneratedBridgeTrimGeometry
 {
+    /// <summary>Weld grid of the cut nodes, 1e-4 legacy units in meters.</summary>
+    private const double NodeWeldQuantumMeters = 1e-4 * UnitConversionPolicy.GeneralsFeetToMeters;
+
+    /// <summary>Smallest positive ear area, 1e-12 legacy square units in square meters.</summary>
+    private const double MinimumEarAreaSquareMeters = 1e-12 * UnitConversionPolicy.GeneralsFeetToMeters * UnitConversionPolicy.GeneralsFeetToMeters;
+
     /// <summary>
     /// Sutherland-Hodgman clip of a polygon to Y &lt;= yClip in double precision. Each plane
     /// crossing is appended to <paramref name="crossings"/> as an (X, Z) pair in edge order.
@@ -72,7 +79,7 @@ internal static class GeneratedBridgeTrimGeometry
 
         int NodeOf((double X, double Z) point)
         {
-            var key = ((long)Math.Round(point.X * 1e4d), (long)Math.Round(point.Z * 1e4d));
+            var key = ((long)Math.Round(point.X / NodeWeldQuantumMeters), (long)Math.Round(point.Z / NodeWeldQuantumMeters));
 
             if (!nodeIds.TryGetValue(key, out var id))
             {
@@ -225,7 +232,7 @@ internal static class GeneratedBridgeTrimGeometry
                 var pc = ring[c];
                 var cross = ((pb.X - pa.X) * (pc.Z - pa.Z)) - ((pb.Z - pa.Z) * (pc.X - pa.X));
 
-                if (cross <= 1e-12d)
+                if (cross <= MinimumEarAreaSquareMeters)
                 {
                     continue;
                 }

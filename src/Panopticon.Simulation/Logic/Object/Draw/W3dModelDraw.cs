@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using ImGuiNET;
 using Panopticon.Client;
 using Panopticon.Content;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Ini;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Animation;
@@ -735,9 +736,9 @@ public class W3dModelDrawModuleData : DrawModuleData, IParseCallbacks
         { "TrackMarks", (parser, x) => x.TrackMarks = parser.ParseTextureReference() },
         { "TrackMarksLeftBone", (parser, x) => x.TrackMarksLeftBone = parser.ParseAssetReference() },
         { "TrackMarksRightBone", (parser, x) => x.TrackMarksRightBone = parser.ParseAssetReference() },
-        { "InitialRecoilSpeed", (parser, x) => x.InitialRecoilSpeed = parser.ParseFloat() },
-        { "MaxRecoilDistance", (parser, x) => x.MaxRecoilDistance = parser.ParseFloat() },
-        { "RecoilSettleSpeed", (parser, x) => x.RecoilSettleSpeed = parser.ParseFloat() },
+        { "InitialRecoilSpeed", (parser, x) => x.InitialRecoilSpeed = parser.ParseDistanceFloat() },
+        { "MaxRecoilDistance", (parser, x) => x.MaxRecoilDistance = parser.ParseDistanceFloat() },
+        { "RecoilSettleSpeed", (parser, x) => x.RecoilSettleSpeed = parser.ParseDistanceFloat() },
 
         { "IdleAnimationState", (parser, x) => { var animationState = AnimationState.Parse(parser, ParseConditionStateType.Normal); animationState.IsIdleAnimation = true; x.AnimationStates.Add(animationState); } },
         { "AnimationState", (parser, x) => x.AnimationStates.Add(AnimationState.Parse(parser, ParseConditionStateType.Normal)) },
@@ -776,9 +777,9 @@ public class W3dModelDrawModuleData : DrawModuleData, IParseCallbacks
     [AddedIn(SageGame.Bfme)]
     public string TrackMarksRightBone { get; private set; }
 
-    public float InitialRecoilSpeed { get; private set; } = 2.0f;
-    public float MaxRecoilDistance { get; private set; } = 3.0f;
-    public float RecoilSettleSpeed { get; private set; } = 0.065f;
+    public float InitialRecoilSpeed { get; private set; } = 2.0f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+    public float MaxRecoilDistance { get; private set; } = 3.0f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+    public float RecoilSettleSpeed { get; private set; } = 0.065f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     public List<AnimationState> AnimationStates { get; } = new List<AnimationState>();
 

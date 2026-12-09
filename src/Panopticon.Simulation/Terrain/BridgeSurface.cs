@@ -6,6 +6,7 @@ using System.Linq;
 using System.Numerics;
 using System.Text;
 using Panopticon.Content.Importing;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Graphics;
 using Panopticon.Mathematics;
 
@@ -19,18 +20,20 @@ namespace Panopticon.Terrain;
 /// </summary>
 public sealed class BridgeSurface
 {
+    private const float MetersPerLegacyUnit = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     /// <summary>
     /// Roadway band floor around the interpolated anchor line: the concrete roadway is
-    /// cambered along the arch and can sit around ten units below the line near landings
+    /// cambered along the arch and can sit around ten legacy units below the line near landings
     /// (measured roadway relZ −10 at a span quarter point).
     /// </summary>
-    public const float RoadwayBandMin = -15f;
+    public const float RoadwayBandMin = -15f * MetersPerLegacyUnit;
 
     /// <summary>
     /// Roadway band ceiling for a flat span (no endpoint rise): the measured deck sits
-    /// anchor + 5.5 with room for cross-slope and abutment geometry.
+    /// anchor + 5.5 legacy units with room for cross-slope and abutment geometry.
     /// </summary>
-    public const float RoadwayBandBaseMax = 10f;
+    public const float RoadwayBandBaseMax = 10f * MetersPerLegacyUnit;
 
     /// <summary>
     /// The baked deck tilt adds a fraction of the endpoint rise on top of the slope
@@ -46,49 +49,58 @@ public sealed class BridgeSurface
     /// </summary>
     public const float HorizontalNormalZ = 0.5f;
 
-    /// <summary>XY bucket edge for containment candidate lookup, in game units.</summary>
-    private const float BucketSize = 20f;
+    /// <summary>XY bucket edge for containment candidate lookup, 20 legacy units in meters.</summary>
+    private const float BucketSize = 20f * MetersPerLegacyUnit;
+
+    /// <summary>Span length per roadway-pitch bucket, 25 legacy units in meters.</summary>
+    private const float GradeBucketSize = 25f * MetersPerLegacyUnit;
+
+    /// <summary>Slack when a roadway face is tested against the usable lattice edge, 0.01 legacy units in meters.</summary>
+    private const float LatticeEdgeTolerance = 0.01f * MetersPerLegacyUnit;
+
+    /// <summary>Area below which a point-in-triangle cross product counts as zero, 1e-6 legacy square units in square meters.</summary>
+    private const float PointOnEdgeArea = 1e-6f * MetersPerLegacyUnit * MetersPerLegacyUnit;
 
     /// <summary>
     /// Runtime clearance cut depth (WP1029 remedy b): terrain under a generated bridge's
     /// roadway footprint is lowered to the fitted deck plane minus this depth, so the
     /// rendered ground can never bury the drivable deck.
     /// </summary>
-    public const float ClearanceCutDepth = 1f;
+    public const float ClearanceCutDepth = 1f * MetersPerLegacyUnit;
 
     /// <summary>
     /// Safety margin added to the cut target so post-quantization in-footprint clearance
     /// stays at or above 0.98: LowerHeight truncates the stored elevation toward zero,
     /// which can only leave terrain lower than the target, so 1.0 - 0.02 is conservative.
     /// </summary>
-    public const float ClearanceCutMargin = 0.02f;
+    public const float ClearanceCutMargin = 0.02f * MetersPerLegacyUnit;
 
     /// <summary>
     /// Width of the transition ring outside the roadway footprint where the cut target
     /// blends from plane-minus-depth back to unchanged via the smoothstep weight
     /// (t^2)(3-2t). Inside the footprint no blend applies.
     /// </summary>
-    public const float ClearanceRingWidth = 10f;
+    public const float ClearanceRingWidth = 10f * MetersPerLegacyUnit;
 
     /// <summary>Minimum in-footprint deck clearance the acceptance gate requires.</summary>
-    public const float MinimumDeckClearance = 0.98f;
+    public const float MinimumDeckClearance = 0.98f * MetersPerLegacyUnit;
 
     /// <summary>
-    /// Shoulder feather: cut-only blend width (world units) beyond the RAISED lateral
+    /// Shoulder feather: cut-only blend width (legacy units) beyond the RAISED lateral
     /// footprint edge, softening the single-cell bank where cut shoulder terrain meets
     /// uncut raised terrain. Never applied on the lowered side.
     /// </summary>
-    public const float ApronLateralReach = 23f;
+    public const float ApronLateralReach = 23f * MetersPerLegacyUnit;
 
-    /// <summary>Mouth apron longitudinal band half-extent per mouth (world units).</summary>
-    public const float ApronLongitudinalExtent = 40f;
+    /// <summary>Mouth apron longitudinal band half-extent per mouth (legacy units).</summary>
+    public const float ApronLongitudinalExtent = 40f * MetersPerLegacyUnit;
 
     /// <summary>
     /// Raised-side classification threshold: a lateral side counts as raised when the
     /// mean pre-cut terrain outside its edge exceeds the mean roadway edge height by
-    /// more than this many world units (deterministic fixed stations/offset).
+    /// more than this many legacy units (deterministic fixed stations/offset).
     /// </summary>
-    public const float ShoulderRaisedThreshold = 0.5f;
+    public const float ShoulderRaisedThreshold = 0.5f * MetersPerLegacyUnit;
 
     // Classification samples live OUTSIDE the maximum feather reach (never modified by
     // any application), so the raised-side classification is a pure function of roadway
@@ -167,21 +179,22 @@ public sealed class BridgeSurface
             lengths[index] = bounds.Max.X - bounds.Min.X;
         }
 
-        if (lengths.Any(length => !float.IsFinite(length) || length <= 1f))
+        if (lengths.Any(length => !float.IsFinite(length) || length <= 1f * MetersPerLegacyUnit))
         {
             return null;
         }
 
         var distance = Vector3.Distance(anchorStart, anchorEnd);
         var lengthSpan = lengths[1];
-        if (lengthSpan <= 1f)
+
+        if (lengthSpan <= 1f * MetersPerLegacyUnit)
         {
             return null;
         }
 
         var (numSpans, totalLength) = FitSpans(distance, lengths[0], lengthSpan, lengths[^1]);
 
-        if (totalLength <= 1f)
+        if (totalLength <= 1f * MetersPerLegacyUnit)
         {
             return null;
         }
@@ -214,8 +227,8 @@ public sealed class BridgeSurface
         }
 
         var spanAxis = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, Matrix4x4.CreateFromQuaternion(rotationAroundZ)));
-        var bandCeiling = 10f + (1.5f * (anchorEnd.Z - anchorStart.Z));
-        var bandFloor = -15f;
+        var bandCeiling = RoadwayBandBaseMax + (RoadwayBandRiseScale * (anchorEnd.Z - anchorStart.Z));
+        var bandFloor = RoadwayBandMin;
         var worldZeroPitch = Matrix4x4.CreateScale(scaleX, 1, 1) * Matrix4x4.CreateFromQuaternion(rotationAroundZ) * Matrix4x4.CreateTranslation(anchorStart);
 
         var centroidPoints = new List<(float T, float Z)>();
@@ -268,7 +281,7 @@ public sealed class BridgeSurface
                     var (p, q) = LongestEdge(a, b, c);
                     var spanDelta = MathF.Abs(Vector3.Dot(q - p, spanAxis));
 
-                    if (spanDelta < 1f)
+                    if (spanDelta < 1f * MetersPerLegacyUnit)
                     {
                         continue;
                     }
@@ -296,7 +309,7 @@ public sealed class BridgeSurface
 
         foreach (var point in centroidPoints)
         {
-            var bucket = (int)MathF.Floor(point.T / 25f);
+            var bucket = (int)MathF.Floor(point.T / GradeBucketSize);
 
             if (!envelope.TryGetValue(bucket, out var current) || point.Z > current)
             {
@@ -309,7 +322,7 @@ public sealed class BridgeSurface
             return null;
         }
 
-        var pitch = FitPitch(envelope.Select(pair => ((pair.Key * 25f) + 12.5f, pair.Value)).ToList());
+        var pitch = FitPitch(envelope.Select(pair => ((pair.Key * GradeBucketSize) + (GradeBucketSize / 2f), pair.Value)).ToList());
 
         if (!float.IsFinite(pitch))
         {
@@ -445,13 +458,13 @@ public sealed class BridgeSurface
 
     private const float MinimumInlierAreaFraction = 0.5f;
 
-    private const float MaximumRmsResidual = 0.35f;
+    private const float MaximumRmsResidual = 0.35f * MetersPerLegacyUnit;
 
-    private const float MaximumInlierAbsResidual = 1.2f;
+    private const float MaximumInlierAbsResidual = 1.2f * MetersPerLegacyUnit;
 
-    private const float TrimThresholdStart = 3f;
+    private const float TrimThresholdStart = 3f * MetersPerLegacyUnit;
 
-    private const float TrimThresholdSteady = 1.2f;
+    private const float TrimThresholdSteady = 1.2f * MetersPerLegacyUnit;
 
     /// <summary>
     /// Fits the deck plane of this surface's roadway triangles. Returns Success=false
@@ -926,7 +939,7 @@ public sealed class BridgeSurface
     /// verified by subobject/local-geometry fingerprint (see ComputeGeometryFingerprint).</summary>
     public const string SupportedTemplateName = "Concrete";
 
-    public const string SupportedGeometryFingerprint = "6929151B06A2E145D186375822EEBC33BD4E65EC4FB530374E4525D9C631828E";
+    public const string SupportedGeometryFingerprint = "9E945FAF3CF9BEA5A64549740F3B7910445926C0538851DF94210F8923B50532";
 
     // Reviewed source face ranges per CBBRIDGEST subobject (BRIDGE_LEFT / BRIDGE_SPAN /
     // BRIDGE_RIGHT01), established from the installed-model face dump: 0-3 arch frames
@@ -954,7 +967,8 @@ public sealed class BridgeSurface
     /// <summary>
     /// Canonical local-geometry fingerprint: SHA-256 over the subobject order with full
     /// names, vertex/index counts, per-vertex IEEE-754 bit patterns (invariant hex), all
-    /// indices, and mesh-part ranges — exact for the same importer and asset bytes.
+    /// indices, and mesh-part ranges, exact for the same importer and asset bytes.
+    /// The bits depend on the import scale, so the fingerprint is that of the metric import.
     /// </summary>
     public static string ComputeGeometryFingerprint(IReadOnlyList<(string FullName, ImportedMesh Mesh)> subObjects)
     {
@@ -1121,7 +1135,7 @@ public sealed class BridgeSurface
             var min = face.MinXy;
             var max = face.MaxXy;
 
-            if (min.X < usableMin.X - 0.01f || min.Y < usableMin.Y - 0.01f || max.X > usableMax.X + 0.01f || max.Y > usableMax.Y + 0.01f)
+            if (min.X < usableMin.X - LatticeEdgeTolerance || min.Y < usableMin.Y - LatticeEdgeTolerance || max.X > usableMax.X + LatticeEdgeTolerance || max.Y > usableMax.Y + LatticeEdgeTolerance)
             {
                 unsupportedReason = $"roadway-face-crosses-usable-lattice-edge ({face.PieceName}#{face.CopyIndex} face {face.SourceFaceIndex})";
                 return null;
@@ -1289,7 +1303,7 @@ public sealed class BridgeSurface
         var longMin = lateralIsX ? slabMinY : slabMinX;
         var longMax = lateralIsX ? slabMaxY : slabMaxX;
 
-        if (slabMaxX - slabMinX > 1f && slabMaxY - slabMinY > 1f)
+        if (slabMaxX - slabMinX > 1f * MetersPerLegacyUnit && slabMaxY - slabMinY > 1f * MetersPerLegacyUnit)
         {
             foreach (var (end, isMaxEnd) in new[] { (longMin, false), (longMax, true) })
             {
@@ -1316,7 +1330,7 @@ public sealed class BridgeSurface
                     var outsideSum = 0f;
                     var samples = 0;
 
-                    for (var y = bandLo; y <= bandHi + 0.1f; y += 5f)
+                    for (var y = bandLo; y <= bandHi + (0.1f * MetersPerLegacyUnit); y += 5f * MetersPerLegacyUnit)
                     {
                         var wx = lateralIsX ? sampleLateral : y;
                         var wy = lateralIsX ? y : sampleLateral;
@@ -1440,7 +1454,7 @@ public sealed class BridgeSurface
                             // pre-cut (no effect) to the roadway-edge envelope target.
                             var wLat = 1f - (lateralDistance / ApronLateralReach);
                             var dLong = MathF.Abs(longitudinalCoord - end);
-                            var tLong = Math.Clamp((ApronLongitudinalExtent - dLong) / 20f, 0f, 1f);
+                            var tLong = Math.Clamp((ApronLongitudinalExtent - dLong) / (20f * MetersPerLegacyUnit), 0f, 1f);
                             var sLong = (tLong * tLong) * (3f - (2f * tLong));
                             var apronStrength = wLat * sLong;
                             var preCut = heightMap.GetHeight(i, j);
@@ -1471,8 +1485,8 @@ public sealed class BridgeSurface
         using var identitySha = System.Security.Cryptography.SHA256.Create();
         var identityHash = System.Convert.ToHexString(identitySha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(string.Join(";", identities))));
 
-        var growX = lateralIsX ? (apronEndMax || apronEndMin ? 13f : 0f) + ((apronEndMax ? 30f : 0f) + (apronEndMin ? 30f : 0f)) : 0f;
-        var growY = lateralIsX ? ((apronEndMax ? 30f : 0f) + (apronEndMin ? 30f : 0f)) : (apronEndMax || apronEndMin ? 13f : 0f) + ((apronEndMax ? 30f : 0f) + (apronEndMin ? 30f : 0f));
+        var growX = lateralIsX ? (apronEndMax || apronEndMin ? 13f * MetersPerLegacyUnit : 0f) + ((apronEndMax ? 30f * MetersPerLegacyUnit : 0f) + (apronEndMin ? 30f * MetersPerLegacyUnit : 0f)) : 0f;
+        var growY = lateralIsX ? ((apronEndMax ? 30f * MetersPerLegacyUnit : 0f) + (apronEndMin ? 30f * MetersPerLegacyUnit : 0f)) : (apronEndMax || apronEndMin ? 13f * MetersPerLegacyUnit : 0f) + ((apronEndMax ? 30f * MetersPerLegacyUnit : 0f) + (apronEndMin ? 30f * MetersPerLegacyUnit : 0f));
 
         var bounds = new RectangleF(
             slabMinX - ClearanceRingWidth - HeightMap.HorizontalScale - (lateralIsX ? growX : growY),
@@ -1605,8 +1619,8 @@ public sealed class BridgeSurface
         var d1 = Cross(p, a, b);
         var d2 = Cross(p, b, c);
         var d3 = Cross(p, c, a);
-        var hasNegative = (d1 < -1e-6f) || (d2 < -1e-6f) || (d3 < -1e-6f);
-        var hasPositive = (d1 > 1e-6f) || (d2 > 1e-6f) || (d3 > 1e-6f);
+        var hasNegative = (d1 < -PointOnEdgeArea) || (d2 < -PointOnEdgeArea) || (d3 < -PointOnEdgeArea);
+        var hasPositive = (d1 > PointOnEdgeArea) || (d2 > PointOnEdgeArea) || (d3 > PointOnEdgeArea);
 
         return !(hasNegative && hasPositive);
     }

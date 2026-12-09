@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Graphics;
 using Panopticon.Logic;
 using Panopticon.Mathematics;
@@ -20,6 +21,9 @@ public sealed class DecalShadowsCaptureTests
     private const int Size = 1600;
     private const string Showcase = "/mnt/pit2/panopticon/geo-proof/r5-showcase-v1/run-1/package";
     private const string RetailMap = "maps/Tournament Desert/Tournament Desert.map";
+
+    // Proof distances are authored in legacy game units; scale to meters at the runtime call sites.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     [DecalShadowsCaptureFact, Trait("Category", "Interactive")]
     public void ShowcaseAndRetailMaps_RenderDarkeningShadowDecals()
@@ -82,7 +86,7 @@ public sealed class DecalShadowsCaptureTests
 
     private static object CapturePair(Game game, string name, string frames, Func<bool[]> getFootprints, long minimumChanged, double minimumShare, Vector2? lookAt = null)
     {
-        AimOnce(game, lookAt ?? new Vector2(1580, 500));
+        AimOnce(game, lookAt ?? new Vector2(1580f * S, 500f * S));
         game.GraphicsSettings = game.GraphicsSettings.WithShadowDecals(false);
         var off = Grab(game, Path.Combine(frames, $"{name}-off.png"));
         Console.WriteLine($"{name} off capture registrations: {game.Scene3D.Terrain.ShadowDecals.Count}, GameData gate: {game.AssetStore.GameData.Current.UseShadowDecals}");
@@ -122,10 +126,10 @@ public sealed class DecalShadowsCaptureTests
         var mask = new bool[Size * Size];
         foreach (var decal in game.Scene3D.Terrain.ShadowDecals.Entries.Where(entry => treeIds.Contains(entry.Id)))
         {
-            var halfExtents = decal.HalfExtents + new Vector2(20);
-            for (var x = decal.Center.X - halfExtents.X; x <= decal.Center.X + halfExtents.X; x += 2f)
+            var halfExtents = decal.HalfExtents + new Vector2(20f * S);
+            for (var x = decal.Center.X - halfExtents.X; x <= decal.Center.X + halfExtents.X; x += 2f * S)
             {
-                for (var y = decal.Center.Y - halfExtents.Y; y <= decal.Center.Y + halfExtents.Y; y += 2f)
+                for (var y = decal.Center.Y - halfExtents.Y; y <= decal.Center.Y + halfExtents.Y; y += 2f * S)
                 {
                     var point = game.Scene3D.Camera.WorldToScreenPoint(new Vector3(x, y, game.TerrainLogic.GetGroundHeight(x, y)));
                     if (point.Z is >= 0 and <= 1)
@@ -145,9 +149,9 @@ public sealed class DecalShadowsCaptureTests
         foreach (var decal in game.Scene3D.Terrain.ShadowDecals.Entries)
         {
             var halfExtents = decal.HalfExtents;
-            for (var x = decal.Center.X - halfExtents.X; x <= decal.Center.X + halfExtents.X; x += 2f)
+            for (var x = decal.Center.X - halfExtents.X; x <= decal.Center.X + halfExtents.X; x += 2f * S)
             {
-                for (var y = decal.Center.Y - halfExtents.Y; y <= decal.Center.Y + halfExtents.Y; y += 2f)
+                for (var y = decal.Center.Y - halfExtents.Y; y <= decal.Center.Y + halfExtents.Y; y += 2f * S)
                 {
                     var point = game.Scene3D.Camera.WorldToScreenPoint(new Vector3(x, y, game.TerrainLogic.GetGroundHeight(x, y)));
                     if (point.Z is >= 0 and <= 1)
@@ -177,16 +181,17 @@ public sealed class DecalShadowsCaptureTests
                 var modelDraw = drawable.DrawModules.ToArray().OfType<Panopticon.Logic.Object.W3dModelDraw>()
                     .FirstOrDefault(module => module.ActiveModelInstanceOrNull != null);
                 var modelInstance = modelDraw?.ActiveModelInstanceOrNull;
+                // Runtime values are meters; this receipt records game units.
                 return new
                 {
                     drawable.ID,
                     template = drawable.Definition.Name,
                     shadow = shadow.ToString(),
                     shadowTexture = texture,
-                    shadowSizeX = sizeX,
-                    shadowSizeY = sizeY,
-                    shadowOffsetX = offset.X,
-                    shadowOffsetY = offset.Y,
+                    shadowSizeX = (float)UnitConversionPolicy.UnscaleLength(sizeX),
+                    shadowSizeY = (float)UnitConversionPolicy.UnscaleLength(sizeY),
+                    shadowOffsetX = (float)UnitConversionPolicy.UnscaleLength(offset.X),
+                    shadowOffsetY = (float)UnitConversionPolicy.UnscaleLength(offset.Y),
                     visible = drawable.HasRenderableModelForShadowDecal
                         && (!game.Scene3D.FrustumCulling
                             || drawable.GameObject.Definition.KindOf.Get(Panopticon.Logic.Object.ObjectKinds.NoCollide)
@@ -196,17 +201,17 @@ public sealed class DecalShadowsCaptureTests
                     hasVisibleMesh = drawable.HasRenderableModelForShadowDecal,
                     modelBounds = hasBounds ? new
                     {
-                        minX = bounds.Min.X,
-                        minY = bounds.Min.Y,
-                        minZ = bounds.Min.Z,
-                        maxX = bounds.Max.X,
-                        maxY = bounds.Max.Y,
-                        maxZ = bounds.Max.Z,
+                        minX = (float)UnitConversionPolicy.UnscaleLength(bounds.Min.X),
+                        minY = (float)UnitConversionPolicy.UnscaleLength(bounds.Min.Y),
+                        minZ = (float)UnitConversionPolicy.UnscaleLength(bounds.Min.Z),
+                        maxX = (float)UnitConversionPolicy.UnscaleLength(bounds.Max.X),
+                        maxY = (float)UnitConversionPolicy.UnscaleLength(bounds.Max.Y),
+                        maxZ = (float)UnitConversionPolicy.UnscaleLength(bounds.Max.Z),
                     } : null,
-                    decalCenterX = decal?.Center.X,
-                    decalCenterY = decal?.Center.Y,
-                    decalHalfExtentX = decal?.HalfExtents.X,
-                    decalHalfExtentY = decal?.HalfExtents.Y,
+                    decalCenterX = decal is { } d ? (float?)UnitConversionPolicy.UnscaleLength(d.Center.X) : null,
+                    decalCenterY = decal is { } dY ? (float?)UnitConversionPolicy.UnscaleLength(dY.Center.Y) : null,
+                    decalHalfExtentX = decal is { } dHalfX ? (float?)UnitConversionPolicy.UnscaleLength(dHalfX.HalfExtents.X) : null,
+                    decalHalfExtentY = decal is { } dHalfY ? (float?)UnitConversionPolicy.UnscaleLength(dHalfY.HalfExtents.Y) : null,
                     registeredTexture = decal?.Texture,
                     screenX = screen.X,
                     screenY = screen.Y,
@@ -244,9 +249,9 @@ public sealed class DecalShadowsCaptureTests
             var minY = (float)points.Min(point => point.Y);
             var maxY = (float)points.Max(point => point.Y);
             var z = points[0].Z;
-            for (var x = minX; x <= maxX; x += 4)
+            for (var x = minX; x <= maxX; x += 4f * S)
             {
-                for (var y = minY; y <= maxY; y += 4)
+                for (var y = minY; y <= maxY; y += 4f * S)
                 {
                     var p = new Vector2(x, y);
                     if (!Inside(points, p))
@@ -293,7 +298,7 @@ public sealed class DecalShadowsCaptureTests
         var view = game.Scene3D.TacticalView;
         view.InitHeightForMap();
         view.SetAngleAndPitchToDefault();
-        view.SnapHeightAboveGround(700);
+        view.SnapHeightAboveGround(700f * S);
         view.LookAt(new Vector3(lookAt, 0));
         RenderFrames(game);
     }

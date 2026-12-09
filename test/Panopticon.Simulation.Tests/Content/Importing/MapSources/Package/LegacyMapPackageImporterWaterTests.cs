@@ -7,6 +7,7 @@ using System.Numerics;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Xunit;
 
@@ -43,7 +44,7 @@ public sealed class LegacyMapPackageImporterWaterTests
             var trigger = Assert.Single(mapFile.PolygonTriggers.Triggers);
             Assert.True(trigger.IsWater);
             Assert.Equal(4, trigger.Points.Length);
-            Assert.All(trigger.Points, point => Assert.Equal(-37, point.Z));
+            Assert.All(trigger.Points, point => Assert.Equal((float)UnitConversionPolicy.ScaleLength(-37), point.Z));
 
             var secondRoot = Path.Combine(root, "second");
             Assert.True(LegacyMapPackageImporter.Write(roundTripped, secondRoot).Success);

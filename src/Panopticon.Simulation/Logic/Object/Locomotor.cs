@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using ImGuiNET;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Logic.AI;
 using Panopticon.Mathematics;
 using Panopticon.Utilities;
@@ -52,17 +53,17 @@ public sealed class Locomotor : IPersistableObject
     private float _maxAcceleration = LocomotorTemplate.BigNumber;
     private float _maxBraking = LocomotorTemplate.BigNumber;
     private float _maxTurnRate = LocomotorTemplate.BigNumber;
-    private float _closeEnoughDistance = 1.0f;
+    private float _closeEnoughDistance = 1.0f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
     private LocomotorFlags _flags;
     private float _preferredHeight;
     private float _preferredHeightDamping;
 
     /// <summary>
     /// Snap margin for the generated-bridge movement surface (WP1029): a vehicle whose
-    /// current Z is within this distance of a generated bridge's roadway height rides
+    /// current Z is within this distance (15 legacy units in meters) of a generated bridge's roadway height rides
     /// the deck; anything farther below (gorge) or above never snaps.
     /// </summary>
-    private const float GeneratedBridgeSnapMargin = 15f;
+    private const float GeneratedBridgeSnapMargin = 15f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>
     /// Whether this locomotor's vehicle is currently riding a generated bridge roadway.
@@ -2357,16 +2358,16 @@ public sealed class Locomotor : IPersistableObject
             reader.PersistLogicFrame(ref _donutTimer);
         }
 
-        reader.PersistVector3(ref _maintainPosition);
+        reader.PersistLengthVector3(ref _maintainPosition);
         reader.PersistSingle(ref _brakingFactor);
         reader.PersistSingle(ref _maxLift);
         reader.PersistSingle(ref _maxSpeed);
         reader.PersistSingle(ref _maxAcceleration);
         reader.PersistSingle(ref _maxBraking);
         reader.PersistSingle(ref _maxTurnRate);
-        reader.PersistSingle(ref _closeEnoughDistance);
+        reader.PersistLengthSingle(ref _closeEnoughDistance);
         reader.PersistEnumFlags(ref _flags);
-        reader.PersistSingle(ref _preferredHeight);
+        reader.PersistLengthSingle(ref _preferredHeight);
         reader.PersistSingle(ref _preferredHeightDamping);
         reader.PersistSingle(ref _angleOffset);
         reader.PersistSingle(ref _offsetIncrement);

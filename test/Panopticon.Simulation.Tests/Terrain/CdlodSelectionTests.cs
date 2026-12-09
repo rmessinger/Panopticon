@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Mathematics;
+using Panopticon.Terrain;
 using Panopticon.Terrain.Cdlod;
 using Xunit;
 
@@ -12,7 +14,9 @@ public sealed class CdlodSelectionTests
 {
     private const int SpikeWidth = 1025;
     private const int SpikeCenter = 512;
-    private const float SpikeHeight = 500f;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+    private const float SpikeHeight = 500f * S;
     private const float Threshold = 2f;
 
     [Fact]
@@ -32,7 +36,7 @@ public sealed class CdlodSelectionTests
     public void TopDownFlatLatticeSelectsRootOnlyWithExactCoverage()
     {
         const int width = 4109;
-        var camera = Camera(new Vector3(20540f, 20540f, 500f), new Vector3(20540f, 20540f, 0f), Wide(), 1f);
+        var camera = Camera(new Vector3(20540f * S, 20540f * S, 500f * S), new Vector3(20540f * S, 20540f * S, 0f), Wide(), 1f);
 
         var selection = new CdlodQuadtree(width, width, new ConstantProvider(0f, 0f), 4096, Threshold).Select(camera);
 
@@ -75,9 +79,9 @@ public sealed class CdlodSelectionTests
     public void CullingLeavesOnlyFrustumNodesAndCoversFrustumSamples()
     {
         const int width = 4109;
-        var camera = Camera(new Vector3(500f, 500f, 2000f), new Vector3(500f, 500f, 0f), Perspective(0.2f), 1f);
+        var camera = Camera(new Vector3(500f * S, 500f * S, 2000f * S), new Vector3(500f * S, 500f * S, 0f), Perspective(0.2f), 1f);
 
-        var selection = new CdlodQuadtree(width, width, new ConstantProvider(0f, 1000f), 4096, 0.1f).Select(camera);
+        var selection = new CdlodQuadtree(width, width, new ConstantProvider(0f, 1000f * S), 4096, 0.1f).Select(camera);
 
         Assert.All(selection.Nodes, n =>
         {
@@ -89,7 +93,7 @@ public sealed class CdlodSelectionTests
         {
             for (var x = 0; x < 200; x += 3)
             {
-                if (camera.Frustum.Contains(new Vector3(x * 10f, y * 10f, 0f)))
+                if (camera.Frustum.Contains(new Vector3(x * HeightMap.HorizontalScale, y * HeightMap.HorizontalScale, 0f)))
                 {
                     Assert.Equal(1, selection.Nodes.Count(n => Covers(n.Node.ClippedExtent(width, width), x, y, width, width)));
                 }
@@ -103,7 +107,7 @@ public sealed class CdlodSelectionTests
         const int width = 1000;
         const int height = 300;
         var provider = new SpikeProvider(width, height, 990, 150, SpikeHeight);
-        var camera = Camera(new Vector3(9900f, 1500f, 100f), new Vector3(9900f, 1500f, 0f), Wide(), 1f);
+        var camera = Camera(new Vector3(9900f * S, 1500f * S, 100f * S), new Vector3(9900f * S, 1500f * S, 0f), Wide(), 1f);
 
         var selection = new CdlodQuadtree(width, height, provider, 4096, Threshold).Select(camera);
 
@@ -216,8 +220,8 @@ public sealed class CdlodSelectionTests
     public void PreviouslySplitNodeStaysSplitWithinHysteresisBand()
     {
         const int width = 65;
-        var provider = new ConstantProvider(0f, 900f);
-        var camera = Camera(new Vector3(320f, 320f, 1000f), new Vector3(320f, 320f, 0f), Wide(), 1f);
+        var provider = new ConstantProvider(0f, 900f * S);
+        var camera = Camera(new Vector3(320f * S, 320f * S, 1000f * S), new Vector3(320f * S, 320f * S, 0f), Wide(), 1f);
 
         var previous = new CdlodQuadtree(width, width, provider, 4096, 1f).Select(camera);
         var withoutPrevious = new CdlodQuadtree(width, width, provider, 4096, 10f).Select(camera);
@@ -231,10 +235,10 @@ public sealed class CdlodSelectionTests
     public void MorphFactorDecreasesAsScreenErrorIncreases()
     {
         const int width = 65;
-        var provider = new ConstantProvider(0f, 100f);
+        var provider = new ConstantProvider(0f, 100f * S);
 
-        var near = Camera(new Vector3(320f, 320f, 300f), new Vector3(320f, 320f, 0f), Wide(), 1f);
-        var far = Camera(new Vector3(320f, 320f, 500f), new Vector3(320f, 320f, 0f), Wide(), 1f);
+        var near = Camera(new Vector3(320f * S, 320f * S, 300f * S), new Vector3(320f * S, 320f * S, 0f), Wide(), 1f);
+        var far = Camera(new Vector3(320f * S, 320f * S, 500f * S), new Vector3(320f * S, 320f * S, 0f), Wide(), 1f);
 
         var nearSelection = new CdlodQuadtree(width, width, provider, 4096, 10f).Select(near);
         var farSelection = new CdlodQuadtree(width, width, provider, 4096, 10f).Select(far);
@@ -250,7 +254,7 @@ public sealed class CdlodSelectionTests
     public void HugeLatticeSelectsRootWithoutOverflow()
     {
         const int width = int.MaxValue;
-        var camera = Camera(new Vector3(1e9f, 1e9f, 500f), new Vector3(1e9f, 1e9f, 0f), Wide(), 1f);
+        var camera = Camera(new Vector3(1e9f * S, 1e9f * S, 500f * S), new Vector3(1e9f * S, 1e9f * S, 0f), Wide(), 1f);
 
         var selection = new CdlodQuadtree(width, width, new ConstantProvider(0f, 0f), 4096, Threshold).Select(camera);
 
@@ -288,7 +292,7 @@ public sealed class CdlodSelectionTests
     {
         const int width = 4109;
         var provider = new CountingProvider(new ConstantProvider(0f, 0f));
-        var camera = Camera(new Vector3(20540f, 20540f, 500f), new Vector3(20540f, 20540f, 0f), Wide(), 1f);
+        var camera = Camera(new Vector3(20540f * S, 20540f * S, 500f * S), new Vector3(20540f * S, 20540f * S, 0f), Wide(), 1f);
 
         var selection = new CdlodQuadtree(width, width, provider, 4096, Threshold).Select(camera);
 
@@ -304,7 +308,7 @@ public sealed class CdlodSelectionTests
 
     private static CdlodCamera SpikeCamera()
     {
-        return Camera(new Vector3(5120f, 5120f, 100f), new Vector3(5120f, 5120f, 0f), Wide(), 1f);
+        return Camera(new Vector3(5120f * S, 5120f * S, 100f * S), new Vector3(5120f * S, 5120f * S, 0f), Wide(), 1f);
     }
 
     private static CdlodCamera Camera(Vector3 position, Vector3 target, Matrix4x4 projection, float projectedScale)
@@ -315,12 +319,12 @@ public sealed class CdlodSelectionTests
 
     private static Matrix4x4 Wide()
     {
-        return Matrix4x4.CreateOrthographic(60000f, 60000f, 1f, 1000000f);
+        return Matrix4x4.CreateOrthographic(60000f * S, 60000f * S, 1f * S, 1000000f * S);
     }
 
     private static Matrix4x4 Perspective(float fov)
     {
-        return Matrix4x4.CreatePerspectiveFieldOfView(fov, 1f, 1f, 1000000f);
+        return Matrix4x4.CreatePerspectiveFieldOfView(fov, 1f, 1f * S, 1000000f * S);
     }
 
     private static void AssertExactCoverage(CdlodSelection selection, int width, int height, int step)

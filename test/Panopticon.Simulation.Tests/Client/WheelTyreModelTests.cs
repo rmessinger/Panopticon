@@ -8,6 +8,7 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Client;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -43,14 +44,17 @@ public sealed class WheelTyreModelTests
 
     private const string HumveeDefinitionName = "AmericaVehicleHumvee";
 
-    /// <summary>Measured dozer tyre hub offsets (instance space), as in WheelContactPointsTests.</summary>
-    private const float RearAxleForward = -14.491f;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
-    private const float FrontAxleForward = -1.578f;
+    /// <summary>Measured dozer tyre hub offsets (instance space, legacy units scaled to meters), as in WheelContactPointsTests.</summary>
+    private const float RearAxleForward = -14.491f * S;
 
-    private const float LeftLateral = -7.109f;
+    private const float FrontAxleForward = -1.578f * S;
 
-    private const float RightLateral = 7.187f;
+    private const float LeftLateral = -7.109f * S;
+
+    private const float RightLateral = 7.187f * S;
 
     [GameFact(SageGame.CncGenerals)]
     public void Dozer_CachedContactsMatchAFreshResolution()
@@ -129,7 +133,7 @@ public sealed class WheelTyreModelTests
             var tyres = WheelTyreModel.TryGetCached(instance!.Model);
             Assert.NotNull(tyres);
 
-            var pose = Matrix4x4.CreateRotationZ(MathF.PI / 2f) * Matrix4x4.CreateTranslation(550f, 150f, 5f);
+            var pose = Matrix4x4.CreateRotationZ(MathF.PI / 2f) * Matrix4x4.CreateTranslation(550f * S, 150f * S, 5f * S);
             AssertFootprintAllocatesNothing(instance, tyres!, pose, expected: true);
 
             // A tyre bound to a bone the instance does not have makes the footprint fail on its first tyre.
@@ -152,11 +156,11 @@ public sealed class WheelTyreModelTests
 
             var restContacts = entry.RestContacts!;
             Assert.Equal(4, restContacts.Length);
-            Assert.All(entry.EffectiveRadii!, radius => Assert.InRange(radius, 3.31f, 3.34f));
+            Assert.All(entry.EffectiveRadii!, radius => Assert.InRange(radius, 3.31f * S, 3.34f * S));
 
             for (var index = 0; index < restContacts.Length; index++)
             {
-                Assert.Equal(0.026f, restContacts[index].Z, 3);
+                Assert.Equal(0.026f * S, restContacts[index].Z, 0.0005f * S);
             }
         });
     }
@@ -216,8 +220,8 @@ public sealed class WheelTyreModelTests
                 Assert.InRange(contacts[index].Y, expected.Y - 1e-3f, expected.Y + 1e-3f);
                 Assert.InRange(contacts[index].Z, expected.Z - 1e-3f, expected.Z + 1e-3f);
 
-                Assert.InRange(contacts[index].X, RearAxleForward - 0.05f, FrontAxleForward + 0.05f);
-                Assert.InRange(contacts[index].Y, LeftLateral - 0.05f, RightLateral + 0.05f);
+                Assert.InRange(contacts[index].X, RearAxleForward - (0.05f * S), FrontAxleForward + (0.05f * S));
+                Assert.InRange(contacts[index].Y, LeftLateral - (0.05f * S), RightLateral + (0.05f * S));
             }
 
             Console.WriteLine($"r3-g10 pose-envelope: four synthetic square rings accepted, radii {radii.Min().ToString("F4", CultureInfo.InvariantCulture)}..{radii.Max().ToString("F4", CultureInfo.InvariantCulture)}");
@@ -361,8 +365,8 @@ public sealed class WheelTyreModelTests
         Assert.NotNull(definition);
 
         var drawable = game.Scene3D.GameObjects.CreateObject(definition!, player);
-        var startZ = game.TerrainLogic.GetGroundHeight(550f, 150f);
-        drawable.SetTranslation(new Vector3(550f, 150f, startZ));
+        var startZ = game.TerrainLogic.GetGroundHeight(550f * S, 150f * S);
+        drawable.SetTranslation(new Vector3(550f * S, 150f * S, startZ));
 
         game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
         game.StartRun();
@@ -387,8 +391,8 @@ public sealed class WheelTyreModelTests
         game.Update(Array.Empty<InputMessage>());
 
         var position = drawable.Translation;
-        var eye = new Vector3(position.X - 40f, position.Y - 50f, position.Z + 45f);
-        var look = new Vector3(position.X, position.Y - 6f, position.Z - 3f);
+        var eye = new Vector3(position.X - (40f * S), position.Y - (50f * S), position.Z + (45f * S));
+        var look = new Vector3(position.X, position.Y - (6f * S), position.Z - (3f * S));
         game.Scene3D.Camera.SetLookAt(eye, look, Vector3.UnitZ);
         game.Panel.EnsureFrame(new Rectangle(0, 0, 1280, 800));
         game.Render();

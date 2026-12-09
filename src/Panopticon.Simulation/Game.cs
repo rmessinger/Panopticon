@@ -859,7 +859,7 @@ public sealed class Game : DisposableBase, IGame
 
         if (model.Buildings is { } buildingLayer && buildingLayer.Buildings.Count > 0)
         {
-            _generatedBuildingRenderer = AddDisposable(new GeneratedBuildingRenderer(GraphicsLoadContext, buildingLayer));
+            _generatedBuildingRenderer = AddDisposable(new GeneratedBuildingRenderer(GraphicsLoadContext, RuntimeBridge.MaterializeBuildingMeshes(buildingLayer)));
             _generatedBuildingRenderer.Attach(Graphics.RenderPipeline);
         }
 

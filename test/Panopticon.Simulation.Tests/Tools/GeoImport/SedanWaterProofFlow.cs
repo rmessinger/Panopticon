@@ -13,6 +13,7 @@ using System.Text.Json;
 using System.Threading;
 using NetTopologySuite.Geometries;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Geospatial.Features;
 using Panopticon.Geospatial.Interchange;
 using Panopticon.Geospatial.Payload.Models;
@@ -262,7 +263,7 @@ internal static class SedanWaterProofFlow
         {
             version = onNative.PolygonTriggers.Version,
             count = triggers.Count,
-            triggers = triggers.Select(trigger => new { trigger.Name, trigger.TriggerId, trigger.IsWater, trigger.IsRiver, z = trigger.Points.Select(point => point.Z).Distinct().ToArray() }),
+            triggers = triggers.Select(trigger => new { trigger.Name, trigger.TriggerId, trigger.IsWater, trigger.IsRiver, z = new[] { NativeZ(trigger) } }),
         });
 
         var width = grid.ChunksX * LatticeIntervals + 1;
@@ -401,7 +402,7 @@ internal static class SedanWaterProofFlow
             native = new
             {
                 triggerCount = triggers.Count,
-                triggers = triggers.Select(trigger => new { trigger.Name, trigger.TriggerId, trigger.IsWater, trigger.IsRiver, z = trigger.Points.Select(point => point.Z).Distinct().ToArray() }),
+                triggers = triggers.Select(trigger => new { trigger.Name, trigger.TriggerId, trigger.IsWater, trigger.IsRiver, z = new[] { NativeZ(trigger) } }),
                 noRetenueTrigger = true,
                 terrainCarvedOnlyUnderWaterSource = true,
             },
@@ -446,7 +447,8 @@ internal static class SedanWaterProofFlow
 
     private static int NativeZ(Panopticon.Logic.Map.PolygonTrigger trigger)
     {
-        var zs = trigger.Points.Select(point => point.Z).Distinct().ToArray();
+        // Runtime trigger points are meters; the proof compares native game units.
+        var zs = trigger.Points.Select(point => (int)Math.Round(UnitConversionPolicy.UnscaleLength(point.Z))).Distinct().ToArray();
         Assert.Single(zs);
         return zs[0];
     }
@@ -1294,8 +1296,11 @@ internal static class SedanWaterProofFlow
             view.InitHeightForMap();
             view.SetAngleAndPitchToDefault();
             view.SetPitch(-0.6283f);
-            view.SnapHeightAboveGround(4500);
-            view.LookAt(new Vector3(1804.462f, 1804.4622f, 0));
+            view.SnapHeightAboveGround((float)UnitConversionPolicy.ScaleLength(4500));
+            view.LookAt(new Vector3(
+                (float)UnitConversionPolicy.ScaleLength(1804.462f),
+                (float)UnitConversionPolicy.ScaleLength(1804.4622f),
+                0));
             var pipeline = game.Graphics.RenderPipeline!;
             var waterBoxes = new List<AxisAlignedBoundingBox>();
             void OnBuildingRenderList(object? _, Panopticon.Graphics.Rendering.BuildingRenderListEventArgs args)
@@ -1378,9 +1383,9 @@ internal static class SedanWaterProofFlow
         Assert.Equal(JsonSerializer.Serialize(grids[1]), JsonSerializer.Serialize(grids[2]));
         var baseCameraPosition = cameraPositions["base-off"];
         var onCameraPosition = cameraPositions["on"];
-        var cameraDeltaX = (double)onCameraPosition.X - baseCameraPosition.X;
-        var cameraDeltaY = (double)onCameraPosition.Y - baseCameraPosition.Y;
-        var cameraZDeltaMinusShift = ((double)onCameraPosition.Z - baseCameraPosition.Z) - shiftUnits;
+        var cameraDeltaX = UnitConversionPolicy.UnscaleLength((double)onCameraPosition.X - baseCameraPosition.X);
+        var cameraDeltaY = UnitConversionPolicy.UnscaleLength((double)onCameraPosition.Y - baseCameraPosition.Y);
+        var cameraZDeltaMinusShift = UnitConversionPolicy.UnscaleLength((double)onCameraPosition.Z - baseCameraPosition.Z) - shiftUnits;
         // Informational only, no gate. The camera recipe looks at stored Z 0 and snaps to a fixed height above the
         // ground, so a package whose stored heights are shifted by S is viewed from a different camera. No equality
         // is expected. The gated comparison is SHIFT against ON, which share one stored terrain and one camera.
@@ -1431,7 +1436,13 @@ internal static class SedanWaterProofFlow
         [matrix.M41, matrix.M42, matrix.M43, matrix.M44],
     ];
 
-    private static float[] VectorValues(Vector3 vector) => [vector.X, vector.Y, vector.Z];
+    // Runtime camera positions are meters; the receipts record game units, as before the metric cutover.
+    private static float[] VectorValues(Vector3 vector) =>
+    [
+        (float)UnitConversionPolicy.UnscaleLength(vector.X),
+        (float)UnitConversionPolicy.UnscaleLength(vector.Y),
+        (float)UnitConversionPolicy.UnscaleLength(vector.Z),
+    ];
 
     private static object BuildControlGrid(Panopticon.Game game, double originEast, double originNorth, double metersPerGameUnit)
     {
@@ -1446,11 +1457,19 @@ internal static class SedanWaterProofFlow
                 var northing = originNorth + v * 1100d;
                 var x = (float)((easting - originEast) / metersPerGameUnit);
                 var y = (float)((northing - originNorth) / metersPerGameUnit);
-                var z = game.TerrainLogic.GetGroundHeight(x, y);
-                var clip = Vector4.Transform(new Vector4(x, y, z, 1), game.Scene3D.Camera.ViewProjection);
+                var z = game.TerrainLogic.GetGroundHeight(
+                    (float)UnitConversionPolicy.ScaleLength(x),
+                    (float)UnitConversionPolicy.ScaleLength(y));
+                var clip = Vector4.Transform(
+                    new Vector4(
+                        (float)UnitConversionPolicy.ScaleLength(x),
+                        (float)UnitConversionPolicy.ScaleLength(y),
+                        z,
+                        1f),
+                    game.Scene3D.Camera.ViewProjection);
                 var sx = (clip.X / clip.W + 1) * 800;
                 var sy = (1 - clip.Y / clip.W) * 800;
-                points.Add([u, v, sx, sy, z]);
+                points.Add([u, v, sx, sy, (float)UnitConversionPolicy.UnscaleLength(z)]);
             }
         }
 
@@ -2013,7 +2032,13 @@ internal static class SedanWaterProofFlow
         {
             var x = checked((int)Math.Round(position.X, MidpointRounding.ToEven));
             var y = checked((int)Math.Round(position.Y, MidpointRounding.ToEven));
-            var clip = Vector4.Transform(new Vector4(x, y, nativeZ, 1), camera);
+            var clip = Vector4.Transform(
+                new Vector4(
+                    (float)UnitConversionPolicy.ScaleLength(x),
+                    (float)UnitConversionPolicy.ScaleLength(y),
+                    (float)UnitConversionPolicy.ScaleLength(nativeZ),
+                    1f),
+                camera);
             return new Vector2((clip.X / clip.W + 1) * 800, (1 - clip.Y / clip.W) * 800);
         }).ToArray();
     }

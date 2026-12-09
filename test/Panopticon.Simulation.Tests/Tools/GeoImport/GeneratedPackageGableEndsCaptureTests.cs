@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Threading;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Generation;
 using Panopticon.Geospatial.Grid;
@@ -27,6 +28,9 @@ namespace Panopticon.Tests.Tools.GeoImport;
 [Collection("SerialGameTests")]
 public sealed class GeneratedPackageGableEndsCaptureTests
 {
+    // Proof distances are authored in legacy game units; scale to meters at the runtime call sites.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     /// <summary>Above the 900-1500 terrain-void camera band (docs/screenshots.md).</summary>
     private const float CameraHeight = 2400f;
 
@@ -83,14 +87,14 @@ public sealed class GeneratedPackageGableEndsCaptureTests
                 var view = game.Scene3D.TacticalView;
                 view.InitHeightForMap();
                 view.SetAngleAndPitchToDefault();
-                view.SnapHeightAboveGround(CameraHeight);
-                var centerX = (chunksX * ChunkLayout.IntervalsPerChunk * ChunkLayout.SampleSpacingGameUnits) / 2f;
-                var centerY = (chunksY * ChunkLayout.IntervalsPerChunk * ChunkLayout.SampleSpacingGameUnits) / 2f;
+                view.SnapHeightAboveGround(CameraHeight * S);
+                var centerX = (chunksX * ChunkLayout.IntervalsPerChunk * ChunkLayout.SampleSpacingGameUnits * S) / 2f;
+                var centerY = (chunksY * ChunkLayout.IntervalsPerChunk * ChunkLayout.SampleSpacingGameUnits * S) / 2f;
                 view.LookAt(new Vector3(centerX, centerY, 0f));
                 CaptureFrame(game, captureDir, "01-overview-2400.png");
 
-                view.SnapHeightAboveGround(CloseUpCameraHeight);
-                view.LookAt(new Vector3(CloseUpLookAt.X, CloseUpLookAt.Y, 0f));
+                view.SnapHeightAboveGround(CloseUpCameraHeight * S);
+                view.LookAt(new Vector3(CloseUpLookAt.X * S, CloseUpLookAt.Y * S, 0f));
                 CaptureFrame(game, captureDir, "02-closeup-700-angle-000.png");
 
                 view.Angle += QuarterTurn;
@@ -103,14 +107,14 @@ public sealed class GeneratedPackageGableEndsCaptureTests
                 CaptureFrame(game, captureDir, "05-closeup-700-angle-270.png");
 
                 view.SetAngleAndPitchToDefault();
-                view.SnapHeightAboveGround(CloseUpCameraHeight);
-                view.LookAt(new Vector3(CloseUpLookAt.X, CloseUpLookAt.Y, 0f));
+                view.SnapHeightAboveGround(CloseUpCameraHeight * S);
+                view.LookAt(new Vector3(CloseUpLookAt.X * S, CloseUpLookAt.Y * S, 0f));
                 view.Pitch = PitchTilt;
                 CaptureFrame(game, captureDir, "06-closeup-700-pitch-plus.png");
 
                 view.SetAngleAndPitchToDefault();
-                view.SnapHeightAboveGround(CloseUpCameraHeight);
-                view.LookAt(new Vector3(CloseUpLookAt.X, CloseUpLookAt.Y, 0f));
+                view.SnapHeightAboveGround(CloseUpCameraHeight * S);
+                view.LookAt(new Vector3(CloseUpLookAt.X * S, CloseUpLookAt.Y * S, 0f));
                 view.Pitch = -PitchTilt;
                 CaptureFrame(game, captureDir, "07-closeup-700-pitch-minus.png");
             }

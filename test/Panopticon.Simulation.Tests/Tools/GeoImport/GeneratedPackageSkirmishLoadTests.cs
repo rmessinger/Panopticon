@@ -9,6 +9,7 @@ using System.Threading;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Geospatial.Preview;
 using Panopticon.Graphics;
 using Panopticon.Input;
@@ -46,8 +47,11 @@ public sealed class GeneratedPackageSkirmishLoadTests
 
     private const string SidesListSection = "SidesList";
 
-    /// <summary>Under the 900-1500 terrain-void camera band (docs/screenshots.md).</summary>
-    private const float CameraHeight = 560f;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
+    /// <summary>Under the 900-1500 terrain-void camera band (docs/screenshots.md), in meters.</summary>
+    private const float CameraHeight = 560f * S;
 
     private static readonly GeoImportCliOptions FakeCatalog = new()
     {
@@ -161,10 +165,10 @@ public sealed class GeneratedPackageSkirmishLoadTests
             // The declared player start waypoints are resolvable 1-based at their positions.
             Assert.True(scene.Waypoints.TryGetPlayerStart(1, out var start1), "Player_1_Start was not found.");
             Assert.True(scene.Waypoints.TryGetPlayerStart(2, out var start2), "Player_2_Start was not found.");
-            Assert.Equal(100f, start1!.Position.X);
-            Assert.Equal(100f, start1.Position.Y);
-            Assert.Equal(300f, start2!.Position.X);
-            Assert.Equal(300f, start2.Position.Y);
+            Assert.Equal(100f * S, start1!.Position.X, 1e-5f * 100f * S);
+            Assert.Equal(100f * S, start1.Position.Y, 1e-5f * 100f * S);
+            Assert.Equal(300f * S, start2!.Position.X, 1e-5f * 300f * S);
+            Assert.Equal(300f * S, start2.Position.Y, 1e-5f * 300f * S);
 
             foreach (var player in scene.Players)
             {
@@ -181,8 +185,8 @@ public sealed class GeneratedPackageSkirmishLoadTests
             var building2 = Assert.Single(
                 scene.GameObjects.Objects,
                 object0 => object0.Owner == scene.Players[3] && object0.Definition.KindOf.Get(ObjectKinds.Structure));
-            Assert.True(PlanarDistance(building1.Translation, start1.Position) < 40f, $"The USA starting building spawned {PlanarDistance(building1.Translation, start1.Position)} units from Player_1_Start.");
-            Assert.True(PlanarDistance(building2.Translation, start2.Position) < 40f, $"The GLA starting building spawned {PlanarDistance(building2.Translation, start2.Position)} units from Player_2_Start.");
+            Assert.True(PlanarDistance(building1.Translation, start1.Position) < 40f * S, $"The USA starting building spawned {PlanarDistance(building1.Translation, start1.Position)} units from Player_1_Start.");
+            Assert.True(PlanarDistance(building2.Translation, start2.Position) < 40f * S, $"The GLA starting building spawned {PlanarDistance(building2.Translation, start2.Position)} units from Player_2_Start.");
 
             // A slot-1 starting unit (FactionAmerica's StartingUnit0, AmericaVehicleDozer)
             // receives a move order toward slot 2's start position and observably moves.
@@ -193,7 +197,7 @@ public sealed class GeneratedPackageSkirmishLoadTests
             var unitStart = unit.Translation;
             var target = start2.Position;
             var startDistance = Vector3.Distance(unitStart, target);
-            Assert.True(startDistance > 100f, $"The starting unit spawned {startDistance} units from the target; the slots are expected to be apart.");
+            Assert.True(startDistance > 100f * S, $"The starting unit spawned {startDistance} units from the target; the slots are expected to be apart.");
 
             OrderProcessor.MoveUnits(scene.Navigation, scene.Players[2], [unit], target);
 
@@ -213,7 +217,7 @@ public sealed class GeneratedPackageSkirmishLoadTests
 
             Assert.Equal(startFrame + FrameCount, game.GameLogic.CurrentFrame.Value);
             Assert.True(
-                movedDistance > 10f,
+                movedDistance > 10f * S,
                 $"The ordered starting unit did not observably move in {FrameCount} frames: delta {movedDistance}, distance to target {startDistance} -> {Vector3.Distance(unit.Translation, target)}.");
 
             // Pause before rendering: the warmup renders must not advance the logic frame, so
@@ -224,7 +228,7 @@ public sealed class GeneratedPackageSkirmishLoadTests
             view.InitHeightForMap();
             view.SetAngleAndPitchToDefault();
             view.SnapHeightAboveGround(CameraHeight);
-            view.LookAt(new Vector3(200f, 200f, 0f));
+            view.LookAt(new Vector3(200f * S, 200f * S, 0f));
 
             for (var warmup = 0; warmup < 3; warmup++)
             {

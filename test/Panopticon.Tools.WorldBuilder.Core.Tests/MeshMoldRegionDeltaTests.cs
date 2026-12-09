@@ -1,4 +1,5 @@
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Tools.WorldBuilder.Core;
 using Xunit.Abstractions;
@@ -11,7 +12,9 @@ namespace Panopticon.Tests.Tools.WorldBuilder.Core;
 /// </summary>
 public sealed class MeshMoldRegionDeltaTests
 {
-    private const float HorizontalScale = 10f;
+    private const float HorizontalScale = Panopticon.Terrain.HeightMap.HorizontalScale;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
     private const float Strength = 0.5f;
     private const ushort Target = 100;
     private const int Radius = 3;
@@ -273,8 +276,8 @@ public sealed class MeshMoldRegionDeltaTests
     {
         var borderWidth = (int)editorMap.MapFile.HeightMapData!.BorderWidth;
         return new Vector3(
-            (cell.x - borderWidth) * HorizontalScale + offset,
-            (cell.y - borderWidth) * HorizontalScale + offset,
+            (cell.x - borderWidth) * HorizontalScale + offset * S,
+            (cell.y - borderWidth) * HorizontalScale + offset * S,
             0f);
     }
 

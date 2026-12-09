@@ -1,4 +1,5 @@
 using System;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Ini;
 using Panopticon.Mathematics;
 
@@ -33,8 +34,9 @@ public sealed class LocomotorTemplate : BaseAsset
         { "LiftDamaged", (parser, x) => x.LiftDamaged = parser.ParseAccelerationToLogicFrames() },
         { "Braking", (parser, x) => x.Braking = parser.ParseAccelerationToLogicFrames() },
         { "MinTurnSpeed", (parser, x) => x.MinTurnSpeed = parser.ParseVelocityToLogicFrames() },
-        { "TurnPivotOffset", (parser, x) => x.TurnPivotOffset = parser.ParseFloat() },
-        { "AllowAirborneMotiveForce", (parser, x) => x.AllowAirborneMotiveForce = parser.ParseBoolean() },        { "PreferredHeight", (parser, x) => x.PreferredHeight = parser.ParseFloat() },
+        { "TurnPivotOffset", (parser, x) => x.TurnPivotOffset = parser.ParseDistanceFloat() },
+        { "AllowAirborneMotiveForce", (parser, x) => x.AllowAirborneMotiveForce = parser.ParseBoolean() },
+        { "PreferredHeight", (parser, x) => x.PreferredHeight = parser.ParseDistanceFloat() },
         { "PreferredHeightDamping", (parser, x) => x.PreferredHeightDamping = parser.ParseFloat() },
         { "SpeedLimitZ", (parser, x) => x.SpeedLimitZ = parser.ParseVelocityToLogicFrames() },
         { "ZAxisBehavior", (parser, x) => x.BehaviorZ = parser.ParseEnum<LocomotorBehaviorZ>() },
@@ -48,12 +50,12 @@ public sealed class LocomotorTemplate : BaseAsset
         { "ThrustWobbleRate", (parser, x) => x.ThrustWobbleRate = parser.ParseFloat() },
         { "ThrustMinWobble", (parser, x) => x.ThrustMinWobble = parser.ParseFloat() },
         { "ThrustMaxWobble", (parser, x) => x.ThrustMaxWobble = parser.ParseFloat() },
-        { "CloseEnoughDist", (parser, x) => x.CloseEnoughDist = parser.ParseFloat() },
+        { "CloseEnoughDist", (parser, x) => x.CloseEnoughDist = parser.ParseDistanceFloat() },
         { "CloseEnoughDist3D", (parser, x) => x.CloseEnoughDist3D = parser.ParseBoolean() },
 
         { "WanderWidthFactor", (parser, x) => x.WanderWidthFactor = parser.ParseFloat() },
         { "WanderLengthFactor", (parser, x) => x.WanderLengthFactor = parser.ParseFloat() },
-        { "WanderAboutPointRadius", (parser, x) => x.WanderAboutPointRadius = parser.ParseFloat() },
+        { "WanderAboutPointRadius", (parser, x) => x.WanderAboutPointRadius = parser.ParseDistanceFloat() },
 
         { "AccelerationPitchLimit", (parser, x) => x.AccelerationPitchLimit = parser.ParseAngle() },
         { "DecelerationPitchLimit", (parser, x) => x.DecelerationPitchLimit = parser.ParseAngle() },
@@ -74,12 +76,12 @@ public sealed class LocomotorTemplate : BaseAsset
         { "Extra2DFriction", (parser, x) => x.Extra2DFriction = parser.ParseFrictionPerSec() },
         { "AirborneTargetingHeight", (parser, x) => x.AirborneTargetingHeight = parser.ParseInteger() },
         { "LocomotorWorksWhenDead", (parser, x) => x.LocomotorWorksWhenDead = parser.ParseBoolean() },
-        { "CirclingRadius", (parser, x) => x.CirclingRadius = parser.ParseFloat() },
+        { "CirclingRadius", (parser, x) => x.CirclingRadius = parser.ParseDistanceFloat() },
 
         { "HasSuspension", (parser, x) => x.HasSuspension = parser.ParseBoolean() },
         { "CanMoveBackwards", (parser, x) => x.CanMoveBackwards = parser.ParseBoolean() },
-        { "MaximumWheelExtension", (parser, x) => x.MaximumWheelExtension = parser.ParseFloat() },
-        { "MaximumWheelCompression", (parser, x) => x.MaximumWheelCompression = parser.ParseFloat() },
+        { "MaximumWheelExtension", (parser, x) => x.MaximumWheelExtension = parser.ParseDistanceFloat() },
+        { "MaximumWheelCompression", (parser, x) => x.MaximumWheelCompression = parser.ParseDistanceFloat() },
         { "FrontWheelTurnAngle", (parser, x) => x.FrontWheelTurnAngle = parser.ParseAngle() },
 
         { "SlideIntoPlaceTime", (parser, x) => x.SlideIntoPlaceTime = parser.ParseTimeMillisecondsToLogicFramesFloat() },
@@ -92,16 +94,16 @@ public sealed class LocomotorTemplate : BaseAsset
         //Converts from time for a 360 turn into degrees per second
         { "TurnTime", (parser, x) => x.MaxTurnRate = 360.0f / (parser.ParseInteger() / 1000.0f) },
         { "TurnTimeDamaged", (parser, x) => x.MaxTurnRateDamaged = 360.0f / ( parser.ParseInteger() / 1000.0f) },
-        { "SlowTurnRadius", (parser, x) => x.SlowTurnRadius = parser.ParseFloat() },
-        { "FastTurnRadius", (parser, x) => x.FastTurnRadius = parser.ParseFloat() },
+        { "SlowTurnRadius", (parser, x) => x.SlowTurnRadius = parser.ParseDistanceFloat() },
+        { "FastTurnRadius", (parser, x) => x.FastTurnRadius = parser.ParseDistanceFloat() },
         { "NonDirtyTransform", (parser, x) => x.NonDirtyTransform = parser.ParseBoolean() },
         { "PreferredAttackHeight", (parser, x) => x.PreferredAttackHeight = parser.ParseInteger() },
         { "AeleronCorrectionDegree", (parser, x) => x.AeleronCorrectionDegree = parser.ParseFloat() },
         { "AeleronCorrectionRate", (parser, x) => x.AeleronCorrectionRate = parser.ParseFloat() },
-        { "SwoopStandoffRadius", (parser, x) => x.SwoopStandoffRadius = parser.ParseFloat() },
-        { "SwoopStandoffHeight", (parser, x) => x.SwoopStandoffHeight = parser.ParseFloat() },
-        { "SwoopTerminalVelocity", (parser, x) => x.SwoopTerminalVelocity = parser.ParseFloat() },
-        { "SwoopAccelerationRate", (parser, x) => x.SwoopAccelerationRate = parser.ParseFloat() },
+        { "SwoopStandoffRadius", (parser, x) => x.SwoopStandoffRadius = parser.ParseDistanceFloat() },
+        { "SwoopStandoffHeight", (parser, x) => x.SwoopStandoffHeight = parser.ParseDistanceFloat() },
+        { "SwoopTerminalVelocity", (parser, x) => x.SwoopTerminalVelocity = parser.ParseVelocityToLogicFrames() },
+        { "SwoopAccelerationRate", (parser, x) => x.SwoopAccelerationRate = parser.ParseAccelerationToLogicFrames() },
         { "SwoopSpeedTuningFactor", (parser, x) => x.SwoopSpeedTuningFactor = parser.ParseFloat() },
         { "FormationPriority", (parser, x) => x.FormationPriority = parser.ParseEnum<FormationPriority>() },
         { "BackingUpSpeed", (parser, x) => x.BackingUpSpeed = parser.ParsePercentage() },
@@ -348,7 +350,7 @@ public sealed class LocomotorTemplate : BaseAsset
     /// <summary>
     /// How close we have to approach the end of a path before stopping.
     /// </summary>
-    public float CloseEnoughDist { get; private set; } = 1.0f;
+    public float CloseEnoughDist { get; private set; } = 1.0f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>
     /// Is <see cref="CloseEnoughDist"/> 3D, for very rare cases that need to move straight down?

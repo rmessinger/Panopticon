@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Mathematics;
 
@@ -9,10 +10,17 @@ namespace Panopticon.Terrain;
 public sealed class HeightMap : ITerrainLatticeSampler
 {
     // Corresponds to MAP_XY_FACTOR in ZH
-    public const int HorizontalScale = 10;
+    internal const int LegacyHorizontalScale = 10;
+
+    public const float HorizontalScale = (float)(LegacyHorizontalScale * UnitConversionPolicy.GeneralsFeetToMeters);
 
     private readonly float _verticalScale;
     internal float VerticalScale => _verticalScale;
+
+    /// <summary>
+    /// Legacy vertical scale of the height data, in game height units per elevation step.
+    /// </summary>
+    internal float LegacyVerticalScale => _heightMapData.LegacyVerticalScale;
 
     /// <summary>
     /// Lattice index = world coordinate / HorizontalScale + BorderWidth.
@@ -24,8 +32,8 @@ public sealed class HeightMap : ITerrainLatticeSampler
     public int Width { get; }
     public int Height { get; }
 
-    public int MaxXCoordinate => (Width - 2 * (int)_heightMapData.BorderWidth) * HorizontalScale;
-    public int MaxYCoordinate => (Height - 2 * (int)_heightMapData.BorderWidth) * HorizontalScale;
+    public float MaxXCoordinate => (Width - 2 * (int)_heightMapData.BorderWidth) * HorizontalScale;
+    public float MaxYCoordinate => (Height - 2 * (int)_heightMapData.BorderWidth) * HorizontalScale;
 
     public float MinZ => _heightMapData.MinZ;
     public float MaxZ => _heightMapData.MaxZ;

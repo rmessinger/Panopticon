@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Terrain;
 using Panopticon.Tools.WorldBuilder.Core;
@@ -13,6 +14,9 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 
 public sealed class GeneratedPackageWaterRetentionTests
 {
+    // Metric cutover scale: fixture distances are authored in legacy game units; runtime values are meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     [Fact]
     public void OrdinaryOpenResaveAndSaveAsRetainNativeWaterBytesAndHoleGeometry()
     {
@@ -82,7 +86,7 @@ public sealed class GeneratedPackageWaterRetentionTests
         Assert.True(trigger.IsWater);
         Assert.False(trigger.IsRiver);
         Assert.Equal(12, trigger.Points.Length);
-        Assert.All(trigger.Points, point => Assert.Equal(-37f, point.Z));
+        Assert.All(trigger.Points, point => Assert.Equal((float)UnitConversionPolicy.ScaleLength(-37), point.Z));
 
         var outline = trigger.Points.Select(point => new Vector2(point.X, point.Y)).ToArray();
         Triangulator.Triangulate(outline, WindingOrder.CounterClockwise, out var vertices, out var indices);
@@ -94,10 +98,11 @@ public sealed class GeneratedPackageWaterRetentionTests
             var c = vertices[indices[index + 2]];
             area += Math.Abs(((double)(b.X - a.X) * (c.Y - a.Y)) - ((double)(b.Y - a.Y) * (c.X - a.X))) / 2d;
             var centroid = (a + b + c) / 3f;
-            Assert.False(centroid.X > 14 && centroid.X < 26 && centroid.Y > 14 && centroid.Y < 26);
+            Assert.False(centroid.X > 14 * S && centroid.X < 26 * S && centroid.Y > 14 * S && centroid.Y < 26 * S);
         }
 
-        Assert.Equal(2700d, area);
+        var expectedArea = UnitConversionPolicy.ScaleArea(2700d);
+        Assert.True(Math.Abs(area - expectedArea) <= expectedArea * 1e-6, $"triangulated area {area}, expected {expectedArea}.");
     }
 
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));

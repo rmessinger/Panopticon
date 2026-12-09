@@ -7,6 +7,7 @@ using System.IO;
 using System.Numerics;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Rendering;
@@ -29,6 +30,9 @@ public sealed class TerrainStreamingInstalledTests
     private const int PlayableSize = 4096;
     private const int BorderWidth = 6;
     private const int LatticeSize = PlayableSize + (2 * BorderWidth) + 1; // 4109
+
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     private readonly ITestOutputHelper _output;
 
@@ -97,10 +101,10 @@ public sealed class TerrainStreamingInstalledTests
             // Frame 3: (1000, 1000) - return to southwest to verify bounded residency / no leak across loop
             var cameraTargets = new Vector3[]
             {
-                new(1000f, 1000f, 0f),
-                new(2000f, 2000f, 0f),
-                new(3000f, 3000f, 0f),
-                new(1000f, 1000f, 0f),
+                new(1000f * S, 1000f * S, 0f),
+                new(2000f * S, 2000f * S, 0f),
+                new(3000f * S, 3000f * S, 0f),
+                new(1000f * S, 1000f * S, 0f),
             };
 
             var patchCounts = new int[cameraTargets.Length];
@@ -129,7 +133,7 @@ public sealed class TerrainStreamingInstalledTests
                     // Aim camera at target position and lock height above ground
                     var target = cameraTargets[frame];
                     tacticalView.LookAt(target);
-                    tacticalView.SnapHeightAboveGround(600f);
+                    tacticalView.SnapHeightAboveGround(600f * S);
                     tacticalView.Update(game.MapTime);
 
                     if (frame == 0)

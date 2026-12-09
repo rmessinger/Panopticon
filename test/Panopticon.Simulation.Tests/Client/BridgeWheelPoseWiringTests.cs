@@ -9,6 +9,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using Panopticon.Client;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -46,13 +47,16 @@ public sealed class BridgeWheelPoseWiringTests
 
     private const string CrusaderDefinitionName = "AmericaTankCrusader";
 
-    /// <summary>Lateral centre of TestCorridor's band: the band is x in [510, 590].</summary>
-    private const float BandCentreX = 550f;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
-    /// <summary>Reference spot for the tyre offsets, on the bridge line, inside the along-route toes.</summary>
-    private const float ReferenceX = 550f;
+    /// <summary>Lateral centre of TestCorridor's band: the band is x in [510, 590] legacy units, in meters.</summary>
+    private const float BandCentreX = 550f * S;
 
-    private const float ReferenceY = 150f;
+    /// <summary>Reference spot for the tyre offsets, on the bridge line, inside the along-route toes (meters).</summary>
+    private const float ReferenceX = 550f * S;
+
+    private const float ReferenceY = 150f * S;
 
     [GameFact(SageGame.CncGenerals)]
     public void NoCorridor_SkipsThePoseWork()
@@ -74,11 +78,11 @@ public sealed class BridgeWheelPoseWiringTests
     {
         WithGame((game, package) =>
         {
-            var withoutCorridor = ParkVehicle(game, DozerDefinitionName, 550f, 150f);
+            var withoutCorridor = ParkVehicle(game, DozerDefinitionName, 550f * S, 150f * S);
 
             game.LoadMap(package, [], GameType.SinglePlayer);
             game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
-            var withCorridor = ParkVehicle(game, DozerDefinitionName, 550f, 150f);
+            var withCorridor = ParkVehicle(game, DozerDefinitionName, 550f * S, 150f * S);
 
             Assert.NotEqual(withoutCorridor.BodyMatrix, withCorridor.BodyMatrix);
 
@@ -91,7 +95,7 @@ public sealed class BridgeWheelPoseWiringTests
                 var support = game.TerrainLogic.HeightMap.GetHeight(world[index].X, world[index].Y);
                 var gap = MathF.Abs(world[index].Z - support);
 
-                Assert.True(gap <= 0.1f, $"tyre {index} sits {gap} above its support.");
+                Assert.True(gap <= 0.1f * S, $"tyre {index} sits {gap} above its support.");
             }
         });
     }
@@ -101,7 +105,7 @@ public sealed class BridgeWheelPoseWiringTests
     {
         WithGame((game, package) =>
         {
-            var without = ParkVehicle(game, DozerDefinitionName, 1500f, 1500f);
+            var without = ParkVehicle(game, DozerDefinitionName, 1500f * S, 1500f * S);
 
             // A no-corridor render never reaches the tyre cache, so import the model here: the
             // gate only skips models it has bounds for.
@@ -109,7 +113,7 @@ public sealed class BridgeWheelPoseWiringTests
 
             game.LoadMap(package, [], GameType.SinglePlayer);
             game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
-            var with = ParkVehicle(game, DozerDefinitionName, 1500f, 1500f);
+            var with = ParkVehicle(game, DozerDefinitionName, 1500f * S, 1500f * S);
 
             Assert.Equal(without.BodyMatrix, with.BodyMatrix);
             Assert.Equal(0, Evaluations(with));
@@ -121,11 +125,11 @@ public sealed class BridgeWheelPoseWiringTests
     {
         WithGame((game, package) =>
         {
-            var without = ParkVehicle(game, CrusaderDefinitionName, 530f, 150f);
+            var without = ParkVehicle(game, CrusaderDefinitionName, 530f * S, 150f * S);
 
             game.LoadMap(package, [], GameType.SinglePlayer);
             game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
-            var with = ParkVehicle(game, CrusaderDefinitionName, 530f, 150f);
+            var with = ParkVehicle(game, CrusaderDefinitionName, 530f * S, 150f * S);
 
             Assert.Equal(without.BodyMatrix, with.BodyMatrix);
         });
@@ -136,12 +140,12 @@ public sealed class BridgeWheelPoseWiringTests
     {
         WithGame((game, package) =>
         {
-            var poseFree = ParkVehicle(game, DozerDefinitionName, 550f, 1330f);
+            var poseFree = ParkVehicle(game, DozerDefinitionName, 550f * S, 1330f * S);
             var poseFreeContacts = PosedContacts(game, poseFree);
 
             game.LoadMap(package, [], GameType.SinglePlayer);
             game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
-            var blended = ParkVehicle(game, DozerDefinitionName, 550f, 1330f);
+            var blended = ParkVehicle(game, DozerDefinitionName, 550f * S, 1330f * S);
 
             var samples = poseFreeContacts.Select(contact => new Vector2(contact.X, contact.Y)).ToArray();
             var weight = game.TerrainLogic.GetBridgeCorridorPoseWeight(samples);
@@ -149,7 +153,7 @@ public sealed class BridgeWheelPoseWiringTests
 
             game.LoadMap(package, [], GameType.SinglePlayer);
             game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
-            var full = ParkVehicle(game, DozerDefinitionName, 550f, 1200f);
+            var full = ParkVehicle(game, DozerDefinitionName, 550f * S, 1200f * S);
 
             var blendedAngle = RotationAngle(blended.BodyMatrix);
             var fullAngle = RotationAngle(full.BodyMatrix);
@@ -164,11 +168,11 @@ public sealed class BridgeWheelPoseWiringTests
     {
         WithGame((game, package) =>
         {
-            const float bodyX = BandCentreX + 50f;
+            const float bodyX = BandCentreX + (50f * S);
             var offsets = ReferenceTyreOffsets(game, yaw: 0f);
 
-            // The body centre is 50 units from the band (edge at 40), but the nearest tyre is inside.
-            Assert.True(offsets.Min(offset => MathF.Abs(bodyX - BandCentreX + offset.X)) <= 40f);
+            // The body centre is 50 legacy units from the band (edge at 40), but the nearest tyre is inside.
+            Assert.True(offsets.Min(offset => MathF.Abs(bodyX - BandCentreX + offset.X)) <= 40f * S);
 
             var without = ParkVehicle(game, DozerDefinitionName, bodyX, ReferenceY);
 
@@ -186,9 +190,9 @@ public sealed class BridgeWheelPoseWiringTests
     {
         WithGame((game, package) =>
         {
-            // Place the nearest tyre 20 units past the band edge: half of the 40-unit blend.
+            // Place the nearest tyre 20 legacy units past the band edge: half of the 40-unit blend.
             var offsets = ReferenceTyreOffsets(game, yaw: 0f);
-            var bodyX = BandCentreX + 60f - offsets.Min(offset => offset.X);
+            var bodyX = BandCentreX + (60f * S) - offsets.Min(offset => offset.X);
 
             var without = ParkVehicle(game, DozerDefinitionName, bodyX, ReferenceY);
 
@@ -214,11 +218,11 @@ public sealed class BridgeWheelPoseWiringTests
             const float yaw = MathF.PI / 2f;
             var offsets = ReferenceTyreOffsets(game, yaw);
 
-            // The tyre with the largest X offset sits 5 units inside the band edge.
-            var enteringBodyX = BandCentreX + 35f - offsets.Max(offset => offset.X);
+            // The tyre with the largest X offset sits 5 legacy units inside the band edge.
+            var enteringBodyX = BandCentreX + (35f * S) - offsets.Max(offset => offset.X);
 
-            // The body is 200 units past the band: no tyre and no blend zone can reach it.
-            const float farBodyX = BandCentreX + 200f;
+            // The body is 200 legacy units past the band: no tyre and no blend zone can reach it.
+            const float farBodyX = BandCentreX + (200f * S);
 
             var enteringWithout = ParkVehicle(game, DozerDefinitionName, enteringBodyX, ReferenceY, yaw);
             var farWithout = ParkVehicle(game, DozerDefinitionName, farBodyX, ReferenceY, yaw);
@@ -241,14 +245,14 @@ public sealed class BridgeWheelPoseWiringTests
     {
         WithGame((game, package) =>
         {
-            var warm = ParkVehicle(game, DozerDefinitionName, 1500f, 1500f);
+            var warm = ParkVehicle(game, DozerDefinitionName, 1500f * S, 1500f * S);
             PosedContacts(game, warm);
 
             game.LoadMap(package, [], GameType.SinglePlayer);
             game.TerrainLogic.RegisterBridgeCorridor(TestCorridor());
 
-            var first = ParkVehicle(game, DozerDefinitionName, 1500f, 1500f);
-            var second = ParkVehicle(game, DozerDefinitionName, 1600f, 1500f);
+            var first = ParkVehicle(game, DozerDefinitionName, 1500f * S, 1500f * S);
+            var second = ParkVehicle(game, DozerDefinitionName, 1600f * S, 1500f * S);
 
             Assert.Equal(0, Evaluations(first));
             Assert.Equal(0, Evaluations(second));
@@ -277,16 +281,16 @@ public sealed class BridgeWheelPoseWiringTests
         return Assert.IsType<Drawable>(vehicle.Drawable.Client).CorridorTyrePoseEvaluations;
     }
 
-    /// <summary>The pose corridor: the bridge line rectangle with 40-unit blend margins.</summary>
+    /// <summary>The pose corridor: the bridge line rectangle with 40-legacy-unit blend margins, in meters.</summary>
     private static BridgeCorridor TestCorridor()
     {
         return new BridgeCorridor(
-            new BridgeRoute(new Vector2(550f, 300f), new Vector2(550f, 1000f)),
-            -40d,
-            40d,
-            -300d,
-            1000d,
-            40d);
+            new BridgeRoute(new Vector2(550f * S, 300f * S), new Vector2(550f * S, 1000f * S)),
+            -40d * S,
+            40d * S,
+            -300d * S,
+            1000d * S,
+            40d * S);
     }
 
     /// <summary>The rotation angle of a rotation matrix against the identity rotation.</summary>
@@ -350,8 +354,8 @@ public sealed class BridgeWheelPoseWiringTests
         }
 
         var position = drawable.Translation;
-        var eye = new Vector3(position.X - 40f, position.Y - 50f, position.Z + 45f);
-        var look = new Vector3(position.X, position.Y - 6f, position.Z - 3f);
+        var eye = new Vector3(position.X - (40f * S), position.Y - (50f * S), position.Z + (45f * S));
+        var look = new Vector3(position.X, position.Y - (6f * S), position.Z - (3f * S));
         game.Scene3D.Camera.SetLookAt(eye, look, Vector3.UnitZ);
         game.Panel.EnsureFrame(new Rectangle(0, 0, 1280, 800));
         game.Render();

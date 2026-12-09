@@ -6,10 +6,12 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.Maps;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Data.Utilities.Extensions;
 using Panopticon.FileFormats;
 using Panopticon.Logic.Map;
+using Panopticon.Terrain;
 
 namespace Panopticon.Content.Importing.MapSources;
 
@@ -33,6 +35,20 @@ public static class RuntimeBridge
         var layout = model.Layout;
         var latticeWidth = layout.LatticeWidth;
         var latticeHeight = layout.LatticeHeight;
+
+        var spacingMeters = layout.SampleSpacing.Unit == MapQuantityUnit.Meters
+            ? layout.SampleSpacing.Value
+            : UnitConversionPolicy.ScaleLength(layout.SampleSpacing.Value);
+
+        if (!double.IsFinite(spacingMeters) || Math.Abs(spacingMeters - HeightMap.HorizontalScale) > 1e-4)
+        {
+            throw new MapImportException(
+            [
+                new MapInterchangeDiagnostic(
+                    MapInterchangeDiagnostic.HeightRepresentable,
+                    $"TerrainLayout.SampleSpacing converts to {spacingMeters} m; the runtime terrain spacing is {HeightMap.HorizontalScale} m."),
+            ]);
+        }
 
         // Mirrors the HeightMapData.Parse Area guard: the legacy HeightMapData section stores the
         // whole-map lattice point count, and a mismatch means the chunk lattice cannot rebuild it.
@@ -84,7 +100,7 @@ public static class RuntimeBridge
         // times numerator 5 is 327675 < 2^24, and the divisions by 8 and 128 are exact, so
         // ushort * scale is exact in float32 and legacy-derived samples invert to their exact
         // quantized elevation; genuinely nonrepresentable H3/synthetic values fail honestly below.
-        // The expression must stay identical to HeightMapData.VerticalScale.
+        // The expression must stay identical to HeightMapData.LegacyVerticalScale.
         var scale = layout.HeightSectionVersion >= 5 ? 0.0390625f : 0.625f;
         var maxElevation = layout.HeightSectionVersion >= 5 ? 65535 : 255;
 
@@ -137,16 +153,29 @@ public static class RuntimeBridge
             var source = placed[index];
             var subject = $"PlacedObject '{source.StableId}'";
 
+            var rawX = ToRepresentableFloat(source.X.Value, $"{subject} X", diagnostics);
+            var rawY = ToRepresentableFloat(source.Y.Value, $"{subject} Y", diagnostics);
+            var rawZ = ToRepresentableFloat(source.Z.Value, $"{subject} Z", diagnostics);
+
+            var posX = source.X.Unit == MapQuantityUnit.Meters ? rawX : rawX * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+            var posY = source.Y.Unit == MapQuantityUnit.Meters ? rawY : rawY * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+            var posZ = source.Z.Unit == MapQuantityUnit.Meters ? rawZ : rawZ * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
+            var angle = ToRepresentableFloat(source.OrientationRadians, $"{subject} Angle", diagnostics);
+
             // TypeName accepts any AssetReference scope: scope resolution happens downstream of
             // this bridge, so the scope is not checked here.
-            var mapObject = new MapObject(
-                new Vector3(
-                    ToRepresentableFloat(source.X.Value, $"{subject} X", diagnostics),
-                    ToRepresentableFloat(source.Y.Value, $"{subject} Y", diagnostics),
-                    ToRepresentableFloat(source.Z.Value, $"{subject} Z", diagnostics)),
-                ToRepresentableFloat(source.OrientationRadians, $"{subject} Angle", diagnostics),
-                (RoadType)source.RoadType,
-                source.Type.Name);
+            MapObject mapObject;
+
+            if (source.X.Unit != MapQuantityUnit.Meters && source.Y.Unit != MapQuantityUnit.Meters && source.Z.Unit != MapQuantityUnit.Meters)
+            {
+                // Game-unit positions keep their source floats, so legacy reads and legacy-space plans see the sourced coordinates.
+                mapObject = MapObject.FromLegacyPosition(new Vector3(rawX, rawY, rawZ), angle, (RoadType)source.RoadType, source.Type.Name);
+            }
+            else
+            {
+                mapObject = new MapObject(new Vector3(posX, posY, posZ), angle, (RoadType)source.RoadType, source.Type.Name);
+            }
 
             foreach (var (name, value) in source.LegacyProperties)
             {
@@ -188,6 +217,39 @@ public static class RuntimeBridge
         }
 
         return objects;
+    }
+
+    /// <summary>
+    /// Runtime copy of a generated-building layer's mesh geometry in meters: vertex positions and
+    /// segment bounds convert by the legacy scale at this boundary; normals, indices, and material
+    /// variants are unchanged. Building metadata stays in its source units.
+    /// </summary>
+    public static IReadOnlyList<BuildingMeshChunk> MaterializeBuildingMeshes(BuildingLayerSet buildings)
+    {
+        ArgumentNullException.ThrowIfNull(buildings);
+
+        var metersPerGameUnit = UnitConversionPolicy.GeneralsFeetToMeters;
+
+        return buildings.MeshChunks
+            .Select(chunk => new BuildingMeshChunk(
+                chunk.ChunkX,
+                chunk.ChunkY,
+                chunk.Segments.Select(segment => new BuildingMeshSegment(
+                    segment.MaterialVariant,
+                    segment.Vertices.Select(vertex => vertex with
+                    {
+                        X = vertex.X * metersPerGameUnit,
+                        Y = vertex.Y * metersPerGameUnit,
+                        Z = vertex.Z * metersPerGameUnit,
+                    }).ToArray(),
+                    segment.Indices,
+                    segment.MinX * metersPerGameUnit,
+                    segment.MinY * metersPerGameUnit,
+                    segment.MinZ * metersPerGameUnit,
+                    segment.MaxX * metersPerGameUnit,
+                    segment.MaxY * metersPerGameUnit,
+                    segment.MaxZ * metersPerGameUnit)).ToArray()))
+            .ToArray();
     }
 
     /// <summary>

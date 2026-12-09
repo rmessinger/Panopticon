@@ -7,6 +7,7 @@ using System.Linq;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Terrain;
 using Panopticon.Tools.WorldBuilder.Core;
@@ -32,7 +33,8 @@ public static class B4aConsumerBenchmark
     private const string LoadStage = "b4a.load";
     private const string PlayStage = "b4a.play";
 
-    private const float Spacing = 20f;
+    /// <summary>World spacing of the benchmark grid, 20 legacy units in meters.</summary>
+    private const float Spacing = 20f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
     private const string ObjectTypeName = "AmericaTankCrusader";
     private const string PlacementIndexProperty = "b4aPlacementIndex";
     private const int PlayerStartWaypointCount = 2;
@@ -296,15 +298,16 @@ public static class B4aConsumerBenchmark
     }
 
     // Covers every field the map file persists, so equal strings mean equal saved state.
+    // Positions serialize as the persisted legacy game units: runtime meters do not round-trip bit-exactly through the legacy float format, the persisted value does.
     // Properties sort by name because the package does not preserve insertion order.
     private static string PersistedIdentity(MapObject mapObject)
     {
         return JsonSerializer.Serialize(new
         {
             mapObject.TypeName,
-            mapObject.Position.X,
-            mapObject.Position.Y,
-            mapObject.Position.Z,
+            mapObject.LegacyPosition.X,
+            mapObject.LegacyPosition.Y,
+            mapObject.LegacyPosition.Z,
             mapObject.Angle,
             RoadType = (uint)mapObject.RoadType,
             Properties = mapObject.Properties.OrderBy(p => p.Key.Name, StringComparer.Ordinal).Select(p => new

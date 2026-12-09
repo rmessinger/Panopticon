@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
 using ImGuiNET;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Cameras;
 using Panopticon.Graphics.Rendering;
@@ -685,7 +686,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         }
 
         var position = Translation;
-        var referenceZ = position.Z + 5f;
+        var referenceZ = position.Z + (5f * MetersPerLegacyUnit);
 
         for (var index = 0; index < _wheelPoseContacts.Length; index++)
         {
@@ -710,11 +711,13 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     /// <summary>Test observation: counts how often the corridor tyre pose reaches the contact resolver. Not read by rendering.</summary>
     internal int CorridorTyrePoseEvaluations { get; private set; }
 
+    private const float MetersPerLegacyUnit = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     /// <summary>
-    /// Rounding slack added to the tyre footprint radius, in world units. The footprint bound is exact in
+    /// Rounding slack added to the tyre footprint radius, 0.01 legacy units in meters. The footprint bound is exact in
     /// real arithmetic; this absorbs the float error of the transforms that the bound is evaluated with.
     /// </summary>
-    private const double WheelFootprintRoundingMargin = 1e-2;
+    private const double WheelFootprintRoundingMargin = 1e-2 * UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>
     /// Conservative world-XY disc (centre, radius) that contains the four posed tyre contacts. Returns

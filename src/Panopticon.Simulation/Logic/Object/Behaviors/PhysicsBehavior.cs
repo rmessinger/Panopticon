@@ -3,6 +3,7 @@ using System.Linq;
 using System.Numerics;
 using ImGuiNET;
 using Panopticon.Audio;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Ini;
 using Panopticon.Diagnostics.Util;
 using Panopticon.Mathematics;
@@ -64,7 +65,7 @@ public class PhysicsBehavior : UpdateModule, ICollideModule
     /// Snap margin for the generated-bridge movement surface (WP1029): mirrors the
     /// locomotor's gate so both agree on when a vehicle rides the deck.
     /// </summary>
-    private const float GeneratedBridgeSnapMargin = 15f;
+    private const float GeneratedBridgeSnapMargin = 15f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>
     /// Resolves the effective ground height at the XY point: raw terrain, or the nearest
@@ -1955,9 +1956,9 @@ public class PhysicsBehavior : UpdateModule, ICollideModule
         reader.PersistSingle(ref yawRate);
         reader.PersistSingle(ref rollRate);
         reader.PersistSingle(ref pitchRate);
-        reader.PersistVector3(ref acceleration);
-        reader.PersistVector3(ref previousAcceleration);
-        reader.PersistVector3(ref velocity);
+        reader.PersistLengthVector3(ref acceleration);
+        reader.PersistLengthVector3(ref previousAcceleration);
+        reader.PersistLengthVector3(ref velocity);
 
         // We've never seen version 1 in the wild.
         if (version < 2)
@@ -1975,7 +1976,7 @@ public class PhysicsBehavior : UpdateModule, ICollideModule
         reader.PersistLogicFrame(ref _motiveForceExpires);
         reader.PersistSingle(ref _extraBounciness);
         reader.PersistSingle(ref _extraFriction);
-        reader.PersistSingle(ref velocityMagnitude);
+        reader.PersistLengthSingle(ref velocityMagnitude);
 
         if (BepuBody is { } bepu)
         {
@@ -2041,7 +2042,7 @@ public class PhysicsBehaviorModuleData : UpdateModuleData
         FieldParseTable,
         new PhysicsBehaviorModuleData
         {
-            MinFallSpeedForDamage = HeightToSpeed(parser, 40.0f),
+            MinFallSpeedForDamage = HeightToSpeed(parser, (float)(40.0f * parser.SourceUnitPolicy.MetersPerSourceUnit)),
         });
 
     internal static readonly IniParseTable<PhysicsBehaviorModuleData> FieldParseTable = new IniParseTable<PhysicsBehaviorModuleData>
@@ -2055,7 +2056,7 @@ public class PhysicsBehaviorModuleData : UpdateModuleData
         { "LateralFriction", (parser, x) => x.LateralFriction = parser.ParseFrictionPerSec() },
         { "ZFriction", (parser, x) => x.ZFriction = parser.ParseFrictionPerSec() },
         { "AerodynamicFriction", (parser, x) => x.AerodynamicFriction = parser.ParseFrictionPerSec() },
-        { "CenterOfMassOffset", (parser, x) => x.CenterOfMassOffset = parser.ParseFloat() },
+        { "CenterOfMassOffset", (parser, x) => x.CenterOfMassOffset = parser.ParseDistanceFloat() },
         { "AllowBouncing", (parser, x) => x.AllowBouncing = parser.ParseBoolean() },
         { "KillWhenRestingOnGround", (parser, x) => x.KillWhenRestingOnGround = parser.ParseBoolean() },
         { "AllowCollideForce", (parser, x) => x.AllowCollideForce = parser.ParseBoolean() },
@@ -2139,7 +2140,7 @@ public class PhysicsBehaviorModuleData : UpdateModuleData
 
     private static float ParseHeightToSpeed(IniParser parser)
     {
-        return HeightToSpeed(parser, parser.ParseFloat());
+        return HeightToSpeed(parser, parser.ParseDistanceFloat());
     }
 }
 

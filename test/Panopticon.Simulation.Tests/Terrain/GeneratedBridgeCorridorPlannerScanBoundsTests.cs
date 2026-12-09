@@ -7,6 +7,7 @@ using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Terrain;
 using Xunit;
@@ -21,13 +22,16 @@ namespace Panopticon.Tests.Terrain;
 /// </summary>
 public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHelper output)
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const double S = UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const int SamplesPerAxis = 200;
 
-    private const double CorridorCentre = 990d;
+    private const double CorridorCentre = 990d * S;
 
-    private const double HalfWidth = 15d;
+    private const double HalfWidth = 15d * S;
 
-    private const double HalfRouteLength = 400d;
+    private const double HalfRouteLength = 400d * S;
 
     private const int SweepLayoutCount = 256;
 
@@ -37,76 +41,77 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
 
     private static readonly string AxisGolden = string.Join('\n', new[]
     {
-        "fingerprint=F09A9F469CB0B1FA25AE898BB624BE329CD78DC32AE1150ADC091F09EEBFA04D",
+        "fingerprint=D9C07DF08A03B5D5AA65B9B29A222DC21BF7AFF42D86C930219D8D9A5EA3608E",
         "targets=1770 Flush=20 Bench=40 Approach=145 UnderDeckCut=385 Shoulder=1180",
-        "toeStartS=-180 toeEndS=990 lateral=[-25,25] datum=1079.53125",
-        "first=(97,41) Approach 1061.2890625 last=(106,158) Shoulder 1100.3046875",
-        "named flush (99,59) (99,59) Flush 1081.50123046875",
-        "named under-deck (99,99) (99,99) UnderDeckCut 1078.55125",
-        "named bench (99,57) (99,57) Bench 1079.53125",
-        "named approach (99,43) (99,43) Approach 1064.0018221574346",
-        "named shoulder (104,99) (104,99) Shoulder 1080.592375",
+        "toeStartS=-54.864001361846924 toeEndS=301.75199779701234 lateral=[-7.62000009727478,7.62000009727478] datum=329.041125",
+        "first=(97,41) Approach 323.4809266035165 last=(106,158) Shoulder 335.37286987304685",
+        "named flush (99,59) (99,59) Flush 329.6416053203125",
+        "named under-deck (99,99) (99,99) UnderDeckCut 328.74242100000004",
+        "named bench (99,57) (99,57) Bench 329.041125",
+        "named approach (99,43) (99,43) Approach 324.3077779589976",
+        "named shoulder (104,99) (104,99) Shoulder 329.3645648355469",
     });
 
+    // Metric tie rule: lattice points exactly on the shoulder reach are shoulder targets; the legacy float32 route noise left 34 of them out (11 on the steep route).
     private static readonly string Diagonal34Golden = string.Join('\n', new[]
     {
-        "fingerprint=F8F91C05D8F007487D80ACF95A9FDC3E9AB18A2B55E760BE6B6C36630B877BF2",
-        "targets=2136 Flush=20 Bench=40 Approach=325 UnderDeckCut=385 Shoulder=1366",
-        "toeStartS=-370 toeEndS=1160 lateral=[-25,25] datum=1079.9609375",
-        "first=(51,39) Approach 1037.78926128606 last=(150,156) Shoulder 1121.4544637144804",
-        "named flush (75,67) (75,67) Flush 1081.4509375",
-        "named under-deck (99,99) (99,99) UnderDeckCut 1078.9809375",
-        "named bench (74,65) (74,65) Bench 1079.9609375",
-        "named approach (54,39) (54,39) Approach 1039.4647684946904",
-        "named shoulder (103,96) (103,96) Shoulder 1079.296875",
+        "fingerprint=FD458177534AB66F425D9B190ADCE83FD876DD8DD0536A96B38065E422B9E1FC",
+        "targets=2170 Flush=20 Bench=40 Approach=325 UnderDeckCut=385 Shoulder=1400",
+        "toeStartS=-112.77600321006776 toeEndS=353.56798419189454 lateral=[-7.62000009727478,7.62000009727478] datum=329.17209375",
+        "first=(51,39) Approach 316.3181836222979 last=(150,156) Shoulder 341.8193221379946",
+        "named flush (75,67) (75,67) Flush 329.62625497851565",
+        "named under-deck (99,99) (99,99) UnderDeckCut 328.87338975",
+        "named bench (74,65) (74,65) Bench 329.17209375",
+        "named approach (54,39) (54,39) Approach 316.8288699915688",
+        "named shoulder (103,96) (103,96) Shoulder 329.07684936523435",
     });
 
     private static readonly string Steep512Golden = string.Join('\n', new[]
     {
-        "fingerprint=58AEE46333732909A5085E2A49143F8951341A972DF063C98157DBA00B6516D7",
-        "targets=1960 Flush=20 Bench=40 Approach=260 UnderDeckCut=385 Shoulder=1255",
-        "toeStartS=-300 toeEndS=1099.9999389648438 lateral=[-25,25] datum=1079.53125",
-        "first=(70,35) Approach 1046.0997314453125 last=(132,161) Shoulder 1113.8501835949157",
-        "named flush (84,62) (84,62) Flush 1081.2013037109375",
-        "named under-deck (99,99) (99,99) UnderDeckCut 1078.55125",
-        "named bench (83,60) (83,60) Bench 1079.53125",
-        "named approach (73,36) (73,36) Approach 1048.065940862492",
-        "named shoulder (104,97) (104,97) Shoulder 1080.3814375",
+        "fingerprint=1D6D6D892A3D07C7D43D16907D3973FEE87FA24C5AAD71F91454F72AF706DE8D",
+        "targets=1971 Flush=20 Bench=40 Approach=260 UnderDeckCut=385 Shoulder=1266",
+        "toeStartS=-91.4400025291443 toeEndS=335.280014125824 lateral=[-7.62000009727478,7.62000009727478] datum=329.041125",
+        "first=(70,35) Approach 318.85125732421875 last=(132,161) Shoulder 339.50157319931145",
+        "named flush (84,62) (84,62) Flush 329.5501441386719",
+        "named under-deck (99,99) (99,99) UnderDeckCut 328.74242100000004",
+        "named bench (83,60) (83,60) Bench 329.041125",
+        "named approach (73,36) (73,36) Approach 319.45052284829757",
+        "named shoulder (104,97) (104,97) Shoulder 329.3002765054688",
     });
 
     private static readonly string Steep512OffsetGolden = string.Join('\n', new[]
     {
-        "fingerprint=65A9926BFC4AABAF4F1D710AFC9431D82AE73E8FC9AA8D4F3B0159D651010FE2",
-        "targets=1960 Flush=20 Bench=40 Approach=260 UnderDeckCut=385 Shoulder=1255",
-        "toeStartS=-300 toeEndS=1099.9999389648438 lateral=[-25,25] datum=1086.796875",
-        "first=(79,44) Approach 1053.252197265625 last=(141,170) Shoulder 1121.6200972472461",
-        "named flush (93,71) (93,71) Flush 1088.6468603515625",
-        "named under-deck (108,108) (108,108) UnderDeckCut 1085.816875",
-        "named bench (92,69) (92,69) Bench 1086.796875",
-        "named approach (82,45) (82,45) Approach 1055.3632906239684",
-        "named shoulder (113,106) (113,106) Shoulder 1087.483",
+        "fingerprint=C86E5C0A748719A17C0E58BEFFB3EED81C9CD1806DAE6F772992EEBE6A143EB6",
+        "targets=1971 Flush=20 Bench=40 Approach=260 UnderDeckCut=385 Shoulder=1266",
+        "toeStartS=-91.4400025291443 toeEndS=335.27998360824586 lateral=[-7.62000009727478,7.62000009727478] datum=331.2556875",
+        "first=(79,44) Approach 321.0312805175781 last=(141,170) Shoulder 341.86979853303234",
+        "named flush (93,71) (93,71) Flush 331.8195533183594",
+        "named under-deck (108,108) (108,108) UnderDeckCut 330.95698350000004",
+        "named bench (92,69) (92,69) Bench 331.2556875",
+        "named approach (82,45) (82,45) Approach 321.67474087133576",
+        "named shoulder (113,106) (113,106) Shoulder 331.46481854648437",
     });
 
     private static readonly string EdgeGolden = string.Join('\n', new[]
     {
-        "fingerprint=658A137B52328ADF20CEE25157331D2740B16C3F22C2F9205B1EFF1AC55715FB",
+        "fingerprint=CCCE59E044F2EEE73A0D1DCDE8CDD2FDFEA0F9D592C1B3DB5977FDCCCD76342B",
         "targets=650 Flush=20 Bench=40 Approach=80 UnderDeckCut=185 Shoulder=325",
-        "toeStartS=-120 toeEndS=520 lateral=[-25,25] datum=1128.1640625",
-        "first=(194,67) Approach 1117.8515625 last=(193,131) Shoulder 1136.5859375",
-        "named flush (196,79) (196,79) Flush 1132.0741064453125",
-        "named under-deck (196,99) (196,99) UnderDeckCut 1127.1840625",
-        "named bench (196,77) (196,77) Bench 1128.1640625",
-        "named approach (196,69) (196,69) Approach 1120.1337890625",
+        "toeStartS=-36.57600077819824 toeEndS=158.49599894714356 lateral=[-7.62000009727478,7.62000009727478] datum=343.86440625",
+        "first=(194,67) Approach 340.7211608886719 last=(193,131) Shoulder 346.43140869140626",
+        "named flush (196,79) (196,79) Flush 345.05618661914065",
+        "named under-deck (196,99) (196,99) UnderDeckCut 343.56570225",
+        "named bench (196,77) (196,77) Bench 343.86440625",
+        "named approach (196,69) (196,69) Approach 341.4167944467887",
         "named shoulder (201,99) none",
     });
 
-    private static readonly string EdgeApplyGolden = "apply=(189,67,198,131,558) elevations=8CF421AABAD9F34143F74A556D6CF96EFC6188A51D3F732D1ED6B702FF811FA2";
+    private static readonly string EdgeApplyGolden = "apply=(189,67,198,131,558) elevations=2887001EB6419ABCBF2B51108315D8C0661B7E397D9A7D071DD0A452B1C566F3";
 
-    private static readonly string TwoApplyGolden = "apply=(48,36,150,161,3265) elevations=6C0FE6C13C9F625EFA9A2843262C358AD49C081A6821E9DD6BD0415706A1B422";
+    private static readonly string TwoApplyGolden = "apply=(48,36,150,161,3293) elevations=2299F568F57A26445EA522459C4712D4EDCDA6D1C6E4B73A320A3DD51D6781AA";
 
-    private static readonly string ThreeApplyGolden = "apply=(48,36,150,173,4211) elevations=3B07FD67BABAB0A5E4DC17DA72A0CB0C6475103E0D93D367630C70F791F09CE6";
+    private static readonly string ThreeApplyGolden = "apply=(48,36,150,173,4235) elevations=8F5D67FFEE5D622972FE171839B0997D5D2F8826D5F11F2C37F22BE07DCAB356";
 
-    private static readonly string SweepGolden = "C794AF6CB04C08AC58FE4C0B479D7F8DF20D56598F0D5B5A77A0B9182B7613DF";
+    private static readonly string SweepGolden = "9C835CC190CB712DBC35293376691355F1E63BE76BC3B9DA9B54928595AA6204";
 
     private const int SweepSupportedGolden = 145;
 
@@ -114,7 +119,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
     public void AxisAlignedRoute_PlanMatchesTheWholeLatticeOutput()
     {
         var heightMap = CreateMap();
-        var route = new BridgeRoute(new Vector2(990f, 590f), new Vector2(990f, 1390f));
+        var route = new BridgeRoute(new Vector2((float)(990d * S), (float)(590d * S)), new Vector2((float)(990d * S), (float)(1390d * S)));
         var plan = PlanOrFail(heightMap, route, HalfWidth);
 
         Report("axis", plan);
@@ -148,7 +153,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
     public void RouteRunningPastTheLatticeEdge_PlanIsClippedAndApplies()
     {
         var heightMap = CreateMap();
-        var route = new BridgeRoute(new Vector2(1960f, 790f), new Vector2(1960f, 1190f));
+        var route = new BridgeRoute(new Vector2((float)(1960d * S), (float)(790d * S)), new Vector2((float)(1960d * S), (float)(1190d * S)));
         var plan = PlanOrFail(heightMap, route, HalfWidth);
         var latticeMaxX = (heightMap.Width - 1) * HeightMap.HorizontalScale;
 
@@ -169,7 +174,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         var heightMap = CreateMap();
         var plans = new[]
         {
-            PlanOrFail(heightMap, new BridgeRoute(new Vector2(990f, 590f), new Vector2(990f, 1390f)), HalfWidth),
+            PlanOrFail(heightMap, new BridgeRoute(new Vector2((float)(990d * S), (float)(590d * S)), new Vector2((float)(990d * S), (float)(1390d * S))), HalfWidth),
             PlanOrFail(heightMap, PythagoreanRoute(3, 4, 5), HalfWidth),
         };
         var expected = new[] { AxisGolden, Diagonal34Golden };
@@ -192,9 +197,9 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         var heightMap = CreateMap();
         var plans = new[]
         {
-            PlanOrFail(heightMap, new BridgeRoute(new Vector2(990f, 590f), new Vector2(990f, 1390f)), HalfWidth),
+            PlanOrFail(heightMap, new BridgeRoute(new Vector2((float)(990d * S), (float)(590d * S)), new Vector2((float)(990d * S), (float)(1390d * S))), HalfWidth),
             PlanOrFail(heightMap, PythagoreanRoute(3, 4, 5), HalfWidth),
-            PlanOrFail(heightMap, PythagoreanRoute(5, 12, 13, 1080d, 1080d), HalfWidth),
+            PlanOrFail(heightMap, PythagoreanRoute(5, 12, 13, 1080d * S, 1080d * S), HalfWidth),
         };
         var expected = new[] { AxisGolden, Diagonal34Golden, Steep512OffsetGolden };
 
@@ -226,7 +231,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
             for (var k = 0; k < layoutsPerMap; k++)
             {
                 var route = RandomRoute(random);
-                var halfWidth = random.Next(10, 40);
+                var halfWidth = random.Next(10, 40) * S;
                 var plan = GeneratedBridgeCorridorPlanner.TryPlan(heightMap, LayoutFor(heightMap, route, halfWidth), out var reason);
 
                 if (plan == null)
@@ -256,7 +261,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
     public void RouteWithoutRoomForAnApproach_IsUnsupported()
     {
         var heightMap = CreateMap();
-        var route = new BridgeRoute(new Vector2(20f, 990f), new Vector2(620f, 990f));
+        var route = new BridgeRoute(new Vector2((float)(20d * S), (float)(990d * S)), new Vector2((float)(620d * S), (float)(990d * S)));
 
         var plan = GeneratedBridgeCorridorPlanner.TryPlan(heightMap, LayoutFor(heightMap, route, HalfWidth), out var reason);
 
@@ -273,8 +278,9 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         {
             for (var j = 0; j < SamplesPerAxis; j++)
             {
-                var x = i * (double)HeightMap.HorizontalScale;
-                var y = j * (double)HeightMap.HorizontalScale;
+                // Legacy game units: the elevation integers are unitless golden data.
+                var x = i * 10d;
+                var y = j * 10d;
                 var rough = ((i * 37) + (j * 91)) % 17;
                 var height = 1000d + (0.05d * x) + (0.03d * y) + (0.05d * rough);
                 elevations[i, j] = (ushort)Math.Round(height / BridgeLandingBand.ElevationStep, MidpointRounding.AwayFromZero);
@@ -325,8 +331,8 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         var scale = deckLength / length;
 
         return new BridgeRoute(
-            new Vector2(startX, startY),
-            new Vector2((float)(startX + (dx * scale)), (float)(startY + (dy * scale))));
+            new Vector2((float)(startX * S), (float)(startY * S)),
+            new Vector2((float)((startX + (dx * scale)) * S), (float)((startY + (dy * scale)) * S)));
     }
 
     private static BridgeRoute PythagoreanRoute(int dx, int dy, int hypotenuse, double centreX = CorridorCentre, double centreY = CorridorCentre)
@@ -349,9 +355,9 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
             0,
             0,
             0,
-            new Vector3(-2000f, -2000f, (float)datum - 4f),
-            new Vector3(2000f, -2000f, (float)datum + 4f),
-            new Vector3(-2000f, 2000f, (float)datum - 4f));
+            new Vector3(-2000f * (float)S, -2000f * (float)S, (float)datum - (4f * (float)S)),
+            new Vector3(2000f * (float)S, -2000f * (float)S, (float)datum + (4f * (float)S)),
+            new Vector3(-2000f * (float)S, 2000f * (float)S, (float)datum - (4f * (float)S)));
 
         return new GeneratedBridgeLayout
         {
@@ -399,7 +405,9 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
 
     private static void AssertMembership(HeightMap heightMap, GeneratedBridgeCorridorPlan plan)
     {
-        const double tolerance = 1e-9;
+        // Band-limit slack of the planner: a lattice point exactly on a limit is a target by the tie rule,
+        // and metric float noise can put it a few 1e-6 m outside the limit.
+        var tolerance = HeightMap.HorizontalScale * 1e-4d;
         var half = HeightMap.HorizontalScale / 2d;
         var shoulderReach = (GeneratedBridgeCorridorPlanner.ShoulderColumns * HeightMap.HorizontalScale) + half;
         var bandStart = plan.ToeStartS - half;
@@ -417,7 +425,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
 
             if (target.Region == GeneratedBridgeCorridorRegion.Shoulder)
             {
-                Assert.False(n >= plan.LateralMin && n <= plan.LateralMax, $"shoulder target ({target.X},{target.Y}) lies inside the band at n={n}");
+                Assert.False(n >= plan.LateralMin - tolerance && n <= plan.LateralMax + tolerance, $"shoulder target ({target.X},{target.Y}) lies inside the band at n={n}");
                 Assert.InRange(n, plan.LateralMin - shoulderReach - tolerance, plan.LateralMax + shoulderReach + tolerance);
             }
             else
@@ -433,7 +441,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
                 var position = heightMap.GetPosition(i, j);
                 var (s, n) = plan.Route.Project(position.X, position.Y);
 
-                if (n < plan.LateralMin || n > plan.LateralMax || s < bandStart || s > bandEnd)
+                if (n < plan.LateralMin - tolerance || n > plan.LateralMax + tolerance || s < bandStart - tolerance || s > bandEnd + tolerance)
                 {
                     continue;
                 }
@@ -450,9 +458,9 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         [
             ("flush", 0d, 0d),
             ("under-deck", plan.Route.Length / 2d, 0d),
-            ("bench", -20d, 0d),
-            ("approach", plan.ApproachStart.ToeS + 20d, 0d),
-            ("shoulder", plan.Route.Length / 2d, plan.LateralMax + 25d),
+            ("bench", -20d * S, 0d),
+            ("approach", plan.ApproachStart.ToeS + (20d * S), 0d),
+            ("shoulder", plan.Route.Length / 2d, plan.LateralMax + (25d * S)),
         ];
     }
 
@@ -551,6 +559,7 @@ public sealed class GeneratedBridgeCorridorPlannerScanBoundsTests(ITestOutputHel
         text.Append('\n');
     }
 
+    // Hashes metric float heights; the goldens are recorded at the metric runtime.
     private static string ElevationFingerprint(HeightMap heightMap)
     {
         var text = new StringBuilder();

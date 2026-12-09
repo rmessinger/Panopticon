@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Cameras;
@@ -24,36 +25,40 @@ namespace Panopticon.Tests.Terrain;
 /// </summary>
 public sealed class BridgeSurfaceTests
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters. Fixture geometry
+    // below stays in legacy game units and is converted where it reaches the engine.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const float AnchorZ = 1000f;
 
     [Fact]
     public void CreateFromTriangles_ContainmentInterpolatesPlaneZ()
     {
         // One horizontal triangle covering XY [0,20]x[0,20] at Z 100.
-        var surface = BridgeSurface.CreateFromTriangles([(new Vector3(0f, 0f, 100f), new Vector3(20f, 0f, 100f), new Vector3(0f, 20f, 100f))]);
+        var surface = BridgeSurface.CreateFromTriangles([(LegacyVector(0f, 0f, 100f), LegacyVector(20f, 0f, 100f), LegacyVector(0f, 20f, 100f))]);
 
-        Assert.Equal(100f, surface.GetSurfaceZ(10f, 10f));
-        Assert.Equal(100f, surface.GetSurfaceZ(0.5f, 0.5f));
-        Assert.Equal(100f, surface.GetSurfaceZ(19f, 1f));
-        Assert.Null(surface.GetSurfaceZ(25f, 10f));
-        Assert.Null(surface.GetSurfaceZ(10f, -5f));
+        AssertHeight(100f, surface.GetSurfaceZ(10f * S, 10f * S));
+        AssertHeight(100f, surface.GetSurfaceZ(0.5f * S, 0.5f * S));
+        AssertHeight(100f, surface.GetSurfaceZ(19f * S, 1f * S));
+        Assert.Null(surface.GetSurfaceZ(25f * S, 10f * S));
+        Assert.Null(surface.GetSurfaceZ(10f * S, -5f * S));
     }
 
     [Fact]
     public void GetSurfaceZ_SlopedTriangle_InterpolatesPlane()
     {
         // Ramp rising 10 units along +Y across a 20-unit span.
-        var surface = BridgeSurface.CreateFromTriangles([(new Vector3(0f, 0f, 100f), new Vector3(20f, 0f, 100f), new Vector3(20f, 20f, 110f))]);
+        var surface = BridgeSurface.CreateFromTriangles([(LegacyVector(0f, 0f, 100f), LegacyVector(20f, 0f, 100f), LegacyVector(20f, 20f, 110f))]);
 
-        var zAtMiddle = surface.GetSurfaceZ(10f, 10f);
-        Assert.True(zAtMiddle is > 104f and < 106f, $"mid-ramp Z {zAtMiddle} should interpolate between 100 and 110.");
+        var zAtMiddle = surface.GetSurfaceZ(10f * S, 10f * S);
+        Assert.True(zAtMiddle is > 104f * S and < 106f * S, $"mid-ramp Z {zAtMiddle} should interpolate between 100 and 110.");
 
         // The diagonal edge from (0,0) to (20,20) bounds this triangle; (19,19) sits just
         // inside it at the raised end.
-        var zNearEnd = surface.GetSurfaceZ(19f, 19f);
-        Assert.True(zNearEnd is > 108.5f and <= 110f, $"ramp-end Z {zNearEnd} should sit near the raised edge.");
+        var zNearEnd = surface.GetSurfaceZ(19f * S, 19f * S);
+        Assert.True(zNearEnd is > 108.5f * S and <= 110f * S, $"ramp-end Z {zNearEnd} should sit near the raised edge.");
 
-        Assert.Null(surface.GetSurfaceZ(1f, 19f));
+        Assert.Null(surface.GetSurfaceZ(1f * S, 19f * S));
     }
 
     [Fact]
@@ -61,11 +66,11 @@ public sealed class BridgeSurfaceTests
     {
         var surface = BridgeSurface.CreateFromTriangles(
         [
-            (new Vector3(0f, 0f, 100f), new Vector3(20f, 0f, 100f), new Vector3(0f, 20f, 100f)),
-            (new Vector3(0f, 0f, 105f), new Vector3(20f, 0f, 105f), new Vector3(0f, 20f, 105f)),
+            (LegacyVector(0f, 0f, 100f), LegacyVector(20f, 0f, 100f), LegacyVector(0f, 20f, 100f)),
+            (LegacyVector(0f, 0f, 105f), LegacyVector(20f, 0f, 105f), LegacyVector(0f, 20f, 105f)),
         ]);
 
-        Assert.Equal(105f, surface.GetSurfaceZ(10f, 10f));
+        AssertHeight(105f, surface.GetSurfaceZ(10f * S, 10f * S));
     }
 
     [Fact]
@@ -121,14 +126,14 @@ public sealed class BridgeSurfaceTests
         var surface = BridgeSurface.Create(
             [Tuple.Create(subObject, Matrix4x4.Identity)],
             _ => importedMesh,
-            new Vector3(0f, 0f, AnchorZ),
-            new Vector3(200f, 0f, AnchorZ));
+            LegacyVector(0f, 0f, AnchorZ),
+            LegacyVector(200f, 0f, AnchorZ));
 
         Assert.NotNull(surface);
         Assert.Equal(2, surface.TriangleCount);
 
         // Roadway Z is anchor + 5.5 (the measured road-bed offset).
-        Assert.Equal(deckZ, surface.GetSurfaceZ(10f, 5f));
+        AssertHeight(deckZ, surface.GetSurfaceZ(10f * S, 5f * S));
     }
 
     [Fact]
@@ -148,16 +153,16 @@ public sealed class BridgeSurfaceTests
 
         // Land the mirrored roadway at anchor + deck: the Z mirror negates the model Z
         // (model Z is absolute anchor + deck), then the translation re-bases it.
-        var mirror = Matrix4x4.CreateScale(1f, 1f, -1f) * Matrix4x4.CreateTranslation(new Vector3(0f, 0f, 2f * deckZ));
+        var mirror = Matrix4x4.CreateScale(1f, 1f, -1f) * Matrix4x4.CreateTranslation(LegacyVector(0f, 0f, 2f * deckZ));
         var surface = BridgeSurface.Create(
             [Tuple.Create(StubSubObject(), mirror)],
             _ => importedMesh,
-            new Vector3(0f, 0f, AnchorZ),
-            new Vector3(200f, 0f, AnchorZ));
+            LegacyVector(0f, 0f, AnchorZ),
+            LegacyVector(200f, 0f, AnchorZ));
 
         Assert.NotNull(surface);
         Assert.Equal(1, surface.TriangleCount);
-        Assert.Equal(deckZ, surface.GetSurfaceZ(10f, 5f));
+        AssertHeight(deckZ, surface.GetSurfaceZ(10f * S, 5f * S));
     }
 
     [Fact]
@@ -174,20 +179,20 @@ public sealed class BridgeSurfaceTests
             ],
             indices: [0, 1, 2]);
 
-        var transform = Matrix4x4.CreateTranslation(new Vector3(50f, 30f, AnchorZ));
+        var transform = Matrix4x4.CreateTranslation(LegacyVector(50f, 30f, AnchorZ));
         var subObject = StubSubObject();
         var surface = BridgeSurface.Create(
             [Tuple.Create(subObject, transform)],
             _ => importedMesh,
-            new Vector3(50f, 30f, AnchorZ),
-            new Vector3(250f, 30f, AnchorZ));
+            LegacyVector(50f, 30f, AnchorZ),
+            LegacyVector(250f, 30f, AnchorZ));
 
         Assert.NotNull(surface);
-        Assert.Equal(AnchorZ + 5.5f, surface.GetSurfaceZ(60f, 35f));
-        Assert.Equal(AnchorZ + 5.5f, surface.GetSurfaceZ(55f, 31f));
+        AssertHeight(AnchorZ + 5.5f, surface.GetSurfaceZ(60f * S, 35f * S));
+        AssertHeight(AnchorZ + 5.5f, surface.GetSurfaceZ(55f * S, 31f * S));
 
         // The un-transformed model-space position is not part of the surface extent.
-        Assert.Null(surface.GetSurfaceZ(10f, 5f));
+        Assert.Null(surface.GetSurfaceZ(10f * S, 5f * S));
     }
 
     [Fact]
@@ -201,8 +206,8 @@ public sealed class BridgeSurfaceTests
         var measured = BridgeSurface.MeasureIntrinsicGradeRadians(
             pieces,
             _ => Matrix4x4.Identity,
-            new Vector3(0f, 0f, 0f),
-            new Vector3(600f, 0f, 24f));
+            LegacyVector(0f, 0f, 0f),
+            LegacyVector(600f, 0f, 24f));
 
         Assert.NotNull(measured);
         // Authored 0.04 + the anchor pitch atan(24/600) ≈ 0.04 → world slope ≈ 0.08.
@@ -220,8 +225,8 @@ public sealed class BridgeSurfaceTests
         var measured = BridgeSurface.MeasureIntrinsicGradeRadians(
             pieces,
             _ => Matrix4x4.Identity,
-            new Vector3(0f, 0f, 0f),
-            new Vector3(600f, 0f, 24f));
+            LegacyVector(0f, 0f, 0f),
+            LegacyVector(600f, 0f, 24f));
 
         Assert.NotNull(measured);
         Assert.InRange(measured.Value, 0.045f, 0.055f);
@@ -236,8 +241,8 @@ public sealed class BridgeSurfaceTests
         var measured = BridgeSurface.MeasureIntrinsicGradeRadians(
             pieces,
             _ => Matrix4x4.Identity,
-            new Vector3(0f, 0f, 0f),
-            new Vector3(600f, 0f, 24f));
+            LegacyVector(0f, 0f, 0f),
+            LegacyVector(600f, 0f, 24f));
 
         Assert.NotNull(measured);
         Assert.InRange(measured.Value, 0.03f, 0.05f);
@@ -261,8 +266,8 @@ public sealed class BridgeSurfaceTests
         var measured = BridgeSurface.MeasureIntrinsicGradeRadians(
             pieces,
             _ => Matrix4x4.Identity,
-            new Vector3(0f, 0f, 0f),
-            new Vector3(600f, 0f, 0f));
+            LegacyVector(0f, 0f, 0f),
+            LegacyVector(600f, 0f, 0f));
 
         Assert.Null(measured);
     }
@@ -327,19 +332,19 @@ public sealed class BridgeSurfaceTests
 
         terrainLogic.SetHeightMapData(HeightMapData.Create16Bit(0, elevations));
 
-        var surface = BridgeSurface.CreateFromTriangles([(new Vector3(5f, 5f, 800f), new Vector3(35f, 5f, 800f), new Vector3(5f, 35f, 800f))]);
+        var surface = BridgeSurface.CreateFromTriangles([(LegacyVector(5f, 5f, 800f), LegacyVector(35f, 5f, 800f), LegacyVector(5f, 35f, 800f))]);
         terrainLogic.RegisterBridgeSurface(surface);
 
-        Assert.Equal(625f, terrainLogic.GetGroundHeight(10f, 10f));
-        Assert.Equal(625f, terrainLogic.GetGroundHeight(10f, 10f, out _));
-        Assert.Equal(625f, terrainLogic.GetLayerHeight(10f, 10f, PathfindLayerType.Ground));
-        Assert.Equal(625f, terrainLogic.GetLayerHeight(10f, 10f, PathfindLayerType.Ground, out _));
+        AssertHeight(625f, terrainLogic.GetGroundHeight(10f * S, 10f * S));
+        AssertHeight(625f, terrainLogic.GetGroundHeight(10f * S, 10f * S, out _));
+        AssertHeight(625f, terrainLogic.GetLayerHeight(10f * S, 10f * S, PathfindLayerType.Ground));
+        AssertHeight(625f, terrainLogic.GetLayerHeight(10f * S, 10f * S, PathfindLayerType.Ground, out _));
 
-        Assert.Equal(800.0, (double)terrainLogic.GetGeneratedBridgeSurfaceHeight(10f, 10f)!, 2);
-        Assert.Null(terrainLogic.GetGeneratedBridgeSurfaceHeight(50f, 50f));
+        AssertHeightWithin(800f, terrainLogic.GetGeneratedBridgeSurfaceHeight(10f * S, 10f * S), 0.005f);
+        Assert.Null(terrainLogic.GetGeneratedBridgeSurfaceHeight(50f * S, 50f * S));
 
         terrainLogic.ClearBridgeSurfaces();
-        Assert.Null(terrainLogic.GetGeneratedBridgeSurfaceHeight(10f, 10f));
+        Assert.Null(terrainLogic.GetGeneratedBridgeSurfaceHeight(10f * S, 10f * S));
     }
 
     [Theory]
@@ -362,15 +367,15 @@ public sealed class BridgeSurfaceTests
     [Fact]
     public void Bridge_HasGeneratedProvenance_DistinguishesOrigin()
     {
-        var marked = new MapObject(new Vector3(550f, 300f, 1084f), 0f, (RoadType)Panopticon.Data.Map.RoadType.BridgeStart, "Concrete");
+        var marked = new MapObject(LegacyVector(550f, 300f, 1084f), 0f, (RoadType)Panopticon.Data.Map.RoadType.BridgeStart, "Concrete");
         marked.Properties.AddAsciiString(Bridge.GeneratedProvenanceKey, Bridge.GeneratedProvenanceValue);
         Assert.True(Bridge.HasGeneratedProvenance(marked));
 
-        var legacy = new MapObject(new Vector3(550f, 300f, 1084f), 0f, (RoadType)Panopticon.Data.Map.RoadType.BridgeStart, "Concrete");
+        var legacy = new MapObject(LegacyVector(550f, 300f, 1084f), 0f, (RoadType)Panopticon.Data.Map.RoadType.BridgeStart, "Concrete");
         Assert.False(Bridge.HasGeneratedProvenance(legacy));
 
         // A marker with a different value is not a generated-bridge marker.
-        var wrongValue = new MapObject(new Vector3(550f, 300f, 1084f), 0f, (RoadType)Panopticon.Data.Map.RoadType.BridgeStart, "Concrete");
+        var wrongValue = new MapObject(LegacyVector(550f, 300f, 1084f), 0f, (RoadType)Panopticon.Data.Map.RoadType.BridgeStart, "Concrete");
         wrongValue.Properties.AddAsciiString(Bridge.GeneratedProvenanceKey, "legacy");
         Assert.False(Bridge.HasGeneratedProvenance(wrongValue));
     }
@@ -391,13 +396,13 @@ public sealed class BridgeSurfaceTests
 
         Assert.True(fit.Success, $"planar deck rejected: rms {fit.RmsResidual:F4}, fraction {fit.InlierAreaFraction:F3}, inliers {fit.InlierTriangleCount}/{fit.TotalTriangleCount}");
         Assert.InRange(fit.B, 0.0499f, 0.0501f);
-        Assert.InRange(fit.C, 999.9f, 1000.1f);
+        Assert.InRange(fit.C, 999.9f * S, 1000.1f * S);
         Assert.True(MathF.Abs(fit.A) < 1e-4f, $"cross slope {fit.A} must be ~0.");
         Assert.True(fit.InlierTriangleCount < surface.TriangleCount, "rails/skirts must be trimmed from the footprint.");
-        Assert.True(fit.MaxAbsResidual < 0.1f, $"inlier max residual {fit.MaxAbsResidual:F4} too large for a planar deck.");
+        Assert.True(fit.MaxAbsResidual < 0.1f * S, $"inlier max residual {fit.MaxAbsResidual:F4} too large for a planar deck.");
 
         // Footprint plane, not the topmost triangles: rails sit 3.3 above the fitted plane.
-        Assert.Equal(1000f + (0.05f * 150f), fit.PlaneZ(35f, 150f), 2f);
+        Assert.Equal((1000f + (0.05f * 150f)) * S, fit.PlaneZ(35f * S, 150f * S), 2f * S);
     }
 
     [Fact]
@@ -453,30 +458,30 @@ public sealed class BridgeSurfaceTests
         // overlapping cells): plane - 1.02 = 998.98, truncated by LowerHeight.
         var underDeck = heightMap.GetHeight(15, 15);
         var edgeVertex = heightMap.GetHeight(25, 15);
-        Assert.True(underDeck <= 999.001f && underDeck >= 998f, $"under-deck vertex {underDeck} must sit at plane - 1.02 (quantized).");
-        Assert.True(edgeVertex <= 999.001f && edgeVertex >= 998f, $"cell-overshoot vertex {edgeVertex} must take the pure cut target.");
+        Assert.True(underDeck <= 999.001f * S && underDeck >= 998f * S, $"under-deck vertex {underDeck} must sit at plane - 1.02 (quantized).");
+        Assert.True(edgeVertex <= 999.001f * S && edgeVertex >= 998f * S, $"cell-overshoot vertex {edgeVertex} must take the pure cut target.");
 
         // r3-g8 mouth apron: this fixture's terrain (1005) sits 5 above the deck
         // everywhere, so both lateral sides classify raised at each MOUTH band
         // (seam±40 = y[15,95]/[205,285] for this square deck). Vertex (26,15) (world
         // 260,150) is mid-span — outside both mouth bands — and stays unchanged.
-        Assert.Equal(1005f, heightMap.GetHeight(26, 15));
+        AssertHeight(1005f, heightMap.GetHeight(26, 15));
 
         // In-band vertex (26,7) (world 260, y=70 in the south band): apron-covered.
         var aproned = heightMap.GetHeight(26, 7);
-        Assert.True(aproned < 1005f, $"apron vertex (26,7) {aproned} must be softened below pre-cut.");
+        Assert.True(aproned < 1005f * S, $"apron vertex (26,7) {aproned} must be softened below pre-cut.");
 
         // One cell beyond the apron lateral bound (distance 25): unchanged.
-        Assert.Equal(1005f, heightMap.GetHeight(27, 7));
-        Assert.Equal(1005f, heightMap.GetHeight(27, 15));
-        Assert.Equal(1005f, heightMap.GetHeight(15, 26));
+        AssertHeight(1005f, heightMap.GetHeight(27, 7));
+        AssertHeight(1005f, heightMap.GetHeight(27, 15));
+        AssertHeight(1005f, heightMap.GetHeight(15, 26));
 
         // Beyond footprint + ring: exactly unchanged.
-        Assert.Equal(1005f, heightMap.GetHeight(2, 2));
-        Assert.Equal(1005f, heightMap.GetHeight(2, 37));
-        Assert.Equal(1005f, heightMap.GetHeight(37, 2));
-        Assert.Equal(1005f, heightMap.GetHeight(37, 37));
-        Assert.Equal(1005f, heightMap.GetHeight(37, 15));
+        AssertHeight(1005f, heightMap.GetHeight(2, 2));
+        AssertHeight(1005f, heightMap.GetHeight(2, 37));
+        AssertHeight(1005f, heightMap.GetHeight(37, 2));
+        AssertHeight(1005f, heightMap.GetHeight(37, 37));
+        AssertHeight(1005f, heightMap.GetHeight(37, 15));
 
         // Never raises anywhere.
         for (var x = 0; x < size; x++)
@@ -490,8 +495,8 @@ public sealed class BridgeSurfaceTests
         // Changed bounds cover the footprint plus ring plus the per-mouth apron bands
         // (seam±40 longitudinal, both lateral sides classify raised on this fixture),
         // not the map.
-        Assert.True(bounds.Width >= 200f && bounds.Height >= 200f, $"changed bounds {bounds} too small for the footprint.");
-        Assert.True(bounds.Width <= 240f && bounds.Height <= 280f, $"changed bounds {bounds} spill past footprint + ring + mouth bands.");
+        Assert.True(bounds.Width >= 200f * S && bounds.Height >= 200f * S, $"changed bounds {bounds} too small for the footprint.");
+        Assert.True(bounds.Width <= 240f * S && bounds.Height <= 280f * S, $"changed bounds {bounds} spill past footprint + ring + mouth bands.");
     }
 
     [Fact]
@@ -532,13 +537,13 @@ public sealed class BridgeSurfaceTests
                 var by = ay + stepY;
 
                 triangles.Add((
-                    new Vector3(ax, ay, z(ax, ay) + offset),
-                    new Vector3(bx, ay, z(bx, ay) + offset),
-                    new Vector3(bx, by, z(bx, by) + offset)));
+                    LegacyVector(ax, ay, z(ax, ay) + offset),
+                    LegacyVector(bx, ay, z(bx, ay) + offset),
+                    LegacyVector(bx, by, z(bx, by) + offset)));
                 triangles.Add((
-                    new Vector3(ax, ay, z(ax, ay) + offset),
-                    new Vector3(bx, by, z(bx, by) + offset),
-                    new Vector3(ax, by, z(ax, by) + offset)));
+                    LegacyVector(ax, ay, z(ax, ay) + offset),
+                    LegacyVector(bx, by, z(bx, by) + offset),
+                    LegacyVector(ax, by, z(ax, by) + offset)));
             }
         }
 
@@ -575,7 +580,7 @@ public sealed class BridgeSurfaceTests
         {
             for (var y = 0; y < stored; y++)
             {
-                Assert.Equal(1005f, heightMap.GetHeight(x, y));
+                AssertHeight(1005f, heightMap.GetHeight(x, y));
             }
         }
     }
@@ -607,12 +612,12 @@ public sealed class BridgeSurfaceTests
 
         // The rendered edge vertex 38 (world 380) sits 5 units from the deck edge at
         // 375: cell (37, 35..36) overlaps, so the vertex takes the pure cut target.
-        Assert.True(heightMap.GetHeight(38, 36) < 1005f, "the rendered edge vertex 38 must be lowered.");
+        Assert.True(heightMap.GetHeight(38, 36) < 1005f * S, "the rendered edge vertex 38 must be lowered.");
 
         for (var e = 0; e < stored; e++)
         {
-            Assert.Equal(1005f, heightMap.GetHeight(39, e));
-            Assert.Equal(1005f, heightMap.GetHeight(e, 39));
+            AssertHeight(1005f, heightMap.GetHeight(39, e));
+            AssertHeight(1005f, heightMap.GetHeight(e, 39));
         }
     }
 
@@ -646,8 +651,8 @@ public sealed class BridgeSurfaceTests
         // South mouth band (y 20..100): apron lowers raised-side vertices at d=5/15.
         var d5South = heightMap.GetHeight(21, 7);
         var d15South = heightMap.GetHeight(22, 7);
-        Assert.True(d5South < 1005f, $"south apron d5 vertex {d5South} must be lowered.");
-        Assert.True(d15South < 1004.9f, $"south apron d15 vertex {d15South} must be lowered.");
+        Assert.True(d5South < 1005f * S, $"south apron d5 vertex {d5South} must be lowered.");
+        Assert.True(d15South < 1004.9f * S, $"south apron d15 vertex {d15South} must be lowered.");
         Assert.True(d15South > d5South, "apron must blend back toward pre-cut with distance.");
 
         // North mouth band (y 160..240): same apron at the other deck end. Full
@@ -655,28 +660,28 @@ public sealed class BridgeSurfaceTests
         // (dy=40) is the zero-effect longitudinal boundary.
         var d5North = heightMap.GetHeight(21, 22);
         var d15North = heightMap.GetHeight(22, 22);
-        Assert.True(d5North < 1005f, $"north apron d5 vertex {d5North} must be lowered.");
-        Assert.True(d15North < 1004.9f, $"north apron d15 vertex {d15North} must be lowered.");
-        Assert.Equal(1005f, heightMap.GetHeight(22, 20));
+        Assert.True(d5North < 1005f * S, $"north apron d5 vertex {d5North} must be lowered.");
+        Assert.True(d15North < 1004.9f * S, $"north apron d15 vertex {d15North} must be lowered.");
+        AssertHeight(1005f, heightMap.GetHeight(22, 20));
 
         // BETWEEN the mouths (mid-span lateral band): no apron by design.
-        Assert.Equal(1005f, heightMap.GetHeight(22, 13));
+        AssertHeight(1005f, heightMap.GetHeight(22, 13));
 
         // Lateral bound (d=25 > 23): unchanged.
-        Assert.Equal(1005f, heightMap.GetHeight(23, 7));
-        Assert.Equal(1005f, heightMap.GetHeight(23, 20));
+        AssertHeight(1005f, heightMap.GetHeight(23, 7));
+        AssertHeight(1005f, heightMap.GetHeight(23, 20));
 
         // Longitudinal bound (y=100 == band end): zero effect; one row inside: tapered.
-        Assert.Equal(1005f, heightMap.GetHeight(22, 10));
+        AssertHeight(1005f, heightMap.GetHeight(22, 10));
         var taperRow = heightMap.GetHeight(22, 9);
-        Assert.True(taperRow <= 1005f, "taper row must never raise.");
+        Assert.True(taperRow <= 1005f * S, "taper row must never raise.");
 
         // No abrupt longitudinal step between adjacent rows inside the band.
         for (var j = 3; j < 9; j++)
         {
             var step = MathF.Abs(heightMap.GetHeight(22, j + 1) - heightMap.GetHeight(22, j)) / HeightMap.HorizontalScale;
 
-            if (heightMap.GetHeight(22, j) >= 1005f - 0.001f && heightMap.GetHeight(22, j + 1) >= 1005f - 0.001f)
+            if (heightMap.GetHeight(22, j) >= (1005f - 0.001f) * S && heightMap.GetHeight(22, j + 1) >= (1005f - 0.001f) * S)
             {
                 continue;
             }
@@ -687,10 +692,10 @@ public sealed class BridgeSurfaceTests
         // Lowered (west) side: no apron; ring-only no-lower behavior. NOTE: the raised
         // east vertex (22,7) (world 220, d=15) is apron-covered (lowered to ~1002.9) —
         // the earlier assert wrongly expected the lowered-side 995 there.
-        Assert.Equal(995f, heightMap.GetHeight(5, 7));
-        Assert.Equal(995f, heightMap.GetHeight(4, 7));
+        AssertHeight(995f, heightMap.GetHeight(5, 7));
+        AssertHeight(995f, heightMap.GetHeight(4, 7));
         var raisedCovered = heightMap.GetHeight(22, 7);
-        Assert.True(raisedCovered < 1005f && raisedCovered >= 998.98f - 0.05f,
+        Assert.True(raisedCovered < 1005f * S && raisedCovered >= (998.98f - 0.05f) * S,
             $"raised-side apron vertex (22,7) {raisedCovered} must be lowered toward the envelope, not left at pre-cut.");
 
         // Never raise: full map post <= pre.
@@ -698,8 +703,8 @@ public sealed class BridgeSurfaceTests
         {
             for (var y = 0; y < stored; y++)
             {
-                var pre = x >= 15 ? 1005f : 995f;
-                Assert.True(heightMap.GetHeight(x, y) <= pre + 0.001f, $"vertex ({x}, {y}) raised.");
+                var pre = (x >= 15 ? 1005f : 995f) * S;
+                Assert.True(heightMap.GetHeight(x, y) <= pre + (0.001f * S), $"vertex ({x}, {y}) raised.");
             }
         }
     }
@@ -732,34 +737,34 @@ public sealed class BridgeSurfaceTests
         // West mouth bands: apron lowers the raised-side vertices.
         var d5South = heightMap.GetHeight(5, 7);
         var d15South = heightMap.GetHeight(4, 7);
-        Assert.True(d5South < 1005f, $"mirrored south apron d5 vertex {d5South} must be lowered.");
-        Assert.True(d15South < 1004.9f, $"mirrored south apron d15 vertex {d15South} must be lowered.");
+        Assert.True(d5South < 1005f * S, $"mirrored south apron d5 vertex {d5South} must be lowered.");
+        Assert.True(d15South < 1004.9f * S, $"mirrored south apron d15 vertex {d15South} must be lowered.");
         var d5North = heightMap.GetHeight(5, 22);
-        Assert.True(d5North < 1005f, $"mirrored north apron d5 vertex {d5North} must be lowered.");
+        Assert.True(d5North < 1005f * S, $"mirrored north apron d5 vertex {d5North} must be lowered.");
 
         // North band boundary row (y=200, dy=40 from the seam): zero effect; the
         // footprint-supporting vertex (5,20) (world 50,200) takes the envelope cut.
-        Assert.Equal(1005f, heightMap.GetHeight(2, 20));
-        Assert.Equal(998.945312f, heightMap.GetHeight(5, 20), 3);
+        AssertHeight(1005f, heightMap.GetHeight(2, 20));
+        AssertHeightWithin(998.945312f, heightMap.GetHeight(5, 20), 0.0005f);
 
         // East lowered side: untouched beyond its ring.
-        Assert.Equal(995f, heightMap.GetHeight(22, 7));
+        AssertHeight(995f, heightMap.GetHeight(22, 7));
 
         // Lateral bound west (world 30 -> lattice 3): unchanged at its raised pre-cut.
-        Assert.Equal(1005f, heightMap.GetHeight(3, 7));
+        AssertHeight(1005f, heightMap.GetHeight(3, 7));
 
         // Between mouths: no apron; (5,13) itself is footprint-supporting (cell
         // x[50,60] straddles the deck edge 55) and takes the envelope target.
-        Assert.Equal(998.945312f, heightMap.GetHeight(5, 13), 3);
-        Assert.Equal(1005f, heightMap.GetHeight(2, 13));
+        AssertHeightWithin(998.945312f, heightMap.GetHeight(5, 13), 0.0005f);
+        AssertHeight(1005f, heightMap.GetHeight(2, 13));
 
         // Never raise.
         for (var x = 0; x < stored; x++)
         {
             for (var y = 0; y < stored; y++)
             {
-                var pre = x < 15 ? 1005f : 995f;
-                Assert.True(heightMap.GetHeight(x, y) <= pre + 0.001f, $"vertex ({x}, {y}) raised.");
+                var pre = (x < 15 ? 1005f : 995f) * S;
+                Assert.True(heightMap.GetHeight(x, y) <= pre + (0.001f * S), $"vertex ({x}, {y}) raised.");
             }
         }
     }
@@ -790,17 +795,17 @@ public sealed class BridgeSurfaceTests
         Assert.True(fit.Success);
 
         // Beyond footprint+ring: unchanged everywhere.
-        Assert.Equal(995f, heightMap.GetHeight(22, 7));
-        Assert.Equal(995f, heightMap.GetHeight(23, 7));
-        Assert.Equal(995f, heightMap.GetHeight(2, 7));
-        Assert.Equal(995f, heightMap.GetHeight(3, 7));
+        AssertHeight(995f, heightMap.GetHeight(22, 7));
+        AssertHeight(995f, heightMap.GetHeight(23, 7));
+        AssertHeight(995f, heightMap.GetHeight(2, 7));
+        AssertHeight(995f, heightMap.GetHeight(3, 7));
 
         // Never raise.
         for (var x = 0; x < stored; x++)
         {
             for (var y = 0; y < stored; y++)
             {
-                Assert.True(heightMap.GetHeight(x, y) <= 995f + 0.001f, $"vertex ({x}, {y}) raised.");
+                Assert.True(heightMap.GetHeight(x, y) <= (995f + 0.001f) * S, $"vertex ({x}, {y}) raised.");
             }
         }
     }
@@ -875,8 +880,8 @@ public sealed class BridgeSurfaceTests
         {
             for (var y = 0; y < 40; y++)
             {
-                Assert.True(mapA.GetHeight(x, y) <= before[x, y] + 0.001f, $"repeat apply raised ({x}, {y}).");
-                Assert.True(mapA.GetHeight(x, y) >= 995f - 0.001f, $"repeat apply dropped vertex ({x}, {y}) below any target.");
+                Assert.True(mapA.GetHeight(x, y) <= before[x, y] + (0.001f * S), $"repeat apply raised ({x}, {y}).");
+                Assert.True(mapA.GetHeight(x, y) >= (995f - 0.001f) * S, $"repeat apply dropped vertex ({x}, {y}) below any target.");
             }
         }
 
@@ -891,7 +896,7 @@ public sealed class BridgeSurfaceTests
         // buried (red probe: actual clearance -0.98 against the old target).
         var heightMap = FlatHeightMap(40, 1005f);
         var faces = GridFaces(55f, 245f, 55f, 245f, 1000f, cellsPerSide: 19);
-        faces.Add(new BridgeSurface.BridgeRawFace("mutant", 0, 0, 0, 0, new Vector3(151f, 151f, 998f), new Vector3(159f, 151f, 998f), new Vector3(159f, 159f, 998f)));
+        faces.Add(new BridgeSurface.BridgeRawFace("mutant", 0, 0, 0, 0, LegacyVector(151f, 151f, 998f), LegacyVector(159f, 151f, 998f), LegacyVector(159f, 159f, 998f)));
 
         var plan = BridgeSurface.TryBuildEnvelopePlan(faces, heightMap, out var reason);
         Assert.True(plan != null, $"plan build failed: {reason}");
@@ -902,10 +907,10 @@ public sealed class BridgeSurfaceTests
         // Cell (15,15) spans lattice vertices (15..17, 15..17); they carry the mutant
         // face's own plane target (998 - 1.02 = 996.98, truncated down).
         var cellVertex = heightMap.GetHeight(16, 16);
-        Assert.True(cellVertex <= 997.01f, $"mutant-cell vertex {cellVertex} must sit at the actual low-face plane - 1.02.");
+        Assert.True(cellVertex <= 997.01f * S, $"mutant-cell vertex {cellVertex} must sit at the actual low-face plane - 1.02.");
 
         // Actual clearance vs the low face: 998 - stored >= 0.98.
-        Assert.True(998f - cellVertex >= BridgeSurface.MinimumDeckClearance - 0.001f, $"clearance {998f - cellVertex:F3} below 0.98.");
+        Assert.True((998f * S) - cellVertex >= BridgeSurface.MinimumDeckClearance - (0.001f * S), $"clearance {(998f * S) - cellVertex:F3} below the minimum deck clearance.");
     }
 
     [Fact]
@@ -926,7 +931,7 @@ public sealed class BridgeSurfaceTests
         foreach (var (vertex, target) in planA.VertexTargets)
         {
             Assert.True(planB.VertexTargets.TryGetValue(vertex, out var other));
-            Assert.Equal(target, other, 3f);
+            Assert.Equal(target, other, 3f * S);
         }
     }
 
@@ -972,13 +977,13 @@ public sealed class BridgeSurfaceTests
     {
         // A world-horizontal in-band face outside every reviewed source range is
         // unclassified: the bridge must be unsupported (no cut).
-        var anchorStart = new Vector3(0f, 0f, 1000f);
-        var anchorEnd = new Vector3(0f, 700f, 1035f);
+        var anchorStart = LegacyVector(0f, 0f, 1000f);
+        var anchorEnd = LegacyVector(0f, 700f, 1035f);
         var faces = new List<BridgeSurface.BridgeRawFace>
         {
-            new("CBBRIDGEST.BRIDGE_SPAN", 0, 5, 0, 0, new Vector3(550f, 310f, 1016.5f), new Vector3(570f, 310f, 1016.5f), new Vector3(570f, 330f, 1017f)),
-            new("CBBRIDGEST.BRIDGE_SPAN", 0, 40, 0, 0, new Vector3(550f, 610f, 1019.5f), new Vector3(570f, 610f, 1019.5f), new Vector3(570f, 630f, 1020f)),
-            new("mystery.piece", 0, 900, 0, 0, new Vector3(550f, 410f, 1017.5f), new Vector3(570f, 410f, 1017.5f), new Vector3(570f, 430f, 1018f)),
+            new("CBBRIDGEST.BRIDGE_SPAN", 0, 5, 0, 0, LegacyVector(550f, 310f, 1016.5f), LegacyVector(570f, 310f, 1016.5f), LegacyVector(570f, 330f, 1017f)),
+            new("CBBRIDGEST.BRIDGE_SPAN", 0, 40, 0, 0, LegacyVector(550f, 610f, 1019.5f), LegacyVector(570f, 610f, 1019.5f), LegacyVector(570f, 630f, 1020f)),
+            new("mystery.piece", 0, 900, 0, 0, LegacyVector(550f, 410f, 1017.5f), LegacyVector(570f, 410f, 1017.5f), LegacyVector(570f, 430f, 1018f)),
         };
 
         var classification = BridgeSurface.ClassifyRawFaces(faces, anchorStart, anchorEnd);
@@ -1002,7 +1007,7 @@ public sealed class BridgeSurfaceTests
 
         var applied = BridgeSurface.TerrainClearancePlan.MergeAndApply(heightMap, [plan!]);
         Assert.True(applied.ChangedVertices > 0);
-        Assert.True(heightMap.GetHeight(15, 15) < 1005f);
+        Assert.True(heightMap.GetHeight(15, 15) < 1005f * S);
     }
 
     private static HeightMap FlatHeightMap(int stored, float height)
@@ -1037,8 +1042,8 @@ public sealed class BridgeSurfaceTests
                 var bx = ax + stepX;
                 var by = ay + stepY;
 
-                faces.Add(new BridgeSurface.BridgeRawFace("grid", 0, faceIndex++, 0, 0, new Vector3(ax, ay, z), new Vector3(bx, ay, z), new Vector3(bx, by, z)));
-                faces.Add(new BridgeSurface.BridgeRawFace("grid", 0, faceIndex++, 0, 0, new Vector3(ax, ay, z), new Vector3(bx, by, z), new Vector3(ax, by, z)));
+                faces.Add(new BridgeSurface.BridgeRawFace("grid", 0, faceIndex++, 0, 0, LegacyVector(ax, ay, z), LegacyVector(bx, ay, z), LegacyVector(bx, by, z)));
+                faces.Add(new BridgeSurface.BridgeRawFace("grid", 0, faceIndex++, 0, 0, LegacyVector(ax, ay, z), LegacyVector(bx, by, z), LegacyVector(ax, by, z)));
             }
         }
 
@@ -1061,24 +1066,46 @@ public sealed class BridgeSurfaceTests
                 var bx = ax + stepX;
                 var by = ay + stepY;
 
-                faces.Add(new BridgeSurface.BridgeRawFace("grid", 0, faceIndex++, 0, 0, new Vector3(ax, ay, z(ax, ay)), new Vector3(bx, ay, z(bx, ay)), new Vector3(bx, by, z(bx, by))));
-                faces.Add(new BridgeSurface.BridgeRawFace("grid", 0, faceIndex++, 0, 0, new Vector3(ax, ay, z(ax, ay)), new Vector3(bx, by, z(bx, by)), new Vector3(ax, by, z(ax, by))));
+                faces.Add(new BridgeSurface.BridgeRawFace("grid", 0, faceIndex++, 0, 0, LegacyVector(ax, ay, z(ax, ay)), LegacyVector(bx, ay, z(bx, ay)), LegacyVector(bx, by, z(bx, by))));
+                faces.Add(new BridgeSurface.BridgeRawFace("grid", 0, faceIndex++, 0, 0, LegacyVector(ax, ay, z(ax, ay)), LegacyVector(bx, by, z(bx, by)), LegacyVector(ax, by, z(ax, by))));
             }
         }
 
         return faces;
     }
 
+    /// <summary>Builds a vector from legacy game-unit coordinates, in meters.</summary>
+    private static Vector3 LegacyVector(float x, float y, float z)
+    {
+        return new Vector3(x * S, y * S, z * S);
+    }
+
+    /// <summary>Compares a runtime height in meters with a legacy game-unit expectation, to single-precision relative tolerance.</summary>
+    private static void AssertHeight(float legacyHeight, float? actual)
+    {
+        Assert.NotNull(actual);
+        var expected = legacyHeight * S;
+        Assert.True(MathF.Abs(actual!.Value - expected) <= 1e-5f * MathF.Max(1f, MathF.Abs(expected)), $"expected {expected} (legacy {legacyHeight}) but was {actual.Value}.");
+    }
+
+    /// <summary>Compares a runtime height in meters with a legacy game-unit expectation within a legacy tolerance.</summary>
+    private static void AssertHeightWithin(float legacyHeight, float? actual, float legacyTolerance)
+    {
+        Assert.NotNull(actual);
+        var expected = legacyHeight * S;
+        Assert.True(MathF.Abs(actual!.Value - expected) <= legacyTolerance * S, $"expected {expected} (legacy {legacyHeight}) but was {actual.Value}.");
+    }
+
     private static ImportedVertex Vertex(float x, float y, float z)
     {
-        return new ImportedVertex(new Vector3(x, y, z), Vector3.UnitZ);
+        return new ImportedVertex(LegacyVector(x, y, z), Vector3.UnitZ);
     }
 
     private static ImportedMesh ImportedMesh(IReadOnlyList<ImportedVertex> vertices, IReadOnlyList<ushort> indices)
     {
         var bounds = new AxisAlignedBoundingBox(
-            new Vector3(vertices.Min(v => v.Position.X), vertices.Min(v => v.Position.Y), vertices.Min(v => v.Position.Z)),
-            new Vector3(vertices.Max(v => v.Position.X), vertices.Max(v => v.Position.Y), vertices.Max(v => v.Position.Z)));
+            LegacyVector(vertices.Min(v => v.Position.X), vertices.Min(v => v.Position.Y), vertices.Min(v => v.Position.Z)),
+            LegacyVector(vertices.Max(v => v.Position.X), vertices.Max(v => v.Position.Y), vertices.Max(v => v.Position.Z)));
         var sphere = new BoundingSphere((bounds.Min + bounds.Max) * 0.5f, (bounds.Max - bounds.Min).Length() * 0.5f);
         var material = new ImportedMaterial(
             ImportedMaterial.FixedFunctionFamily,
@@ -1114,8 +1141,8 @@ public sealed class BridgeSurfaceTests
 
     private sealed class StubRenderObject : ModelRenderObject
     {
-        private readonly AxisAlignedBoundingBox _bounds = new(new Vector3(0f, 0f, 0f), new Vector3(100f, 40f, 10f));
-        private readonly BoundingSphere _sphere = new(Vector3.Zero, 100f);
+        private readonly AxisAlignedBoundingBox _bounds = new(LegacyVector(0f, 0f, 0f), LegacyVector(100f, 40f, 10f));
+        private readonly BoundingSphere _sphere = new(Vector3.Zero, 100f * S);
 
         public override ref readonly AxisAlignedBoundingBox BoundingBox => ref _bounds;
 

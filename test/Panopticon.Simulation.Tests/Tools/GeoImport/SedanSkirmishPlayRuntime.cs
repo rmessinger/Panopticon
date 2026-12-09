@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Geospatial.Grid;
 using Panopticon.Graphics;
 using Panopticon.Input;
@@ -193,14 +194,17 @@ internal static class SedanSkirmishPlayRuntime
             }
 
             var hasStart = scene.Waypoints.TryGetPlayerStart(slot.Slot, out var start) && start is not null;
+            // The scene reports the waypoint in meters; the slot and the receipt row stay in game units.
+            var startGameX = hasStart ? UnitConversionPolicy.UnscaleLength(start!.Position.X) : 0d;
+            var startGameY = hasStart ? UnitConversionPolicy.UnscaleLength(start!.Position.Y) : 0d;
             var matches = hasStart
-                && Math.Abs(start!.Position.X - slot.GameX) <= PositionToleranceGameUnits
-                && Math.Abs(start.Position.Y - slot.GameY) <= PositionToleranceGameUnits;
+                && Math.Abs(startGameX - slot.GameX) <= PositionToleranceGameUnits
+                && Math.Abs(startGameY - slot.GameY) <= PositionToleranceGameUnits;
 
             startWaypoints.Add(new SedanSkirmishPlayStart(
                 slot.Slot,
-                hasStart ? (double?)start!.Position.X : null,
-                hasStart ? (double?)start!.Position.Y : null,
+                hasStart ? (double?)startGameX : null,
+                hasStart ? (double?)startGameY : null,
                 matches));
 
             if (!matches)
@@ -219,7 +223,7 @@ internal static class SedanSkirmishPlayRuntime
                         continue;
                     }
 
-                    var distance = PlanarDistance(candidate.Translation, start!.Position);
+                    var distance = UnitConversionPolicy.UnscaleLength(PlanarDistance(candidate.Translation, start!.Position));
 
                     if (nearest is null || distance < nearest.Value)
                     {
@@ -263,9 +267,12 @@ internal static class SedanSkirmishPlayRuntime
 
         var unitStart = unit?.Translation ?? Vector3.Zero;
         var unitStartDestroyed = unit?.IsDestroyed ?? false;
-        var targetGroundZ = game.TerrainLogic.GetGroundHeight((float)inputs.MoveOrder.TargetGameX, (float)inputs.MoveOrder.TargetGameY);
-        var target = new Vector3((float)inputs.MoveOrder.TargetGameX, (float)inputs.MoveOrder.TargetGameY, targetGroundZ);
-        var initialDistance = PlanarDistance(unitStart, target);
+        // The move order names a game-unit position; the runtime target is meters.
+        var targetMetersX = (float)UnitConversionPolicy.ScaleLength(inputs.MoveOrder.TargetGameX);
+        var targetMetersY = (float)UnitConversionPolicy.ScaleLength(inputs.MoveOrder.TargetGameY);
+        var targetGroundZ = game.TerrainLogic.GetGroundHeight(targetMetersX, targetMetersY);
+        var target = new Vector3(targetMetersX, targetMetersY, targetGroundZ);
+        var initialDistance = UnitConversionPolicy.UnscaleLength(PlanarDistance(unitStart, target));
 
         if (unitStartDestroyed)
         {
@@ -281,8 +288,8 @@ internal static class SedanSkirmishPlayRuntime
         var view = scene.TacticalView;
         view.InitHeightForMap();
         view.SetAngleAndPitchToDefault();
-        view.SnapHeightAboveGround(OverviewCameraHeight);
-        view.LookAt(centre);
+        view.SnapHeightAboveGround((float)UnitConversionPolicy.ScaleLength(OverviewCameraHeight));
+        view.LookAt(centre * (float)UnitConversionPolicy.GeneralsFeetToMeters);
         RenderTo(game, Path.Combine(captureDirectory, OverviewFileName), failed, OverviewFileName);
 
         var empty = Array.Empty<InputMessage>();
@@ -302,7 +309,7 @@ internal static class SedanSkirmishPlayRuntime
             if (step % inputs.CaptureStride == 0)
             {
                 // Height first, then aim: LookAt is clamped against the height in force, so the unit stays in frame (docs/screenshots.md).
-                view.SnapHeightAboveGround(inputs.CameraHeight);
+                view.SnapHeightAboveGround((float)UnitConversionPolicy.ScaleLength(inputs.CameraHeight));
 
                 if (unit is not null)
                 {
@@ -344,16 +351,17 @@ internal static class SedanSkirmishPlayRuntime
         {
             var unitEnd = unit.Translation;
             var unitEndDestroyed = unit.IsDestroyed;
-            displacement = PlanarDistance(unitEnd, unitStart);
-            finalDistance = PlanarDistance(unitEnd, target);
+            // Distances and positions are meters on the object; the gate and the receipt row stay in game units.
+            displacement = UnitConversionPolicy.UnscaleLength(PlanarDistance(unitEnd, unitStart));
+            finalDistance = UnitConversionPolicy.UnscaleLength(PlanarDistance(unitEnd, target));
             unitFacts = new SedanSkirmishUnitFacts(
                 unit.Definition.Name,
                 unit.Owner?.Side,
-                unitStart.X,
-                unitStart.Y,
+                UnitConversionPolicy.UnscaleLength(unitStart.X),
+                UnitConversionPolicy.UnscaleLength(unitStart.Y),
                 unitStartDestroyed,
-                unitEnd.X,
-                unitEnd.Y,
+                UnitConversionPolicy.UnscaleLength(unitEnd.X),
+                UnitConversionPolicy.UnscaleLength(unitEnd.Y),
                 unitEndDestroyed);
 
             if (unitEndDestroyed)
@@ -408,14 +416,14 @@ internal static class SedanSkirmishPlayRuntime
         if (captureFrames.Count > 0)
         {
             finalOverviewFrame = "overview-final.png";
-            view.SnapHeightAboveGround(OverviewCameraHeight);
-            view.LookAt(centre);
+            view.SnapHeightAboveGround((float)UnitConversionPolicy.ScaleLength(OverviewCameraHeight));
+            view.LookAt(centre * (float)UnitConversionPolicy.GeneralsFeetToMeters);
             RenderTo(game, Path.Combine(captureDirectory, finalOverviewFrame), failed, finalOverviewFrame);
             finalOverviewLuminance = CaptureLuminance(game);
 
             highOverviewFrame = "overview-high.png";
-            view.SnapHeightAboveGround(HighOverviewCameraHeight);
-            view.LookAt(centre);
+            view.SnapHeightAboveGround((float)UnitConversionPolicy.ScaleLength(HighOverviewCameraHeight));
+            view.LookAt(centre * (float)UnitConversionPolicy.GeneralsFeetToMeters);
             RenderTo(game, Path.Combine(captureDirectory, highOverviewFrame), failed, highOverviewFrame);
             highOverviewLuminance = CaptureLuminance(game);
         }
@@ -481,12 +489,15 @@ internal static class SedanSkirmishPlayRuntime
     private static SedanSkirmishPlaySample SampleUnit(Game game, GameObject unit, Func<double, double, (bool Passable, double RestoredMeters)> terrainAt)
     {
         var position = unit.Translation;
-        var (passable, restored) = terrainAt(position.X, position.Y);
+        // The translation is meters; the terrain callback and the sample row take map-local game units.
+        var gameX = UnitConversionPolicy.UnscaleLength(position.X);
+        var gameY = UnitConversionPolicy.UnscaleLength(position.Y);
+        var (passable, restored) = terrainAt(gameX, gameY);
 
         return new SedanSkirmishPlaySample(
             (int)game.GameLogic.CurrentFrame.Value,
-            position.X,
-            position.Y,
+            gameX,
+            gameY,
             passable,
             restored,
             unit.IsDestroyed);

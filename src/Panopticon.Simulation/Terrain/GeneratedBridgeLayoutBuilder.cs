@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Mathematics;
 
 namespace Panopticon.Terrain;
@@ -22,7 +23,10 @@ internal static class GeneratedBridgeLayoutBuilder
     private const int CapSourceFaceBase = 900;
 
     /// <summary>Trimmed lengths at or below this are treated as an exact fit with no trimmed piece.</summary>
-    private const double ZeroTrimLength = 1e-6;
+    private const double ZeroTrimLength = 1e-6 * UnitConversionPolicy.GeneralsFeetToMeters;
+
+    /// <summary>World length one cap texture tile spans, 10 legacy units in meters.</summary>
+    private const double CapTextureTileMeters = 10d * UnitConversionPolicy.GeneralsFeetToMeters;
 
     private const string RouteShorterMessage = "route shorter than the two end pieces";
 
@@ -416,7 +420,7 @@ internal static class GeneratedBridgeLayoutBuilder
         // Caps sit inside the joint between the trimmed span and the end piece, so a planar mapping of the
         // final route-local position is enough.
         var vertex = draft.Vertices[corner];
-        return new GeneratedBridgeVertexAttributes(normal, new Vector2((float)(vertex.X / 10d), (float)(vertex.Z / 10d)), null);
+        return new GeneratedBridgeVertexAttributes(normal, new Vector2((float)(vertex.X / CapTextureTileMeters), (float)(vertex.Z / CapTextureTileMeters)), null);
     }
 
     private static bool IsRight(string pieceName, GeneratedBridgeLayoutInput input)

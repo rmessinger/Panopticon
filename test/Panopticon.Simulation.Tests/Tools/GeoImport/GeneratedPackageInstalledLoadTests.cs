@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Generation;
 using Panopticon.Geospatial.Grid;
@@ -31,6 +32,9 @@ public sealed class GeneratedPackageInstalledLoadTests
     private const string GlobalLightingSection = "GlobalLighting";
 
     private const string BlendTileDataSection = "BlendTileData";
+
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     private const float ResidentStep = 0.0390625f;
 
@@ -84,10 +88,12 @@ public sealed class GeneratedPackageInstalledLoadTests
                         {
                             var latticeX = (chunk.ChunkX * ChunkLayout.IntervalsPerChunk) + i;
                             var latticeY = (chunk.ChunkY * ChunkLayout.IntervalsPerChunk) + j;
-                            var expected = ResidentGridHeight(StoredHeight(chunk, i, j));
+                            // The payload height quantized on the legacy resident grid, in meters; the runtime
+                            // height is the same grid point up to single-precision rounding.
+                            var expected = ResidentGridHeight(StoredHeight(chunk, i, j)) * S;
                             var actual = heightMap.GetHeight(latticeX, latticeY);
 
-                            if (actual == expected)
+                            if (MathF.Abs(actual - expected) <= 1e-5f * expected)
                             {
                                 continue;
                             }

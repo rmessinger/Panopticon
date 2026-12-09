@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -33,9 +34,12 @@ namespace Panopticon.Tests.Terrain;
 [Collection("SerialGameTests")]
 public sealed class GeneratedBridgeCorridorPlannerTests
 {
-    private static readonly Vector2 RouteStart = new(550f, 300f);
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const double S = UnitConversionPolicy.GeneralsFeetToMeters;
 
-    private static readonly Vector2 RouteEnd = new(550f, 1000f);
+    private static readonly Vector2 RouteStart = new((float)(550d * S), (float)(300d * S));
+
+    private static readonly Vector2 RouteEnd = new((float)(550d * S), (float)(1000d * S));
 
     private static readonly (int Y, double[] Expected)[] ApproachRows =
     [
@@ -67,7 +71,7 @@ public sealed class GeneratedBridgeCorridorPlannerTests
 
                 var bridge = game.Scene3D.Bridges[0];
                 var datum = GeneratedBridgeCorridorPlanner.Datum(heightMap, RouteStart, RouteEnd);
-                Assert.Equal(1101.25, datum, 1e-9);
+                Assert.Equal(1101.25d * S, datum, 1e-9);
 
                 var layout = bridge.TryBuildGeneratedLayout(RouteStart, RouteEnd, datum, out var layoutReason);
                 Assert.Null(layoutReason);
@@ -78,28 +82,28 @@ public sealed class GeneratedBridgeCorridorPlannerTests
                 Assert.Null(reason);
                 Assert.NotNull(plan);
 
-                Assert.Equal(1101.25, plan.DatumZ, 1e-9);
-                Assert.Equal(-300d, plan.ToeStartS, 1e-9);
-                Assert.Equal(1000d, plan.ToeEndS, 1e-9);
-                Assert.Equal(260d, plan.ApproachStart.Length, 1e-9);
-                Assert.Equal(260d, plan.ApproachEnd.Length, 1e-9);
+                Assert.Equal(1101.25d * S, plan.DatumZ, 1e-9);
+                AssertRelative(-300d * S, plan.ToeStartS);
+                AssertRelative(1000d * S, plan.ToeEndS);
+                AssertRelative(260d * S, plan.ApproachStart.Length);
+                AssertRelative(260d * S, plan.ApproachEnd.Length);
                 Assert.Equal(0.17604, plan.ApproachStart.DesignMaxGrade, 0.002);
                 Assert.Equal(0.17604, plan.ApproachEnd.DesignMaxGrade, 0.002);
-                Assert.Equal(-43.786377, plan.LateralMin, 1e-3);
-                Assert.Equal(42.778748, plan.LateralMax, 1e-3);
+                Assert.Equal(-43.786377d * S, plan.LateralMin, 1e-3 * S);
+                Assert.Equal(42.778748d * S, plan.LateralMax, 1e-3 * S);
                 Assert.Equal(2227, plan.Targets.Count);
                 Assert.Equal(36, plan.Targets.Count(t => t.Region == GeneratedBridgeCorridorRegion.Flush));
                 Assert.Equal(72, plan.Targets.Count(t => t.Region == GeneratedBridgeCorridorRegion.Bench));
                 Assert.Equal(468, plan.Targets.Count(t => t.Region == GeneratedBridgeCorridorRegion.Approach));
                 Assert.Equal(603, plan.Targets.Count(t => t.Region == GeneratedBridgeCorridorRegion.UnderDeckCut));
                 Assert.Equal(1048, plan.Targets.Count(t => t.Region == GeneratedBridgeCorridorRegion.Shoulder));
-                Assert.All(plan.Targets.Where(t => t.Region != GeneratedBridgeCorridorRegion.Shoulder), t => Assert.InRange(heightMap.GetPosition(t.X, t.Y).X, 510f, 590f));
+                Assert.All(plan.Targets.Where(t => t.Region != GeneratedBridgeCorridorRegion.Shoulder), t => Assert.InRange(heightMap.GetPosition(t.X, t.Y).X, (float)(510d * S), (float)(590d * S)));
 
                 var bench = plan.Targets.Where(t => t.Region == GeneratedBridgeCorridorRegion.Bench).ToList();
-                Assert.All(bench, t => Assert.Equal(1101.25, t.Height, 1e-9));
+                Assert.All(bench, t => Assert.Equal(1101.25d * S, t.Height, 1e-9));
 
                 var flush = plan.Targets.Where(t => t.Region == GeneratedBridgeCorridorRegion.Flush).ToList();
-                Assert.All(flush, t => Assert.Equal(1101.25 - GeneratedBridgeCorridorPlanner.FlushSeamClearance, t.Height, 1e-3));
+                Assert.All(flush, t => Assert.Equal(1101.25d * S - GeneratedBridgeCorridorPlanner.FlushSeamClearance, t.Height, 1e-3 * S));
 
                 foreach (var target in plan.Targets)
                 {
@@ -110,17 +114,17 @@ public sealed class GeneratedBridgeCorridorPlannerTests
 
                     var y = heightMap.GetPosition(target.X, target.Y).Y;
 
-                    if (y >= 960f && y <= 970f)
+                    if (y >= 960f * S && y <= 970f * S)
                     {
                         Assert.Equal(datum - GeneratedBridgeCorridorPlanner.UnderDeckClearance, target.Height, 1e-9);
                     }
 
-                    if (y >= 980f && y < 990f)
+                    if (y >= 980f * S && y < 990f * S)
                     {
                         Assert.Equal(datum - GeneratedBridgeCorridorPlanner.FirstCutRowClearance, target.Height, 1e-9);
                     }
 
-                    if (y >= 320f && y < 330f)
+                    if (y >= 320f * S && y < 330f * S)
                     {
                         Assert.Equal((double)heightMap.GetHeight(target.X, target.Y), target.Height, 1e-9);
                     }
@@ -133,14 +137,14 @@ public sealed class GeneratedBridgeCorridorPlannerTests
                     for (var xi = 0; xi < 9; xi++)
                     {
                         var x = 510 + (xi * 10);
-                        var tile = heightMap.GetTilePosition(new Vector2(x, y));
+                        var tile = LatticeAt(heightMap, x, y);
                         Assert.NotNull(tile);
 
                         var key = tile!.Value;
                         Assert.True(byLattice.TryGetValue((key.X, key.Y), out var actual));
 
-                        var difference = Math.Abs(actual - expected[xi]);
-                        Assert.True(difference <= 0.08, $"approach row y={y} x={x} differs by {difference}, expected {expected[xi]} actual {actual}.");
+                        var difference = Math.Abs(actual - (expected[xi] * S));
+                        Assert.True(difference <= 0.08 * S, $"approach row y={y} x={x} differs by {difference}, expected {expected[xi]} actual {actual}.");
                     }
                 }
 
@@ -149,7 +153,7 @@ public sealed class GeneratedBridgeCorridorPlannerTests
                     for (var xi = 0; xi < 9; xi++)
                     {
                         var x = 510 + (xi * 10);
-                        var tile = heightMap.GetTilePosition(new Vector2(x, y));
+                        var tile = LatticeAt(heightMap, x, y);
                         Assert.NotNull(tile);
 
                         var key = tile!.Value;
@@ -168,7 +172,7 @@ public sealed class GeneratedBridgeCorridorPlannerTests
                 }
 
                 var shoulderXs = shoulder.Select(t => (double)heightMap.GetPosition(t.X, t.Y).X).Distinct().OrderBy(x => x).ToList();
-                Assert.Equal(new double[] { 470d, 480d, 490d, 500d, 600d, 610d, 620d, 630d }, shoulderXs);
+                AssertRelativeSequence(new double[] { 470d, 480d, 490d, 500d, 600d, 610d, 620d, 630d }, shoulderXs);
 
                 var byShoulder = shoulder.ToDictionary(t => (t.X, t.Y), t => t.Height);
 
@@ -176,14 +180,14 @@ public sealed class GeneratedBridgeCorridorPlannerTests
                 {
                     foreach (var x in new[] { 470, 480, 490, 500, 600, 610, 620, 630 })
                     {
-                        var tile = heightMap.GetTilePosition(new Vector2(x, y));
+                        var tile = LatticeAt(heightMap, x, y);
                         Assert.NotNull(tile);
 
                         var key = tile!.Value;
                         Assert.True(byShoulder.TryGetValue((key.X, key.Y), out var actual));
 
                         var edgeX = x < 510 ? 510 : 590;
-                        var edgeTile = heightMap.GetTilePosition(new Vector2(edgeX, y));
+                        var edgeTile = LatticeAt(heightMap, edgeX, y);
                         Assert.NotNull(edgeTile);
 
                         var edgeKey = edgeTile!.Value;
@@ -202,8 +206,8 @@ public sealed class GeneratedBridgeCorridorPlannerTests
                 foreach (var target in shoulder)
                 {
                     var position = heightMap.GetPosition(target.X, target.Y);
-                    var edgeX = position.X < 510f ? 510 : 590;
-                    var edgeTile = heightMap.GetTilePosition(new Vector2(edgeX, position.Y));
+                    var edgeX = position.X < (float)(510d * S) ? 510d : 590d;
+                    var edgeTile = LatticeAt(heightMap, edgeX, position.Y / S);
                     Assert.NotNull(edgeTile);
 
                     var edgeKey = edgeTile!.Value;
@@ -221,8 +225,8 @@ public sealed class GeneratedBridgeCorridorPlannerTests
 
                 var corridor = plan.ToCorridor(GeneratedBridgeCorridorPlanner.PoseBlendDistance);
                 Assert.Equal(plan.Route, corridor.Route);
-                Assert.Equal(plan.LateralMin - 40d, corridor.LateralMin, 1e-9);
-                Assert.Equal(plan.LateralMax + 40d, corridor.LateralMax, 1e-9);
+                AssertRelative(plan.LateralMin - (40d * S), corridor.LateralMin);
+                AssertRelative(plan.LateralMax + (40d * S), corridor.LateralMax);
                 Assert.Equal(plan.PoseLateralMin, corridor.LateralMin);
                 Assert.Equal(plan.PoseLateralMax, corridor.LateralMax);
                 Assert.Equal(plan.ToeStartS, corridor.ToeStartS);
@@ -260,28 +264,28 @@ public sealed class GeneratedBridgeCorridorPlannerTests
                 var result = GeneratedBridgeCorridorPlanner.Apply(heightMap, [plan]);
                 Assert.True(result.Changed > 800, $"Changed {result.Changed}");
 
-                var tile270 = heightMap.GetTilePosition(new Vector2(550f, 270f));
+                var tile270 = LatticeAt(heightMap, 550d, 270d);
                 Assert.NotNull(tile270);
-                Assert.Equal(1101.25, (double)heightMap.GetHeight(tile270!.Value.X, tile270.Value.Y), 1e-6);
+                AssertRelative(1101.25d * S, (double)heightMap.GetHeight(tile270!.Value.X, tile270.Value.Y));
 
-                var tile300 = heightMap.GetTilePosition(new Vector2(550f, 300f));
+                var tile300 = LatticeAt(heightMap, 550d, 300d);
                 Assert.NotNull(tile300);
-                Assert.Equal(1101.210938, (double)heightMap.GetHeight(tile300!.Value.X, tile300.Value.Y), 1e-6);
+                AssertRelative(1101.210938d * S, (double)heightMap.GetHeight(tile300!.Value.X, tile300.Value.Y));
 
-                var tile970 = heightMap.GetTilePosition(new Vector2(550f, 970f));
+                var tile970 = LatticeAt(heightMap, 550d, 970d);
                 Assert.NotNull(tile970);
-                Assert.Equal(1100.234375, (double)heightMap.GetHeight(tile970!.Value.X, tile970.Value.Y), 1e-6);
+                AssertRelative(1100.234375d * S, (double)heightMap.GetHeight(tile970!.Value.X, tile970.Value.Y));
 
-                var tile1000 = heightMap.GetTilePosition(new Vector2(550f, 1000f));
+                var tile1000 = LatticeAt(heightMap, 550d, 1000d);
                 Assert.NotNull(tile1000);
-                Assert.Equal(1101.210938, (double)heightMap.GetHeight(tile1000!.Value.X, tile1000.Value.Y), 1e-6);
+                AssertRelative(1101.210938d * S, (double)heightMap.GetHeight(tile1000!.Value.X, tile1000.Value.Y));
 
                 var flushMismatches = new List<string>();
 
                 foreach (var target in plan.Targets.Where(t => t.Region == GeneratedBridgeCorridorRegion.Flush))
                 {
                     var stored = (double)heightMap.GetHeight(target.X, target.Y);
-                    if (Math.Abs(stored - 1101.210938) > 1e-6)
+                    if (!WithinRelative(1101.210938d * S, stored))
                     {
                         flushMismatches.Add($"({target.X}, {target.Y}) stored {stored}");
                     }
@@ -315,8 +319,8 @@ public sealed class GeneratedBridgeCorridorPlannerTests
             Assert.NotNull(layout);
 
             var installed = layout!;
-            var shiftedRoute = new BridgeRoute(new Vector2(550f, 60f), new Vector2(550f, 760f));
-            var shift = new Vector3(0f, -240f, 0f);
+            var shiftedRoute = new BridgeRoute(new Vector2((float)(550d * S), (float)(60d * S)), new Vector2((float)(550d * S), (float)(760d * S)));
+            var shift = new Vector3(0f, (float)(-240d * S), 0f);
             var shifted = installed with
             {
                 Route = shiftedRoute,
@@ -348,10 +352,10 @@ public sealed class GeneratedBridgeCorridorPlannerTests
                 Assert.NotNull(layout);
 
                 var installed = layout!;
-                var shiftedStart = new Vector2(550f, 305f);
-                var shiftedEnd = new Vector2(550f, 1005f);
+                var shiftedStart = new Vector2((float)(550d * S), (float)(305d * S));
+                var shiftedEnd = new Vector2((float)(550d * S), (float)(1005d * S));
                 var shiftedRoute = new BridgeRoute(shiftedStart, shiftedEnd);
-                var shift = new Vector3(0f, 5f, 0f);
+                var shift = new Vector3(0f, (float)(5d * S), 0f);
                 var shifted = installed with
                 {
                     Route = shiftedRoute,
@@ -363,8 +367,8 @@ public sealed class GeneratedBridgeCorridorPlannerTests
                 Assert.Null(reason);
                 Assert.NotNull(plan);
 
-                Assert.Equal(-40d, plan.ApproachStart.BenchStartS, 1e-9);
-                Assert.Equal(740d, plan.ApproachEnd.BenchStartS, 1e-9);
+                AssertRelative(-40d * S, plan.ApproachStart.BenchStartS);
+                AssertRelative(740d * S, plan.ApproachEnd.BenchStartS);
 
                 var step = (double)HeightMap.HorizontalScale;
                 var startMultiples = plan.ApproachStart.Length / step;
@@ -401,6 +405,33 @@ public sealed class GeneratedBridgeCorridorPlannerTests
 
         Assert.True(result.MinX > result.MaxX);
         Assert.Equal(0, result.Changed);
+    }
+
+    /// <summary>Heights read through single-precision samples: relative tolerance, since the legacy absolute one is below float resolution in meters.</summary>
+    private static void AssertRelative(double expected, double actual)
+    {
+        Assert.True(WithinRelative(expected, actual), $"expected {expected} within relative 1e-5 of {actual}.");
+    }
+
+    private static bool WithinRelative(double expected, double actual)
+    {
+        return Math.Abs(expected - actual) <= 1e-5 * Math.Abs(expected);
+    }
+
+    private static void AssertRelativeSequence(double[] legacyValues, IReadOnlyList<double> actual)
+    {
+        Assert.Equal(legacyValues.Length, actual.Count);
+
+        for (var index = 0; index < legacyValues.Length; index++)
+        {
+            AssertRelative(legacyValues[index] * S, actual[index]);
+        }
+    }
+
+    /// <summary>Lattice node at a legacy game-unit position (10 units per lattice step), indexed directly so float rounding of the metric position cannot shift it.</summary>
+    private static (int X, int Y)? LatticeAt(HeightMap heightMap, double legacyX, double legacyY)
+    {
+        return (heightMap.BorderWidth + (int)Math.Round(legacyX / 10d), heightMap.BorderWidth + (int)Math.Round(legacyY / 10d));
     }
 
     private static void WithLoadedGame(Action<Game> body)

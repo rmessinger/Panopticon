@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Logic.Map;
@@ -33,6 +34,10 @@ internal static class SedanNativeRoadsProofFlow
     private const string BridgesSource = "sedan-proof-bridges";
     private const string WaterSource = "sedan-proof-water";
     private const string TemplateAttribute = "roadTemplate";
+
+    // Metric cutover scale: proof distances are authored in legacy game units.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const int FrameSize = 1600;
 
     /// <summary>Predeclared share of the roads-shown changes that must lie on the projected road strips.</summary>
@@ -281,8 +286,8 @@ internal static class SedanNativeRoadsProofFlow
                 view.SetPitch(pitch);
             }
 
-            view.SnapHeightAboveGround(shot.Height);
-            view.LookAt(new Vector3(shot.LookAt, 0f));
+            view.SnapHeightAboveGround(shot.Height * S);
+            view.LookAt(new Vector3(shot.LookAt * S, 0f));
             RenderFrames(game);
         }
     }
@@ -313,7 +318,7 @@ internal static class SedanNativeRoadsProofFlow
 
         void Mark(Vector2 point)
         {
-            var screen = camera.WorldToScreenPoint(new Vector3(point, game.TerrainLogic.GetGroundHeight(point.X, point.Y)));
+            var screen = camera.WorldToScreenPoint(new Vector3(point * S, game.TerrainLogic.GetGroundHeight(point.X * S, point.Y * S)));
             if (screen.Z is >= 0 and <= 1)
             {
                 Splat(mask, (int)MathF.Round(screen.X), (int)MathF.Round(screen.Y), StripSplatPixels);
@@ -364,9 +369,9 @@ internal static class SedanNativeRoadsProofFlow
         foreach (var trigger in triggers)
         {
             var z = trigger.Points.Select(point => point.Z).Distinct().Single();
-            for (var x = (float)trigger.Points.Min(point => point.X); x <= trigger.Points.Max(point => point.X); x += 1f)
+            for (var x = (float)trigger.Points.Min(point => point.X); x <= trigger.Points.Max(point => point.X); x += 1f * S)
             {
-                for (var y = (float)trigger.Points.Min(point => point.Y); y <= trigger.Points.Max(point => point.Y); y += 1f)
+                for (var y = (float)trigger.Points.Min(point => point.Y); y <= trigger.Points.Max(point => point.Y); y += 1f * S)
                 {
                     var point = new Vector2(x, y);
                     if (!Contains(trigger, point))

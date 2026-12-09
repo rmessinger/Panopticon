@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
 using Panopticon.Geospatial.Generation;
@@ -32,6 +33,9 @@ namespace Panopticon.Tests.Tools.GeoImport;
 [Collection("SerialGameTests")]
 public sealed class GeneratedPackageWaterLoadTests
 {
+    // Fixture distances are authored in legacy units; S converts them to runtime meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     [GameFact(SageGame.CncGenerals)]
     public void SelectedHydroPayload_LoadsRendersAndChangesOnlyWaterMembersAndHeights()
     {
@@ -71,7 +75,7 @@ public sealed class GeneratedPackageWaterLoadTests
             var renderItems = LoadWaterItems(game, on);
             Assert.Equal(1, game.Graphics.RenderPipeline!.Statistics.ItemsWater);
             Assert.Single(renderItems);
-            Assert.Equal(8f, renderItems[0].World.Translation.Y);
+            Assert.Equal((float)UnitConversionPolicy.ScaleLength(8d), renderItems[0].World.Translation.Y);
 
             // The layout origin moves down by the 20 game unit shift so the world plane stays at -12.
             using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(on, "manifest.json")));
@@ -96,10 +100,10 @@ public sealed class GeneratedPackageWaterLoadTests
                 var c = vertices[indices[i + 2]];
                 area += Math.Abs(((double)(b.X - a.X) * (c.Y - a.Y)) - ((double)(b.Y - a.Y) * (c.X - a.X))) / 2d;
                 var center = (a + b + c) / 3f;
-                Assert.False(center.X > 40 && center.X < 60 && center.Y > 40 && center.Y < 60);
+                Assert.False(center.X > 40 * S && center.X < 60 * S && center.Y > 40 * S && center.Y < 60 * S);
             }
 
-            Assert.Equal(6000d, area);
+            Assert.Equal(UnitConversionPolicy.ScaleArea(6000d), area, UnitConversionPolicy.ScaleArea(6000d) * 1e-6d);
         }
         finally
         {
@@ -124,7 +128,10 @@ public sealed class GeneratedPackageWaterLoadTests
             var loaded = Assert.Single(MapPackageConverter.ToMapFile(interchange).PolygonTriggers!.Triggers);
             var signed = new MapPolygonTriggerRecord(
                 loaded.Name, loaded.LayerName, loaded.TriggerId, loaded.IsWater, loaded.IsRiver, loaded.RiverStart,
-                loaded.Points.Select(point => new Vector3(point.X, point.Y, -12f)).ToArray(),
+                loaded.Points.Select(point => new Vector3(
+                    (float)Math.Round(UnitConversionPolicy.UnscaleLength(point.X)),
+                    (float)Math.Round(UnitConversionPolicy.UnscaleLength(point.Y)),
+                    -12f)).ToArray(),
                 false, Vector2.Zero, null, null, null, null, null, null, 0, 0, 0, 0, 0);
             var retained = interchange.RetainedSections
                 .Where(section => section.SectionName != Panopticon.Data.Map.PolygonTriggers.AssetName)
@@ -143,7 +150,7 @@ public sealed class GeneratedPackageWaterLoadTests
             var renderItems = LoadWaterItems(game, authoredRoot);
             Assert.Equal(1, game.Graphics.RenderPipeline!.Statistics.ItemsWater);
             Assert.Single(renderItems);
-            Assert.Equal(-12f, renderItems[0].World.Translation.Y);
+            Assert.Equal((float)UnitConversionPolicy.ScaleLength(-12d), renderItems[0].World.Translation.Y);
         }
         finally
         {

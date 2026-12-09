@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -41,18 +42,22 @@ public sealed class GeneratedPackageBridgePathTests
 {
     private const string DozerDefinitionName = "AmericaVehicleDozer";
 
-    private const double DatumZ = 1101.25d;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
-    private static readonly Vector2 RouteStart = new(550f, 300f);
+    /// <summary>The bridge deck height, legacy 1101.25 units in meters.</summary>
+    private const double DatumZ = 1101.25d * S;
 
-    private static readonly Vector2 RouteEnd = new(550f, 1000f);
+    private static readonly Vector2 RouteStart = new(550f * S, 300f * S);
+
+    private static readonly Vector2 RouteEnd = new(550f * S, 1000f * S);
 
     [GameFact(SageGame.CncGenerals)]
     public void MarkedBridge_TakesTheLevelPath()
     {
         WithPackages((game, packageOn, packageOff) =>
         {
-            var probes = new[] { new Vector2(450f, 650f), new Vector2(650f, 650f), new Vector2(550f, 1500f), new Vector2(200f, 200f) };
+            var probes = new[] { new Vector2(450f * S, 650f * S), new Vector2(650f * S, 650f * S), new Vector2(550f * S, 1500f * S), new Vector2(200f * S, 200f * S) };
 
             game.LoadMap(packageOff, [], GameType.SinglePlayer);
             var graded = probes.Select(point => game.TerrainLogic.HeightMap.GetHeight(point.X, point.Y)).ToList();
@@ -67,18 +72,18 @@ public sealed class GeneratedPackageBridgePathTests
             Assert.Empty(bridge.Meshes);
 
             var terrain = game.TerrainLogic;
-            Assert.InRange(terrain.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f, 650f) }), 0.999f, 1.001f);
-            Assert.InRange(terrain.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f, 1400f) }), -0.001f, 0.001f);
+            Assert.InRange(terrain.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f * S, 650f * S) }), 0.999f, 1.001f);
+            Assert.InRange(terrain.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f * S, 1400f * S) }), -0.001f, 0.001f);
 
-            var surfaceZ = terrain.GetGeneratedBridgeSurfaceHeight(550f, 650f, 1101f);
+            var surfaceZ = terrain.GetGeneratedBridgeSurfaceHeight(550f * S, 650f * S, 1101f * S);
             Assert.NotNull(surfaceZ);
-            Assert.InRange(surfaceZ!.Value, DatumZ - 0.01d, DatumZ + 0.01d);
+            Assert.InRange(surfaceZ!.Value, DatumZ - (0.01d * S), DatumZ + (0.01d * S));
 
             var heights = game.TerrainLogic.HeightMap;
-            Assert.InRange(heights.GetHeight(550f, 270f), DatumZ - 0.01d, DatumZ + 0.01d);
-            Assert.InRange(heights.GetHeight(550f, 300f), 1101.210938d - 0.04d, 1101.210938d + 0.04d);
-            Assert.InRange(heights.GetHeight(550f, 970f), 1100.234375d - 0.01d, 1100.234375d + 0.01d);
-            Assert.InRange(heights.GetHeight(550f, 150f), 1090.039062d - 0.08d, 1090.039062d + 0.08d);
+            Assert.InRange(heights.GetHeight(550f * S, 270f * S), DatumZ - (0.01d * S), DatumZ + (0.01d * S));
+            Assert.InRange(heights.GetHeight(550f * S, 300f * S), (1101.210938d * S) - (0.04d * S), (1101.210938d * S) + (0.04d * S));
+            Assert.InRange(heights.GetHeight(550f * S, 970f * S), (1100.234375d * S) - (0.01d * S), (1100.234375d * S) + (0.01d * S));
+            Assert.InRange(heights.GetHeight(550f * S, 150f * S), (1090.039062d * S) - (0.08d * S), (1090.039062d * S) + (0.08d * S));
 
             for (var index = 0; index < probes.Length; index++)
             {
@@ -103,14 +108,14 @@ public sealed class GeneratedPackageBridgePathTests
             foreach (var tower in towers)
             {
                 var position = tower.Translation;
-                Assert.InRange(position.Z, DatumZ - 1e-3d, DatumZ + 1e-3d);
+                Assert.InRange(position.Z, DatumZ - (1e-3d * S), DatumZ + (1e-3d * S));
 
                 var (along, across) = route.Project(new Vector2(position.X, position.Y));
                 Assert.True(
-                    Math.Abs(along) <= 0.5d || Math.Abs(along - route.Length) <= 0.5d,
+                    Math.Abs(along) <= 0.5d * S || Math.Abs(along - route.Length) <= 0.5d * S,
                     $"tower along {along} is not at a deck end.");
                 Assert.True(
-                    Math.Abs(across - lateralMin) <= 0.5d || Math.Abs(across - lateralMax) <= 0.5d,
+                    Math.Abs(across - lateralMin) <= 0.5d * S || Math.Abs(across - lateralMax) <= 0.5d * S,
                     $"tower lateral {across} is not at a deck side ({lateralMin}, {lateralMax}).");
             }
         });
@@ -123,10 +128,10 @@ public sealed class GeneratedPackageBridgePathTests
         {
             game.LoadMap(packageOn, [], GameType.SinglePlayer);
 
-            var trace = RunDozerTraversal(game, (550f, 150f), (550f, 1150f));
+            var trace = RunDozerTraversal(game, (550f * S, 150f * S), (550f * S, 1150f * S));
 
-            Assert.True(trace.Last().Y >= 1148f, $"the dozer stopped at y={trace.Last().Y}.");
-            Assert.True(trace.Min(sample => sample.Z) >= 1060f, $"the dozer dipped to z={trace.Min(sample => sample.Z)}.");
+            Assert.True(trace.Last().Y >= 1148f * S, $"the dozer stopped at y={trace.Last().Y}.");
+            Assert.True(trace.Min(sample => sample.Z) >= 1060f * S, $"the dozer dipped to z={trace.Min(sample => sample.Z)}.");
 
             var largestStep = 0f;
 
@@ -135,7 +140,7 @@ public sealed class GeneratedPackageBridgePathTests
                 largestStep = MathF.Max(largestStep, MathF.Abs(trace[index].Z - trace[index - 1].Z));
             }
 
-            Assert.True(largestStep < 2.0f, $"largest z step {largestStep} between consecutive samples.");
+            Assert.True(largestStep < 2.0f * S, $"largest z step {largestStep} between consecutive samples.");
         });
     }
 
@@ -158,12 +163,12 @@ public sealed class GeneratedPackageBridgePathTests
                 Assert.Equal(424, bridge.GetRawWorldFaces().Count);
 
                 var terrain = game.TerrainLogic;
-                Assert.InRange(terrain.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f, 650f) }), -0.001f, 0.001f);
-                Assert.True(terrain.IsWithinGeneratedBridgeExtent(550f, 650f));
+                Assert.InRange(terrain.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f * S, 650f * S) }), -0.001f, 0.001f);
+                Assert.True(terrain.IsWithinGeneratedBridgeExtent(550f * S, 650f * S));
 
                 var heights = game.TerrainLogic.HeightMap;
-                Assert.InRange(heights.GetHeight(550f, 300f), 1083.75d - 1e-3d, 1083.75d + 1e-3d);
-                Assert.InRange(heights.GetHeight(550f, 270f), 1083.34375d - 0.04d, 1083.34375d + 0.04d);
+                Assert.InRange(heights.GetHeight(550f * S, 300f * S), (1083.75d * S) - (1e-3d * S), (1083.75d * S) + (1e-3d * S));
+                Assert.InRange(heights.GetHeight(550f * S, 270f * S), (1083.34375d * S) - (0.04d * S), (1083.34375d * S) + (0.04d * S));
             }
             finally
             {
@@ -275,7 +280,7 @@ public sealed class GeneratedPackageBridgePathTests
             var surfaceZ = game.TerrainLogic.GetGeneratedBridgeSurfaceHeight(position.X, position.Y);
             trace.Add(new TraceSample(frame, position.X, position.Y, position.Z, terrainZ, surfaceZ));
 
-            if (position.Y >= goal.Y - 2f)
+            if (position.Y >= goal.Y - (2f * S))
             {
                 break;
             }

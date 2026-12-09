@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 
 namespace Panopticon.Tools.WorldBuilder.Core;
@@ -13,7 +14,8 @@ namespace Panopticon.Tools.WorldBuilder.Core;
 /// </summary>
 public sealed class SelectTool : IEditorTool
 {
-    private const float SelectionRadius = 20f;
+    /// <summary>World-space radius around a pointer position that still selects an object: 20 legacy units in meters.</summary>
+    private const float SelectionRadius = 20f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     private Vector3? _pointerDownWorldPos;
     private Vector3? _lastDragWorldPos;

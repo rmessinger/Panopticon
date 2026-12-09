@@ -12,6 +12,10 @@ using Veldrid;
 
 namespace Panopticon.Graphics.Rendering;
 
+/// <summary>
+/// Draws the generated-building mesh chunks of the loaded map. Chunks arrive in runtime meters
+/// (RuntimeBridge.MaterializeBuildingMeshes); nothing here converts units.
+/// </summary>
 public sealed class GeneratedBuildingRenderer : DisposableBase
 {
     private const int MaxVerticesPerSegment = ushort.MaxValue;
@@ -23,11 +27,11 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
     // lifecycle tests can verify disposal and inject failures without reflection; null by default.
     internal static Action<IReadOnlyList<IDisposable>> TestSegmentHandlesCreated;
 
-    internal GeneratedBuildingRenderer(GraphicsLoadContext loadContext, BuildingLayerSet buildings)
+    internal GeneratedBuildingRenderer(GraphicsLoadContext loadContext, IReadOnlyList<BuildingMeshChunk> meshChunks)
     {
         try
         {
-            foreach (var chunk in buildings.MeshChunks)
+            foreach (var chunk in meshChunks)
             {
                 foreach (var segment in chunk.Segments)
                 {

@@ -8,7 +8,7 @@ namespace Panopticon.Tools.WorldBuilder.Core;
 /// </summary>
 public sealed class PaintSingleTileTool : IEditorTool
 {
-    private const int HorizontalScale = 10;
+    private const float HorizontalScale = Panopticon.Terrain.HeightMap.HorizontalScale;
 
     private readonly Dictionary<(int X, int Y), ushort> _beforeByCell = new();
 

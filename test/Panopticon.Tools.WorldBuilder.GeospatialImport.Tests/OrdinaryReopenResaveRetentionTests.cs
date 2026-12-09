@@ -2,7 +2,9 @@ using System.Numerics;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
+using Panopticon.Geospatial.Grid;
 using Panopticon.Terrain;
 using Panopticon.Tools.WorldBuilder.Avalonia.ViewModels;
 using Panopticon.Tools.WorldBuilder.Core;
@@ -25,6 +27,9 @@ namespace Panopticon.Tests.Tools.WorldBuilder.GeospatialImport;
 public sealed class OrdinaryReopenResaveRetentionTests : IDisposable
 {
     private const string RangerDefinitionName = "AmericaInfantryRanger";
+
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     // Open terrain, clear of the fixture buildings (100..220, 100..160) and (1400..1500,
     // 1400..1480), the impassable plaza (1595..2005, 395..805), and the mapped waypoints
@@ -84,11 +89,11 @@ public sealed class OrdinaryReopenResaveRetentionTests : IDisposable
 
         var heightMapData = document.MapFile.HeightMapData;
         var border = (int)heightMapData.BorderWidth;
-        var centreI = (int)(BrushWorldX / HeightMap.HorizontalScale) + border;
-        var centreJ = (int)(BrushWorldY / HeightMap.HorizontalScale) + border;
+        var centreI = (int)(BrushWorldX / ChunkLayout.SampleSpacingGameUnits) + border;
+        var centreJ = (int)(BrushWorldY / ChunkLayout.SampleSpacingGameUnits) + border;
         var heightBefore = heightMapData.Elevations[centreI, centreJ];
 
-        ApplyMound(document, BrushWorldX, BrushWorldY);
+        ApplyMound(document, CellCentreWorld(centreI, centreJ, border));
         PlaceRanger(document, RangerWorldX, RangerWorldY);
 
         Assert.True(
@@ -127,11 +132,11 @@ public sealed class OrdinaryReopenResaveRetentionTests : IDisposable
         var secondDocument = EditorMap.OpenPackage(original);
         AssertOrdinaryOpenEngagesRetention(secondDocument, "cycle B open");
 
-        var secondCentreI = (int)(SecondBrushWorldX / HeightMap.HorizontalScale) + border;
-        var secondCentreJ = (int)(SecondBrushWorldY / HeightMap.HorizontalScale) + border;
+        var secondCentreI = (int)(SecondBrushWorldX / ChunkLayout.SampleSpacingGameUnits) + border;
+        var secondCentreJ = (int)(SecondBrushWorldY / ChunkLayout.SampleSpacingGameUnits) + border;
         var secondHeightBefore = secondDocument.MapFile.HeightMapData.Elevations[secondCentreI, secondCentreJ];
 
-        ApplyMound(secondDocument, SecondBrushWorldX, SecondBrushWorldY);
+        ApplyMound(secondDocument, CellCentreWorld(secondCentreI, secondCentreJ, border));
 
         Assert.True(
             secondDocument.MapFile.HeightMapData.Elevations[secondCentreI, secondCentreJ] != secondHeightBefore,
@@ -189,7 +194,7 @@ public sealed class OrdinaryReopenResaveRetentionTests : IDisposable
             BorderWidth = 0,
         });
         plain.MapFile.ObjectsList.AddObject(
-            Panopticon.Scripting.Waypoint.CreateWaypointMapObject(new Vector3(100f, 200f, 0f), 3, "Start_A"));
+            Panopticon.Scripting.Waypoint.CreateWaypointMapObject(new Vector3(100f * S, 200f * S, 0f), 3, "Start_A"));
 
         var plainPackage = Path.Combine(_scratchRoot, "plain-package");
         plain.SaveAsPackage(plainPackage);
@@ -234,8 +239,8 @@ public sealed class OrdinaryReopenResaveRetentionTests : IDisposable
 
         for (var index = 0; index < waypointObjects.Length; index++)
         {
-            Assert.Equal((double)waypointObjects[index].Position.X, waypoints.Waypoints[index].X.Value);
-            Assert.Equal((double)waypointObjects[index].Position.Y, waypoints.Waypoints[index].Y.Value);
+            Assert.Equal((double)waypointObjects[index].LegacyPosition.X, waypoints.Waypoints[index].X.Value);
+            Assert.Equal((double)waypointObjects[index].LegacyPosition.Y, waypoints.Waypoints[index].Y.Value);
         }
     }
 
@@ -601,14 +606,23 @@ public sealed class OrdinaryReopenResaveRetentionTests : IDisposable
         return waypoints!.Waypoints.Count;
     }
 
-    private static void ApplyMound(EditorMap document, float worldX, float worldY)
+    /// <summary>
+    /// Runtime world position at the centre of one lattice cell. The fixture sites name lattice
+    /// cells in game units; the cell centre keeps the tool's cell assignment clear of the float
+    /// rounding of node positions.
+    /// </summary>
+    private static Vector3 CellCentreWorld(int cellI, int cellJ, int border) => new(
+        (cellI - border + 0.5f) * HeightMap.HorizontalScale,
+        (cellJ - border + 0.5f) * HeightMap.HorizontalScale,
+        0f);
+
+    private static void ApplyMound(EditorMap document, Vector3 world)
     {
         var brush = new HeightBrushTool
         {
             Mode = HeightBrushMode.Mound,
             Brush = { RadiusCells = 5, Strength = 1f, HeightDelta = 40 },
         };
-        var world = new Vector3(worldX, worldY, 0f);
         brush.OnPointerDown(PointerEvent(ViewportPointerEventType.Down, world), document);
         brush.OnPointerUp(PointerEvent(ViewportPointerEventType.Up, world), document);
     }
@@ -616,7 +630,7 @@ public sealed class OrdinaryReopenResaveRetentionTests : IDisposable
     private static void PlaceRanger(EditorMap document, float worldX, float worldY)
     {
         var placer = new PlaceObjectTool { SelectedObjectType = RangerDefinitionName };
-        placer.OnPointerDown(PointerEvent(ViewportPointerEventType.Down, new Vector3(worldX, worldY, 0f)), document);
+        placer.OnPointerDown(PointerEvent(ViewportPointerEventType.Down, new Vector3(worldX * S, worldY * S, 0f)), document);
     }
 
     private static ViewportPointerEvent PointerEvent(ViewportPointerEventType eventType, Vector3 worldPosition) => new()

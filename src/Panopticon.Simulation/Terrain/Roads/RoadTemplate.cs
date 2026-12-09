@@ -16,7 +16,7 @@ public sealed class RoadTemplate : BaseAsset
     private static readonly IniParseTable<RoadTemplate> FieldParseTable = new IniParseTable<RoadTemplate>
     {
         { "Texture", (parser, x) => x.Texture = parser.ParseTextureReference() },
-        { "RoadWidth", (parser, x) => x.RoadWidth = parser.ParseFloat() },
+        { "RoadWidth", (parser, x) => x.RoadWidth = parser.ParseDistanceFloat() },
         { "RoadWidthInTexture", (parser, x) => x.RoadWidthInTexture = parser.ParseFloat() }
     };
 

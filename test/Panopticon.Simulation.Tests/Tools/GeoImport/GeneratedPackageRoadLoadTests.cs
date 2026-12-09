@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Threading;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Generation;
 using Panopticon.Geospatial.Grid;
@@ -58,17 +59,20 @@ public sealed class GeneratedPackageRoadLoadTests
 
     private const string GlobalLightingSection = "GlobalLighting";
 
-    /// <summary>Above the 900-1500 terrain-void camera band (docs/screenshots.md).</summary>
-    private const float CameraHeight = 2400f;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
-    /// <summary>Below the 900-1500 terrain-void camera band, for the corridor close-up.</summary>
-    private const float CloseUpCameraHeight = 700f;
+    /// <summary>Above the 900-1500 terrain-void camera band (docs/screenshots.md), in meters.</summary>
+    private const float CameraHeight = 2400f * S;
+
+    /// <summary>Below the 900-1500 terrain-void camera band, for the corridor close-up, in meters.</summary>
+    private const float CloseUpCameraHeight = 700f * S;
 
     /// <summary>
     /// Densest painted-corridor window of the road payload (chunk 1_0, computed from the
-    /// material chunk census), in game units.
+    /// material chunk census), in meters.
     /// </summary>
-    private static readonly Vector2 CloseUpLookAt = new(1580f, 500f);
+    private static readonly Vector2 CloseUpLookAt = new(1580f * S, 500f * S);
 
     private static readonly string[] InformationalCodes = ["GEO-PKG-008", "GEO-PKG-013", "GEO-PKG-015"];
 
@@ -135,8 +139,8 @@ public sealed class GeneratedPackageRoadLoadTests
                 view.InitHeightForMap();
                 view.SetAngleAndPitchToDefault();
                 view.SnapHeightAboveGround(CameraHeight);
-                var centerX = (chunksX * ChunkLayout.IntervalsPerChunk * ChunkLayout.SampleSpacingGameUnits) / 2f;
-                var centerY = (chunksY * ChunkLayout.IntervalsPerChunk * ChunkLayout.SampleSpacingGameUnits) / 2f;
+                var centerX = (chunksX * ChunkLayout.IntervalsPerChunk * ChunkLayout.SampleSpacingGameUnits * S) / 2f;
+                var centerY = (chunksY * ChunkLayout.IntervalsPerChunk * ChunkLayout.SampleSpacingGameUnits * S) / 2f;
                 view.LookAt(new Vector3(centerX, centerY, 0f));
 
                 for (var i = 0; i < 3; i++)

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
@@ -284,7 +285,7 @@ public sealed class GameViewportRenderer : IDisposable
         LoadMapCore(map);
     }
 
-    /// <summary>Recenters the tactical camera on the given game-unit position; false when no scene is loaded.</summary>
+    /// <summary>Recenters the tactical camera on the given game-unit position, converted to runtime meters; false when no scene is loaded.</summary>
     public bool CenterOn(double gameX, double gameY)
     {
         if (_game?.Scene3D is not { } scene)
@@ -292,7 +293,8 @@ public sealed class GameViewportRenderer : IDisposable
             return false;
         }
 
-        scene.TacticalView.LookAt(new Vector3((float)gameX, (float)gameY, 0));
+        var metersPerGameUnit = UnitConversionPolicy.GeneralsFeetToMeters;
+        scene.TacticalView.LookAt(new Vector3((float)(gameX * metersPerGameUnit), (float)(gameY * metersPerGameUnit), 0));
         return true;
     }
 

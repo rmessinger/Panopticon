@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 
 namespace Panopticon.Terrain;
 
@@ -15,36 +16,45 @@ namespace Panopticon.Terrain;
 /// </summary>
 internal static class GeneratedBridgeCorridorPlanner
 {
-    /// <summary>
-    /// Level bench between a deck end and its approach.
-    /// </summary>
-    public const double BenchLength = 40d;
+    private const double MetersPerLegacyUnit = UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>
-    /// Clearance kept below the datum under the deck.
+    /// Level bench between a deck end and its approach: 40 legacy units.
     /// </summary>
-    public const double UnderDeckClearance = 0.98d;
+    public const double BenchLength = 40d * MetersPerLegacyUnit;
+
+    /// <summary>
+    /// Clearance kept below the datum under the deck: 0.98 legacy units.
+    /// </summary>
+    public const double UnderDeckClearance = 0.98d * MetersPerLegacyUnit;
 
     /// <summary>
     /// The first under-deck row inward of each flush pair: the lattice interpolates in a straight
     /// line between the flush row and this row over one lattice step, so this row must be deep
-    /// enough that <see cref="UnderDeckClearance"/> holds by 18 units inward of the deck end
-    /// (measured on the supported model: 0.98 gives 19.7 units, 1.30 gives 17.4).
+    /// enough that <see cref="UnderDeckClearance"/> holds by 18 legacy units inward of the deck end
+    /// (measured on the supported model in legacy units: 0.98 gives 19.7, 1.30 gives 17.4).
     /// </summary>
-    public const double FirstCutRowClearance = 1.30d;
+    public const double FirstCutRowClearance = 1.30d * MetersPerLegacyUnit;
 
     /// <summary>
-    /// Clearance kept below the roadway plane on flush rows. The datum lies on the elevation grid, so an
+    /// Clearance kept below the roadway plane on flush rows, 0.01 legacy units. The datum lies on the elevation grid, so an
     /// un-margined flush target stores the deck height itself wherever the roadway plane rounds onto it;
     /// the value is small enough to stay within one elevation notch and large enough that flooring never
     /// lands on the deck.
     /// </summary>
-    public const double FlushSeamClearance = 0.01d;
+    public const double FlushSeamClearance = 0.01d * MetersPerLegacyUnit;
 
     /// <summary>
-    /// The measured continuous blend width of the tyre pose.
+    /// The measured continuous blend width of the tyre pose: 40 legacy units.
     /// </summary>
-    public const double PoseBlendDistance = 40d;
+    public const double PoseBlendDistance = 40d * MetersPerLegacyUnit;
+
+    /// <summary>
+    /// Tolerance in elevation steps for flooring a metric height onto the elevation grid: the
+    /// single-precision metric height of an on-grid lattice sample sits up to 0.0012 steps below
+    /// its elevation, so a bare floor would drop it one notch.
+    /// </summary>
+    private const double GridFloorToleranceSteps = 2e-3;
 
     /// <summary>
     /// The smallest feather width at which all four tyres stay within 0.5 of support across both
@@ -62,7 +72,13 @@ internal static class GeneratedBridgeCorridorPlanner
 
         var mean = ((double)heightMap.GetHeight(start.X, start.Y) + heightMap.GetHeight(end.X, end.Y)) / 2d;
 
-        return Math.Floor(mean / BridgeLandingBand.ElevationStep) * BridgeLandingBand.ElevationStep;
+        return FloorToElevation(mean) * BridgeLandingBand.ElevationStepMeters;
+    }
+
+    /// <summary>Elevation index of a metric height floored to the elevation grid.</summary>
+    internal static int FloorToElevation(double heightMeters)
+    {
+        return (int)Math.Floor((heightMeters / BridgeLandingBand.ElevationStepMeters) + GridFloorToleranceSteps);
     }
 
     /// <summary>
@@ -75,9 +91,9 @@ internal static class GeneratedBridgeCorridorPlanner
 
         unsupportedReason = null;
 
-        if (Math.Abs(heightMap.VerticalScale - BridgeLandingBand.ElevationStep) > 1e-9)
+        if (Math.Abs(heightMap.VerticalScale - BridgeLandingBand.ElevationStepMeters) > 1e-9)
         {
-            unsupportedReason = $"height-map-is-not-on-16-bit-grid (vertical scale {heightMap.VerticalScale} differs from {BridgeLandingBand.ElevationStep})";
+            unsupportedReason = $"height-map-is-not-on-16-bit-grid (vertical scale {heightMap.VerticalScale} differs from {BridgeLandingBand.ElevationStepMeters})";
             return null;
         }
 
@@ -126,7 +142,7 @@ internal static class GeneratedBridgeCorridorPlanner
                 var position = heightMap.GetPosition(i, j);
                 var (s, n) = route.Project(position.X, position.Y);
 
-                if (n < lateralMin || n > lateralMax)
+                if (n < lateralMin - BoundarySlack || n > lateralMax + BoundarySlack)
                 {
                     continue;
                 }
@@ -164,19 +180,19 @@ internal static class GeneratedBridgeCorridorPlanner
                 var position = heightMap.GetPosition(i, j);
                 var (s, n) = route.Project(position.X, position.Y);
 
-                if (n >= lateralMin && n <= lateralMax)
+                if (n >= lateralMin - BoundarySlack && n <= lateralMax + BoundarySlack)
                 {
                     continue;
                 }
 
                 var beyond = n < lateralMin ? lateralMin - n : n - lateralMax;
 
-                if (beyond <= 0d || beyond > shoulderReach)
+                if (beyond <= 0d || beyond > shoulderReach + BoundarySlack)
                 {
                     continue;
                 }
 
-                if (s < toeStartS - h || s > toeEndS + h)
+                if (s < toeStartS - h - BoundarySlack || s > toeEndS + h + BoundarySlack)
                 {
                     continue;
                 }
@@ -189,7 +205,7 @@ internal static class GeneratedBridgeCorridorPlanner
                     continue;
                 }
 
-                var m = (int)Math.Round(beyond / step, MidpointRounding.AwayFromZero);
+                var m = (int)Math.Round(SnapToHalfStep(beyond / step), MidpointRounding.AwayFromZero);
 
                 if (m < 1)
                 {
@@ -208,7 +224,7 @@ internal static class GeneratedBridgeCorridorPlanner
             }
         }
 
-        var maxHeight = 65535d * BridgeLandingBand.ElevationStep;
+        var maxHeight = 65535d * BridgeLandingBand.ElevationStepMeters;
 
         foreach (var target in targets)
         {
@@ -259,7 +275,7 @@ internal static class GeneratedBridgeCorridorPlanner
                     continue;
                 }
 
-                var wanted = (int)Math.Floor(target.Height / BridgeLandingBand.ElevationStep);
+                var wanted = FloorToElevation(target.Height);
                 var stored = (int)Math.Round((double)heightMap.GetHeight(target.X, target.Y) / heightMap.VerticalScale);
 
                 if (wanted == stored)
@@ -289,7 +305,7 @@ internal static class GeneratedBridgeCorridorPlanner
         var step = context.Step;
         var h = context.H;
 
-        if ((s >= s0 - h && s < s0 + step + h) || (s >= s1 - step - h && s < s1 + h))
+        if ((s >= s0 - h - BoundarySlack && s < s0 + step + h - BoundarySlack) || (s >= s1 - step - h - BoundarySlack && s < s1 + h - BoundarySlack))
         {
             var min = double.PositiveInfinity;
 
@@ -309,7 +325,7 @@ internal static class GeneratedBridgeCorridorPlanner
             return true;
         }
 
-        if ((s >= s0 - BenchLength - h && s < s0 - h) || (s > s1 + h && s <= s1 + BenchLength + h))
+        if ((s >= s0 - BenchLength - h - BoundarySlack && s < s0 - h - BoundarySlack) || (s > s1 + h + BoundarySlack && s <= s1 + BenchLength + h + BoundarySlack))
         {
             target = context.Datum;
             region = GeneratedBridgeCorridorRegion.Bench;
@@ -317,7 +333,7 @@ internal static class GeneratedBridgeCorridorPlanner
             return true;
         }
 
-        if (s >= context.ApproachStart.ToeS - h && s < s0 - BenchLength - h)
+        if (s >= context.ApproachStart.ToeS - h - BoundarySlack && s < s0 - BenchLength - h - BoundarySlack)
         {
             target = context.ApproachStart.TargetHeight(s, native, context.NativeCentre(s));
             region = GeneratedBridgeCorridorRegion.Approach;
@@ -325,7 +341,7 @@ internal static class GeneratedBridgeCorridorPlanner
             return true;
         }
 
-        if (s > s1 + BenchLength + h && s <= context.ApproachEnd.ToeS + h)
+        if (s > s1 + BenchLength + h + BoundarySlack && s <= context.ApproachEnd.ToeS + h + BoundarySlack)
         {
             target = context.ApproachEnd.TargetHeight(s, native, context.NativeCentre(s));
             region = GeneratedBridgeCorridorRegion.Approach;
@@ -333,9 +349,9 @@ internal static class GeneratedBridgeCorridorPlanner
             return true;
         }
 
-        if (s >= s0 + step + h && s < s1 - step - h)
+        if (s >= s0 + step + h - BoundarySlack && s < s1 - step - h - BoundarySlack)
         {
-            var clearance = s < s0 + step + h + step || s >= s1 - step - h - step
+            var clearance = s < s0 + step + h + step - BoundarySlack || s >= s1 - step - h - step - BoundarySlack
                 ? FirstCutRowClearance
                 : UnderDeckClearance;
             target = Math.Min(native, context.Datum - clearance);
@@ -395,9 +411,33 @@ internal static class GeneratedBridgeCorridorPlanner
         return heightMap.GetHeight(world.X, world.Y);
     }
 
-    private static bool InBounds(float x, float y, int maxX, int maxY) => x >= 0f && x <= maxX && y >= 0f && y <= maxY;
+    /// <summary>
+    /// Slack for the map-extent test: a toe that lands exactly on the map edge can sit a few
+    /// float units outside it once the metric scale and the route projection round it.
+    /// </summary>
+    private const float ExtentTolerance = HeightMap.HorizontalScale * 1e-4f;
 
-    private static double RoomFor(BridgeRoute route, double benchStartS, bool outwardIsNegativeS, double lateralMin, double lateralMax, double step, int maxX, int maxY)
+    /// <summary>
+    /// Slack that applies the exact tie rule of each band comparison now that metric float
+    /// coordinates land a lattice point a few 1e-5 m either side of a limit: a point on the limit
+    /// counts as inside for greater-or-equal and less-or-equal tests and as outside for strict ones.
+    /// </summary>
+    private const double BoundarySlack = HeightMap.HorizontalScale * 1e-4d;
+
+    /// <summary>
+    /// Pulls a quotient within float rounding of a half-integer onto it, so a tie rounds away from
+    /// zero exactly as the legacy integer arithmetic did.
+    /// </summary>
+    private static double SnapToHalfStep(double steps)
+    {
+        var nearest = Math.Round(steps * 2d, MidpointRounding.AwayFromZero) / 2d;
+        return Math.Abs(steps - nearest) <= 1e-4d ? nearest : steps;
+    }
+
+    private static bool InBounds(float x, float y, float maxX, float maxY) =>
+        x >= -ExtentTolerance && x <= maxX + ExtentTolerance && y >= -ExtentTolerance && y <= maxY + ExtentTolerance;
+
+    private static double RoomFor(BridgeRoute route, double benchStartS, bool outwardIsNegativeS, double lateralMin, double lateralMax, double step, float maxX, float maxY)
     {
         var diagonal = Math.Sqrt((double)maxX * maxX + (double)maxY * maxY);
         var maxMultiple = (int)Math.Ceiling(diagonal / step);

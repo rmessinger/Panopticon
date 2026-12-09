@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -40,6 +41,9 @@ namespace Panopticon.Tests.Tools.GeoImport;
 [Collection("SerialGameTests")]
 public sealed class GeneratedPackageBridgeFallbackTests
 {
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     /// <summary>The converter band's stored elevation at lattice (55, 27) of the standard line (measured).</summary>
     private const int BandElevationAt55x27 = 27734;
 
@@ -75,7 +79,7 @@ public sealed class GeneratedPackageBridgeFallbackTests
                     {
                         var index = (y * LatticeWidth(game.TerrainLogic.HeightMap)) + x;
 
-                        if (IsInsideDeckFootprint(x, y, 260, 1040))
+                        if (IsInsideDeckFootprint(x, y, 260f * S, 1040f * S))
                         {
                             if (fallbackLattice[index] > converterLattice[index])
                             {
@@ -115,7 +119,7 @@ public sealed class GeneratedPackageBridgeFallbackTests
         WithFixture([((550d, 300d), (550d, 600d))], (game, packageMarked, packageBand) =>
         {
             game.LoadMap(packageMarked, [], GameType.SinglePlayer);
-            var bridge = game.Scene3D.Bridges.Single(candidate => candidate.StartPoint == new Vector2(550f, 300f));
+            var bridge = game.Scene3D.Bridges.Single(candidate => candidate.StartPoint == new Vector2(550f * S, 300f * S));
 
             Assert.Null(bridge.LevelLayout);
             Assert.Null(bridge.CorridorPlan);
@@ -123,13 +127,13 @@ public sealed class GeneratedPackageBridgeFallbackTests
             Assert.True(bridge.IsPlaced);
             Assert.NotEmpty(bridge.Meshes);
             Assert.NotEmpty(bridge.GetRawWorldFaces());
-            Assert.Equal(0f, game.TerrainLogic.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f, 450f) }));
-            Assert.True(game.TerrainLogic.IsWithinGeneratedBridgeExtent(550f, 450f));
+            Assert.Equal(0f, game.TerrainLogic.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f * S, 450f * S) }));
+            Assert.True(game.TerrainLogic.IsWithinGeneratedBridgeExtent(550f * S, 450f * S));
 
             var towerNames = TowerNames(game);
             Assert.Equal(4, game.Scene3D.GameObjects.Objects.Count(obj => towerNames.Contains(obj.Definition.Name)));
 
-            AssertLatticeMatchesConverterBand(game, packageMarked, packageBand, 260, 640);
+            AssertLatticeMatchesConverterBand(game, packageMarked, packageBand, 260f * S, 640f * S);
 
             var (start, end) = FindBridgePair(game);
             using var byHand = BuildMarkedBridge(game, start, end);
@@ -146,7 +150,7 @@ public sealed class GeneratedPackageBridgeFallbackTests
         WithFixture([((550d, 150d), (550d, 850d))], (game, packageMarked, packageBand) =>
         {
             game.LoadMap(packageMarked, [], GameType.SinglePlayer);
-            var bridge = game.Scene3D.Bridges.Single(candidate => candidate.StartPoint == new Vector2(550f, 150f));
+            var bridge = game.Scene3D.Bridges.Single(candidate => candidate.StartPoint == new Vector2(550f * S, 150f * S));
 
             Assert.Null(bridge.LevelLayout);
             Assert.Null(bridge.CorridorPlan);
@@ -154,10 +158,10 @@ public sealed class GeneratedPackageBridgeFallbackTests
             Assert.True(bridge.IsPlaced);
             Assert.NotEmpty(bridge.Meshes);
             Assert.NotEmpty(bridge.GetRawWorldFaces());
-            Assert.Equal(0f, game.TerrainLogic.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f, 450f) }));
-            Assert.True(game.TerrainLogic.IsWithinGeneratedBridgeExtent(550f, 450f));
+            Assert.Equal(0f, game.TerrainLogic.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f * S, 450f * S) }));
+            Assert.True(game.TerrainLogic.IsWithinGeneratedBridgeExtent(550f * S, 450f * S));
 
-            AssertLatticeMatchesConverterBand(game, packageMarked, packageBand, 110, 890);
+            AssertLatticeMatchesConverterBand(game, packageMarked, packageBand, 110f * S, 890f * S);
 
             var (start, end) = FindBridgePair(game);
             using var byHand = BuildMarkedBridge(game, start, end);
@@ -175,8 +179,8 @@ public sealed class GeneratedPackageBridgeFallbackTests
         {
             game.LoadMap(packageMarked, [], GameType.SinglePlayer);
 
-            var level = game.Scene3D.Bridges.Single(candidate => candidate.StartPoint == new Vector2(550f, 300f));
-            var fallback = game.Scene3D.Bridges.Single(candidate => candidate.StartPoint == new Vector2(1500f, 300f));
+            var level = game.Scene3D.Bridges.Single(candidate => candidate.StartPoint == new Vector2(550f * S, 300f * S));
+            var fallback = game.Scene3D.Bridges.Single(candidate => candidate.StartPoint == new Vector2(1500f * S, 300f * S));
 
             Assert.NotNull(level.LevelLayout);
             Assert.True(level.IsPlaced);
@@ -185,16 +189,16 @@ public sealed class GeneratedPackageBridgeFallbackTests
             Assert.NotEmpty(fallback.Meshes);
 
             Assert.InRange(
-                game.TerrainLogic.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f, 650f) }),
+                game.TerrainLogic.GetBridgeCorridorPoseWeight(new[] { new Vector2(550f * S, 650f * S) }),
                 0.999f,
                 1.001f);
 
             var heights = game.TerrainLogic.HeightMap;
-            Assert.InRange(heights.GetHeight(550f, 270f), 1101.25d - 0.01d, 1101.25d + 0.01d);
+            Assert.InRange(heights.GetHeight(550f * S, 270f * S), (1101.25d * S) - (0.01d * S), (1101.25d * S) + (0.01d * S));
 
-            // The second line's band value at (1500, 270): native 1201.0, deck 1209.0, 30 units along.
-            var expectedBand = ResidentGridHeight(Graded(ResidentGridHeight(1201f), 1209d, 30d));
-            Assert.InRange(heights.GetHeight(1500f, 270f), expectedBand - 0.04f, expectedBand + 0.04f);
+            // The second line's band value at (1500, 270): native 1201.0, deck 1209.0, 30 legacy units along.
+            var expectedBand = ResidentGridHeight(Graded(ResidentGridHeight(1201f), 1209d, 30d)) * S;
+            Assert.InRange(heights.GetHeight(1500f * S, 270f * S), expectedBand - (0.04f * S), expectedBand + (0.04f * S));
         });
     }
 
@@ -206,7 +210,7 @@ public sealed class GeneratedPackageBridgeFallbackTests
             game.LoadMap(packageBand, [], GameType.SinglePlayer);
 
             Assert.False(game.TerrainLogic.HasBridgeCorridors);
-            Assert.False(game.TerrainLogic.IsWithinGeneratedBridgeExtent(550f, 650f));
+            Assert.False(game.TerrainLogic.IsWithinGeneratedBridgeExtent(550f * S, 650f * S));
 
             var lattice = CopyLattice(game.TerrainLogic.HeightMap);
             Assert.Equal(BandElevationAt55x27, LatticeAt(lattice, 55, 27));
@@ -251,16 +255,16 @@ public sealed class GeneratedPackageBridgeFallbackTests
         return elevations;
     }
 
-    /// <summary>True when the lattice point's world position sits over the standard bridge's deck (the clearance-cut region).</summary>
-    private static bool IsInsideDeckFootprint(int x, int y, int footprintMinY, int footprintMaxY)
+    /// <summary>True when the lattice point's world position (meters) sits over the standard bridge's deck (the clearance-cut region).</summary>
+    private static bool IsInsideDeckFootprint(int x, int y, float footprintMinY, float footprintMaxY)
     {
         var worldX = x * HeightMap.HorizontalScale;
         var worldY = y * HeightMap.HorizontalScale;
 
-        return worldX >= 500 && worldX <= 600 && worldY >= footprintMinY && worldY <= footprintMaxY;
+        return worldX >= 500f * S && worldX <= 600f * S && worldY >= footprintMinY && worldY <= footprintMaxY;
     }
 
-    private static void AssertLatticeMatchesConverterBand(Game game, string packageMarked, string packageBand, int footprintMinY, int footprintMaxY)
+    private static void AssertLatticeMatchesConverterBand(Game game, string packageMarked, string packageBand, float footprintMinY, float footprintMaxY)
     {
         game.LoadMap(packageBand, [], GameType.SinglePlayer);
         var converterLattice = CopyLattice(game.TerrainLogic.HeightMap);

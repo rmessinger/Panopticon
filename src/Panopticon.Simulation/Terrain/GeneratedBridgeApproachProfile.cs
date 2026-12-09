@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using Panopticon.Content.Importing.Units.Materialization;
 
 namespace Panopticon.Terrain;
 
@@ -18,9 +19,9 @@ public sealed record GeneratedBridgeApproachProfile
     public const double MaximumGrade = 0.18d;
 
     /// <summary>
-    /// Shortest approach, so flat terrain still gets a short ramp.
+    /// Shortest approach, so flat terrain still gets a short ramp. 40 legacy units.
     /// </summary>
-    public const double MinimumLength = 40d;
+    public const double MinimumLength = 40d * UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>
     /// Route coordinate where the ramp leaves the level bench.

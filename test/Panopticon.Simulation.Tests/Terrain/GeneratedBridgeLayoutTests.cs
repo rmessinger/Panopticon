@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -35,7 +36,10 @@ namespace Panopticon.Tests.Terrain;
 [Collection("SerialGameTests")]
 public sealed class GeneratedBridgeLayoutTests
 {
-    private const double DatumZ = 1101.25d;
+    // Metric cutover scale: runtime lattice coordinates and heights are in meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
+    private const double DatumZ = 1101.25d * S;
 
     private const string LeftName = "BRIDGE_LEFT";
 
@@ -44,17 +48,17 @@ public sealed class GeneratedBridgeLayoutTests
     private const string RightName = "BRIDGE_RIGHT";
 
     /// <summary>Tolerance on the measured doubles of the installed bridge.</summary>
-    private const double FactTolerance = 1e-3;
+    private const double FactTolerance = 1e-3 * S;
 
     /// <summary>Tolerance on the cap area: float rounding of the route-local round trip (reference 980.812041).</summary>
-    private const double CapAreaTolerance = 1e-2;
+    private const double CapAreaTolerance = 1e-2 * S * S;
 
     /// <summary>Tolerance between the rotated and unrotated layouts for every fact except the cap area.</summary>
-    private const double RotationFactTolerance = 1e-4;
+    private const double RotationFactTolerance = 1e-4 * S;
 
-    private static readonly Vector2 RouteStart = new(550f, 300f);
+    private static readonly Vector2 RouteStart = new(550f * S, 300f * S);
 
-    private static readonly Vector2 RouteEnd = new(550f, 1000f);
+    private static readonly Vector2 RouteEnd = new(550f * S, 1000f * S);
 
     [GameFact(SageGame.CncGenerals)]
     public void InstalledConcrete_LevelLayout_MatchesMeasuredFacts()
@@ -69,12 +73,12 @@ public sealed class GeneratedBridgeLayoutTests
             var built = layout!;
             var trim = built.Trim;
 
-            AssertClose(104.506573d, trim.LengthLeft, FactTolerance);
-            AssertClose(101.713944d, trim.LengthSpan, FactTolerance);
-            AssertClose(104.506592d, trim.LengthRight, FactTolerance);
+            AssertClose(104.506573d * S, trim.LengthLeft, FactTolerance);
+            AssertClose(101.713944d * S, trim.LengthSpan, FactTolerance);
+            AssertClose(104.506592d * S, trim.LengthRight, FactTolerance);
             Assert.Equal(4, trim.FullSpans);
-            AssertClose(84.131060d, trim.TrimmedLength, FactTolerance);
-            AssertClose(17.582884d, trim.TrimAmount, FactTolerance);
+            AssertClose(84.131060d * S, trim.TrimmedLength, FactTolerance);
+            AssertClose(17.582884d * S, trim.TrimAmount, FactTolerance);
             Assert.Equal(72, trim.TrimmedPieceFaces);
             Assert.Equal(39, trim.KeptIntact);
             Assert.Equal(29, trim.ClippedFaces);
@@ -84,7 +88,7 @@ public sealed class GeneratedBridgeLayoutTests
             Assert.Equal(0, trim.CapOpenChains);
             Assert.Equal(0, trim.CapNonManifoldNodes);
             Assert.Equal(27, trim.CapTriangles);
-            AssertClose(980.812041d, trim.CapArea, CapAreaTolerance);
+            AssertClose(980.812041d * S * S, trim.CapArea, CapAreaTolerance);
 
             Assert.Equal(535, built.Faces.Count);
             Assert.Equal(463, built.FaceKinds.Count(kind => kind == GeneratedBridgeFaceKind.Original));
@@ -95,15 +99,15 @@ public sealed class GeneratedBridgeLayoutTests
             var roadwayZ = built.Roadway.SelectMany(face => new[] { face.A.Z, face.B.Z, face.C.Z }).ToList();
             AssertClose(DatumZ, roadwayZ.Average(), FactTolerance);
 
-            AssertClose(2.485229d, built.RoadwayStartS, FactTolerance);
-            AssertClose(697.514893d, built.RoadwayEndS, FactTolerance);
-            AssertClose(-33.786377d, built.RoadwayMinN, FactTolerance);
-            AssertClose(32.778748d, built.RoadwayMaxN, FactTolerance);
+            AssertClose(2.485229d * S, built.RoadwayStartS, FactTolerance);
+            AssertClose(697.514893d * S, built.RoadwayEndS, FactTolerance);
+            AssertClose(-33.786377d * S, built.RoadwayMinN, FactTolerance);
+            AssertClose(32.778748d * S, built.RoadwayMaxN, FactTolerance);
 
             Assert.All(built.Faces, face => Assert.True(
                 IsFinite(face.A) && IsFinite(face.B) && IsFinite(face.C), "every layout vertex must be finite."));
 
-            // Joint between the trimmed span and the right piece, at three lateral positions in route units.
+            // Joint between the trimmed span and the right piece, at three lateral positions in meters.
             var toLocal = built.Route.WorldToLocal;
             var local = built.Roadway.Select(face => (
                 Piece: face.PieceName,
@@ -112,10 +116,10 @@ public sealed class GeneratedBridgeLayoutTests
             var right = local.Where(face => face.Piece.Contains(RightName, StringComparison.OrdinalIgnoreCase)).ToList();
             var trimmed = local.Where(face => face.Piece.Contains(SpanName, StringComparison.OrdinalIgnoreCase) && face.Copy == trim.FullSpans).ToList();
 
-            foreach (var lateral in new[] { -30f, 0f, 30f })
+            foreach (var lateral in new[] { -30f * S, 0f, 30f * S })
             {
                 var gap = MinYAtX(right, lateral) - MaxYAtX(trimmed, lateral);
-                Assert.InRange(gap, -0.001d, 0.01d);
+                Assert.InRange(gap, -0.001d * S, 0.01d * S);
             }
         });
     }
@@ -133,7 +137,7 @@ public sealed class GeneratedBridgeLayoutTests
             Assert.Null(reasonA);
             Assert.NotNull(layoutA);
 
-            var centre = new Vector3(550f, 650f, 0f);
+            var centre = new Vector3(550f * S, 650f * S, 0f);
             var rotation =
                 Matrix4x4.CreateTranslation(-centre) *
                 Matrix4x4.CreateRotationZ(MathF.PI / 6f) *
@@ -179,7 +183,7 @@ public sealed class GeneratedBridgeLayoutTests
                 }
             }
 
-            Assert.True(largest <= 1e-2f, $"rotated layout differs by {largest} at a vertex.");
+            Assert.True(largest <= 1e-2f * S, $"rotated layout differs by {largest} at a vertex.");
         });
     }
 
@@ -256,7 +260,7 @@ public sealed class GeneratedBridgeLayoutTests
     {
         return new GeneratedBridgeLayoutInput
         {
-            Route = new BridgeRoute(start, end),
+            Route = new BridgeRoute(start * S, end * S),
             DatumZ = DatumZ,
             BridgeScale = 1f,
             AuthoredWorldMatrix = Matrix4x4.CreateFromQuaternion(QuaternionUtility.CreateRotation(Vector3.UnitX, Vector3.UnitY)),
@@ -264,15 +268,15 @@ public sealed class GeneratedBridgeLayoutTests
             LeftPieceName = LeftName,
             SpanPieceName = SpanName,
             RightPieceName = RightName,
-            LengthLeft = left,
-            LengthSpan = span,
-            LengthRight = right,
+            LengthLeft = left * S,
+            LengthSpan = span * S,
+            LengthRight = right * S,
         };
     }
 
     private static BridgeSurface.BridgeRawFace Face(string piece, int copy, Vector3 a, Vector3 b, Vector3 c)
     {
-        return new BridgeSurface.BridgeRawFace(piece, copy, 4, 0, 0, a, b, c);
+        return new BridgeSurface.BridgeRawFace(piece, copy, 4, 0, 0, a * S, b * S, c * S);
     }
 
     private static void AssertSameFacts(GeneratedBridgeTrimFacts expected, GeneratedBridgeTrimFacts actual)
