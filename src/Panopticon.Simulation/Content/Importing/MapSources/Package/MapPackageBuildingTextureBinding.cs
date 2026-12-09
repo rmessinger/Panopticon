@@ -4,11 +4,11 @@ using Panopticon.Content.Importing.Maps;
 
 namespace Panopticon.Content.Importing.MapSources.Package;
 
-public sealed record MapPackageBuildingTextureBinding(int MaterialVariant, string Texture, double TintRed, double TintGreen, double TintBlue, double AmbientFraction)
+public sealed record MapPackageBuildingTextureBinding(int MaterialVariant, string Texture, double TileSizeMeters)
 {
     public static MapPackageBuildingTextureBinding FromModel(BuildingTextureBinding binding) =>
-        new(binding.MaterialVariant, binding.Texture, binding.TintRed, binding.TintGreen, binding.TintBlue, binding.AmbientFraction);
+        new(binding.MaterialVariant, binding.Texture, binding.TileSizeMeters);
 
     public BuildingTextureBinding ToModel() =>
-        new(MaterialVariant, Texture, TintRed, TintGreen, TintBlue, AmbientFraction);
+        new(MaterialVariant, Texture, TileSizeMeters);
 }

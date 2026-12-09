@@ -1157,12 +1157,9 @@ public static class MapInterchangeValidator
                 diagnostics.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.BuildingLayer, $"Building texture binding names missing texture '{binding.Texture}'."));
             }
 
-            if (!double.IsFinite(binding.TintRed) || binding.TintRed <= 0
-                || !double.IsFinite(binding.TintGreen) || binding.TintGreen <= 0
-                || !double.IsFinite(binding.TintBlue) || binding.TintBlue <= 0
-                || !double.IsFinite(binding.AmbientFraction) || binding.AmbientFraction <= 0)
+            if (!double.IsFinite(binding.TileSizeMeters) || binding.TileSizeMeters <= 0 || binding.TileSizeMeters > 100)
             {
-                diagnostics.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.BuildingLayer, $"Building texture binding for variant {binding.MaterialVariant} has invalid values."));
+                diagnostics.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.BuildingLayer, $"Building texture binding for variant {binding.MaterialVariant} has invalid tile size."));
             }
         }
     }

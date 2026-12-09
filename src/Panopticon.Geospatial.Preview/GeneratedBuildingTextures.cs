@@ -70,7 +70,6 @@ public static class GeneratedBuildingTextures
         var licenseText = File.ReadAllText(licensePath);
         var files = new List<BuildingTextureFile>(5);
         var textureRecords = new List<GeneratedBuildingTextureProvenanceTexture>(4);
-        var means = new Dictionary<string, Vector3>(StringComparer.Ordinal);
 
         foreach (var role in Roles)
         {
@@ -125,21 +124,6 @@ public static class GeneratedBuildingTextures
                 }));
                 var rgba = new byte[TextureSize * TextureSize * 4];
                 image.CopyPixelDataTo(rgba);
-                double red = 0;
-                double green = 0;
-                double blue = 0;
-
-                for (var index = 0; index < rgba.Length; index += 4)
-                {
-                    red += SrgbTransfer.ToLinear(rgba[index] / 255f);
-                    green += SrgbTransfer.ToLinear(rgba[index + 1] / 255f);
-                    blue += SrgbTransfer.ToLinear(rgba[index + 2] / 255f);
-                }
-
-                var mean = new Vector3(
-                    (float)(red / (TextureSize * TextureSize)),
-                    (float)(green / (TextureSize * TextureSize)),
-                    (float)(blue / (TextureSize * TextureSize)));
                 var name = role + ".rgba8";
                 files.Add(new BuildingTextureFile(
                     name,
@@ -148,7 +132,6 @@ public static class GeneratedBuildingTextures
                     TextureSize,
                     TextureSize,
                     rgba));
-                means.Add(role, mean);
                 textureRecords.Add(new GeneratedBuildingTextureProvenanceTexture(
                     name,
                     role,
@@ -159,48 +142,21 @@ public static class GeneratedBuildingTextures
                     width,
                     height,
                     material.TileSizeMeters,
-                    Convert.ToHexString(SHA256.HashData(rgba)).ToLowerInvariant(),
-                    mean.X,
-                    mean.Y,
-                    mean.Z));
+                    Convert.ToHexString(SHA256.HashData(rgba)).ToLowerInvariant()));
             }
         }
 
         var bindings = new List<BuildingTextureBinding>(8);
         var provenanceBindings = new List<GeneratedBuildingTextureProvenanceBinding>(8);
-        // Wall targets are palette colours so textured walls keep the palette's four tones on average; roof targets are lifted because the roof source maps average 0.2 sRGB and would render near-black under the generated daylight, and roofs take the whole ambient term because both slopes face the sky.
-        var targets = new (string Role, Vector3 Target, double Ambient)[]
+        for (var variant = 0; variant < GeneratedBuildingMaterialVariants.VariantCount; variant++)
         {
-            ("wall_plaster", GeneratedBuildingPalette.ColorFor(0), .4),
-            ("wall_brick", GeneratedBuildingPalette.ColorFor(1), .4),
-            ("wall_plaster", GeneratedBuildingPalette.ColorFor(2), .4),
-            ("wall_brick", GeneratedBuildingPalette.ColorFor(3), .4),
-            ("roof_slate", new(.46f, .48f, .53f), 1),
-            ("roof_clay", new(.64f, .40f, .29f), 1),
-            ("roof_slate", new(.50f, .46f, .41f), 1),
-            ("roof_clay", new(.58f, .47f, .37f), 1),
-        };
-
-        for (var variant = 0; variant < targets.Length; variant++)
-        {
-            var item = targets[variant];
-            var mean = means[item.Role];
-            var tint = new Vector3(
-                SrgbTransfer.ToSrgb(SrgbTransfer.ToLinear(item.Target.X) / mean.X),
-                SrgbTransfer.ToSrgb(SrgbTransfer.ToLinear(item.Target.Y) / mean.Y),
-                SrgbTransfer.ToSrgb(SrgbTransfer.ToLinear(item.Target.Z) / mean.Z));
-            var textureName = item.Role + ".rgba8";
-            bindings.Add(new BuildingTextureBinding(variant, textureName, tint.X, tint.Y, tint.Z, item.Ambient));
+            var textureName = GeneratedBuildingMaterialVariants.RoleOf(variant) + ".rgba8";
+            var tileSizeMeters = GeneratedBuildingMaterialVariants.TextureTileMeters(variant);
+            bindings.Add(new BuildingTextureBinding(variant, textureName, tileSizeMeters));
             provenanceBindings.Add(new GeneratedBuildingTextureProvenanceBinding(
                 variant,
                 textureName,
-                item.Target.X,
-                item.Target.Y,
-                item.Target.Z,
-                item.Ambient,
-                tint.X,
-                tint.Y,
-                tint.Z));
+                tileSizeMeters));
         }
 
         var imageSharpAssembly = typeof(Image).Assembly;

@@ -158,12 +158,12 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
         var renderItemConstantsPS = AddDisposable(new ConstantBuffer<MeshShaderResources.RenderItemConstantsPS>(
             graphicsDevice,
             "GeneratedBuilding.RenderItemConstantsPS"));
-        var hasTexture = _textures.TryGet(segment.MaterialVariant, out var boundMaterial, out var tint);
+        var hasTexture = _textures.TryGet(segment.MaterialVariant, out var boundMaterial);
         renderItemConstantsPS.Value = new MeshShaderResources.RenderItemConstantsPS
         {
             HouseColor = Vector3.One,
             Opacity = 1f,
-            TintColor = hasTexture ? tint : Vector3.One,
+            TintColor = Vector3.One,
         };
         renderItemConstantsPS.Update(graphicsDevice);
 
@@ -236,14 +236,15 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
             nullTexture);
     }
 
-    internal static FixedFunctionShaderResources.MaterialConstantsType TexturedMaterialConstants(BuildingTextureBinding binding)
+    // Textured surfaces use the engine's object lighting, with ambient equal to diffuse, like imported models.
+    internal static FixedFunctionShaderResources.MaterialConstantsType TexturedMaterialConstants()
     {
         return new FixedFunctionShaderResources.MaterialConstantsType
         {
             NumTextureStages = 1,
             Material = new FixedFunctionShaderResources.VertexMaterial
             {
-                Ambient = new Vector3((float)binding.AmbientFraction),
+                Ambient = Vector3.One,
                 Diffuse = Vector3.One,
                 Specular = Vector3.Zero,
                 Emissive = Vector3.Zero,
@@ -260,12 +261,6 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
                 AlphaTest = false,
             },
         };
-    }
-
-    internal static Vector3 TintFor(BuildingTextureBinding binding, bool linearColourSpace)
-    {
-        var tint = new Vector3((float)binding.TintRed, (float)binding.TintGreen, (float)binding.TintBlue);
-        return linearColourSpace ? SrgbTransfer.ToLinear(tint) : tint;
     }
 
     private readonly record struct Segment(

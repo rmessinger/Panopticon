@@ -57,7 +57,7 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         var map = new PackageReader(reference).Read();
         var buildingLayer = map.Buildings!;
         var file = new BuildingTextureFile("base", "buildings/textures/base", "rgba8", 1, 1, [1, 2, 3, 4]);
-        var binding = new BuildingTextureBinding(0, "base", 1, 1, 1, 1);
+        var binding = new BuildingTextureBinding(0, "base", 2.5);
         var interchange = map with
         {
             Buildings = new BuildingLayerSet(buildingLayer.Buildings, buildingLayer.MeshChunks, new BuildingTextureSet([file], [binding])),

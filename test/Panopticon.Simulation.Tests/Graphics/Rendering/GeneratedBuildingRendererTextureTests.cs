@@ -102,10 +102,10 @@ public sealed class GeneratedBuildingRendererTextureTests
         var loadContext = LoadContext(graphics);
         var bindings = new[]
         {
-            new BuildingTextureBinding(0, "shared.rgba", 2, 2, 2, 1.0),
-            new BuildingTextureBinding(2, "shared.rgba", 2, 2, 2, 1.0),
-            new BuildingTextureBinding(4, "shared.rgba", 2, 2, 2, 1.0),
-            new BuildingTextureBinding(1, "other.rgba", 2, 2, 2, 1.0),
+            new BuildingTextureBinding(0, "shared.rgba", 2.5),
+            new BuildingTextureBinding(2, "shared.rgba", 2.5),
+            new BuildingTextureBinding(4, "shared.rgba", 1.5),
+            new BuildingTextureBinding(1, "other.rgba", 1.25),
         };
         var files = new[]
         {
@@ -187,15 +187,15 @@ public sealed class GeneratedBuildingRendererTextureTests
         GeneratedBuildingRenderer.TestTextureCreated = textures.Add;
         try
         {
-            var missing = new BuildingTextureBinding(0, "missing.rgba", 2, 2, 2, 1.0);
+            var missing = new BuildingTextureBinding(0, "missing.rgba", 2.5);
             Assert.Throws<InvalidDataException>(() => new GeneratedBuildingRenderer(
                 loadContext,
                 new BuildingLayerSet([], [Chunk(0, 0, Segment(0))],
                     new BuildingTextureSet([TextureFile()], [missing]))));
             Assert.Empty(textures);
 
-            var valid = new BuildingTextureBinding(0, "base.rgba", 2, 2, 2, 1.0);
-            var broken = new BuildingTextureBinding(1, "missing.rgba", 2, 2, 2, 1.0);
+            var valid = new BuildingTextureBinding(0, "base.rgba", 2.5);
+            var broken = new BuildingTextureBinding(1, "missing.rgba", 2.5);
             Assert.Throws<InvalidDataException>(() => new GeneratedBuildingRenderer(
                 loadContext,
                 new BuildingLayerSet([], [Chunk(0, 0, Segment(0), Segment(1))],
@@ -210,31 +210,21 @@ public sealed class GeneratedBuildingRendererTextureTests
     }
 
     [Fact]
-    public void TexturedMaterialConstants_EnableTexturingWithTheBindingAmbientFraction()
+    public void TexturedMaterialConstants_UseNormalObjectLighting()
     {
-        var constants = GeneratedBuildingRenderer.TexturedMaterialConstants(Binding());
+        var constants = GeneratedBuildingRenderer.TexturedMaterialConstants();
         Assert.Equal(1, constants.NumTextureStages);
         Assert.True(constants.Shading.TexturingEnabled);
         Assert.Equal(FixedFunctionLighting(), constants.Shading.DiffuseLightingType);
-        Assert.Equal(new Vector3(0.35f), constants.Material.Ambient);
+        Assert.Equal(Vector3.One, constants.Material.Ambient);
         Assert.Equal(Vector3.One, constants.Material.Diffuse);
     }
-
-    [Fact]
-    public void TintFor_DecodesAuthoredSrgbOnlyInLinearMode()
-    {
-        var binding = Binding() with { TintRed = 2, TintGreen = 2, TintBlue = 2 };
-        Assert.Equal(new Vector3(2), GeneratedBuildingRenderer.TintFor(binding, false));
-        Assert.Equal(SrgbTransfer.ToLinear(new Vector3(2)), GeneratedBuildingRenderer.TintFor(binding, true));
-    }
-
-    private static BuildingTextureBinding Binding() => new(0, "test", 2, 2, 2, 0.35);
 
     private static BuildingTextureFile TextureFile() =>
         new("base.rgba", "buildings/textures/base.rgba", "rgba8", 4, 4, new byte[64]);
 
     private static BuildingLayerSet TexturedLayer(params BuildingMeshChunk[] chunks) =>
-        new([], chunks, new BuildingTextureSet([TextureFile()], [new BuildingTextureBinding(0, "base.rgba", 2, 2, 2, 1.0)]));
+        new([], chunks, new BuildingTextureSet([TextureFile()], [new BuildingTextureBinding(0, "base.rgba", 2.5)]));
 
     private static BuildingLayerSet Layer(params BuildingMeshChunk[] chunks) => new([], chunks);
 

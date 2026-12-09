@@ -27,7 +27,7 @@ public sealed class MapInterchangeBuildingValidationTests
     public void BuildingTextures_AreValidated()
     {
         var file = new BuildingTextureFile("surface", "buildings/textures/surface", "rgba8", 1, 1, [1, 2, 3, 4]);
-        var binding = new BuildingTextureBinding(0, "surface", 1, 1, 1, 1);
+        var binding = new BuildingTextureBinding(0, "surface", 2.5);
         var basic = BuildLayer();
         var valid = new BuildingLayerSet(basic.Buildings, basic.MeshChunks, new BuildingTextureSet([file], [binding]));
         Assert.Empty(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), valid)));

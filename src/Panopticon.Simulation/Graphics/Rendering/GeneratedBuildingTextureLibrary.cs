@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Numerics;
 using Panopticon.Content;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Graphics.Mathematics;
@@ -66,11 +65,7 @@ internal sealed class GeneratedBuildingTextureLibrary : DisposableBase
 
             foreach (var binding in textures.Bindings)
             {
-                var bindingValuesValid =
-                    float.IsFinite((float)binding.TintRed) && binding.TintRed > 0 &&
-                    float.IsFinite((float)binding.TintGreen) && binding.TintGreen > 0 &&
-                    float.IsFinite((float)binding.TintBlue) && binding.TintBlue > 0 &&
-                    float.IsFinite((float)binding.AmbientFraction) && binding.AmbientFraction > 0;
+                var bindingValuesValid = double.IsFinite(binding.TileSizeMeters) && binding.TileSizeMeters > 0;
                 if (!bindingValuesValid)
                 {
                     throw new InvalidDataException($"Invalid generated building texture binding '{binding.MaterialVariant}'.");
@@ -84,11 +79,10 @@ internal sealed class GeneratedBuildingTextureLibrary : DisposableBase
                 var material = loadContext.ShaderResources.FixedFunction.CreateTransientMaterial(
                     FaceCullMode.Back, true, ComparisonKind.LessEqual, false,
                     BlendFactor.One, BlendFactor.Zero, BlendFactor.Zero,
-                    GeneratedBuildingRenderer.TexturedMaterialConstants(binding), texture,
+                    GeneratedBuildingRenderer.TexturedMaterialConstants(), texture,
                     loadContext.StandardGraphicsResources.NullTexture);
                 AddDisposable(material);
-                _entries.Add(binding.MaterialVariant, new Entry(material.Material,
-                    GeneratedBuildingRenderer.TintFor(binding, loadContext.ShaderResources.LinearColourSpace)));
+                _entries.Add(binding.MaterialVariant, new Entry(material.Material));
             }
         }
         catch
@@ -98,19 +92,17 @@ internal sealed class GeneratedBuildingTextureLibrary : DisposableBase
         }
     }
 
-    public bool TryGet(int materialVariant, out Material material, out Vector3 tint)
+    public bool TryGet(int materialVariant, out Material material)
     {
         if (_entries.TryGetValue(materialVariant, out var entry))
         {
             material = entry.Material;
-            tint = entry.Tint;
             return true;
         }
 
         material = null;
-        tint = default;
         return false;
     }
 
-    private readonly record struct Entry(Material Material, Vector3 Tint);
+    private readonly record struct Entry(Material Material);
 }
