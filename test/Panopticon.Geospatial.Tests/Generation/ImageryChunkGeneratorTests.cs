@@ -3,6 +3,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
@@ -67,6 +68,107 @@ public class ImageryChunkGeneratorTests
                 Assert.Equal(77, pixel.B);
                 Assert.Equal(255, pixel.A);
             }
+        }
+    }
+
+    [Fact]
+    public void ParallelRowsMatchSerialPngBytesAndSamplingStatistics()
+    {
+        var grid = CreateGrid();
+        Assert.NotNull(grid);
+        var imagery = LatticeImagery(bandCount: 3, southUp: true, noDataCell: (Column: 66, Row: 68));
+        var serialStats = new SamplingStats();
+        var parallelStats = new SamplingStats();
+        var generator = CreateGenerator();
+
+        var serial = generator.Generate(grid!, imagery, new SamplingOptions(noData: NoDataPolicy.Constant, noDataConstantMeters: 11d), 0, 0, 1, serialStats, maxDegreeOfParallelism: 1);
+        var parallel = generator.Generate(grid!, imagery, new SamplingOptions(noData: NoDataPolicy.Constant, noDataConstantMeters: 11d), 0, 0, 1, parallelStats, maxDegreeOfParallelism: 4);
+
+        Assert.NotNull(serial);
+        Assert.NotNull(parallel);
+        Assert.Equal(serial!.Png.ToArray(), parallel!.Png.ToArray());
+        Assert.Equal(serialStats.SampleCount, parallelStats.SampleCount);
+        Assert.Equal(serialStats.NoDataFillCount, parallelStats.NoDataFillCount);
+        Assert.Equal(serialStats.OutsideFillCount, parallelStats.OutsideFillCount);
+        Assert.Equal(serialStats.AffectedBounds, parallelStats.AffectedBounds);
+        foreach (var kernel in Enum.GetValues<SampleKernel>())
+        {
+            Assert.Equal(serialStats.GetKernelSampleCount(kernel), parallelStats.GetKernelSampleCount(kernel));
+        }
+    }
+
+    [Fact]
+    public void ParallelRowsReportOnlyTheFirstSerialOrderFailure()
+    {
+        var grid = CreateGrid();
+        Assert.NotNull(grid);
+        var imagery = LatticeImagery(3, southUp: true);
+        var policy = new SamplingOptions();
+        var serialDiagnostics = new GeoDiagnosticBag();
+        var parallelDiagnostics = new GeoDiagnosticBag();
+        var transformer = new RowFailureTransformer();
+
+        Assert.Null(new ImageryChunkGenerator(transformer).Generate(
+            grid!, imagery, policy, 0, 0, 1, diagnostics: serialDiagnostics, maxDegreeOfParallelism: 1));
+        Assert.Null(new ImageryChunkGenerator(transformer).Generate(
+            grid!, imagery, policy, 0, 0, 1, diagnostics: parallelDiagnostics, maxDegreeOfParallelism: 4));
+
+        Assert.Equal(
+            serialDiagnostics.Items.Select(GeoImportCliDiagnosticText),
+            parallelDiagnostics.Items.Select(GeoImportCliDiagnosticText));
+    }
+
+    [Fact]
+    public void ImageryCacheMissHitInputKeyChangesAndCorruptionRegeneration()
+    {
+        var grid = CreateGrid();
+        var imagery = LatticeImagery(3, southUp: true);
+        var policy = new SamplingOptions();
+        var cacheDirectory = Path.Combine(Path.GetTempPath(), "panopticon-imagery-cache-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(cacheDirectory);
+
+        try
+        {
+            var cache = new ImageryChunkCache(cacheDirectory, grid!, imagery, policy, 1);
+            var stats = new SamplingStats();
+            Assert.False(cache.TryRead(0, 0, out _, out _));
+            var generated = CreateGenerator().Generate(grid!, imagery, policy, 0, 0, 1, stats);
+            Assert.NotNull(generated);
+            cache.Store(generated!, stats.Snapshot());
+
+            var warmCache = new ImageryChunkCache(cacheDirectory, grid!, imagery, policy, 1);
+            Assert.True(warmCache.TryRead(0, 0, out var cached, out var cachedStats));
+            Assert.Equal(generated!.Png.ToArray(), cached!.Png.ToArray());
+            Assert.Equal(generated.PngSha256Hex, cached.PngSha256Hex);
+            Assert.Equal(stats.SampleCount, cachedStats!.SampleCount);
+            Assert.Equal(stats.NoDataFillCount, cachedStats.NoDataFillCount);
+
+            var entry = Directory.GetFiles(cacheDirectory, "*.png").Single();
+            File.WriteAllBytes(entry, [1, 2, 3]);
+            var corruptCache = new ImageryChunkCache(cacheDirectory, grid!, imagery, policy, 1);
+            Assert.False(corruptCache.TryRead(0, 0, out _, out _));
+            var regeneratedStats = new SamplingStats();
+            var regenerated = CreateGenerator().Generate(grid!, imagery, policy, 0, 0, 1, regeneratedStats);
+            Assert.NotNull(regenerated);
+            corruptCache.Store(regenerated!, regeneratedStats.Snapshot());
+            var repairedCache = new ImageryChunkCache(cacheDirectory, grid!, imagery, policy, 1);
+            Assert.True(repairedCache.TryRead(0, 0, out var repaired, out _));
+            Assert.Equal(generated.Png.ToArray(), repaired!.Png.ToArray());
+
+            var baseKey = ImageryChunkCache.ComputeKey(grid!, imagery, policy, 1, 0, 0);
+            Assert.NotEqual(baseKey, ImageryChunkCache.ComputeKey(grid!, LatticeImagery(3, true, bandOneOverride: 88d), policy, 1, 0, 0));
+            Assert.NotEqual(baseKey, ImageryChunkCache.ComputeKey(grid!, imagery, policy, 2, 0, 0));
+            Assert.NotEqual(baseKey, ImageryChunkCache.ComputeKey(grid!, imagery, new SamplingOptions(maxFootprintCells: 100), 1, 0, 0));
+
+            var twoChunkGrid = CreateGrid(widthMeters: 2560d);
+            var twoChunkRaster = LatticeImagery(3, true, chunksX: 2);
+            Assert.NotEqual(
+                ImageryChunkCache.ComputeKey(twoChunkGrid!, twoChunkRaster, policy, 1, 0, 0),
+                ImageryChunkCache.ComputeKey(twoChunkGrid!, twoChunkRaster, policy, 1, 1, 0));
+        }
+        finally
+        {
+            Directory.Delete(cacheDirectory, recursive: true);
         }
     }
 
@@ -529,6 +631,24 @@ public class ImageryChunkGeneratorTests
     private static ImageryChunkGenerator CreateGenerator()
     {
         return new ImageryChunkGenerator(SamplingTestSupport.IdentityTransformer());
+    }
+
+    private static string GeoImportCliDiagnosticText(GeoDiagnostic diagnostic)
+    {
+        return $"{diagnostic.Code}|{diagnostic.Stage}|{diagnostic.Severity}|{diagnostic.Message}|{diagnostic.Detail?.Message}";
+    }
+
+    private sealed class RowFailureTransformer : ICoordinateTransformer
+    {
+        public Vector2d Transform(Vector2d point, CoordinateSystemId source, CoordinateSystemId target)
+        {
+            if (point.Y > OriginNorthing + 1260d)
+            {
+                throw new InvalidOperationException("synthetic row failure");
+            }
+
+            return point;
+        }
     }
 
     private static LocalMapGrid? CreateGrid(double widthMeters = 1280d, double heightMeters = 1280d)

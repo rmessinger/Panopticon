@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using Panopticon.Geospatial.Grid;
 using Panopticon.Geospatial.Interchange;
 using Panopticon.Geospatial.Sampling;
@@ -54,7 +55,8 @@ public sealed class ImageryChunkGenerator
         SamplingStats? stats = null,
         GeoDiagnosticBag? diagnostics = null,
         GeospatialImportLimits? limits = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int maxDegreeOfParallelism = 0)
     {
         ArgumentNullException.ThrowIfNull(grid);
         ArgumentNullException.ThrowIfNull(imagery);
@@ -132,18 +134,28 @@ public sealed class ImageryChunkGenerator
         var source = imagery.CoordinateSystem;
         var bandCount = imagery.BandCount;
         var rgba = new byte[(int)rgbaBytes];
-        Span<byte> channels = stackalloc byte[4];
 
-        for (var py = 0; py < pixels; py++)
+        ArgumentOutOfRangeException.ThrowIfNegative(maxDegreeOfParallelism);
+        var rowStats = new SamplingStats[pixels];
+        var rowFailures = new RowFailure?[pixels];
+        var parallelOptions = new ParallelOptions
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            CancellationToken = cancellationToken,
+            MaxDegreeOfParallelism = maxDegreeOfParallelism == 0 ? Environment.ProcessorCount : maxDegreeOfParallelism,
+        };
 
+        Parallel.For(0, pixels, parallelOptions, py =>
+        {
+            var localStats = new SamplingStats();
+            var channels = new byte[4];
+            rowStats[py] = localStats;
             var globalY = lastGlobalY - py;
             var centerY = origin.Y + ((globalY + 0.5d) * pixelSpacingMeters);
             var rowOffset = py * pixels * 4;
 
             for (var px = 0; px < pixels; px++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var globalX = firstGlobalX + px;
                 var centerX = origin.X + ((globalX + 0.5d) * pixelSpacingMeters);
 
@@ -155,17 +167,16 @@ public sealed class ImageryChunkGenerator
                 }
                 catch (Exception ex) when (ex is ArgumentException or NotSupportedException or InvalidOperationException)
                 {
-                    return Fail(
-                        $"Chunk ({cx}, {cy}): inverse transform of output pixel (global {globalX}, {globalY}) from the "
-                        + "target CRS to the imagery raster CRS failed.",
-                        ex);
+                    rowFailures[py] = new RowFailure(px, -1, $"Chunk ({cx}, {cy}): inverse transform of output pixel (global {globalX}, {globalY}) from the "
+                        + "target CRS to the imagery raster CRS failed.", ex, null, []);
+                    return;
                 }
 
                 if (!double.IsFinite(center.X) || !double.IsFinite(center.Y))
                 {
-                    return Fail(
-                        $"Chunk ({cx}, {cy}): inverse transform of output pixel (global {globalX}, {globalY}) produced "
-                        + "a non-finite raster coordinate.");
+                    rowFailures[py] = new RowFailure(px, -1, $"Chunk ({cx}, {cy}): inverse transform of output pixel (global {globalX}, {globalY}) produced "
+                        + "a non-finite raster coordinate.", null, null, []);
+                    return;
                 }
 
                 var footprint = new SampleFootprint(
@@ -178,33 +189,28 @@ public sealed class ImageryChunkGenerator
 
                 for (var band = 0; band < bandCount; band++)
                 {
-                    var result = _sampler.Sample(imagery, band, center.X, center.Y, footprint, SampleKernel.Auto, policy, stats);
+                    var result = _sampler.Sample(imagery, band, center.X, center.Y, footprint, SampleKernel.Auto, policy, localStats);
 
                     if (!result.IsSampled)
                     {
-                        foreach (var diagnostic in result.Diagnostics)
-                        {
-                            diagnostics.Add(diagnostic);
-                        }
-
-                        return Fail(
-                            $"Chunk ({cx}, {cy}): output pixel (global {globalX}, {globalY}) band {band} failed "
-                            + "against the imagery raster.");
+                        rowFailures[py] = new RowFailure(px, band, $"Chunk ({cx}, {cy}): output pixel (global {globalX}, {globalY}) band {band} failed "
+                            + "against the imagery raster.", null, null, result.Diagnostics);
+                        return;
                     }
 
                     var value = result.Value;
 
                     if (!double.IsFinite(value) || value < 0d || value > 255d)
                     {
-                        diagnostics.Add(new GeoDiagnostic(
+                        var diagnostic = new GeoDiagnostic(
                             GeoDiagnosticCodes.RasterFailure,
                             GeoStage.Raster,
                             GeoSeverity.Error,
                             $"Chunk ({cx}, {cy}): output pixel (global {globalX}, {globalY}) band {band} sampled "
                             + $"{Format(value)}, outside the uint8 channel range 0..255; the interchange payload is "
-                            + "not a valid uint8 imagery source."));
-
-                        return null;
+                            + "not a valid uint8 imagery source.");
+                        rowFailures[py] = new RowFailure(px, band, null, null, diagnostic, []);
+                        return;
                     }
 
                     channels[band] = ToByte(value);
@@ -216,6 +222,30 @@ public sealed class ImageryChunkGenerator
                 rgba[offset + 2] = channels[2];
                 rgba[offset + 3] = bandCount == 4 ? channels[3] : OpaqueAlpha;
             }
+        });
+
+        var firstFailureRow = Array.FindIndex(rowFailures, failure => failure is not null);
+        var rowsToMerge = firstFailureRow < 0 ? pixels : firstFailureRow + 1;
+        for (var row = 0; row < rowsToMerge; row++)
+        {
+            stats?.Merge(rowStats[row]);
+        }
+
+        if (firstFailureRow >= 0)
+        {
+            var failure = rowFailures[firstFailureRow]!;
+            foreach (var diagnostic in failure.SamplingDiagnostics)
+            {
+                diagnostics.Add(diagnostic);
+            }
+
+            if (failure.Diagnostic is not null)
+            {
+                diagnostics.Add(failure.Diagnostic);
+                return null;
+            }
+
+            return Fail(failure.Message!, failure.Detail);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -251,6 +281,14 @@ public sealed class ImageryChunkGenerator
             return null;
         }
     }
+
+    private sealed record RowFailure(
+        int Pixel,
+        int Band,
+        string? Message,
+        Exception? Detail,
+        GeoDiagnostic? Diagnostic,
+        IReadOnlyList<GeoDiagnostic> SamplingDiagnostics);
 
     /// <summary>
     /// Lazily streams every chunk southwest row-major without retaining earlier chunks; a

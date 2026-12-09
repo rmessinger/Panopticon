@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using Panopticon.Geospatial.Features;
@@ -32,7 +33,8 @@ internal static class ImportChunkGeneration
         string stageDirectory,
         GeoDiagnosticBag diagnostics,
         GeospatialImportLimits? limits = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? imageryCacheDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(stagedFiles);
@@ -84,6 +86,10 @@ internal static class ImportChunkGeneration
         var imageryGenerator = imageryRaster is null ? null : new ImageryChunkGenerator(plan.Transformer);
         var terrainReport = new TerrainGenerationReport();
         var imageryStats = new SamplingStats();
+        var imageryCache = imageryRaster is not null && imageryCacheDirectory is { } cacheDirectory
+            ? new ImageryChunkCache(cacheDirectory, grid, imageryRaster, plan.SamplingOptions, imageryPixelsPerSample!.Value)
+            : null;
+        long imageryElapsedTicks = 0;
 
         // Terrain and imagery, southwest row-major; only references and counters
         // survive the loop.
@@ -124,22 +130,41 @@ internal static class ImportChunkGeneration
                     continue;
                 }
 
-                var imageryChunk = imageryGenerator.Generate(
-                    grid,
-                    imageryRaster,
-                    plan.SamplingOptions,
-                    cx,
-                    cy,
-                    imageryPixelsPerSample!.Value,
-                    imageryStats,
-                    diagnostics,
-                    limits,
-                    cancellationToken);
+                ImageryChunk? imageryChunk;
+                var chunkStats = new SamplingStats();
+                var imageryStarted = Stopwatch.GetTimestamp();
+
+                if (imageryCache?.TryRead(cx, cy, out imageryChunk, out var cachedStats) == true)
+                {
+                    imageryStats.Merge(cachedStats!);
+                }
+                else
+                {
+                    imageryChunk = imageryGenerator.Generate(
+                        grid,
+                        imageryRaster,
+                        plan.SamplingOptions,
+                        cx,
+                        cy,
+                        imageryPixelsPerSample!.Value,
+                        chunkStats,
+                        diagnostics,
+                        limits,
+                        cancellationToken);
+
+                    if (imageryChunk is not null)
+                    {
+                        imageryStats.Merge(chunkStats);
+                        imageryCache?.Store(imageryChunk, chunkStats.Snapshot());
+                    }
+                }
 
                 if (imageryChunk is null)
                 {
                     return null;
                 }
+
+                imageryElapsedTicks += Stopwatch.GetElapsedTime(imageryStarted).Ticks;
 
                 var imageryReference = stagedFiles.WriteImagery(imageryChunk, cancellationToken);
 
@@ -247,6 +272,16 @@ internal static class ImportChunkGeneration
                     materialReference,
                     maskReference,
                     imageryReferences?[index]);
+            }
+        }
+
+        if (imageryRaster is not null)
+        {
+            Console.WriteLine($"{DateTimeOffset.Now:O} imagery phase: {TimeSpan.FromTicks(imageryElapsedTicks).TotalSeconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)} s");
+
+            if (imageryCache is not null)
+            {
+                Console.WriteLine($"{DateTimeOffset.Now:O} imagery cache: {imageryCache.HitCount} hits, {imageryCache.MissCount} misses");
             }
         }
 

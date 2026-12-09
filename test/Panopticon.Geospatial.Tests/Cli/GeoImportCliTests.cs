@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Payload;
@@ -113,6 +114,51 @@ public class GeoImportCliTests
         Assert.Equal(0, exitCode);
         Assert.True(File.Exists(Path.Combine(output, "payload.json")));
         Assert.Contains(Lines(standardOut), line => line.StartsWith("retained backup: ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Import_ImageryCacheOptionParsesAndReusesChunkFiles()
+    {
+        using var project = ImportProjectFixture.Create();
+        var cache = Path.Combine(project.Root, "imagery-cache");
+        var firstOutput = project.OutputPath();
+        using var firstOut = new StringWriter();
+        using var firstError = new StringWriter();
+
+        var firstExitCode = GeoImportCli.Run(
+            ["import", "--manifest", project.ManifestPath, "--out", firstOutput, "--imagery-cache", cache],
+            firstOut,
+            firstError,
+            CancellationToken.None);
+
+        Assert.Equal(0, firstExitCode);
+        Assert.Equal(string.Empty, firstError.ToString());
+        Assert.Contains(Directory.GetFiles(cache), path => path.EndsWith(".json", StringComparison.Ordinal));
+
+        var secondOutput = project.OutputPath("out-second");
+        using var secondOut = new StringWriter();
+        using var secondError = new StringWriter();
+        var secondExitCode = GeoImportCli.Run(
+            ["import", "--manifest", project.ManifestPath, "--out", secondOutput, "--imagery-cache", cache],
+            secondOut,
+            secondError,
+            CancellationToken.None);
+
+        Assert.Equal(0, secondExitCode);
+        Assert.Equal(string.Empty, secondError.ToString());
+        var firstTiles = Directory.GetFiles(firstOutput, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.Ordinal).ToArray();
+        var secondTiles = Directory.GetFiles(secondOutput, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.Ordinal).ToArray();
+        Assert.Equal(firstTiles.Length, secondTiles.Length);
+
+        for (var index = 0; index < firstTiles.Length; index++)
+        {
+            Assert.Equal(
+                Path.GetRelativePath(firstOutput, firstTiles[index]),
+                Path.GetRelativePath(secondOutput, secondTiles[index]));
+            Assert.Equal(
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(firstTiles[index]))),
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(secondTiles[index]))));
+        }
     }
 
     [Fact]

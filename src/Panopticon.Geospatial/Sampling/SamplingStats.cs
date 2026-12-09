@@ -62,6 +62,71 @@ public sealed class SamplingStats
         }
     }
 
+    public void Merge(SamplingStats other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        SampleCount += other.SampleCount;
+        FailedSampleCount += other.FailedSampleCount;
+        NoDataFillCount += other.NoDataFillCount;
+        OutsideFillCount += other.OutsideFillCount;
+        AffectedBounds = AffectedBounds is { } bounds
+            ? other.AffectedBounds is { } otherBounds ? bounds.Union(otherBounds) : bounds
+            : other.AffectedBounds;
+
+        for (var i = 0; i < _kernelCounts.Length; i++)
+        {
+            _kernelCounts[i] += other._kernelCounts[i];
+        }
+
+        MergeRange(other._minSourceGsdX, other._maxSourceGsdX, ref _minSourceGsdX, ref _maxSourceGsdX);
+        MergeRange(other._minSourceGsdY, other._maxSourceGsdY, ref _minSourceGsdY, ref _maxSourceGsdY);
+        MergeRange(other._minOutputSpacingX, other._maxOutputSpacingX, ref _minOutputSpacingX, ref _maxOutputSpacingX);
+        MergeRange(other._minOutputSpacingY, other._maxOutputSpacingY, ref _minOutputSpacingY, ref _maxOutputSpacingY);
+        MergeRange(other._minGsdRatioX, other._maxGsdRatioX, ref _minGsdRatioX, ref _maxGsdRatioX);
+        MergeRange(other._minGsdRatioY, other._maxGsdRatioY, ref _minGsdRatioY, ref _maxGsdRatioY);
+    }
+
+    public SamplingStatsSnapshot Snapshot()
+    {
+        return new SamplingStatsSnapshot(
+            SampleCount,
+            FailedSampleCount,
+            NoDataFillCount,
+            OutsideFillCount,
+            (long[])_kernelCounts.Clone(),
+            AffectedBounds,
+            Range(_minSourceGsdX, _maxSourceGsdX),
+            Range(_minSourceGsdY, _maxSourceGsdY),
+            Range(_minOutputSpacingX, _maxOutputSpacingX),
+            Range(_minOutputSpacingY, _maxOutputSpacingY),
+            Range(_minGsdRatioX, _maxGsdRatioX),
+            Range(_minGsdRatioY, _maxGsdRatioY));
+    }
+
+    public void Merge(SamplingStatsSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        SampleCount += snapshot.SampleCount;
+        FailedSampleCount += snapshot.FailedSampleCount;
+        NoDataFillCount += snapshot.NoDataFillCount;
+        OutsideFillCount += snapshot.OutsideFillCount;
+        AffectedBounds = AffectedBounds is { } bounds
+            ? snapshot.AffectedBounds is { } otherBounds ? bounds.Union(otherBounds) : bounds
+            : snapshot.AffectedBounds;
+
+        for (var i = 0; i < _kernelCounts.Length; i++)
+        {
+            _kernelCounts[i] += snapshot.KernelCounts[i];
+        }
+
+        MergeRange(snapshot.SourceGsdX, ref _minSourceGsdX, ref _maxSourceGsdX);
+        MergeRange(snapshot.SourceGsdY, ref _minSourceGsdY, ref _maxSourceGsdY);
+        MergeRange(snapshot.OutputSpacingX, ref _minOutputSpacingX, ref _maxOutputSpacingX);
+        MergeRange(snapshot.OutputSpacingY, ref _minOutputSpacingY, ref _maxOutputSpacingY);
+        MergeRange(snapshot.GsdRatioX, ref _minGsdRatioX, ref _maxGsdRatioX);
+        MergeRange(snapshot.GsdRatioY, ref _minGsdRatioY, ref _maxGsdRatioY);
+    }
+
     /// <summary>Samples recorded so far that selected the given kernel.</summary>
     public long GetKernelSampleCount(SampleKernel kernel)
     {
@@ -143,5 +208,24 @@ public sealed class SamplingStats
         minResult = min;
         maxResult = max;
         return true;
+    }
+
+    private static void MergeRange(double otherMin, double otherMax, ref double min, ref double max)
+    {
+        min = Math.Min(min, otherMin);
+        max = Math.Max(max, otherMax);
+    }
+
+    private static SamplingObservedRange? Range(double min, double max)
+    {
+        return double.IsFinite(min) && double.IsFinite(max) ? new SamplingObservedRange(min, max) : null;
+    }
+
+    private static void MergeRange(SamplingObservedRange? range, ref double min, ref double max)
+    {
+        if (range is { } observed)
+        {
+            MergeRange(observed.Min, observed.Max, ref min, ref max);
+        }
     }
 }
