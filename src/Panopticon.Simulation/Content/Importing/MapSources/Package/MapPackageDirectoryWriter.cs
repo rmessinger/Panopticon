@@ -380,6 +380,37 @@ public static class MapPackageDirectoryWriter
             }
         }
 
+        if (entry.Textures is not null)
+        {
+            foreach (var texture in entry.Textures)
+            {
+                if (texture is null)
+                {
+                    return new MapPackageDiagnostic(MapPackageDiagnostic.NullComponent, "A building texture entry is null.");
+                }
+
+                byte[] encoded;
+
+                try
+                {
+                    encoded = payloads.GetBuildingTexture(texture);
+                }
+                catch (Exception ex)
+                {
+                    return new MapPackageDiagnostic(
+                        MapPackageChunkDiagnostic.PayloadProviderFailed,
+                        $"Staging payload data for building texture '{texture.Path}' failed: {ex.Message}");
+                }
+
+                failure = WriteStagedFile(stage, texture.Path, encoded);
+
+                if (failure is not null)
+                {
+                    return failure;
+                }
+            }
+        }
+
         return null;
     }
 
@@ -537,6 +568,24 @@ public static class MapPackageDirectoryWriter
                 if (meshFailure is not null)
                 {
                     return meshFailure;
+                }
+            }
+
+            if (manifest.Buildings.Textures is not null)
+            {
+                foreach (var texture in manifest.Buildings.Textures)
+                {
+                    if (texture is null)
+                    {
+                        return new MapPackageDiagnostic(MapPackageDiagnostic.NullComponent, "A building texture entry is null; the staged package cannot be verified.");
+                    }
+
+                    var textureFailure = VerifyStagedFile(stage, texture.Path, texture.ByteLength, texture.Sha256);
+
+                    if (textureFailure is not null)
+                    {
+                        return textureFailure;
+                    }
                 }
             }
         }
@@ -754,6 +803,11 @@ public static class MapPackageDirectoryWriter
             if (manifest.Buildings.MeshChunks is not null)
             {
                 buildingPaths.AddRange(manifest.Buildings.MeshChunks.Select(mesh => mesh.Path));
+            }
+
+            if (manifest.Buildings.Textures is not null)
+            {
+                buildingPaths.AddRange(manifest.Buildings.Textures.Where(texture => texture is not null).Select(texture => texture.Path));
             }
 
             foreach (var path in buildingPaths)
