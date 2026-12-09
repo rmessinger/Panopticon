@@ -13,6 +13,7 @@ using System.Text.Json;
 using System.Threading;
 using NetTopologySuite.Geometries;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Geospatial.Features;
 using Panopticon.Geospatial.Interchange;
 using Panopticon.Geospatial.Payload.Models;
@@ -262,7 +263,7 @@ internal static class SedanWaterProofFlow
         {
             version = onNative.PolygonTriggers.Version,
             count = triggers.Count,
-            triggers = triggers.Select(trigger => new { trigger.Name, trigger.TriggerId, trigger.IsWater, trigger.IsRiver, z = trigger.Points.Select(point => point.Z).Distinct().ToArray() }),
+            triggers = triggers.Select(trigger => new { trigger.Name, trigger.TriggerId, trigger.IsWater, trigger.IsRiver, z = new[] { NativeZ(trigger) } }),
         });
 
         var width = grid.ChunksX * LatticeIntervals + 1;
@@ -401,7 +402,7 @@ internal static class SedanWaterProofFlow
             native = new
             {
                 triggerCount = triggers.Count,
-                triggers = triggers.Select(trigger => new { trigger.Name, trigger.TriggerId, trigger.IsWater, trigger.IsRiver, z = trigger.Points.Select(point => point.Z).Distinct().ToArray() }),
+                triggers = triggers.Select(trigger => new { trigger.Name, trigger.TriggerId, trigger.IsWater, trigger.IsRiver, z = new[] { NativeZ(trigger) } }),
                 noRetenueTrigger = true,
                 terrainCarvedOnlyUnderWaterSource = true,
             },
@@ -446,7 +447,8 @@ internal static class SedanWaterProofFlow
 
     private static int NativeZ(Panopticon.Logic.Map.PolygonTrigger trigger)
     {
-        var zs = trigger.Points.Select(point => point.Z).Distinct().ToArray();
+        // Runtime trigger points are meters; the proof compares native game units.
+        var zs = trigger.Points.Select(point => (int)Math.Round(UnitConversionPolicy.UnscaleLength(point.Z))).Distinct().ToArray();
         Assert.Single(zs);
         return zs[0];
     }
