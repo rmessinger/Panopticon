@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Interchange;
@@ -34,6 +35,10 @@ internal static class SedanBridgesProofFlow
     private const string BridgesSource = "sedan-proof-bridges";
     private const string WaterSource = "sedan-proof-water";
     private const int FrameSize = 1600;
+
+    // Proof distances are authored in legacy game units; scale to meters at the runtime call sites.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const float CloseupHeight = 350f;
 
     /// <summary>Predeclared share of changed pixels that must lie on the projected bridge envelope.</summary>
@@ -181,18 +186,18 @@ internal static class SedanBridgesProofFlow
         for (var index = 0; index < spans.Length; index++)
         {
             var span = spans[index];
-            var bridge = bridges.Single(candidate => Vector2.Distance(candidate.StartPoint, span.Start) < 1f && Vector2.Distance(candidate.EndPoint, span.End) < 1f);
+            var bridge = bridges.Single(candidate => Vector2.Distance(candidate.LegacyStartPoint, span.Start) < 1f && Vector2.Distance(candidate.LegacyEndPoint, span.End) < 1f);
             var nearestTowers = new[] { span.Start, span.End }
-                .Select(endpoint => towers.Min(tower => Vector2.Distance(new Vector2(tower.Translation.X, tower.Translation.Y), endpoint)))
+                .Select(endpoint => UnitConversionPolicy.UnscaleLength(towers.Min(tower => Vector2.Distance(new Vector2(tower.Translation.X, tower.Translation.Y), endpoint * S))))
                 .ToArray();
             Assert.All(nearestTowers, distance => Assert.True(distance < 120f, $"{span.Id}: nearest tower {distance} units from an endpoint."));
 
             var middle = (span.Start + span.End) / 2f;
-            var water = triggers.Where(trigger => Contains(trigger, middle)).ToArray();
+            var water = triggers.Where(trigger => Contains(trigger, middle * S)).ToArray();
             Assert.True(water.Length == 1, $"{span.Id}: the span midpoint lies in {water.Length} water triggers.");
             var waterZ = water[0].Points.Select(point => point.Z).Distinct().Single();
             var deckZ = Math.Min(bridge.StartPositionWithHeight.Z, bridge.EndPositionWithHeight.Z);
-            Assert.True(deckZ > waterZ, $"{span.Id}: deck {deckZ} is not above the water plane {waterZ}.");
+            Assert.True(deckZ > waterZ, $"{span.Id}: deck {UnitConversionPolicy.UnscaleLength(deckZ)} is not above the water plane {UnitConversionPolicy.UnscaleLength(waterZ)}.");
 
             var onFrame = Shoot(game, span, Path.Combine(frames, $"bridge-{span.Id}-on.png"));
             Assert.Equal(offFrames[index].ViewProjection, onFrame.ViewProjection);
@@ -206,9 +211,9 @@ internal static class SedanBridgesProofFlow
             {
                 span.Id,
                 trigger = water[0].Name,
-                waterZ,
-                deck = new[] { bridge.StartPositionWithHeight.Z, bridge.EndPositionWithHeight.Z },
-                clearance = deckZ - waterZ,
+                waterZ = UnitConversionPolicy.UnscaleLength(waterZ),
+                deck = new[] { UnitConversionPolicy.UnscaleLength(bridge.StartPositionWithHeight.Z), UnitConversionPolicy.UnscaleLength(bridge.EndPositionWithHeight.Z) },
+                clearance = UnitConversionPolicy.UnscaleLength(deckZ - waterZ),
                 nearestTowers,
                 frames = new { off = offFrames[index].Path, offSha256 = offFrames[index].Sha256, on = onFrame.Path, onSha256 = onFrame.Sha256 },
                 envelopePixels = mask.Count(value => value),
@@ -225,9 +230,9 @@ internal static class SedanBridgesProofFlow
         var view = game.Scene3D.TacticalView;
         view.InitHeightForMap();
         view.SetAngleAndPitchToDefault();
-        view.SnapHeightAboveGround(CloseupHeight);
+        view.SnapHeightAboveGround(CloseupHeight * S);
         var middle = (span.Start + span.End) / 2f;
-        view.LookAt(new Vector3(middle, 0f));
+        view.LookAt(new Vector3(middle * S, 0f));
         for (var i = 0; i < 3; i++)
         {
             game.Panel.EnsureFrame(new Rectangle(0, 0, FrameSize, FrameSize));
@@ -253,11 +258,11 @@ internal static class SedanBridgesProofFlow
             for (var t = -EnvelopeHalfWidth; t <= EnvelopeHalfWidth; t += 2f)
             {
                 var point = span.Start + (along * s) + (across * t);
-                var ground = game.TerrainLogic.GetGroundHeight(point.X, point.Y);
-                var top = Math.Max(ground, deckTop) + EnvelopeHeight;
-                for (var z = Math.Min(ground, deckTop) - 10f; z <= top; z += 4f)
+                var ground = game.TerrainLogic.GetGroundHeight(point.X * S, point.Y * S);
+                var top = Math.Max(ground, deckTop) + (EnvelopeHeight * S);
+                for (var z = Math.Min(ground, deckTop) - (10f * S); z <= top; z += 4f * S)
                 {
-                    var screen = camera.WorldToScreenPoint(new Vector3(point, z));
+                    var screen = camera.WorldToScreenPoint(new Vector3(point.X * S, point.Y * S, z));
                     if (screen.Z is < 0 or > 1)
                     {
                         continue;
@@ -276,17 +281,17 @@ internal static class SedanBridgesProofFlow
     {
         var camera = game.Scene3D.Camera;
         var mask = new bool[FrameSize * FrameSize];
-        var middle = (span.Start + span.End) / 2f;
+        var middle = ((span.Start + span.End) / 2f) * S;
         foreach (var trigger in triggers)
         {
             var z = trigger.Points.Select(point => point.Z).Distinct().Single();
-            var minX = Math.Max(trigger.Points.Min(point => point.X), middle.X - WaterMaskRadius);
-            var maxX = Math.Min(trigger.Points.Max(point => point.X), middle.X + WaterMaskRadius);
-            var minY = Math.Max(trigger.Points.Min(point => point.Y), middle.Y - WaterMaskRadius);
-            var maxY = Math.Min(trigger.Points.Max(point => point.Y), middle.Y + WaterMaskRadius);
-            for (var x = (float)minX; x <= maxX; x += 1f)
+            var minX = Math.Max(trigger.Points.Min(point => point.X), middle.X - (WaterMaskRadius * S));
+            var maxX = Math.Min(trigger.Points.Max(point => point.X), middle.X + (WaterMaskRadius * S));
+            var minY = Math.Max(trigger.Points.Min(point => point.Y), middle.Y - (WaterMaskRadius * S));
+            var maxY = Math.Min(trigger.Points.Max(point => point.Y), middle.Y + (WaterMaskRadius * S));
+            for (var x = (float)minX; x <= maxX; x += 1f * S)
             {
-                for (var y = (float)minY; y <= maxY; y += 1f)
+                for (var y = (float)minY; y <= maxY; y += 1f * S)
                 {
                     var point = new Vector2(x, y);
                     if (!Contains(trigger, point))

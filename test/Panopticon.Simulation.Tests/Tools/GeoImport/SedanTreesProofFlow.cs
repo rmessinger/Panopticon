@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Logic.Map;
@@ -32,6 +33,10 @@ internal static class SedanTreesProofFlow
     private const string OutputManifestSha256 = "56fd03304582f624f38cd91543215f8a4ff4c4872b2c1daa017e8abac8c509cd";
     private const string WaterSource = "sedan-proof-water";
     private const int FrameSize = 1600;
+
+    // Proof distances are authored in legacy game units; scale to meters at the runtime call sites.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const float AerialHeight = 4500f;
     private const float AerialPitch = -0.6283f;
     private const float CloseupHeight = 700f;
@@ -202,7 +207,7 @@ internal static class SedanTreesProofFlow
         Assert.Equal(offNonTrees, EngineObjects(game, tree: false));
         var contact = game.Scene3D.GameObjects.Objects
             .Where(gameObject => IsTree(gameObject.Definition.Name))
-            .Select(gameObject => Math.Abs(gameObject.Translation.Z - game.TerrainLogic.GetGroundHeight(gameObject.Translation.X, gameObject.Translation.Y)))
+            .Select(gameObject => UnitConversionPolicy.UnscaleLength(Math.Abs(gameObject.Translation.Z - game.TerrainLogic.GetGroundHeight(gameObject.Translation.X, gameObject.Translation.Y))))
             .ToArray();
         Assert.True(contact.Max() <= GroundContactTolerance, $"A tree stands {contact.Max()} units off the terrain.");
         Assert.All(trees, placed => Assert.Equal(0d, placed.Z.Value));
@@ -282,14 +287,14 @@ internal static class SedanTreesProofFlow
         view.SetAngleAndPitchToDefault();
         if (target is null)
         {
-            view.SnapHeightAboveGround(AerialHeight);
+            view.SnapHeightAboveGround(AerialHeight * S);
             view.SetPitch(AerialPitch);
-            view.LookAt(MapCentre);
+            view.LookAt(MapCentre * S);
         }
         else
         {
-            view.SnapHeightAboveGround(CloseupHeight);
-            view.LookAt(new Vector3((float)target.X.Value, (float)target.Y.Value, 0f));
+            view.SnapHeightAboveGround(CloseupHeight * S);
+            view.LookAt(new Vector3((float)target.X.Value * S, (float)target.Y.Value * S, 0f));
         }
 
         for (var i = 0; i < 3; i++)
@@ -312,7 +317,7 @@ internal static class SedanTreesProofFlow
         foreach (var placed in trees)
         {
             var centre = new Vector2((float)placed.X.Value, (float)placed.Y.Value);
-            var ground = game.TerrainLogic.GetGroundHeight(centre.X, centre.Y);
+            var ground = game.TerrainLogic.GetGroundHeight(centre.X * S, centre.Y * S);
             for (var dx = -TreeRadius; dx <= TreeRadius; dx += 6f)
             {
                 for (var dy = -TreeRadius; dy <= TreeRadius; dy += 6f)
@@ -322,9 +327,9 @@ internal static class SedanTreesProofFlow
                         continue;
                     }
 
-                    for (var z = ground - 5f; z <= ground + TreeHeight; z += 10f)
+                    for (var z = ground - (5f * S); z <= ground + (TreeHeight * S); z += 10f * S)
                     {
-                        var screen = camera.WorldToScreenPoint(new Vector3(centre.X + dx, centre.Y + dy, z));
+                        var screen = camera.WorldToScreenPoint(new Vector3((centre.X + dx) * S, (centre.Y + dy) * S, z));
                         if (screen.Z is < 0 or > 1)
                         {
                             continue;
@@ -363,9 +368,9 @@ internal static class SedanTreesProofFlow
         foreach (var trigger in triggers)
         {
             var z = trigger.Points.Select(point => point.Z).Distinct().Single();
-            for (var x = (float)trigger.Points.Min(point => point.X); x <= trigger.Points.Max(point => point.X); x += 1f)
+            for (var x = (float)trigger.Points.Min(point => point.X); x <= trigger.Points.Max(point => point.X); x += 1f * S)
             {
-                for (var y = (float)trigger.Points.Min(point => point.Y); y <= trigger.Points.Max(point => point.Y); y += 1f)
+                for (var y = (float)trigger.Points.Min(point => point.Y); y <= trigger.Points.Max(point => point.Y); y += 1f * S)
                 {
                     var point = new Vector2(x, y);
                     if (!Contains(trigger, point))
