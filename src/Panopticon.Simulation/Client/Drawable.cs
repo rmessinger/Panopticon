@@ -142,6 +142,88 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
 
     public Geometry DrawableGeometryInfo => GameObject?.Geometry ?? Definition.Geometry;
 
+    internal ObjectShadowType EffectiveShadow(out string texture, out float sizeX, out float sizeY, out Vector2 offset)
+    {
+        texture = Definition.ShadowTexture;
+        sizeX = Definition.ShadowSizeX;
+        sizeY = Definition.ShadowSizeY;
+        offset = new Vector2(Definition.ShadowOffsetX, Definition.ShadowOffsetY);
+        foreach (var module in DrawModules)
+        {
+            if (module is not W3dModelDraw modelDraw || modelDraw.ActiveConditionState == null)
+            {
+                continue;
+            }
+
+            var state = modelDraw.ActiveConditionState;
+            if (state.Shadow != ObjectShadowType.None)
+            {
+                texture = string.IsNullOrEmpty(state.ShadowTexture) ? texture : state.ShadowTexture;
+                sizeX = state.ShadowSizeX == 0 ? sizeX : state.ShadowSizeX;
+                sizeY = state.ShadowSizeY == 0 ? sizeY : state.ShadowSizeY;
+                return state.Shadow;
+            }
+        }
+
+        return Definition.Shadow;
+    }
+
+    internal bool HasRenderableModelForShadowDecal
+    {
+        get
+        {
+            if (GameObject.Hidden || GameObject.ModelConditionFlags.Get(ModelConditionFlag.Sold) || !IsVisible)
+            {
+                return false;
+            }
+
+            foreach (var drawModule in DrawModules)
+            {
+                if (!_hiddenDrawModules.Contains(drawModule.Tag)
+                    && drawModule.IsVisible
+                    && drawModule is W3dModelDraw modelDraw
+                    && modelDraw.ActiveModelInstanceOrNull != null)
+                {
+                    if (HasVisibleRenderableMesh(modelDraw.ActiveModelInstanceOrNull))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+    }
+
+    private bool HasVisibleRenderableMesh(ModelInstance instance)
+    {
+        for (var index = 0; index < instance.Model.SubObjects.Length; index++)
+        {
+            var subObject = instance.Model.SubObjects[index];
+            if (instance.MeshInstances[index] != null
+                && !IsSubObjectHidden(_hiddenSubObjects, subObject)
+                && !IsSubObjectHidden(_shownSubObjects, subObject, invert: true)
+                && instance.PropertyState.IsSubObjectVisible(index))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSubObjectHidden(Dictionary<string, bool> visibility, ModelSubObject subObject, bool invert = false)
+    {
+        if (visibility == null)
+        {
+            return false;
+        }
+
+        var value = visibility.TryGetValue(subObject.Name, out var byName)
+            || (subObject.Bone?.Name != null && visibility.TryGetValue(subObject.Bone.Name, out byName));
+        return value && (invert ? !byName : byName);
+    }
+
     // TODO(Port): Implement this.
     public bool ShadowsEnabled { get; set; }
 

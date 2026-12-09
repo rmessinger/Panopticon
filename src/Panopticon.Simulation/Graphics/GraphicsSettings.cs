@@ -18,7 +18,8 @@ public sealed class GraphicsSettings
         bool realisticProportions,
         bool prefilteredTerrainTextures = false,
         int terrainDecalLimit = 500,
-        TerrainDecalLighting terrainDecalLighting = TerrainDecalLighting.LegacyTint)
+        TerrainDecalLighting terrainDecalLighting = TerrainDecalLighting.LegacyTint,
+        bool shadowDecals = true)
     {
         SampleCount = sampleCount;
         AlphaTestMode = alphaTestMode;
@@ -31,6 +32,7 @@ public sealed class GraphicsSettings
         PrefilteredTerrainTextures = prefilteredTerrainTextures;
         TerrainDecalLimit = terrainDecalLimit;
         TerrainDecalLighting = terrainDecalLighting;
+        ShadowDecals = shadowDecals;
     }
 
     /// <summary>
@@ -85,7 +87,8 @@ public sealed class GraphicsSettings
         bool realisticProportions,
         bool prefilteredTerrainTextures = false,
         int terrainDecalLimit = 500,
-        TerrainDecalLighting terrainDecalLighting = TerrainDecalLighting.LegacyTint) => new(
+        TerrainDecalLighting terrainDecalLighting = TerrainDecalLighting.LegacyTint,
+        bool shadowDecals = true) => new(
         sampleCount,
         alphaTestMode,
         colourSpaceMode,
@@ -96,16 +99,18 @@ public sealed class GraphicsSettings
         realisticProportions,
         prefilteredTerrainTextures,
         terrainDecalLimit,
-        terrainDecalLighting);
+        terrainDecalLighting,
+        shadowDecals);
 
     /// <summary>Multisample count for 3D render targets; 1 is single-sample.</summary>
     public int SampleCount { get; }
     public int TerrainDecalLimit { get; }
     public TerrainDecalLighting TerrainDecalLighting { get; }
+    public bool ShadowDecals { get; }
 
     public GraphicsSettings WithTerrainDecals(int limit, TerrainDecalLighting lighting) => new(
         SampleCount, AlphaTestMode, ColourSpaceMode, Anisotropy, MipLodBias,
-        ShadowTier, UiMode, RealisticProportions, PrefilteredTerrainTextures, limit, lighting);
+        ShadowTier, UiMode, RealisticProportions, PrefilteredTerrainTextures, limit, lighting, ShadowDecals);
 
     public AlphaTestMode AlphaTestMode { get; }
 
@@ -123,7 +128,11 @@ public sealed class GraphicsSettings
     /// <summary>Overrides terrain data selection only; a new session is required.</summary>
     public GraphicsSettings WithPrefilteredTerrainTextures(bool enabled) => new(
         SampleCount, AlphaTestMode, ColourSpaceMode, Anisotropy, MipLodBias,
-        ShadowTier, UiMode, RealisticProportions, enabled, TerrainDecalLimit, TerrainDecalLighting);
+        ShadowTier, UiMode, RealisticProportions, enabled, TerrainDecalLimit, TerrainDecalLighting, ShadowDecals);
+
+    public GraphicsSettings WithShadowDecals(bool enabled) => new(
+        SampleCount, AlphaTestMode, ColourSpaceMode, Anisotropy, MipLodBias,
+        ShadowTier, UiMode, RealisticProportions, PrefilteredTerrainTextures, TerrainDecalLimit, TerrainDecalLighting, enabled);
 
     public ShadowTier ShadowTier { get; }
 
@@ -147,7 +156,8 @@ public sealed class GraphicsSettings
         realisticProportions,
         PrefilteredTerrainTextures,
         TerrainDecalLimit,
-        TerrainDecalLighting);
+        TerrainDecalLighting,
+        ShadowDecals);
 }
 
 public enum AlphaTestMode

@@ -10,6 +10,25 @@ namespace Panopticon.Tests.Terrain;
 public sealed class TerrainDecalMesherTests
 {
     [Fact]
+    public void ShadowMesh_UsesFullTextureCoordinatesAndDrapesToTerrain()
+    {
+        var map = MapFile.CreateEmpty(8, 8, 1, 0);
+        map.HeightMapData.Elevations[4, 4] = 3;
+        var heights = new HeightMap(map.HeightMapData);
+        var mesh = TerrainDecalMesher.BuildShadow(heights, new Vector2(30, 30), new Vector2(10, 10));
+        Assert.Equal(new Vector2(0, 0), mesh.Vertices[0].UV);
+        Assert.Equal(new Vector2(1, 1), mesh.Vertices[^1].UV);
+        Assert.Equal(20, mesh.Vertices.Min(vertex => vertex.Position.X));
+        Assert.Equal(40, mesh.Vertices.Max(vertex => vertex.Position.X));
+        Assert.Equal(20, mesh.Vertices.Min(vertex => vertex.Position.Y));
+        Assert.Equal(40, mesh.Vertices.Max(vertex => vertex.Position.Y));
+        foreach (var vertex in mesh.Vertices)
+        {
+            Assert.Equal(heights.GetHeight(vertex.Position.X, vertex.Position.Y) + heights.VerticalScale / 10f, vertex.Position.Z);
+        }
+    }
+
+    [Fact]
     public void GridAndAtlasUv_MatchOriginalGeometry()
     {
         var map = MapFile.CreateEmpty(8, 8, 0, 12);
