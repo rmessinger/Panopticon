@@ -8,6 +8,7 @@ using System.Threading;
 using CommandLine;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial;
+using Panopticon.Geospatial.Manifest;
 using Panopticon.Geospatial.Payload;
 using Panopticon.Geospatial.Payload.Models;
 using Panopticon.Geospatial.Pipeline;
@@ -310,6 +311,15 @@ public static class GeoImportCli
             selectedWaterSourceIds = sourceIds.Distinct(StringComparer.Ordinal).ToArray();
         }
 
+        if (!TryParseBridgeRules(options, out var bridgeRules, out var bridgeError))
+        {
+            errorOut.WriteLine(NormalizeWhitespace($"{GeneratedMapPackageDiagnosticCodes.BridgeSelectionInvalid}: {bridgeError}"));
+            errorOut.WriteLine(
+                NormalizeWhitespace(
+                    $"package failed: the published payload at {options.PayloadDirectory} is unchanged"));
+            return OperationalFailureExit;
+        }
+
         try
         {
             var diagnostics = new GeoDiagnosticBag();
@@ -337,12 +347,30 @@ public static class GeoImportCli
 
             using (reader)
             {
+                if (bridgeRules is not null)
+                {
+                    var payloadSources = reader.Metadata.Features.Select(feature => feature.SourceId).ToHashSet(StringComparer.Ordinal);
+                    var missing = bridgeRules.Select(rule => rule.SourceId).Where(sourceId => !payloadSources.Contains(sourceId)).ToArray();
+
+                    if (missing.Length > 0)
+                    {
+                        errorOut.WriteLine(
+                            NormalizeWhitespace(
+                                $"{GeneratedMapPackageDiagnosticCodes.BridgeSelectionInvalid}: the payload has no features from bridge source(s) {string.Join(", ", missing)}"));
+                        errorOut.WriteLine(
+                            NormalizeWhitespace(
+                                $"package failed: the published payload at {options.PayloadDirectory} is unchanged"));
+                        return OperationalFailureExit;
+                    }
+                }
+
                 var result = GeneratedMapPackageConverter.Convert(
                     reader,
                     mapName,
                     options.OutputDirectory,
                     textureMap,
                     skirmishSlots,
+                    bridgeRules,
                     cancellationToken: cancellationToken,
                     selectedWaterSourceIds: selectedWaterSourceIds);
 
@@ -515,6 +543,44 @@ public static class GeoImportCli
         return true;
     }
 
+    // The bridge opt-in mirrors the water opt-in: absent means no bridge rules, so packages
+    // without it are byte-identical to the pre-opt-in converter output.
+    private static bool TryParseBridgeRules(PackageOptions options, out IReadOnlyList<BridgeRule>? rules, out string? error)
+    {
+        rules = null;
+        error = null;
+
+        if (options.BridgeSource is null)
+        {
+            if (options.BridgeTemplate is not null)
+            {
+                error = "--bridge-template requires --bridge-source";
+                return false;
+            }
+
+            return true;
+        }
+
+        var sourceIds = options.BridgeSource.Split(';', StringSplitOptions.None);
+
+        if (sourceIds.Any(string.IsNullOrWhiteSpace))
+        {
+            error = "bridge source entries must not be blank";
+            return false;
+        }
+
+        var template = options.BridgeTemplate ?? BridgeRule.DefaultBridgeTemplate;
+
+        if (!BridgeRule.VerifiedTemplateNames.Contains(template, StringComparer.Ordinal))
+        {
+            error = $"bridge template '{template}' is not one of the verified templates: {string.Join(", ", BridgeRule.VerifiedTemplateNames)}";
+            return false;
+        }
+
+        rules = sourceIds.Distinct(StringComparer.Ordinal).Select(sourceId => new BridgeRule(sourceId, template)).ToArray();
+        return true;
+    }
+
     /// <summary>One-line summary of the validated payload: identity, chunk counts, features, checks.</summary>
     private static void WriteSummary(GeneratedMapPayloadMetadata metadata, GeneratedMapPayloadReport report, TextWriter standardOut)
     {
@@ -670,5 +736,11 @@ public static class GeoImportCli
 
         [Option("water-source", HelpText = "Selected water source IDs as a semicolon-separated list.")]
         public string? WaterSource { get; set; }
+
+        [Option("bridge-source", HelpText = "Bridge source IDs as a semicolon-separated list; every straight two-point line of those sources becomes an engine bridge pair.")]
+        public string? BridgeSource { get; set; }
+
+        [Option("bridge-template", HelpText = "Verified engine bridge template for --bridge-source; defaults to Concrete.")]
+        public string? BridgeTemplate { get; set; }
     }
 }

@@ -13,6 +13,7 @@ using Panopticon.Geospatial.Features;
 using Panopticon.Geospatial.Generation;
 using Panopticon.Geospatial.Grid;
 using Panopticon.Geospatial.Interchange;
+using Panopticon.Geospatial.Manifest;
 using Panopticon.Geospatial.Payload;
 using Panopticon.Geospatial.Payload.Models;
 using Panopticon.Geospatial.Preview;
@@ -537,6 +538,139 @@ public class GeoImportPackageCliTests
         Assert.Contains(Lines(errorOut), line => line.StartsWith("GEO-PKG-017:", StringComparison.Ordinal));
         Assert.Contains(Lines(errorOut), line => line.StartsWith("package failed: ", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Package_BridgeSource_EmitsOnePairPerTwoPointLineAndSkipsTheRest()
+    {
+        using var scratch = new CliScratchRoot();
+        StageBridgePayload(scratch.Root);
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--name", "bridges", "--bridge-source", "bridges;bridges"],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.True(exitCode == 0, errorOut.ToString());
+        var lines = Lines(standardOut);
+        Assert.Contains(lines, line => line.Contains("GEO-PKG-019", StringComparison.Ordinal) && line.Contains("1 bridge pair(s) (2 placed objects)", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.Contains("GEO-PKG-020", StringComparison.Ordinal) && line.Contains("bridge-bent", StringComparison.Ordinal));
+        var objects = new PackageReader(package).Read().Objects!.Objects;
+        Assert.Equal(2, objects.Count);
+        Assert.Equal((uint)RoadType.BridgeStart, objects[0].RoadType);
+        Assert.Equal((uint)RoadType.BridgeEnd, objects[1].RoadType);
+        Assert.All(objects, placed => Assert.Equal(BridgeRule.DefaultBridgeTemplate, placed.Type.Name));
+        Assert.Equal((20d, 40d, 60d, 40d), (objects[0].X.Value, objects[0].Y.Value, objects[1].X.Value, objects[1].Y.Value));
+    }
+
+    [Fact]
+    public void Package_BridgeTemplate_SelectsAVerifiedTemplate()
+    {
+        using var scratch = new CliScratchRoot();
+        StageBridgePayload(scratch.Root);
+        var package = Path.Combine(scratch.Root, "package");
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--bridge-source", "bridges", "--bridge-template", "EuropeanBridge"],
+            new StringWriter(), new StringWriter(), CancellationToken.None, KnownCatalog);
+
+        Assert.Equal(0, exitCode);
+        Assert.All(new PackageReader(package).Read().Objects!.Objects, placed => Assert.Equal("EuropeanBridge", placed.Type.Name));
+    }
+
+    [Fact]
+    public void Package_WithoutBridgeSource_PlacesNoBridgesAndOnlyObjectsDiffer()
+    {
+        using var scratch = new CliScratchRoot();
+        StageBridgePayload(scratch.Root);
+        var payload = Path.Combine(scratch.Root, "payload");
+        var off = Path.Combine(scratch.Root, "off");
+        var on = Path.Combine(scratch.Root, "on");
+
+        Assert.Equal(0, GeoImportCli.Run(["package", "--payload", payload, "--out", off, "--name", "bridges"], new StringWriter(), new StringWriter(), CancellationToken.None, KnownCatalog));
+        Assert.Equal(0, GeoImportCli.Run(["package", "--payload", payload, "--out", on, "--name", "bridges", "--bridge-source", "bridges"], new StringWriter(), new StringWriter(), CancellationToken.None, KnownCatalog));
+
+        Assert.Empty(new PackageReader(off).Read().Objects?.Objects ?? []);
+        var offMembers = PackageMembers(off);
+        var onMembers = PackageMembers(on);
+        Assert.Equal(offMembers.Keys.Where(name => name.StartsWith("layers/", StringComparison.Ordinal)), onMembers.Keys.Where(name => name.StartsWith("layers/", StringComparison.Ordinal)));
+        Assert.All(
+            offMembers.Where(pair => pair.Key.StartsWith("layers/", StringComparison.Ordinal)),
+            pair => Assert.Equal(pair.Value, onMembers[pair.Key]));
+    }
+
+    [Theory]
+    [InlineData("missing-source", null, "no features from bridge source(s) missing-source")]
+    [InlineData("bridges;;other", null, "must not be blank")]
+    [InlineData("", null, "must not be blank")]
+    [InlineData("bridges", "NoSuchBridge", "is not one of the verified templates")]
+    [InlineData("bridges", "concrete", "is not one of the verified templates")]
+    [InlineData(null, "Concrete", "--bridge-template requires --bridge-source")]
+    public void Package_InvalidBridgeSelection_FailsWithTypedDiagnosticWithoutPublishing(string? sourceIds, string? template, string expected)
+    {
+        using var scratch = new CliScratchRoot();
+        StageBridgePayload(scratch.Root);
+        var package = Path.Combine(scratch.Root, "package");
+        var args = new List<string> { "package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package };
+        if (sourceIds is not null)
+        {
+            args.AddRange(["--bridge-source", sourceIds]);
+        }
+
+        if (template is not null)
+        {
+            args.AddRange(["--bridge-template", template]);
+        }
+
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(args.ToArray(), standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(string.Empty, standardOut.ToString());
+        Assert.False(Directory.Exists(package));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("GEO-PKG-032:", StringComparison.Ordinal) && line.Contains(expected, StringComparison.Ordinal));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("package failed: ", StringComparison.Ordinal));
+    }
+
+    private static void StageBridgePayload(string root)
+    {
+        var payloadRoot = Path.Combine(root, "payload");
+        var diagnostics = new GeoDiagnosticBag();
+        var writer = GeneratedMapPayloadWriter.Create(payloadRoot, [], diagnostics);
+        Assert.NotNull(writer);
+        Assert.False(diagnostics.HasErrors);
+        var palette = new MaterialPalette(ReaderTestSupport.PaletteNames);
+        var terrain = writer.WriteTerrain(new TerrainChunk(0, 0, ReaderTestSupport.TerrainFromLattice(0, 0)));
+        var materials = writer.WriteMaterial(new MaterialChunk(0, 0, palette, ReaderTestSupport.MaterialFromLattice(0, 0)));
+        var masks = writer.WriteMask(new TerrainMaskChunk(0, 0, ReaderTestSupport.MaskFromLattice(0, 0)));
+        Assert.NotNull(terrain);
+        Assert.NotNull(materials);
+        Assert.NotNull(masks);
+
+        var features = new List<GeneratedFeature>
+        {
+            new(GeneratedFeatureKind.Annotation, Line((20d, 40d), (60d, 40d)), "bridges", "bridge-straight", "bridges/bridge-straight#0", -1),
+            new(GeneratedFeatureKind.Annotation, Line((20d, 80d), (40d, 90d), (60d, 80d)), "bridges", "bridge-bent", "bridges/bridge-bent#0", -1),
+        };
+        var descriptors = new List<PayloadChunkDescriptor> { new(0, 0, terrain!, materials!, masks!, null) };
+        var metadata = new GeneratedMapPayloadMetadata(
+            new PayloadGridDefinition(1, 1, ReaderTestSupport.Transform(), ReaderTestSupport.PlayableArea(1, 1), null, new SlopeThresholds(45d, 15d)),
+            palette,
+            features,
+            ReaderTestSupport.ManifestSha256Hex,
+            ReaderTestSupport.Provenance(),
+            descriptors);
+        var payloadSha256Hex = writer.WriteMetadata(metadata);
+        Assert.NotNull(payloadSha256Hex);
+        Assert.True(writer.WriteReport(ReaderTestSupport.CleanReport(metadata, payloadSha256Hex!)));
+        Assert.True(writer.TryCommit());
+    }
+
+    private static GeoLineString Line(params (double X, double Y)[] positions) =>
+        new(positions.Select(position => new GeoPosition(new Vector2d(position.X, position.Y))));
 
     private static void StageSamePartPayload(string root, out string stableId)
     {

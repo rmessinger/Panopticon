@@ -79,4 +79,7 @@ public static class GeneratedMapPackageDiagnosticCodes
 
     /// <summary>Informational: the vertical origin was re-referenced so water channel beds stay at or above zero stored height; world heights are unchanged.</summary>
     public const string WaterOriginShifted = "GEO-PKG-031";
+
+    /// <summary>Fatal: the package bridge opt-in is invalid (blank or unknown bridge source, unverified bridge template, or a template without a source); no package is written.</summary>
+    public const string BridgeSelectionInvalid = "GEO-PKG-032";
 }
