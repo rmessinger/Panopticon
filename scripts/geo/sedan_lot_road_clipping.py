@@ -10,14 +10,17 @@ from __future__ import annotations
 import math
 import re
 import statistics
+import sys
 from bisect import bisect_right
 from dataclasses import dataclass, field
+from pathlib import Path
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
-from scripts.geo.sedan_bridges_inputs import to_utm
-from scripts.geo.sedan_tree_detection import Polygon, point_in_polygon, point_in_ring
-from scripts.geo.sedan_trees_inputs import to_wgs84
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sedan_bridges_inputs import to_utm  # noqa: E402
+from sedan_tree_detection import Polygon, point_in_polygon, point_in_ring  # noqa: E402
+from sedan_trees_inputs import to_wgs84  # noqa: E402
 
 KML_NS = "http://www.opengis.net/kml/2.2"
 NS = {"k": KML_NS}
