@@ -114,8 +114,6 @@ public static class MapPackageManifestValidator
             $"Required component '{name}' is null; its dependent checks are skipped."));
     }
 
-    private const string TerrainOverlayDiagnosticCode = "terrain-overlay";
-
     private static readonly HashSet<string> ValidSourceKinds = new(StringComparer.Ordinal)
     {
         nameof(MapSourceKind.LegacyMap),
@@ -1038,21 +1036,21 @@ public static class MapPackageManifestValidator
 
             if (string.IsNullOrWhiteSpace(overlay.Id))
             {
-                diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, "Terrain overlay has an empty or whitespace Id."));
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.TerrainOverlays, "Terrain overlay has an empty or whitespace Id."));
             }
             else if (!seenIds.Add(overlay.Id))
             {
-                diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, $"Terrain overlay Id '{overlay.Id}' is duplicated."));
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.TerrainOverlays, $"Terrain overlay Id '{overlay.Id}' is duplicated."));
             }
 
             if (string.IsNullOrWhiteSpace(overlay.SourceId))
             {
-                diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, $"Terrain overlay '{overlay.Id}' has an empty or whitespace SourceId."));
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.TerrainOverlays, $"Terrain overlay '{overlay.Id}' has an empty or whitespace SourceId."));
             }
 
             if (string.IsNullOrWhiteSpace(overlay.Material))
             {
-                diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, $"Terrain overlay '{overlay.Id}' has an empty or whitespace Material."));
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.TerrainOverlays, $"Terrain overlay '{overlay.Id}' has an empty or whitespace Material."));
             }
 
             ValidateTerrainOverlayRing(overlay.Id, "outer ring", overlay.Outer, diagnostics);
@@ -1077,13 +1075,13 @@ public static class MapPackageManifestValidator
     {
         if (ring is null)
         {
-            diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, $"Terrain overlay '{overlayId}' {ringName} is null."));
+            diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.TerrainOverlays, $"Terrain overlay '{overlayId}' {ringName} is null."));
             return;
         }
 
         if (ring.Count < 3)
         {
-            diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, $"Terrain overlay '{overlayId}' {ringName} has {ring.Count} positions; at least 3 are required."));
+            diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.TerrainOverlays, $"Terrain overlay '{overlayId}' {ringName} has {ring.Count} positions; at least 3 are required."));
         }
 
         foreach (var position in ring)
@@ -1097,7 +1095,7 @@ public static class MapPackageManifestValidator
             if (!double.IsFinite(position.X) || !double.IsFinite(position.Y))
             {
                 diagnostics.Add(new MapPackageDiagnostic(
-                    TerrainOverlayDiagnosticCode,
+                    MapPackageDiagnostic.TerrainOverlays,
                     $"Terrain overlay '{overlayId}' {ringName} has a non-finite position ({position.X}, {position.Y})."));
             }
         }

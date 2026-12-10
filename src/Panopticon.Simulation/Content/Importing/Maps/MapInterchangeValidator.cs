@@ -43,8 +43,6 @@ public static class MapInterchangeValidator
 
     private const int MaxPaletteEntries = 256;
 
-    private const string TerrainOverlayDiagnosticCode = "terrain-overlay";
-
     private const int MaxVectorGeometryDepth = 16;
 
     private const int MaxMeshVerticesPerSegment = 65535;
@@ -1067,7 +1065,7 @@ public static class MapInterchangeValidator
             if (!paletteNames.Contains(overlay.Material))
             {
                 diagnostics.Add(new MapInterchangeDiagnostic(
-                    TerrainOverlayDiagnosticCode,
+                    MapInterchangeDiagnostic.TerrainOverlays,
                     $"Terrain overlay '{overlay.Id}' names material '{overlay.Material}', which is not an entry of the blend palette."));
             }
         }

@@ -75,6 +75,8 @@ public sealed record MapPackageDiagnostic(string Code, string Message)
 
     public const string BuildingLayer = "building-layer";
 
+    public const string TerrainOverlays = "terrain-overlay";
+
     /// <summary>Retained generated lattice dimensions or border no longer match the document.</summary>
     public const string RetainedLatticeMismatch = "retained-lattice-mismatch";
 

@@ -106,4 +106,16 @@ public static class GeneratedMapPackageDiagnosticCodes
 
     /// <summary>Informational: counts of placed and skipped kit doors, windows and chimneys.</summary>
     public const string BuildingKitApplied = "GEO-PKG-040";
+
+    /// <summary>Fatal: a terrain overlay feature has no material attribute, names a material outside the palette, has non-finite or invalid geometry, or yields a duplicate overlay ID; no package is written.</summary>
+    public const string TerrainOverlayInvalid = "GEO-PKG-041";
+
+    /// <summary>Fatal: the package terrain overlay opt-in is invalid (blank or unknown source, or a source and attribute not given together); no package is written.</summary>
+    public const string TerrainOverlaySelectionInvalid = "GEO-PKG-042";
+
+    /// <summary>Informational: count of terrain overlays emitted, per material.</summary>
+    public const string TerrainOverlaysEmitted = "GEO-PKG-043";
+
+    /// <summary>Informational: terrain-overlay-matched features skipped (non-polygon geometry or no part inside the playable area).</summary>
+    public const string TerrainOverlayFeaturesSkipped = "GEO-PKG-044";
 }

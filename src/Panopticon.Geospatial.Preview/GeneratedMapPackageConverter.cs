@@ -70,7 +70,8 @@ public static class GeneratedMapPackageConverter
         IReadOnlyList<string>? selectedWaterSourceIds = null,
         IReadOnlyList<RoadRule>? roadRules = null,
         string? buildingTexturesDirectory = null,
-        bool buildingKit = false)
+        bool buildingKit = false,
+        IReadOnlyList<TerrainOverlayRule>? terrainOverlayRules = null)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
@@ -306,6 +307,17 @@ public static class GeneratedMapPackageConverter
             return Failed(bridgeDiagnostics);
         }
 
+        // The terrain overlay opt-in is absent by default: nothing is planned, no layer is written
+        // and the package stays byte-for-byte the one the pre-overlay converter produced.
+        var terrainOverlays = new List<TerrainOverlay>();
+        var terrainOverlayDiagnostics = new List<GeneratedMapPackageNotice>();
+
+        if (terrainOverlayRules is { Count: > 0 }
+            && !GeneratedTerrainOverlayBuilder.TryPlan(sourceFeatures, grid, metadata.Palette.Names, terrainOverlayRules, terrainOverlays, terrainOverlayDiagnostics))
+        {
+            return Failed(terrainOverlayDiagnostics);
+        }
+
         var interchange = new MapInterchange(
             MapInterchange.CurrentSchemaVersion,
             new MapIdentity(mapName, MapSourceKind.Generated, null),
@@ -321,7 +333,8 @@ public static class GeneratedMapPackageConverter
             waypointPaths: new MapWaypointPathsRecord(0, []),
             vectorLayers: vectorLayers,
             buildings: buildings,
-            polygonTriggers: waterTriggers.Count == 0 ? null : new MapPolygonTriggersRecord(4, waterTriggers));
+            polygonTriggers: waterTriggers.Count == 0 ? null : new MapPolygonTriggersRecord(4, waterTriggers),
+            terrainOverlays: terrainOverlays.Count == 0 ? null : new TerrainOverlayLayerSet(terrainOverlays));
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -384,6 +397,7 @@ public static class GeneratedMapPackageConverter
             .Concat(skirmishDiagnostics)
             .Concat(bridgeDiagnostics)
             .Concat(waterDiagnostics)
+            .Concat(terrainOverlayDiagnostics)
             .Concat(heightDiagnostics)
             .ToArray();
 

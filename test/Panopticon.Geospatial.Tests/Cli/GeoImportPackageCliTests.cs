@@ -749,6 +749,85 @@ public class GeoImportPackageCliTests
         Assert.Contains(Lines(errorOut), line => line.StartsWith("package failed: ", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Package_TerrainOverlayFlags_EmitOverlaysWithMaterialFromTheAttribute()
+    {
+        using var scratch = new CliScratchRoot();
+        StageOverlayPayload(scratch.Root);
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--name", "overlays", "--terrain-overlay-source", "overlays", "--terrain-overlay-attribute", "material"],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.True(exitCode == 0, errorOut.ToString());
+        Assert.Contains(Lines(standardOut), line => line.Contains("GEO-PKG-043", StringComparison.Ordinal) && line.Contains("(dirt 1, rock 1)", StringComparison.Ordinal));
+        var overlays = new PackageReader(package).Read().TerrainOverlays!.Overlays;
+        Assert.Equal(new[] { "lot-a", "lot-b" }, overlays.Select(overlay => overlay.Id).ToArray());
+        Assert.Equal(new[] { "dirt", "rock" }, overlays.Select(overlay => overlay.Material).ToArray());
+    }
+
+    [Fact]
+    public void Package_WithoutTerrainOverlayFlags_WritesNoOverlays()
+    {
+        using var scratch = new CliScratchRoot();
+        StageOverlayPayload(scratch.Root);
+        var package = Path.Combine(scratch.Root, "package");
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--name", "overlays"],
+            new StringWriter(), new StringWriter(), CancellationToken.None, KnownCatalog);
+
+        Assert.Equal(0, exitCode);
+        Assert.Null(new PackageReader(package).Read().TerrainOverlays);
+    }
+
+    [Theory]
+    [InlineData("missing-source", "material", "no features from terrain overlay source(s) missing-source")]
+    [InlineData("overlays;;other", "material", "must not be blank")]
+    [InlineData("overlays", " ", "attribute must not be blank")]
+    [InlineData("overlays", null, "requires --terrain-overlay-attribute")]
+    [InlineData(null, "material", "requires --terrain-overlay-source")]
+    public void Package_InvalidTerrainOverlaySelection_FailsWithTypedDiagnosticWithoutPublishing(string? sourceIds, string? attribute, string expected)
+    {
+        using var scratch = new CliScratchRoot();
+        StageOverlayPayload(scratch.Root);
+        var package = Path.Combine(scratch.Root, "package");
+        var args = new List<string> { "package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package };
+        if (sourceIds is not null)
+        {
+            args.AddRange(["--terrain-overlay-source", sourceIds]);
+        }
+
+        if (attribute is not null)
+        {
+            args.AddRange(["--terrain-overlay-attribute", attribute]);
+        }
+
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(args.ToArray(), standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(string.Empty, standardOut.ToString());
+        Assert.False(Directory.Exists(package));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("GEO-PKG-042:", StringComparison.Ordinal) && line.Contains(expected, StringComparison.Ordinal));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("package failed: ", StringComparison.Ordinal));
+    }
+
+    private static void StageOverlayPayload(string root)
+    {
+        StagePayload(
+            root,
+            [
+                new(GeneratedFeatureKind.Annotation, Box(100d, 100d, 200d, 200d), "overlays", "lot-a", "overlays/lot-a#0", -1, new Dictionary<string, string> { ["material"] = "dirt" }),
+                new(GeneratedFeatureKind.Annotation, Box(400d, 400d, 500d, 500d), "overlays", "lot-b", "overlays/lot-b#0", -1, new Dictionary<string, string> { ["material"] = "rock" }),
+            ]);
+    }
+
     private static void StageRoadPayload(string root, string pathTemplate)
     {
         StagePayload(
@@ -798,6 +877,9 @@ public class GeoImportPackageCliTests
         Assert.True(writer.WriteReport(ReaderTestSupport.CleanReport(metadata, payloadSha256Hex!)));
         Assert.True(writer.TryCommit());
     }
+
+    private static GeoPolygon Box(double left, double bottom, double right, double top) =>
+        new(Ring((left, bottom), (right, bottom), (right, top), (left, top)));
 
     private static GeoLineString Line(params (double X, double Y)[] positions) =>
         new(positions.Select(position => new GeoPosition(new Vector2d(position.X, position.Y))));
