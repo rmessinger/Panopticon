@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Plan-over-ortho evidence: native roads coloured by their clipping decision, one panel per parking lot.
+"""Plan-over-ortho evidence: native roads coloured by their clipping decision, one panel per parking lot
+and one per pedestrian square.
 
 Each panel is a 2022 BD ORTHO crop with a 40 m margin at 5 px per metre (downscaled with LANCZOS when a
-side would exceed 1400 px). Parking lots are white outlined with a dark edge; squares are cyan dashed
-outlines. Native roads are coloured by decision:
+side would exceed 1400 px). Parking lots are white outlined with a dark edge. Squares are cyan dashed
+outlines, and their own panels show their roads untouched (squares are not clipping lots). Native roads
+are coloured by decision in parking panels:
   untouched                     thin grey
   kept-edge                     green
   kept-bridge                   blue
@@ -12,13 +14,19 @@ outlines. Native roads are coloured by decision:
   clipped, retained outside     orange (a run of at least minPieceMeters that survives as a piece)
 Kept and decision roads are 5 px wide with a 1 px dark outline.
 
-Outputs in --out-dir: one PNG per lot, a contact sheet with a legend, and a JSON listing each panel with
-its lengths. Lengths are inside the panel's own lot: removed (roads with decision removed), clipped (roads
-with decision clipped), kept inside (kept-* roads). Refuses to overwrite any output (exit 2).
+Paved roads (roadTemplate TwoLaneDarkDotted) also get two thin red lines at the edges of the rendered
+ribbon, 10.67 m wide (17.5 game units either side of the centreline). The ribbon is wider than many BD
+TOPO carriageways, so it can cover narrow pedestrian strips. Each panel's JSON records the lot area
+covered by the union of paved ribbons (ribbonCoveredSquareMeters, sampled on a 0.5 m grid).
+
+Outputs in --out-dir: one PNG per panel, a contact sheet with a legend, and a JSON listing each panel.
+Parking lengths are inside the panel's own lot: removed (roads with decision removed), clipped (roads with
+decision clipped), kept inside (kept-* roads). Refuses to overwrite any output (exit 2).
 
 Usage:
     python3 scripts/r6-g2-paved-areas/plot_lot_roads_over_ortho.py
         --inputs <inputs-v2 dir> --out-dir <dir> --date 20261210 [--version v2] [--lot <id> ...]
+    With --lot, only those parking lots are drawn and the squares are omitted.
 """
 
 import argparse
@@ -29,6 +37,7 @@ import os
 import sys
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "geo"))
@@ -42,7 +51,7 @@ SHEET_CELL_WIDTH = 520
 SHEET_COLUMNS = 4
 SHEET_GAP = 12
 SHEET_MARGIN = 8
-LEGEND_HEIGHT = 96
+LEGEND_HEIGHT = 120
 TITLE_HEIGHT = 56
 TITLE_START_SIZE = 18
 TITLE_FLOOR_SIZE = 8
@@ -54,6 +63,11 @@ SQUARES_PATH = "prepared/sedan-proof-pedestrian.kml"
 ROADS_PATH = "prepared/sedan-native-roads.kml"
 RECEIPT_PATH = "road-clipping.json"
 DEFAULT_VERSION = "v2"
+PAVED_TEMPLATE = "TwoLaneDarkDotted"
+GAME_UNIT_METRES = 0.3048
+RIBBON_HALF_GAME_UNITS = 17.5
+RIBBON_HALF_WIDTH_METRES = RIBBON_HALF_GAME_UNITS * GAME_UNIT_METRES
+COVERAGE_STEP_METRES = 0.5
 
 BACKGROUND = (24, 24, 28)
 WHITE = (255, 255, 255)
@@ -83,7 +97,8 @@ LEGEND = (
     ("clipped: inside part removed (red), retained outside part (orange)", ORANGE),
     ("removed", RED),
     ("parking lot outline (white)", WHITE),
-    ("square outline (cyan, dashed)", CYAN),
+    ("square outline (cyan, dashed); squares show their roads untouched", CYAN),
+    ("road ribbon edges (10.67 m wide)", RED),
 )
 
 
@@ -124,6 +139,10 @@ def panel_extent(lot):
 
 def boxes_overlap(a, b):
     return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
+
+
+def grow(box, metres):
+    return box[0] - metres, box[1] - metres, box[2] + metres, box[3] + metres
 
 
 def panel_sizes(extent):
@@ -172,16 +191,112 @@ def closed(ring):
     return list(ring) + [ring[0]]
 
 
+def road_polyline(road):
+    """The whole road as 2-D points in line order (no lot splitting)."""
+    runs = road_runs(road, [])
+    if not runs:
+        return []
+    return [(x, y) for x, y, _ in runs[0][1]]
+
+
+def ribbon_edges(points, half_width):
+    """Left and right edge polylines of a ribbon of the given half width, mitred at interior vertices."""
+    pts = np.asarray(points, dtype=float)
+    deltas = np.diff(pts, axis=0)
+    lengths = np.hypot(deltas[:, 0], deltas[:, 1])
+    normals = np.column_stack([-deltas[:, 1], deltas[:, 0]]) / lengths[:, None]
+    offsets = np.zeros_like(pts)
+    offsets[0] = normals[0]
+    offsets[-1] = normals[-1]
+    for index in range(1, len(pts) - 1):
+        mean = normals[index - 1] + normals[index]
+        norm = np.hypot(mean[0], mean[1])
+        mean = mean / norm if norm > 1e-9 else normals[index]
+        cosine = max(float(np.dot(mean, normals[index])), 0.5)
+        offsets[index] = mean / cosine
+    left = pts + half_width * offsets
+    right = pts - half_width * offsets
+    return [tuple(point) for point in left.tolist()], [tuple(point) for point in right.tolist()]
+
+
+def points_in_ring(points, ring):
+    """Even-odd test of many points against one ring, vectorised over the points."""
+    ring = np.asarray(ring, dtype=float)
+    x, y = points[:, 0], points[:, 1]
+    inside = np.zeros(len(points), dtype=bool)
+    x1, y1 = ring[:, 0], ring[:, 1]
+    x2, y2 = np.roll(x1, -1), np.roll(y1, -1)
+    for ax, ay, bx, by in zip(x1, y1, x2, y2):
+        if ay == by:
+            continue
+        crosses = (ay > y) != (by > y)
+        crossing_x = ax + (y - ay) * (bx - ax) / (by - ay)
+        inside ^= crosses & (x < crossing_x)
+    return inside
+
+
+def segments_in_box(polylines, box):
+    starts, ends = [], []
+    for polyline in polylines:
+        for a, b in zip(polyline, polyline[1:]):
+            starts.append(a)
+            ends.append(b)
+    if not starts:
+        return np.zeros((0, 2)), np.zeros((0, 2))
+    starts = np.asarray(starts, dtype=float)
+    ends = np.asarray(ends, dtype=float)
+    lo = np.minimum(starts, ends)
+    hi = np.maximum(starts, ends)
+    keep = (hi[:, 0] >= box[0]) & (lo[:, 0] <= box[2]) & (hi[:, 1] >= box[1]) & (lo[:, 1] <= box[3])
+    return starts[keep], ends[keep]
+
+
+def ribbon_covered_area(outer, holes, polylines, half_width, step=COVERAGE_STEP_METRES):
+    """Area of the polygon within half_width of any polyline, sampled on a step grid (m2)."""
+    xmin, ymin, xmax, ymax = ring_extent([outer])
+    xs = np.arange(xmin + step / 2, xmax, step)
+    ys = np.arange(ymin + step / 2, ymax, step)
+    if len(xs) == 0 or len(ys) == 0:
+        return 0.0
+    grid_x, grid_y = np.meshgrid(xs, ys)
+    points = np.column_stack([grid_x.ravel(), grid_y.ravel()])
+    inside = points_in_ring(points, outer)
+    for hole in holes:
+        inside &= ~points_in_ring(points, hole)
+    points = points[inside]
+    starts, ends = segments_in_box(polylines, grow((xmin, ymin, xmax, ymax), half_width + 1.0))
+    if len(points) == 0 or len(starts) == 0:
+        return 0.0
+    deltas = ends - starts
+    squared = (deltas ** 2).sum(axis=1)
+    safe = np.where(squared > 0, squared, 1.0)
+    covered = 0
+    for begin in range(0, len(points), 4000):
+        chunk = points[begin:begin + 4000]
+        offset = chunk[:, None, :] - starts[None, :, :]
+        t = np.clip((offset * deltas[None, :, :]).sum(axis=2) / safe[None, :], 0.0, 1.0)
+        nearest = starts[None, :, :] + t[:, :, None] * deltas[None, :, :]
+        distance = np.hypot(chunk[:, None, 0] - nearest[:, :, 0], chunk[:, None, 1] - nearest[:, :, 1]).min(axis=1)
+        covered += int((distance <= half_width).sum())
+    return covered * step * step
+
+
 def road_entries(roads, all_lots, decisions, min_piece):
-    """Per road: decision, and its runs against all parking lots as (inside, 2-D points) with colours."""
+    """Per road: decision, runs against all parking lots with colours, paved flag and whole polyline."""
     entries = []
     for road in roads:
         record = decisions.get(road.id)
         decision = record["decision"] if record else None
         runs = [(inside, [(x, y) for x, y, _ in points]) for inside, points in road_runs(road, all_lots)]
         entries.append({"id": road.id, "road": road, "decision": decision, "runs": runs,
-                        "colours": run_colours(decision, runs, min_piece)})
+                        "colours": run_colours(decision, runs, min_piece),
+                        "paved": road.attributes.get("roadTemplate") == PAVED_TEMPLATE,
+                        "polyline": road_polyline(road)})
     return entries
+
+
+def untouched(entries):
+    return [dict(entry, decision=None, colours=[GREY] * len(entry["runs"])) for entry in entries]
 
 
 def draw_panel(lot, all_lots, squares, entries, ortho, full_size, final_size):
@@ -190,9 +305,9 @@ def draw_panel(lot, all_lots, squares, entries, ortho, full_size, final_size):
     if final_size != full_size:
         image = image.resize(final_size, Image.LANCZOS)
     draw = ImageDraw.Draw(image)
-    visible = [entry for entry in entries if any(
-        boxes_overlap(ring_extent([points]), extent) for _, points in entry["runs"])]
-    for entry in visible:
+    shown = [entry for entry in entries if entry["polyline"] and boxes_overlap(
+        ring_extent([entry["polyline"]]), grow(extent, RIBBON_HALF_WIDTH_METRES + 1.0))]
+    for entry in shown:
         if entry["decision"] is None:
             for (inside, points), colour in zip(entry["runs"], entry["colours"]):
                 draw.line(to_pixels(points, extent, final_size), fill=colour, width=1)
@@ -207,7 +322,7 @@ def draw_panel(lot, all_lots, squares, entries, ortho, full_size, final_size):
             for ring in [square.outer, *square.holes]:
                 dashed(draw, to_pixels(closed(ring), extent, final_size), CYAN, 2)
     coloured = []
-    for entry in visible:
+    for entry in shown:
         if entry["decision"] is None:
             continue
         for (inside, points), colour in zip(entry["runs"], entry["colours"]):
@@ -216,6 +331,10 @@ def draw_panel(lot, all_lots, squares, entries, ortho, full_size, final_size):
         draw.line(pixels, fill=DARK, width=7)
     for pixels, colour in coloured:
         draw.line(pixels, fill=colour, width=5)
+    for entry in shown:
+        if entry["paved"]:
+            for edge in ribbon_edges(entry["polyline"], RIBBON_HALF_WIDTH_METRES):
+                draw.line(to_pixels(edge, extent, final_size), fill=RED, width=1)
     return image
 
 
@@ -243,6 +362,12 @@ def title_lines(lot, area, totals):
     return [f"{lot.id}    area {area:,.0f} m2",
             f"removed {totals['removed']:.1f} m    kept inside {totals['keptInside']:.1f} m    "
             f"clipped {totals['clipped']:.1f} m"]
+
+
+def square_title_lines(square, area, covered):
+    share = 100.0 * covered / area if area else 0.0
+    return [f"{square.id}    area {area:,.0f} m2",
+            f"square: untouched roads    ribbon covers {covered:,.1f} m2 ({share:.0f} %)"]
 
 
 def fitted_size(lines, max_width):
@@ -318,44 +443,88 @@ def load_decisions(path):
     return {record["id"]: record for record in receipt["decisions"]}, receipt["rules"]["minPieceMeters"]
 
 
-def output_names(lots, version, date, out_dir):
-    sheet = f"trackr-r6-g2-paved-areas-lot-roads-plan-{version}-{date}.png"
-    json_name = f"lot-roads-plan-{version}-{date}.json"
-    panels = {lot.id: f"lot-roads-plan-{lot.id}-{version}-{date}.png" for lot in lots}
-    targets = [os.path.join(out_dir, name) for name in panels.values()]
-    targets += [os.path.join(out_dir, sheet), os.path.join(out_dir, json_name)]
-    return panels, sheet, json_name, targets
+def panel_file_name(panel_id, version, date):
+    return f"lot-roads-plan-{panel_id}-{version}-{date}.png"
 
 
-def render(all_lots, selected, squares, roads, decisions, min_piece, ortho, out_dir, panel_names,
-           sheet_name, json_name, version, date):
+def sheet_file_name(version, date):
+    return f"trackr-r6-g2-paved-areas-lot-roads-plan-{version}-{date}.png"
+
+
+def json_file_name(version, date):
+    return f"lot-roads-plan-{version}-{date}.json"
+
+
+def parking_panel(lot, all_lots, squares, entries, ortho, paved):
+    extent = panel_extent(lot)
+    full_size, final_size = panel_sizes(extent)
+    image = draw_panel(lot, all_lots, squares, entries, ortho, full_size, final_size)
+    area = polygon_area(lot.outer, lot.holes)
+    totals, touching = lot_lengths(lot, entries)
+    covered = ribbon_covered_area(lot.outer, lot.holes, paved, RIBBON_HALF_WIDTH_METRES)
+    record = {"kind": "parking", "lot": lot.id, "areaSquareMeters": round(area, 1),
+              "widthPx": final_size[0], "heightPx": final_size[1],
+              "removedMeters": round(totals["removed"], 1), "clippedMeters": round(totals["clipped"], 1),
+              "keptInsideMeters": round(totals["keptInside"], 1), "roadsTouching": dict(sorted(touching.items())),
+              "ribbonCoveredSquareMeters": round(covered, 1)}
+    return {"kind": "parking", "id": lot.id, "lines": title_lines(lot, area, totals), "image": image,
+            "record": record}
+
+
+def square_panel(square, all_lots, squares, entries, ortho, paved):
+    extent = panel_extent(square)
+    full_size, final_size = panel_sizes(extent)
+    image = draw_panel(square, all_lots, squares, untouched(entries), ortho, full_size, final_size)
+    area = polygon_area(square.outer, square.holes)
+    covered = ribbon_covered_area(square.outer, square.holes, paved, RIBBON_HALF_WIDTH_METRES)
+    record = {"kind": "square", "lot": square.id, "areaSquareMeters": round(area, 1),
+              "widthPx": final_size[0], "heightPx": final_size[1],
+              "removedMeters": None, "clippedMeters": None, "keptInsideMeters": None, "roadsTouching": {},
+              "ribbonCoveredSquareMeters": round(covered, 1)}
+    return {"kind": "square", "id": square.id, "lines": square_title_lines(square, area, covered), "image": image,
+            "record": record}
+
+
+def build_panels(all_lots, selected, squares, roads, decisions, min_piece, ortho, include_squares=True):
+    """Panels in order: the selected parking lots, then the squares (when included)."""
     entries = road_entries(roads, all_lots, decisions, min_piece)
-    panels, records = [], []
-    for lot in selected:
-        extent = panel_extent(lot)
-        full_size, final_size = panel_sizes(extent)
-        image = draw_panel(lot, all_lots, squares, entries, ortho, full_size, final_size)
-        area = polygon_area(lot.outer, lot.holes)
-        totals, touching = lot_lengths(lot, entries)
-        lines = title_lines(lot, area, totals)
-        composed = compose_panel(lines, image)
-        path = os.path.join(out_dir, panel_names[lot.id])
-        composed.save(path)
-        panels.append((lines, image))
-        records.append({"lot": lot.id, "file": panel_names[lot.id], "areaSquareMeters": round(area, 1),
-                        "widthPx": composed.width, "heightPx": composed.height,
-                        "removedMeters": round(totals["removed"], 1),
-                        "clippedMeters": round(totals["clipped"], 1),
-                        "keptInsideMeters": round(totals["keptInside"], 1),
-                        "roadsTouching": dict(sorted(touching.items()))})
-    sheet = contact_sheet(panels)
-    sheet.save(os.path.join(out_dir, sheet_name))
+    paved = [entry["polyline"] for entry in entries if entry["paved"] and entry["polyline"]]
+    panels = [parking_panel(lot, all_lots, squares, entries, ortho, paved) for lot in selected]
+    if include_squares:
+        panels += [square_panel(square, all_lots, squares, entries, ortho, paved) for square in squares]
+    return panels
+
+
+def write_outputs(panels, out_dir, version, date):
+    written = []
+    cells = []
+    records = []
+    for panel in panels:
+        composed = compose_panel(panel["lines"], panel["image"])
+        name = panel_file_name(panel["id"], version, date)
+        composed.save(os.path.join(out_dir, name))
+        written.append(os.path.join(out_dir, name))
+        cells.append((panel["lines"], panel["image"]))
+        records.append(dict(panel["record"], file=name))
+    sheet_name = sheet_file_name(version, date)
+    contact_sheet(cells).save(os.path.join(out_dir, sheet_name))
+    written.append(os.path.join(out_dir, sheet_name))
+    json_name = json_file_name(version, date)
     with open(os.path.join(out_dir, json_name), "w", encoding="utf-8") as fh:
         json.dump({"version": version, "date": date, "scalePxPerMetre": SCALE_PX_PER_METRE,
-                   "marginMetres": MARGIN_METRES, "sheet": sheet_name, "panels": records}, fh, indent=2)
+                   "marginMetres": MARGIN_METRES, "ribbonHalfWidthMetres": round(RIBBON_HALF_WIDTH_METRES, 3),
+                   "coverageStepMetres": COVERAGE_STEP_METRES, "sheet": sheet_name, "panels": records},
+                  fh, indent=2)
         fh.write("\n")
-    return [os.path.join(out_dir, name) for name in panel_names.values()] + [
-        os.path.join(out_dir, sheet_name), os.path.join(out_dir, json_name)]
+    written.append(os.path.join(out_dir, json_name))
+    return written
+
+
+def planned_targets(panel_ids, out_dir, version, date):
+    targets = [os.path.join(out_dir, panel_file_name(panel_id, version, date)) for panel_id in panel_ids]
+    targets.append(os.path.join(out_dir, sheet_file_name(version, date)))
+    targets.append(os.path.join(out_dir, json_file_name(version, date)))
+    return targets
 
 
 def main(argv=None):
@@ -376,7 +545,10 @@ def main(argv=None):
         if lot_id not in known:
             parser.error(f"unknown parking lot id: {lot_id}")
     selected = [lot for lot in lots if not args.lot or lot.id in args.lot]
-    panel_names, sheet_name, json_name, targets = output_names(selected, args.version, args.date, str(out_dir))
+    include_squares = not args.lot
+    shown_squares = squares if include_squares else []
+    panel_ids = [lot.id for lot in selected] + [square.id for square in shown_squares]
+    targets = planned_targets(panel_ids, str(out_dir), args.version, args.date)
     existing = [path for path in targets if os.path.exists(path)]
     if existing:
         for path in existing:
@@ -384,9 +556,8 @@ def main(argv=None):
         return 2
     os.makedirs(out_dir, exist_ok=True)
     ortho = read_ortho(inputs / ORTHO_PATH)
-    written = render(lots, selected, squares, roads, decisions, min_piece, ortho, str(out_dir),
-                     panel_names, sheet_name, json_name, args.version, args.date)
-    for path in written:
+    panels = build_panels(lots, selected, shown_squares, roads, decisions, min_piece, ortho, include_squares)
+    for path in write_outputs(panels, str(out_dir), args.version, args.date):
         print(f"{path} {sha256_file(path)}")
     return 0
 
