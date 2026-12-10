@@ -13,6 +13,7 @@ from unittest import mock
 import numpy as np
 
 from scripts.geo.sedan_bridges_inputs import to_utm
+from scripts.geo.sedan_lot_road_clipping import Road, write_roads
 from scripts.geo.sedan_paved_areas_inputs import (
     AOI,
     KML_NS,
@@ -33,6 +34,7 @@ from scripts.geo.sedan_paved_areas_inputs import (
     parse_expect,
     polygons_kml,
     read_big_entry,
+    rules_record,
     terrain_texture_bindings,
     texture_candidates,
     wfs_url,
@@ -74,6 +76,32 @@ def grey_ortho(rgb=(120, 120, 120), shift=0.0):
     pixels = np.empty((1100, 1100, 3), dtype=np.uint8)
     pixels[:] = rgb
     return Ortho(pixels, X0 + shift, Y1, 1.0, 1.0)
+
+
+ROAD_ID = "TRONROUT0000000000000001"
+
+
+def coordinate_token(x, y, z=100.0):
+    lon, lat = to_wgs84(x, y)
+    return f"{lon:.8f},{lat:.8f},{z:.1f}"
+
+
+BRIDGES_KML = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<kml xmlns="http://www.opengis.net/kml/2.2">\n'
+    '  <Document id="sedan-proof-bridges">\n'
+    "    <Folder>\n"
+    "      <name>bridges</name>\n"
+    '      <Placemark id="TRONROUT0000000000000009">\n'
+    "        <name>TRONROUT0000000000000009</name>\n"
+    "        <LineString>\n"
+    f"          <coordinates>{coordinate_token(X0 + 900, Y0 + 900)} {coordinate_token(X0 + 950, Y0 + 950)}</coordinates>\n"
+    "        </LineString>\n"
+    "      </Placemark>\n"
+    "    </Folder>\n"
+    "  </Document>\n"
+    "</kml>\n"
+)
 
 
 def evaluate(candidate, ortho=None):
@@ -219,7 +247,9 @@ class DeriveTests(unittest.TestCase):
     def manifest(self):
         return {
             "defaultMaterial": "grass",
-            "sources": [{"id": "sedan-extent"}, {"id": "sedan-proof-buildings"}],
+            "sources": [{"id": "sedan-extent"}, {"id": "sedan-proof-buildings"},
+                        {"id": "sedan-proof-roads", "kind": "kml", "path": "prepared/sedan-proof-roads.kml",
+                         "role": "vector", "label": "Native roads", "attribution": "IGN"}],
             "featureMappings": [{"sourceId": "sedan-proof-buildings", "target": "passability"}],
             "materialRules": [{"material": "dirt", "attribute": "paletteEntry"}],
         }
@@ -243,12 +273,36 @@ class DeriveTests(unittest.TestCase):
                 self.assertEqual("IGN, Licence Ouverte 2.0; (c) OpenStreetMap contributors, ODbL 1.0",
                                  sources["sedan-proof-parking"]["attribution"])
 
-    def test_on_paints_pedestrian_then_parking(self):
-        mappings = derive(self.manifest())["paved-on"]["featureMappings"][-2:]
-        self.assertEqual(["sedan-proof-pedestrian", "sedan-proof-parking"], [rule["sourceId"] for rule in mappings])
-        self.assertEqual(["pedestrian", "parking"], [rule["material"] for rule in mappings])
-        self.assertTrue(all(rule["target"] == "material" and rule["geometry"] == "polygon" for rule in mappings))
-        self.assertEqual(1, len(derive(self.manifest())["paved-off"]["featureMappings"]))
+    def test_on_points_roads_at_the_clipped_file_and_adds_no_material_mappings(self):
+        variants = derive(self.manifest())
+        roads = next(s for s in variants["paved-on"]["sources"] if s["id"] == "sedan-proof-roads")
+        self.assertEqual("prepared/sedan-native-roads-clipped.kml", roads["path"])
+        self.assertTrue(roads["label"].endswith(
+            "; parking-lot derivative (WP1149): lot interiors clipped at kept parking polygon boundaries, "
+            "every keep recorded in road-clipping.json"), roads["label"])
+        mapped = {rule["sourceId"] for rule in variants["paved-on"]["featureMappings"]}
+        self.assertEqual({"sedan-proof-buildings"}, mapped)
+        self.assertEqual([{"sourceId": "sedan-proof-buildings", "target": "passability"}],
+                         variants["paved-off"]["featureMappings"])
+
+    def test_on_equals_off_except_the_roads_source(self):
+        variants = derive(self.manifest())
+
+        def without_roads(manifest):
+            trimmed = dict(manifest)
+            trimmed["sources"] = [s for s in manifest["sources"] if s["id"] != "sedan-proof-roads"]
+            return trimmed
+
+        self.assertEqual(without_roads(variants["paved-off"]), without_roads(variants["paved-on"]))
+        off_roads = next(s for s in variants["paved-off"]["sources"] if s["id"] == "sedan-proof-roads")
+        self.assertEqual("prepared/sedan-proof-roads.kml", off_roads["path"])
+        self.assertEqual("Native roads", off_roads["label"])
+
+    def test_rejects_a_base_without_the_roads_source(self):
+        base = self.manifest()
+        base["sources"] = [s for s in base["sources"] if s["id"] != "sedan-proof-roads"]
+        with self.assertRaises(ValueError):
+            derive(base)
 
     def test_rejects_a_base_that_already_carries_the_rule(self):
         base = self.manifest()
@@ -310,6 +364,10 @@ def big_blob(named_payloads):
     return struct.pack(">4sIII", b"BIGF", 0, count, header_size) + rows + body
 
 
+def sha256_hex(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
 def tga_bytes(rgb, size=8):
     blue, green, red = rgb
     header = struct.pack("<BBB5x4HBB", 0, 0, 2, 0, 0, size, size, 24, 0x00)
@@ -342,7 +400,8 @@ class KmlTests(unittest.TestCase):
         self.assertEqual("p1", placemark.get("id"))
         data = {node.get("name"): node.findtext("k:value", namespaces=KML)
                 for node in placemark.findall("k:ExtendedData/k:Data", KML)}
-        self.assertEqual({"source": "osm", "sourceName": "Yard", "areaSquareMeters": "10000.000"}, data)
+        self.assertEqual({"source": "osm", "sourceName": "Yard", "areaSquareMeters": "10000.000",
+                          "terrainOverlay": "parking"}, data)
         self.assertEqual(["outerBoundaryIs"], [node.tag.rsplit('}', 1)[-1]
                                                for node in placemark.find("k:Polygon", KML)])
         coordinates = placemark.findtext("k:Polygon/k:outerBoundaryIs/k:LinearRing/k:coordinates", namespaces=KML)
@@ -353,6 +412,23 @@ class KmlTests(unittest.TestCase):
         ys = [p[1] for p in utm_points]
         area = sum(xs[i] * ys[(i + 1) % len(xs)] - xs[(i + 1) % len(xs)] * ys[i] for i in range(len(xs))) / 2
         self.assertGreater(area, 0)
+
+
+class OverlayAttributeTests(unittest.TestCase):
+    def test_every_placemark_carries_its_class_material_and_dropped_ones_are_absent(self):
+        for cls in ("parking", "pedestrian"):
+            with self.subTest(cls):
+                kept = Candidate("k-" + cls, cls, "osm", None, {}, square(X0 + 100, Y0 + 100, X0 + 200, Y0 + 200), [])
+                dropped = Candidate("d-" + cls, cls, "osm", None, {}, None, [], "not-an-area")
+                root = ET.fromstring(polygons_kml(cls, [evaluate(item) for item in (dropped, kept)]))
+                placemarks = root.findall("k:Document/k:Folder/k:Placemark", KML)
+                self.assertEqual(["k-" + cls], [node.get("id") for node in placemarks])
+                values = {node.get("name"): node.findtext("k:value", namespaces=KML)
+                          for node in placemarks[0].findall("k:ExtendedData/k:Data", KML)}
+                self.assertEqual(cls, values["terrainOverlay"])
+
+    def test_rules_record_names_the_overlay_attribute(self):
+        self.assertEqual("terrainOverlay", rules_record()["terrainOverlayAttribute"])
 
 
 class FakeResponse:
@@ -435,16 +511,27 @@ class BuildEndToEndTests(unittest.TestCase):
                                  "role": "vector", "label": "extent", "attribution": "IGN"}],
                     "featureMappings": [{"sourceId": "sedan-extent", "target": "passability"}],
                     "materialRules": [{"material": "grass", "attribute": "paletteEntry"}]}
+        manifest["sources"].append({"id": "sedan-proof-roads", "kind": "kml", "path": "prepared/sedan-proof-roads.kml",
+                                    "role": "vector", "label": "Native roads", "attribution": "IGN"})
         (showcase / "manifest-showcase.json").write_text(json.dumps(manifest), encoding="utf-8")
         (showcase / "textures-roads.json").write_text(json.dumps({"grass": "GrassType1"}), encoding="utf-8")
         (showcase / "prepared" / "sedan-ortho-32631.tif").write_bytes(b"ortho")
         (showcase / "prepared" / "sedan-extent.kml").write_bytes(b"extent")
+        roads_bytes = write_roads([Road(ROAD_ID, {"cleabs": ROAD_ID, "importance": "5", "nature": "Route à 1 chaussée"},
+                                        [coordinate_token(X0 + 50, Y0 + 150), coordinate_token(X0 + 250, Y0 + 150)])
+                                   ]).encode("utf-8")
+        bridges_bytes = BRIDGES_KML.encode("utf-8")
+        (showcase / "prepared" / "sedan-native-roads.kml").write_bytes(roads_bytes)
+        (showcase / "prepared" / "sedan-proof-bridges.kml").write_bytes(bridges_bytes)
         self.showcase = showcase
+        self.roads_sha = hashlib.sha256(roads_bytes).hexdigest()
         self.manifest_sha = hashlib.sha256((showcase / "manifest-showcase.json").read_bytes()).hexdigest()
         self.textures_sha = hashlib.sha256((showcase / "textures-roads.json").read_bytes()).hexdigest()
         self.prepared_pins = (
             ("prepared/sedan-ortho-32631.tif", hashlib.sha256(b"ortho").hexdigest()),
             ("prepared/sedan-extent.kml", hashlib.sha256(b"extent").hexdigest()),
+            ("prepared/sedan-native-roads.kml", self.roads_sha),
+            ("prepared/sedan-proof-bridges.kml", hashlib.sha256(bridges_bytes).hexdigest()),
         )
         self.game = self.build_game()
         self.inputs = self.build_raw_inputs()
@@ -499,7 +586,9 @@ class BuildEndToEndTests(unittest.TestCase):
                                  read_ortho=self.fake_read_ortho):
             summary = build(self.inputs, self.expect, game_path=self.game)
         self.assertEqual(1, len(summary.splitlines()))
-        self.assertTrue(summary.startswith("parking: ") and summary.endswith("texture ConcreteType3"), summary)
+        self.assertTrue(summary.startswith("parking: "), summary)
+        self.assertTrue(summary.endswith("texture ConcreteType3; roads: kept-bridge 0, kept-importance 0, "
+                                         "kept-edge 0, clipped 1, removed 0"), summary)
         inventory = json.loads((self.inputs / "paved-inventory.json").read_text())
         classes = inventory["classes"]
         self.assertEqual({"candidates": 2, "kept": 2, "clipped": 0, "dropped": 0}, classes["parking"]["counts"])
@@ -517,8 +606,11 @@ class BuildEndToEndTests(unittest.TestCase):
         self.assertEqual(["ConcreteType3", "ConcreteType4", "ConcreteMediumType1"],
                          [entry["terrainName"] for entry in sorted(entries, key=lambda e: e["distance"])[:3]])
         on = json.loads((self.inputs / "manifest-paved-on.json").read_text())
-        self.assertEqual(["sedan-proof-pedestrian", "sedan-proof-parking"],
-                         [rule["sourceId"] for rule in on["featureMappings"][-2:]])
+        roads_source = next(s for s in on["sources"] if s["id"] == "sedan-proof-roads")
+        self.assertEqual("prepared/sedan-native-roads-clipped.kml", roads_source["path"])
+        mapped = [rule.get("sourceId") for rule in on["featureMappings"]]
+        self.assertNotIn("sedan-proof-parking", mapped)
+        self.assertNotIn("sedan-proof-pedestrian", mapped)
         off = json.loads((self.inputs / "manifest-paved-off.json").read_text())
         self.assertNotIn("sedan-proof-parking", [rule.get("sourceId") for rule in off["featureMappings"]])
         for name in ("prepared/sedan-proof-parking.kml", "prepared/sedan-proof-pedestrian.kml",
@@ -527,7 +619,25 @@ class BuildEndToEndTests(unittest.TestCase):
         parking_kml = ET.parse(self.inputs / "prepared/sedan-proof-parking.kml").getroot()
         self.assertEqual({"bdtopo-EQ_1", "osm-way-700"},
                          {node.get("id") for node in parking_kml.iter(f"{{{KML_NS}}}Placemark")})
+        self.assertEqual(self.roads_sha,
+                         hashlib.sha256((self.inputs / "prepared/sedan-native-roads.kml").read_bytes()).hexdigest())
+        clipped_path = self.inputs / "prepared/sedan-native-roads-clipped.kml"
+        clipped = ET.parse(clipped_path).getroot()
+        self.assertEqual({f"{ROAD_ID}_a", f"{ROAD_ID}_b"},
+                         {node.get("id") for node in clipped.iter(f"{{{KML_NS}}}Placemark")})
+        receipt = json.loads((self.inputs / "road-clipping.json").read_text())
+        self.assertEqual(self.roads_sha, receipt["inputs"]["roads"]["sha256"])
+        self.assertEqual("prepared/sedan-native-roads-clipped.kml", receipt["output"]["file"])
+        self.assertEqual(sha256_hex(clipped_path), receipt["output"]["sha256"])
+        self.assertEqual(1, len(receipt["decisions"]))
+        self.assertEqual("clipped", receipt["decisions"][0]["decision"])
+        self.assertEqual([f"{ROAD_ID}_a", f"{ROAD_ID}_b"], receipt["decisions"][0]["outputIds"])
+        self.assertEqual(100.0, receipt["totals"]["insideLengthBeforeMeters"])
+        self.assertEqual(0.0, receipt["totals"]["insideLengthAfterMeters"])
+        self.assertEqual(100.0, receipt["totals"]["removedLengthMeters"])
         output = json.loads((self.inputs / "output-manifest.json").read_text())
+        self.assertEqual(sha256_hex(clipped_path), output["files"]["prepared/sedan-native-roads-clipped.kml"])
+        self.assertEqual(sha256_hex(self.inputs / "road-clipping.json"), output["files"]["road-clipping.json"])
         self.assertTrue(output["manifestExcludesItself"])
         self.assertEqual(self.expect, output["derivedFrom"]["raw"])
         for name, digest in output["files"].items():

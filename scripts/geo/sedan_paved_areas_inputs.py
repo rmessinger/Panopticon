@@ -5,7 +5,7 @@ Inventories car-park and pedestrian-square polygons for the pinned Sedan AOI fro
 IGN BD TOPO WFS and the Overpass API (OSM), writes two KML polygon sources, picks one
 installed Generals terrain texture per class by colour against the pinned 2022 ortho,
 and derives two Sedan manifests (paved rule off/on) that share one terrain palette.
-Painting runs through manifest featureMappings with "target": "material"; no C# change.
+Parking and pedestrian polygons are carried as a terrain overlay layer that `geoimport package` switches on with `--terrain-overlay-source sedan-proof-parking;sedan-proof-pedestrian --terrain-overlay-attribute terrainOverlay`. Native roads are clipped at parking-lot boundaries, and every decision is recorded in road-clipping.json.
 
 Subcommands:
   fetch   WFS GetFeature for BDTOPO_V3:equipement_de_transport and
@@ -15,7 +15,8 @@ Subcommands:
           prepared inputs, clips candidate polygons to the AOI (Sutherland-Hodgman),
           samples the pinned ortho on a 1 m lattice, selects one installed terrain
           texture per class by RGB distance, and writes manifests, KML sources, the
-          textures map, the inventory and the output manifest.
+          textures map, the inventory, the clipped roads KML with road-clipping.json,
+          and the output manifest.
 
 OSM parking is admitted only because BD TOPO "Parking" coverage here is mostly fictive
 5x5 m placeholders; the justification counts live in paved-inventory.json. Geometry,
@@ -51,6 +52,15 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sedan_bridges_inputs import to_utm  # noqa: E402
+from sedan_lot_road_clipping import (  # noqa: E402
+    DECISIONS,
+    clip_roads,
+    read_bridge_endpoints,
+    read_lots,
+    read_roads,
+    receipt_record,
+    write_roads,
+)
 from sedan_roads_inputs import link_or_copy, sha256_file, write_json  # noqa: E402
 from sedan_tree_detection import Polygon as PolygonShape, point_in_polygon, point_in_ring  # noqa: E402
 from sedan_trees_inputs import to_wgs84  # noqa: E402
@@ -100,6 +110,12 @@ CLASSES = {
                             "place=square plus BD TOPO zone_d_activite_ou_d_interet nature=Espace public, "
                             "non-fictive and not vegetation in the 2022 ortho"},
 }
+OVERLAY_ATTRIBUTE = "terrainOverlay"
+CLIPPED_ROADS_FILE = "prepared/sedan-native-roads-clipped.kml"
+ROAD_CLIPPING_RECEIPT = "road-clipping.json"
+ROADS_SOURCE = "sedan-proof-roads"
+ROAD_DERIVATIVE_SUFFIX = ("; parking-lot derivative (WP1149): lot interiors clipped at kept parking polygon "
+                          "boundaries, every keep recorded in road-clipping.json")
 NON_SURFACE_PARKING = ("underground", "roof", "rooftop", "multi-level", "lane", "streetside",
                        "carports", "garage_boxes", "sheds")
 MIN_AREA_SQUARE_METERS = 1.0
@@ -355,6 +371,7 @@ def polygons_kml(cls: str, evaluated: list[Evaluated]) -> str:
         if item.candidate.name:
             values["sourceName"] = item.candidate.name
         values["areaSquareMeters"] = f"{item.area_square_meters:.3f}"
+        values[OVERLAY_ATTRIBUTE] = CLASSES[cls]["material"]
         for key, value in values.items():
             node = ET.SubElement(extended, f"{{{KML_NS}}}Data", {"name": key})
             ET.SubElement(node, f"{{{KML_NS}}}value").text = value
@@ -497,11 +514,11 @@ def derive(manifest: dict) -> dict[str, dict]:
         off.setdefault("sources", []).append({"id": spec["source"], "kind": "kml", "path": spec["file"],
                                               "role": "vector", "label": spec["label"], "attribution": ATTRIBUTION})
     on = copy.deepcopy(off)
-    for cls in ("pedestrian", "parking"):
-        spec = CLASSES[cls]
-        on.setdefault("featureMappings", []).append({"sourceId": spec["source"], "layerName": spec["layer"],
-                                                     "geometry": "polygon", "target": "material",
-                                                     "material": spec["material"]})
+    roads = [source for source in on["sources"] if source.get("id") == ROADS_SOURCE]
+    if not roads:
+        raise ValueError(f"base manifest has no {ROADS_SOURCE} source")
+    roads[0]["path"] = CLIPPED_ROADS_FILE
+    roads[0]["label"] = roads[0]["label"] + ROAD_DERIVATIVE_SUFFIX
     return {"paved-off": off, "paved-on": on}
 
 
@@ -627,7 +644,8 @@ def rules_record() -> dict:
             "osmParking": {"amenity": "parking"}, "osmPedestrian": {"highway": "pedestrian", "place": "square"},
             "nonSurfaceParkingTags": list(NON_SURFACE_PARKING), "minAreaSquareMeters": MIN_AREA_SQUARE_METERS,
             "latticeStepMeters": LATTICE_STEP_METERS, "excessGreenThreshold": EXCESS_GREEN_THRESHOLD,
-            "vegetationGateClass": "pedestrian", "clip": "sutherland-hodgman to the AOI rectangle"}
+            "vegetationGateClass": "pedestrian", "clip": "sutherland-hodgman to the AOI rectangle",
+            "terrainOverlayAttribute": OVERLAY_ATTRIBUTE}
 
 
 def build(inputs: Path, expect: dict[str, str], game_path: Path | None = None) -> str:
@@ -666,6 +684,7 @@ def build(inputs: Path, expect: dict[str, str], game_path: Path | None = None) -
         selection[cls] = class_selection(median, len(pooled), texture_candidates(game, names))
         textures[CLASSES[cls]["material"]] = selection[cls]["selected"]
         inventory["classes"][cls] = inventory_class(cls, evaluated)
+    summary_roads = clip_native_roads(inputs)
     manifests = derive(json.loads((SHOWCASE / SHOWCASE_MANIFEST).read_text(encoding="utf-8")))
     for name, manifest in manifests.items():
         write_json(inputs / f"manifest-{name}.json", manifest)
@@ -680,10 +699,33 @@ def build(inputs: Path, expect: dict[str, str], game_path: Path | None = None) -
                         "texturesSha256": SHOWCASE_TEXTURES_SHA256, "raw": raw_hashes},
         "files": {name: sha256_file(inputs / name) for name in files},
         "manifestExcludesItself": True})
-    return "; ".join(f"{cls}: {inventory['classes'][cls]['counts']['kept']} kept, "
-                     f"{inventory['classes'][cls]['counts']['clipped']} clipped, "
-                     f"{inventory['classes'][cls]['counts']['dropped']} dropped, "
-                     f"texture {selection[cls]['selected']}" for cls in ("parking", "pedestrian"))
+    classes = "; ".join(f"{cls}: {inventory['classes'][cls]['counts']['kept']} kept, "
+                        f"{inventory['classes'][cls]['counts']['clipped']} clipped, "
+                        f"{inventory['classes'][cls]['counts']['dropped']} dropped, "
+                        f"texture {selection[cls]['selected']}" for cls in ("parking", "pedestrian"))
+    return f"{classes}; roads: " + ", ".join(f"{name} {summary_roads[name]}" for name in DECISIONS)
+
+
+def clip_native_roads(inputs: Path) -> dict[str, int]:
+    """Clips the pinned native roads at the parking polygons just written; returns decision counts."""
+    roads_path = inputs / "prepared/sedan-native-roads.kml"
+    parking_path = inputs / CLASSES["parking"]["file"]
+    bridges_path = inputs / "prepared/sedan-proof-bridges.kml"
+    roads_text = roads_path.read_text(encoding="utf-8")
+    parking_text = parking_path.read_text(encoding="utf-8")
+    bridges_text = bridges_path.read_text(encoding="utf-8")
+    result = clip_roads(read_roads(roads_text), read_lots(parking_text), read_bridge_endpoints(bridges_text))
+    clipped_path = inputs / CLIPPED_ROADS_FILE
+    clipped_path.write_text(write_roads(result.roads), encoding="utf-8")
+    record = receipt_record(
+        result,
+        roads={"file": "prepared/sedan-native-roads.kml", "sha256": sha256_file(roads_path)},
+        parkingLots={"file": CLASSES["parking"]["file"], "sha256": sha256_file(parking_path)},
+        bridges={"file": "prepared/sedan-proof-bridges.kml", "sha256": sha256_file(bridges_path)})
+    record["output"] = {"file": CLIPPED_ROADS_FILE, "sha256": sha256_file(clipped_path)}
+    record["generated"] = dt.datetime.now().astimezone().isoformat()
+    write_json(inputs / ROAD_CLIPPING_RECEIPT, record)
+    return result.totals["byDecision"]
 
 
 def main(argv=None) -> int:
@@ -691,7 +733,8 @@ def main(argv=None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     fetch_parser = commands.add_parser("fetch", help="fetch BD TOPO WFS and Overpass raw inputs into <out>/raw")
     fetch_parser.add_argument("--out", required=True, type=Path)
-    build_parser = commands.add_parser("build", help="verify pins and derive the paved inputs into <inputs>")
+    build_parser = commands.add_parser(
+        "build", help="verify pins, derive the paved inputs and clip native roads at parking lots into <inputs>")
     build_parser.add_argument("--inputs", required=True, type=Path)
     build_parser.add_argument("--expect-sha256", action="append", default=[], metavar="NAME=SHA256",
                               help="expected raw sha256 per fetched source, repeatable")
