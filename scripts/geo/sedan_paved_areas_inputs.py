@@ -111,6 +111,9 @@ CLASSES = {
                             "non-fictive and not vegetation in the 2022 ortho"},
 }
 OVERLAY_ATTRIBUTE = "terrainOverlay"
+# WP1149, coordinator decision 2026-12-10: the road along the castle Basse Cour strip (osm-way-430418038) is a
+# through street; the 2022 ortho shows the road with parked cars beside it. Named exception, not a rule change.
+NAMED_KEEP_ROADS = {"TRONROUT0000002011702354": "through street, ortho shows road"}
 CLIPPED_ROADS_FILE = "prepared/sedan-native-roads-clipped.kml"
 ROAD_CLIPPING_RECEIPT = "road-clipping.json"
 ROADS_SOURCE = "sedan-proof-roads"
@@ -714,7 +717,8 @@ def clip_native_roads(inputs: Path) -> dict[str, int]:
     roads_text = roads_path.read_text(encoding="utf-8")
     parking_text = parking_path.read_text(encoding="utf-8")
     bridges_text = bridges_path.read_text(encoding="utf-8")
-    result = clip_roads(read_roads(roads_text), read_lots(parking_text), read_bridge_endpoints(bridges_text))
+    result = clip_roads(read_roads(roads_text), read_lots(parking_text), read_bridge_endpoints(bridges_text),
+                        named_keeps=NAMED_KEEP_ROADS)
     clipped_path = inputs / CLIPPED_ROADS_FILE
     clipped_path.write_text(write_roads(result.roads), encoding="utf-8")
     record = receipt_record(

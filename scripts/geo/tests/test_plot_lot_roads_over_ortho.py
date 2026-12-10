@@ -130,9 +130,33 @@ class TitleFitTests(unittest.TestCase):
         self.assertIn((1, 2, 3), [sheet.getpixel((plot.SHEET_MARGIN, y)) for y in range(sheet.height)])
 
 
-def decisions_for(roads, lots):
-    result = clip_roads(roads, lots, ())
+def decisions_for(roads, lots, named=None):
+    result = clip_roads(roads, lots, (), named_keeps=named)
     return {d.id: {"id": d.id, "decision": d.decision} for d in result.decisions}
+
+
+class NamedKeepPlotTests(unittest.TestCase):
+    def test_kept_named_is_magenta_and_one_whole_run(self):
+        self.assertEqual(plot.MAGENTA, plot.decision_colour("kept-named"))
+        lots = [square("lot-1", 0, 0, 100, 100)]
+        named = road("named", [(-50, 50), (150, 50)])
+        colours = plot.run_colours("kept-named", road_runs(named, lots), 1.0)
+        self.assertEqual([plot.MAGENTA] * 3, colours)
+
+    def test_legend_names_the_named_keep(self):
+        self.assertIn("kept-named (operator decision)", [label for label, _ in plot.LEGEND])
+
+    def test_named_keep_road_draws_magenta_in_its_parking_panel(self):
+        lots = [square("lot-1", 0, 0, 100, 100)]
+        roads = [road("named", [(-50, 50), (150, 50)])]
+        decisions = decisions_for(roads, lots, {"named": "through street"})
+        panel = plot.build_panels(lots, lots, [], roads, decisions, 1.0, synthetic_ortho(),
+                                  include_squares=False)[0]
+        pixels = np.asarray(panel["image"].convert("RGB")).astype(int)
+        magenta = int((np.abs(pixels - np.array(plot.MAGENTA)).sum(axis=2) < 6).sum())
+        orange = int((np.abs(pixels - np.array(plot.ORANGE)).sum(axis=2) < 6).sum())
+        self.assertGreater(magenta, 0)
+        self.assertEqual(0, orange)
 
 
 class PanelTests(unittest.TestCase):

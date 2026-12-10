@@ -1,6 +1,7 @@
 import json
 import re
 import unittest
+from dataclasses import asdict
 
 from scripts.geo.sedan_bridges_inputs import to_utm
 from scripts.geo.sedan_trees_inputs import to_wgs84
@@ -134,6 +135,50 @@ class RoadRunsTests(unittest.TestCase):
             for inside, points in runs if inside)
         self.assertAlmostEqual(100.0, inside_length, delta=0.2)
         self.assertEqual(3, len(runs[1][1][0]))
+
+
+class NamedKeepTests(unittest.TestCase):
+    """Named exceptions keep one road intact and leave every other decision unchanged."""
+
+    @staticmethod
+    def roads():
+        return [Road("named", {"importance": "5"}, [token_for(*P(-50, 50)), token_for(*P(150, 50))]),
+                Road("other", {"importance": "5"}, [token_for(*P(-50, 80)), token_for(*P(150, 80))]),
+                Road("aisle", {"importance": "5"}, [token_for(*P(20, 50)), token_for(*P(80, 50))])]
+
+    def test_named_road_is_kept_intact_with_its_reason(self):
+        roads = self.roads()
+        result = clip_roads(roads, [square_lot("lot", 0, 0, 100, 100)], (),
+                            named_keeps={"named": "through street, ortho shows road"})
+        decision = decision_for(result, "named")
+        self.assertEqual("kept-named", decision.decision)
+        self.assertEqual("through street, ortho shows road", decision.reason)
+        self.assertEqual(["named"], decision.output_ids)
+        kept = next(road for road in result.roads if road.id == "named")
+        self.assertEqual(roads[0].coordinates, kept.coordinates)
+
+    def test_every_other_decision_is_unchanged_by_a_named_keep(self):
+        lots = [square_lot("lot", 0, 0, 100, 100)]
+        without = clip_roads(self.roads(), lots, ())
+        with_named = clip_roads(self.roads(), lots, (), named_keeps={"named": "through street"})
+        compared = 0
+        for decision in without.decisions:
+            if decision.id == "named":
+                continue
+            compared += 1
+            self.assertEqual(asdict(decision), asdict(decision_for(with_named, decision.id)), decision.id)
+        self.assertEqual(2, compared)
+        self.assertEqual([(road.id, road.coordinates) for road in without.roads if not road.id.startswith("named")],
+                         [(road.id, road.coordinates) for road in with_named.roads if not road.id.startswith("named")])
+
+    def test_receipt_records_named_keeps_and_counts_them(self):
+        result = clip_roads(self.roads(), [square_lot("lot", 0, 0, 100, 100)], (),
+                            named_keeps={"named": "through street"})
+        record = receipt_record(result)
+        self.assertEqual({"named": "through street"}, record["rules"]["namedKeeps"])
+        self.assertEqual(1, record["totals"]["byDecision"]["kept-named"])
+        self.assertEqual("through street", record["decisions"][0]["reason"])
+        self.assertIsNone(record["decisions"][1]["reason"])
 
 
 class LotAndBridgeReadingTests(unittest.TestCase):

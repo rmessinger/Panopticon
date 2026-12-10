@@ -10,6 +10,7 @@ are coloured by decision in parking panels:
   kept-edge                     green
   kept-bridge                   blue
   kept-importance               purple
+  kept-named (operator)         magenta, drawn whole
   clipped, removed inside part  red
   clipped, retained outside     orange (a run of at least minPieceMeters that survives as a piece)
 Kept and decision roads are 5 px wide with a 1 px dark outline.
@@ -79,6 +80,7 @@ BLUE = (40, 110, 255)
 PURPLE = (170, 60, 220)
 RED = (230, 30, 30)
 ORANGE = (255, 140, 0)
+MAGENTA = (220, 0, 220)
 TEXT = (235, 240, 245)
 
 ROAD_COLOURS = {
@@ -86,6 +88,7 @@ ROAD_COLOURS = {
     "kept-bridge": BLUE,
     "kept-importance": PURPLE,
     "kept-edge": GREEN,
+    "kept-named": MAGENTA,
     "clipped": ORANGE,
     "removed": RED,
 }
@@ -94,6 +97,7 @@ LEGEND = (
     ("kept-edge", GREEN),
     ("kept-bridge", BLUE),
     ("kept-importance", PURPLE),
+    ("kept-named (operator decision)", MAGENTA),
     ("clipped: inside part removed (red), retained outside part (orange)", ORANGE),
     ("removed", RED),
     ("parking lot outline (white)", WHITE),

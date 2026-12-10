@@ -34,6 +34,7 @@ from scripts.geo.sedan_paved_areas_inputs import (
     parse_expect,
     polygons_kml,
     read_big_entry,
+    NAMED_KEEP_ROADS,
     rules_record,
     terrain_texture_bindings,
     texture_candidates,
@@ -241,6 +242,11 @@ class SelectionTests(unittest.TestCase):
     def test_pedestrian_candidates_include_cobblestone(self):
         self.assertEqual("CobblestoneType1", PEDESTRIAN_TEXTURES[0])
         self.assertEqual(list(PARKING_TEXTURES), list(PEDESTRIAN_TEXTURES[1:]))
+
+
+class NamedKeepInputsTests(unittest.TestCase):
+    def test_castle_through_street_is_the_only_named_keep(self):
+        self.assertEqual({"TRONROUT0000002011702354": "through street, ortho shows road"}, NAMED_KEEP_ROADS)
 
 
 class DeriveTests(unittest.TestCase):
@@ -587,8 +593,10 @@ class BuildEndToEndTests(unittest.TestCase):
             summary = build(self.inputs, self.expect, game_path=self.game)
         self.assertEqual(1, len(summary.splitlines()))
         self.assertTrue(summary.startswith("parking: "), summary)
-        self.assertTrue(summary.endswith("texture ConcreteType3; roads: kept-bridge 0, kept-importance 0, "
-                                         "kept-edge 0, clipped 1, removed 0"), summary)
+        self.assertTrue(summary.endswith("texture ConcreteType3; roads: kept-named 0, kept-bridge 0, "
+                                         "kept-importance 0, kept-edge 0, clipped 1, removed 0"), summary)
+        road_record = json.loads((self.inputs / "road-clipping.json").read_text())
+        self.assertEqual(NAMED_KEEP_ROADS, road_record["rules"]["namedKeeps"])
         inventory = json.loads((self.inputs / "paved-inventory.json").read_text())
         classes = inventory["classes"]
         self.assertEqual({"candidates": 2, "kept": 2, "clipped": 0, "dropped": 0}, classes["parking"]["counts"])
