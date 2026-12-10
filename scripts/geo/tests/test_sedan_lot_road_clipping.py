@@ -202,7 +202,44 @@ class ClipRoadTests(unittest.TestCase):
         self.assertEqual(decision.decision, "kept-edge")
         self.assertAlmostEqual(decision.near_meters, 3.0, delta=0.5)
         self.assertAlmostEqual(decision.far_meters, 33.0, delta=0.5)
+        self.assertEqual(decision.outer_share, 1.0)
+        self.assertEqual(decision.tight_share, 1.0)
         self.assertEqual(write_roads(result.roads), kml(block))
+
+    def test_weaving_street_with_low_tight_share_is_kept_when_outside_length_is_20m_or_more(self):
+        points = [(10, 3), (20, -2), (30, 3), (40, -2), (50, 3), (60, -2), (70, 3), (80, 9), (150, 9), (160, 3)]
+        block = placemark("weave", points)
+        result = self.clip([block], [square_lot("lot", 0, 0, 200, 40)])
+        decision = decision_for(result, "weave")
+        self.assertEqual(decision.decision, "kept-edge")
+        self.assertLess(decision.tight_share, 0.8)
+        self.assertGreaterEqual(decision.outer_share, 0.8)
+        self.assertGreaterEqual(decision.outside_meters, 20.0)
+        self.assertEqual(write_roads(result.roads), kml(block))
+
+    def test_weaving_street_with_short_outside_stub_is_clipped(self):
+        points = [(10, 3), (70, 3), (80, 9), (150, 9), (160, 3), (160, -2)]
+        result = self.clip([placemark("weave", points)], [square_lot("lot", 0, 0, 200, 40)])
+        decision = decision_for(result, "weave")
+        self.assertEqual(decision.decision, "clipped")
+        self.assertEqual(decision.output_ids, ["weave_a"])
+
+    def test_corridor_strip_is_clipped_even_when_tight_share_is_one(self):
+        result = self.clip([placemark("aisle", [(-10, 3.5), (180, 3.5)])],
+                           [square_lot("strip", 0, 0, 200, 11.5)])
+        self.assertEqual(decision_for(result, "aisle").decision, "clipped")
+
+    def test_detached_aisle_9_7_m_from_boundary_is_removed(self):
+        result = self.clip([placemark("aisle", [(20, 9.7), (180, 9.7)])],
+                           [square_lot("lot", 0, 0, 200, 40)])
+        self.assertEqual(decision_for(result, "aisle").decision, "removed")
+
+    def test_low_outer_share_is_clipped_even_with_outside_length(self):
+        result = self.clip([placemark("road", [(-40, 12), (180, 12)])],
+                           [square_lot("lot", 0, 0, 200, 40)])
+        decision = decision_for(result, "road")
+        self.assertEqual(decision.decision, "clipped")
+        self.assertEqual(decision.output_ids, ["road_a"])
 
     def test_ring_road_in_annulus_is_not_kept_edge(self):
         ring = [(-10, -10), (10, -10), (10, 10), (-10, 10), (-10, -10)]
@@ -288,6 +325,18 @@ class ClipRoadTests(unittest.TestCase):
         self.assertEqual(record["decisions"][0]["decision"], "clipped")
         self.assertEqual(record["decisions"][0]["outputIds"], ["road_a", "road_b"])
         json.dumps(record)
+
+    def test_kept_edge_record_carries_edge_statistics_and_rules(self):
+        result = self.clip([placemark("edge", [(20, 3), (180, 3)])], [square_lot("lot", 0, 0, 200, 36)])
+        record = receipt_record(result)
+        entry = record["decisions"][0]
+        self.assertEqual(entry["decision"], "kept-edge")
+        for key in ("nearMeters", "farMeters", "outerShare", "tightShare", "outsideMeters"):
+            self.assertIn(key, entry)
+        self.assertIsNotNone(entry["outerShare"])
+        self.assertEqual(
+            {key for key in record["rules"] if key.startswith("edge")},
+            {"edgeTightMeters", "edgeNearMeters", "edgeShare", "edgeFarMeters", "edgeOutsideMeters"})
 
 
 if __name__ == "__main__":

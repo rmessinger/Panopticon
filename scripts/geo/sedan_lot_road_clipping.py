@@ -35,9 +35,11 @@ COORDINATES = re.compile(r"<coordinates>.*?</coordinates>", re.S)
 
 DECISIONS = ("kept-bridge", "kept-importance", "kept-edge", "clipped", "removed")
 THROUGH_IMPORTANCE_MAX = 4
-EDGE_NEAR_METERS = 6.0
+EDGE_TIGHT_METERS = 8.0
+EDGE_NEAR_METERS = 10.0
+EDGE_SHARE = 0.8
 EDGE_FAR_METERS = 12.0
-EDGE_OUTER_SHARE = 0.8
+EDGE_OUTSIDE_METERS = 20.0
 SAMPLE_STEP_METERS = 1.0
 MIN_PIECE_METERS = 1.0
 DEPTH_CAP_METERS = 60.0
@@ -75,6 +77,17 @@ class Decision:
     output_ids: list[str]
     near_meters: float | None = None
     far_meters: float | None = None
+    outer_share: float | None = None
+    tight_share: float | None = None
+    outside_meters: float | None = None
+
+
+@dataclass
+class _EdgeProfile:
+    outer_median: float
+    far_median: float
+    tight_share: float
+    near_share: float
 
 
 @dataclass
@@ -91,6 +104,7 @@ class _Area:
     polygon: Polygon
     bbox: tuple[float, float, float, float]
     edges: list[tuple[tuple[float, float], tuple[float, float]]]
+    outer_edges: list[tuple[tuple[float, float], tuple[float, float]]]
 
 
 def parse_coordinate(text: str) -> tuple[float, float, float]:
@@ -160,9 +174,11 @@ def clip_roads(
     bridge_endpoints=(),
     *,
     through_importance_max: int = THROUGH_IMPORTANCE_MAX,
+    edge_tight_meters: float = EDGE_TIGHT_METERS,
     edge_near_meters: float = EDGE_NEAR_METERS,
+    edge_share: float = EDGE_SHARE,
     edge_far_meters: float = EDGE_FAR_METERS,
-    edge_outer_share: float = EDGE_OUTER_SHARE,
+    edge_outside_meters: float = EDGE_OUTSIDE_METERS,
     sample_step_meters: float = SAMPLE_STEP_METERS,
     min_piece_meters: float = MIN_PIECE_METERS,
     depth_cap_meters: float = DEPTH_CAP_METERS,
@@ -171,9 +187,11 @@ def clip_roads(
     areas = [_area(index, lot) for index, lot in enumerate(lots)]
     rules = {
         "throughImportanceMax": through_importance_max,
+        "edgeTightMeters": edge_tight_meters,
         "edgeNearMeters": edge_near_meters,
+        "edgeShare": edge_share,
         "edgeFarMeters": edge_far_meters,
-        "edgeOuterShare": edge_outer_share,
+        "edgeOutsideMeters": edge_outside_meters,
         "sampleStepMeters": sample_step_meters,
         "minPieceMeters": min_piece_meters,
         "depthCapMeters": depth_cap_meters,
@@ -205,18 +223,20 @@ def clip_roads(
 
         importance = road.attributes.get("importance")
         level = _importance_level(importance)
-        near = far = None
+        outside_length = sum(_length(run) for run in outside_runs)
+        edge = None
         if any(_near_point(point, bridge_endpoints, bridge_join_radius_meters) for point in points):
             decision = "kept-bridge"
         elif level is not None and level <= through_importance_max:
             decision = "kept-importance"
         else:
             samples = _samples(inside_runs, sample_step_meters, candidates)
-            profile = _edge_profile(samples, areas, depth_cap_meters)
-            if profile is not None and profile[0] <= edge_near_meters and profile[1] >= edge_far_meters \
-                    and profile[2] >= edge_outer_share:
+            profile = _edge_profile(samples, areas, depth_cap_meters, edge_tight_meters, edge_near_meters)
+            if profile is not None and profile.far_median >= edge_far_meters \
+                    and profile.near_share >= edge_share \
+                    and (profile.tight_share >= edge_share or outside_length >= edge_outside_meters):
                 decision = "kept-edge"
-                near, far = round(profile[0], 1), round(profile[1], 1)
+                edge = profile
             else:
                 decision = None
 
@@ -244,8 +264,11 @@ def clip_roads(
             inside_meters=round(inside_length, 1),
             total_meters=round(total_length, 1),
             output_ids=output_ids,
-            near_meters=near,
-            far_meters=far,
+            near_meters=None if edge is None else round(edge.outer_median, 1),
+            far_meters=None if edge is None else round(edge.far_median, 1),
+            outer_share=None if edge is None else round(edge.near_share, 3),
+            tight_share=None if edge is None else round(edge.tight_share, 3),
+            outside_meters=None if edge is None else round(outside_length, 1),
         ))
 
     totals = {
@@ -276,6 +299,9 @@ def receipt_record(result: ClipResult, **inputs) -> dict:
                 "outputIds": list(decision.output_ids),
                 "nearMeters": decision.near_meters,
                 "farMeters": decision.far_meters,
+                "outerShare": decision.outer_share,
+                "tightShare": decision.tight_share,
+                "outsideMeters": decision.outside_meters,
             }
             for decision in result.decisions
         ],
@@ -301,13 +327,14 @@ def _ring_utm(text: str) -> list[tuple[float, float]]:
 
 
 def _area(index: int, lot: Lot) -> _Area:
-    edges = []
-    for ring in [lot.outer, *lot.holes]:
-        edges.extend(zip(ring, ring[1:] + ring[:1]))
+    outer_edges = list(zip(lot.outer, lot.outer[1:] + lot.outer[:1]))
+    edges = list(outer_edges)
+    for hole in lot.holes:
+        edges.extend(zip(hole, hole[1:] + hole[:1]))
     xs = [x for x, _ in lot.outer]
     ys = [y for _, y in lot.outer]
     return _Area(index, Polygon(list(lot.outer), [list(hole) for hole in lot.holes]),
-                 (min(xs), min(ys), max(xs), max(ys)), edges)
+                 (min(xs), min(ys), max(xs), max(ys)), edges, outer_edges)
 
 
 def _road_points(road: Road) -> list[tuple]:
@@ -427,21 +454,32 @@ def _march(polygon: Polygon, x: float, y: float, dx: float, dy: float, step: flo
     return cap, False
 
 
-def _edge_profile(samples, areas, cap: float):
-    """Returns (median near, median far, share of samples leaving through the outer ring on the near side)."""
+def _segment_distance(x: float, y: float, a: tuple[float, float], b: tuple[float, float]) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length_squared = dx * dx + dy * dy
+    if length_squared == 0.0:
+        return math.hypot(x - a[0], y - a[1])
+    t = min(max(((x - a[0]) * dx + (y - a[1]) * dy) / length_squared, 0.0), 1.0)
+    return math.hypot(x - (a[0] + dx * t), y - (a[1] + dy * t))
+
+
+def _edge_profile(samples, areas, cap: float, tight: float, near: float) -> _EdgeProfile | None:
+    """Per sample: distance to the outer ring and the larger perpendicular exit depth."""
     if not samples:
         return None
-    near_values, far_values, outer_exits = [], [], 0
+    outer_values, far_values, tight_count, near_count = [], [], 0, 0
     for x, y, nx, ny, lot in samples:
-        polygon = areas[lot].polygon
-        left = _march(polygon, x, y, nx, ny, MARCH_STEP_METERS, cap)
-        right = _march(polygon, x, y, -nx, -ny, MARCH_STEP_METERS, cap)
-        near, far = (left, right) if left[0] <= right[0] else (right, left)
-        near_values.append(near[0])
-        far_values.append(far[0])
-        if near[1]:
-            outer_exits += 1
-    return statistics.median(near_values), statistics.median(far_values), outer_exits / len(samples)
+        area = areas[lot]
+        outer = min(_segment_distance(x, y, a, b) for a, b in area.outer_edges)
+        left = _march(area.polygon, x, y, nx, ny, MARCH_STEP_METERS, cap)[0]
+        right = _march(area.polygon, x, y, -nx, -ny, MARCH_STEP_METERS, cap)[0]
+        outer_values.append(outer)
+        far_values.append(max(left, right))
+        tight_count += outer <= tight
+        near_count += outer <= near
+    count = len(samples)
+    return _EdgeProfile(statistics.median(outer_values), statistics.median(far_values),
+                        tight_count / count, near_count / count)
 
 
 def _near_point(point, endpoints, radius: float) -> bool:
