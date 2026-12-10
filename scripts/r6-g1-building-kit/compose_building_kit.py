@@ -8,6 +8,12 @@ copied into the screenshot viewer's frame directory. With --reference, one
 composite puts an R3-01 kit reference image on the left and the kit-on frame,
 top-cropped to the reference aspect, on the right.
 
+Placement: only the full composites of the shots named by --top-level (default
+"street-brick,town-closeup") and the reference composite go to the viewer
+directory's top level, so it receives at most one file per selected shot plus
+the reference. Every crop composite, every other shot's full composite and the
+raw frame copies go under frames/<track>-<version>/.
+
 The script refuses to overwrite: if any target path already exists, every
 existing path is printed with an "exists:" prefix and the script exits with
 status 2 before writing anything. --dry-run prints all target paths prefixed
@@ -17,6 +23,7 @@ written file is reported as "<path> <sha256>".
 Usage:
     python3 scripts/r6-g1-building-kit/compose_building_kit.py
         --run <run dir> --viewer-dir <dir> --date 20261209 [--version v1]
+        [--top-level street-brick,town-closeup]
         [--reference <image> [--reference-shot street-brick] [--reference-only]]
         [--dry-run]
 """
@@ -53,9 +60,12 @@ def load_receipt(run_dir):
         return json.load(fh)
 
 
-def composite_path(viewer_dir, name, version, date, crop):
+DEFAULT_TOP_LEVEL = "street-brick,town-closeup"
+
+
+def composite_path(target_dir, name, version, date, crop):
     middle = f"{name}-crop-{version}" if crop else f"{name}-{version}"
-    return os.path.join(viewer_dir, f"trackr-{TRACK}-{middle}-{date}.png")
+    return os.path.join(target_dir, f"trackr-{TRACK}-{middle}-{date}.png")
 
 
 def frames_dir(viewer_dir, version):
@@ -77,17 +87,19 @@ def reference_path(viewer_dir, shot_name, version, date):
 
 
 def plan_targets(receipt, viewer_dir, version, date, reference=None, reference_shot="street-brick",
-                 reference_only=False):
+                 reference_only=False, top_level=("street-brick", "town-closeup")):
     plan = []
+    frame_directory = frames_dir(viewer_dir, version)
     if not reference_only:
         for shot in receipt["shots"]:
             name = shot["name"]
-            plan.append({"target": composite_path(viewer_dir, name, version, date, False),
+            full_directory = viewer_dir if name in top_level else frame_directory
+            plan.append({"target": composite_path(full_directory, name, version, date, False),
                          "kind": "composite", "shot": shot, "date": date})
-            plan.append({"target": composite_path(viewer_dir, name, version, date, True),
+            plan.append({"target": composite_path(frame_directory, name, version, date, True),
                          "kind": "crop", "shot": shot, "date": date})
             for source in shot_sources(shot):
-                plan.append({"target": os.path.join(frames_dir(viewer_dir, version), os.path.basename(source)),
+                plan.append({"target": os.path.join(frame_directory, os.path.basename(source)),
                              "kind": "copy", "source": source})
     if reference:
         shot = next((shot for shot in receipt["shots"] if shot["name"] == reference_shot), None)
@@ -201,6 +213,9 @@ def main(argv=None):
                         help="date stamp in output file names, for example 20261209")
     parser.add_argument("--version", default="v1",
                         help="version token in output file names (default: v1)")
+    parser.add_argument("--top-level", default=DEFAULT_TOP_LEVEL,
+                        help="comma-separated shot names whose full composites stay at the viewer top level "
+                             f"(default: {DEFAULT_TOP_LEVEL})")
     parser.add_argument("--reference",
                         help="optional R3-01 reference image for a reference-versus-Panopticon composite")
     parser.add_argument("--reference-shot", default="street-brick",
@@ -216,9 +231,14 @@ def main(argv=None):
         parser.error(f"reference image not found: {args.reference}")
     if args.reference_only and not args.reference:
         parser.error("--reference-only requires --reference")
+    top_level = tuple(name.strip() for name in args.top_level.split(",") if name.strip())
+    known = {shot["name"] for shot in receipt["shots"]}
+    for name in top_level:
+        if name not in known:
+            parser.error(f"top-level shot not found in proof receipt: {name}")
     try:
         plan = plan_targets(receipt, args.viewer_dir, args.version, args.date, args.reference, args.reference_shot,
-                            args.reference_only)
+                            args.reference_only, top_level)
     except ValueError as error:
         parser.error(str(error))
 

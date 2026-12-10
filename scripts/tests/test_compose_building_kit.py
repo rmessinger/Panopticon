@@ -75,9 +75,11 @@ class ComposerTests(unittest.TestCase):
         with open(self.run_dir / "receipts" / "renders.json", "w") as fh:
             json.dump(receipt, fh)
 
-    def run_main(self, extra=()):
-        argv = ["--run", str(self.run_dir), "--viewer-dir", str(self.viewer),
-                "--date", DATE, *extra]
+    def run_main(self, extra=(), top_level=None):
+        argv = ["--run", str(self.run_dir), "--viewer-dir", str(self.viewer), "--date", DATE]
+        if top_level is not None:
+            argv += ["--top-level", top_level]
+        argv += list(extra)
         buffer = io.StringIO()
         with redirect_stdout(buffer), redirect_stderr(buffer):
             status = composer.main(argv)
@@ -87,7 +89,10 @@ class ComposerTests(unittest.TestCase):
         return self.viewer / f"trackr-r6-g1-building-kit-{name}-v1-{DATE}.png"
 
     def crop_path(self, name):
-        return self.viewer / f"trackr-r6-g1-building-kit-{name}-crop-v1-{DATE}.png"
+        return self.copies_dir() / f"trackr-r6-g1-building-kit-{name}-crop-v1-{DATE}.png"
+
+    def frames_full_path(self, name):
+        return self.copies_dir() / f"trackr-r6-g1-building-kit-{name}-v1-{DATE}.png"
 
     def reference_path(self, name="street-brick"):
         return self.viewer / f"trackr-r6-g1-building-kit-reference-vs-{name}-v1-{DATE}.png"
@@ -100,6 +105,9 @@ class ComposerTests(unittest.TestCase):
     def copies_dir(self):
         return self.viewer / "frames" / "r6-g1-building-kit-v1"
 
+    def top_level_files(self):
+        return {path.name for path in self.viewer.iterdir() if path.is_file()} if self.viewer.exists() else set()
+
     def assert_panel_equals(self, composite, side, box, expected_image):
         origin = ((composer.MARGIN, PANEL_TOP) if side == "left"
                   else (composer.MARGIN + composer.PANEL + composer.GAP, PANEL_TOP))
@@ -110,7 +118,7 @@ class ComposerTests(unittest.TestCase):
     def test_composite_layout_and_panel_sources(self):
         self.add_shot("aerial")
         self.write_receipt()
-        status, output = self.run_main()
+        status, output = self.run_main(top_level="aerial")
         self.assertEqual(0, status)
         self.assertIn(f"{self.full_path('aerial')} ", output)
         composite = Image.open(self.full_path("aerial"))
@@ -123,14 +131,54 @@ class ComposerTests(unittest.TestCase):
         # 200 px frames: the largest square of at most 760 px is the full frame.
         self.assertEqual(OFF_COLOR, crop.getpixel((16 + 5, PANEL_TOP + 5)))
         self.assertEqual(ON_COLOR, crop.getpixel((16 + 760 + 16 + 5, PANEL_TOP + 5)))
-        self.assertEqual({"aerial-off.png", "aerial-on.png"},
+        self.assertEqual({"aerial-off.png", "aerial-on.png", self.crop_path("aerial").name},
                          {path.name for path in self.copies_dir().iterdir()})
+
+    def test_top_level_receives_only_selected_composites_and_reference(self):
+        self.add_shot("street-brick")
+        self.add_shot("town-closeup")
+        self.add_shot("aerial")
+        self.write_receipt()
+        reference = self.make_reference()
+        status, output = self.run_main(extra=("--reference", str(reference)))
+        self.assertEqual(0, status)
+        self.assertEqual(
+            {self.full_path("street-brick").name, self.full_path("town-closeup").name, self.reference_path().name},
+            self.top_level_files())
+        self.assertEqual(
+            {self.frames_full_path("aerial").name,
+             *(self.crop_path(name).name for name in ("street-brick", "town-closeup", "aerial")),
+             *(f"{name}-{kind}.png" for name in ("street-brick", "town-closeup", "aerial") for kind in ("off", "on"))},
+            {path.name for path in self.copies_dir().iterdir()})
+        self.assertIn(f"{self.reference_path()} ", output)
+
+    def test_custom_top_level_list_moves_composites(self):
+        self.add_shot("aerial")
+        self.add_shot("street-brick")
+        self.write_receipt()
+        status, _ = self.run_main(top_level="aerial")
+        self.assertEqual(0, status)
+        self.assertTrue(self.full_path("aerial").is_file())
+        self.assertEqual(
+            {self.full_path("aerial").name},
+            self.top_level_files())
+        self.assertTrue(self.frames_full_path("street-brick").is_file())
+        self.assertTrue(self.crop_path("aerial").is_file())
+        self.assertTrue(self.crop_path("street-brick").is_file())
+
+    def test_unknown_top_level_shot_is_an_argparse_error(self):
+        self.add_shot("aerial")
+        self.write_receipt()
+        with self.assertRaises(SystemExit) as raised:
+            self.run_main(top_level="missing-shot")
+        self.assertEqual(2, raised.exception.code)
+        self.assertFalse(self.viewer.exists())
 
     def test_crop_is_centred_on_focus_bounds(self):
         self.add_shot("mid", size=(800, 800),
                       focus={"x0": 370, "y0": 370, "x1": 470, "y1": 470}, gradient=True)
         self.write_receipt()
-        self.assertEqual(0, self.run_main()[0])
+        self.assertEqual(0, self.run_main(top_level="mid")[0])
         composite = Image.open(self.crop_path("mid"))
         self.assert_panel_equals(composite, "left", (40, 40, 800, 800),
                                  Image.open(self.frames_dir / "mid-off.png"))
@@ -141,7 +189,7 @@ class ComposerTests(unittest.TestCase):
         self.add_shot("edge", size=(800, 800),
                       focus={"x0": 0, "y0": 700, "x1": 40, "y1": 740}, gradient=True)
         self.write_receipt()
-        self.assertEqual(0, self.run_main()[0])
+        self.assertEqual(0, self.run_main(top_level="edge")[0])
         composite = Image.open(self.crop_path("edge"))
         self.assert_panel_equals(composite, "left", (0, 40, 760, 800),
                                  Image.open(self.frames_dir / "edge-off.png"))
@@ -149,7 +197,7 @@ class ComposerTests(unittest.TestCase):
     def test_crop_without_focus_bounds_centres_on_frame(self):
         self.add_shot("whole", size=(800, 800), gradient=True)
         self.write_receipt()
-        self.assertEqual(0, self.run_main()[0])
+        self.assertEqual(0, self.run_main(top_level="whole")[0])
         composite = Image.open(self.crop_path("whole"))
         self.assert_panel_equals(composite, "left", (20, 20, 780, 780),
                                  Image.open(self.frames_dir / "whole-off.png"))
@@ -161,7 +209,7 @@ class ComposerTests(unittest.TestCase):
         blocker = self.full_path("aerial")
         blocker.write_bytes(b"existing")
         before = sorted(path.name for path in self.viewer.rglob("*"))
-        status, output = self.run_main()
+        status, output = self.run_main(top_level="aerial")
         self.assertEqual(2, status)
         self.assertIn(f"exists: {blocker}", output)
         self.assertEqual(before, sorted(path.name for path in self.viewer.rglob("*")))
@@ -169,7 +217,7 @@ class ComposerTests(unittest.TestCase):
     def test_dry_run_writes_nothing(self):
         self.add_shot("aerial")
         self.write_receipt()
-        status, output = self.run_main(extra=("--dry-run",))
+        status, output = self.run_main(extra=("--dry-run",), top_level="aerial")
         self.assertEqual(0, status)
         self.assertFalse(self.viewer.exists())
         self.assertIn(f"would write: {self.full_path('aerial')}", output)
@@ -177,6 +225,7 @@ class ComposerTests(unittest.TestCase):
 
     def test_reference_composite_uses_reference_and_on_frame_panels(self):
         self.add_shot("street-brick", gradient=True)
+        self.add_shot("town-closeup")
         self.write_receipt()
         reference = self.make_reference()
         status, output = self.run_main(extra=("--reference", str(reference)))
@@ -192,9 +241,12 @@ class ComposerTests(unittest.TestCase):
         expected = on.crop((0, 0, 200, 150)).resize((760, 570), Image.LANCZOS)
         actual = composite.crop((right_x, PANEL_TOP, right_x + 760, PANEL_TOP + 570))
         self.assertIsNone(ImageChops.difference(expected, actual).getbbox())
+        self.assertEqual({self.full_path("street-brick").name, self.full_path("town-closeup").name,
+                          self.reference_path().name}, self.top_level_files())
 
     def test_existing_reference_target_blocks_every_write(self):
         self.add_shot("street-brick")
+        self.add_shot("town-closeup")
         self.write_receipt()
         reference = self.make_reference()
         self.viewer.mkdir(parents=True)
@@ -209,6 +261,7 @@ class ComposerTests(unittest.TestCase):
 
     def test_reference_only_writes_exactly_one_file(self):
         self.add_shot("street-brick")
+        self.add_shot("town-closeup")
         self.write_receipt()
         reference = self.make_reference()
         status, output = self.run_main(extra=("--reference", str(reference), "--reference-only"))
@@ -218,6 +271,7 @@ class ComposerTests(unittest.TestCase):
 
     def test_reference_only_dry_run_lists_only_the_reference_composite(self):
         self.add_shot("street-brick")
+        self.add_shot("town-closeup")
         self.write_receipt()
         reference = self.make_reference()
         status, output = self.run_main(extra=("--reference", str(reference), "--reference-only", "--dry-run"))
@@ -228,15 +282,15 @@ class ComposerTests(unittest.TestCase):
     def test_gate_masks_frame_copied_when_present(self):
         self.add_shot("aerial", gate_masks=True)
         self.write_receipt()
-        self.assertEqual(0, self.run_main()[0])
-        self.assertEqual({"aerial-off.png", "aerial-on.png", "aerial-gate-masks.png"},
+        self.assertEqual(0, self.run_main(top_level="aerial")[0])
+        self.assertEqual({"aerial-off.png", "aerial-on.png", "aerial-gate-masks.png", self.crop_path("aerial").name},
                          {path.name for path in self.copies_dir().iterdir()})
 
     def test_gate_masks_frame_skipped_when_absent(self):
         self.add_shot("aerial")
         self.write_receipt()
-        self.assertEqual(0, self.run_main()[0])
-        self.assertEqual({"aerial-off.png", "aerial-on.png"},
+        self.assertEqual(0, self.run_main(top_level="aerial")[0])
+        self.assertEqual({"aerial-off.png", "aerial-on.png", self.crop_path("aerial").name},
                          {path.name for path in self.copies_dir().iterdir()})
 
     def test_unknown_reference_shot_is_an_argparse_error(self):
@@ -244,7 +298,8 @@ class ComposerTests(unittest.TestCase):
         self.write_receipt()
         reference = self.make_reference()
         with self.assertRaises(SystemExit) as raised:
-            self.run_main(extra=("--reference", str(reference), "--reference-shot", "missing-shot"))
+            self.run_main(extra=("--reference", str(reference), "--reference-shot", "missing-shot"),
+                          top_level="aerial")
         self.assertEqual(2, raised.exception.code)
         self.assertFalse(self.viewer.exists())
 
