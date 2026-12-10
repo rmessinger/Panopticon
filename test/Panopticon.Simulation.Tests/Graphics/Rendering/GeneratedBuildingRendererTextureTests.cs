@@ -257,6 +257,7 @@ public sealed class GeneratedBuildingRendererTextureTests
             Collect(args.RenderList.Opaque.RenderItems, opaque);
             Collect(args.RenderList.Shadow.RenderItems, shadow);
         }
+
         pipeline.BuildingRenderList += OnBuildingRenderList;
         try
         {
@@ -274,6 +275,7 @@ public sealed class GeneratedBuildingRendererTextureTests
         {
             pipeline.BuildingRenderList -= OnBuildingRenderList;
         }
+
         return (opaque, shadow);
 
         static void Collect(RenderItemCollection items, List<RenderItem> output)
