@@ -329,6 +329,15 @@ public static class GeoImportCli
             return OperationalFailureExit;
         }
 
+        if (!TryParseTerrainOverlayRules(options, out var terrainOverlayRules, out var terrainOverlayError))
+        {
+            errorOut.WriteLine(NormalizeWhitespace($"{GeneratedMapPackageDiagnosticCodes.TerrainOverlaySelectionInvalid}: {terrainOverlayError}"));
+            errorOut.WriteLine(
+                NormalizeWhitespace(
+                    $"package failed: the published payload at {options.PayloadDirectory} is unchanged"));
+            return OperationalFailureExit;
+        }
+
         try
         {
             var diagnostics = new GeoDiagnosticBag();
@@ -390,6 +399,23 @@ public static class GeoImportCli
                     }
                 }
 
+                if (terrainOverlayRules is not null)
+                {
+                    var payloadSources = reader.Metadata.Features.Select(feature => feature.SourceId).ToHashSet(StringComparer.Ordinal);
+                    var missing = terrainOverlayRules.Select(rule => rule.SourceId).Where(sourceId => !payloadSources.Contains(sourceId)).ToArray();
+
+                    if (missing.Length > 0)
+                    {
+                        errorOut.WriteLine(
+                            NormalizeWhitespace(
+                                $"{GeneratedMapPackageDiagnosticCodes.TerrainOverlaySelectionInvalid}: the payload has no features from terrain overlay source(s) {string.Join(", ", missing)}"));
+                        errorOut.WriteLine(
+                            NormalizeWhitespace(
+                                $"package failed: the published payload at {options.PayloadDirectory} is unchanged"));
+                        return OperationalFailureExit;
+                    }
+                }
+
                 var result = GeneratedMapPackageConverter.Convert(
                     reader,
                     mapName,
@@ -401,7 +427,8 @@ public static class GeoImportCli
                     selectedWaterSourceIds: selectedWaterSourceIds,
                     roadRules: roadRules,
                     buildingTexturesDirectory: options.BuildingTexturesDirectory,
-                    buildingKit: options.BuildingKit);
+                    buildingKit: options.BuildingKit,
+                    terrainOverlayRules: terrainOverlayRules);
 
                 if (!result.Success || result.PackageRoot is null)
                 {
@@ -656,6 +683,51 @@ public static class GeoImportCli
         return true;
     }
 
+    // The terrain overlay opt-in follows the road opt-in: absent means no overlay rules and unchanged packages.
+    private static bool TryParseTerrainOverlayRules(PackageOptions options, out IReadOnlyList<TerrainOverlayRule>? rules, out string? error)
+    {
+        rules = null;
+        error = null;
+        var attribute = options.TerrainOverlayAttribute;
+
+        if (options.TerrainOverlaySource is null)
+        {
+            if (attribute is not null)
+            {
+                error = "--terrain-overlay-attribute requires --terrain-overlay-source";
+                return false;
+            }
+
+            return true;
+        }
+
+        var sourceIds = options.TerrainOverlaySource.Split(';', StringSplitOptions.None);
+
+        if (sourceIds.Any(string.IsNullOrWhiteSpace))
+        {
+            error = "terrain overlay source entries must not be blank";
+            return false;
+        }
+
+        if (attribute is null)
+        {
+            error = "--terrain-overlay-source requires --terrain-overlay-attribute";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(attribute))
+        {
+            error = "the terrain overlay attribute must not be blank";
+            return false;
+        }
+
+        rules = sourceIds
+            .Distinct(StringComparer.Ordinal)
+            .Select(sourceId => new TerrainOverlayRule(sourceId, attribute))
+            .ToArray();
+        return true;
+    }
+
     /// <summary>One-line summary of the validated payload: identity, chunk counts, features, checks.</summary>
     private static void WriteSummary(GeneratedMapPayloadMetadata metadata, GeneratedMapPayloadReport report, TextWriter standardOut)
     {
@@ -835,5 +907,11 @@ public static class GeoImportCli
 
         [Option("road-template-attribute", HelpText = "Feature attribute that, when present, names the verified road template for that feature instead of --road-template.")]
         public string? RoadTemplateAttribute { get; set; }
+
+        [Option("terrain-overlay-source", HelpText = "Terrain overlay source IDs as a semicolon-separated list; every polygon of those sources becomes a terrain overlay drawn with its palette material.")]
+        public string? TerrainOverlaySource { get; set; }
+
+        [Option("terrain-overlay-attribute", HelpText = "Feature attribute naming the blend palette material of each overlay polygon; required with --terrain-overlay-source.")]
+        public string? TerrainOverlayAttribute { get; set; }
     }
 }
