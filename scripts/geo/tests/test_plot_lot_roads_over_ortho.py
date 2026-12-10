@@ -40,7 +40,8 @@ def token(x, y, z=100.0):
 
 def road(road_id, points, importance="5"):
     tokens = [token(*P(x, y)) for x, y in points]
-    return Road(road_id, {"cleabs": road_id, "importance": importance, "nature": "Route à 1 chaussée"}, tokens)
+    return Road(road_id, {"cleabs": road_id, "importance": importance, "nature": "Route à 1 chaussée",
+                          "roadTemplate": "TwoLaneDarkDotted"}, tokens)
 
 
 def square(lot_id, x0, y0, x1, y1):
@@ -129,6 +130,65 @@ class TitleFitTests(unittest.TestCase):
         self.assertIn((1, 2, 3), [sheet.getpixel((plot.SHEET_MARGIN, y)) for y in range(sheet.height)])
 
 
+def decisions_for(roads, lots):
+    result = clip_roads(roads, lots, ())
+    return {d.id: {"id": d.id, "decision": d.decision} for d in result.decisions}
+
+
+class PanelTests(unittest.TestCase):
+    def setUp(self):
+        self.lots = [square("lot-1", 0, 0, 100, 100)]
+        self.squares = [square("square-1", 200, 0, 240, 40)]
+        self.roads = [road("crossing", [(-50, 50), (150, 50)]), road("sq-road", [(150, 20), (300, 20)])]
+        self.decisions = decisions_for(self.roads, self.lots)
+        self.ortho = synthetic_ortho()
+
+    def panels(self):
+        return plot.build_panels(self.lots, self.lots, self.squares, self.roads, self.decisions, 1.0, self.ortho)
+
+    @staticmethod
+    def colour_counts(image):
+        pixels = np.asarray(image.convert("RGB")).astype(int)
+        return {name: int((np.abs(pixels - np.array(colour)).sum(axis=2) < 6).sum())
+                for name, colour in (("grey", plot.GREY), ("red", plot.RED), ("green", plot.GREEN),
+                                     ("orange", plot.ORANGE), ("blue", plot.BLUE), ("purple", plot.PURPLE))}
+
+    def test_square_panel_has_untouched_roads_and_ribbon_edges(self):
+        panels = self.panels()
+        self.assertEqual(["parking", "square"], [panel["kind"] for panel in panels])
+        square_panel = panels[1]
+        self.assertEqual("square-1", square_panel["id"])
+        counts = self.colour_counts(square_panel["image"])
+        self.assertGreater(counts["grey"], 0)
+        self.assertGreater(counts["red"], 0)
+        self.assertEqual(0, counts["green"] + counts["orange"] + counts["blue"] + counts["purple"])
+
+    def test_parking_panel_keeps_its_clipping_colours_and_gains_ribbon_edges(self):
+        parking = self.panels()[0]
+        counts = self.colour_counts(parking["image"])
+        self.assertGreater(counts["orange"], 0)
+        self.assertGreater(counts["red"], 0)
+
+    def test_square_record_reports_ribbon_coverage(self):
+        record = self.panels()[1]["record"]
+        self.assertIn("ribbonCoveredSquareMeters", record)
+        self.assertGreater(record["ribbonCoveredSquareMeters"], 0.0)
+
+
+class RibbonTests(unittest.TestCase):
+    def test_ribbon_edges_sit_half_a_ribbon_either_side(self):
+        left, right = plot.ribbon_edges([(0.0, 0.0), (100.0, 0.0)], plot.RIBBON_HALF_WIDTH_METRES)
+        self.assertAlmostEqual(plot.RIBBON_HALF_WIDTH_METRES, left[0][1], places=6)
+        self.assertAlmostEqual(-plot.RIBBON_HALF_WIDTH_METRES, right[0][1], places=6)
+
+    def test_narrow_strip_beside_a_road_is_mostly_covered_by_the_ribbon(self):
+        strip = square("strip", 0, 1, 50, 4.7)
+        polyline = [(x, y) for x, y in [P(-10, 0), P(60, 0)]]
+        covered = plot.ribbon_covered_area(strip.outer, strip.holes, [polyline], plot.RIBBON_HALF_WIDTH_METRES)
+        area = plot.polygon_area(strip.outer, strip.holes)
+        self.assertGreater(covered, 0.5 * area)
+
+
 class ScriptTests(unittest.TestCase):
     def build_inputs(self, root):
         inputs = root / "inputs-v2"
@@ -158,9 +218,10 @@ class ScriptTests(unittest.TestCase):
                 self.assertEqual(0, code)
                 names = sorted(path.name for path in out.iterdir())
                 self.assertEqual(["lot-roads-plan-lot-1-v2-20261210.png",
+                                  "lot-roads-plan-square-1-v2-20261210.png",
                                   "lot-roads-plan-v2-20261210.json",
                                   "trackr-r6-g2-paved-areas-lot-roads-plan-v2-20261210.png"], names)
-                self.assertEqual(3, first.getvalue().count("\n"))
+                self.assertEqual(4, first.getvalue().count("\n"))
                 with contextlib.redirect_stdout(io.StringIO()) as second:
                     code = plot.main(["--inputs", str(inputs), "--out-dir", str(out), "--date", "20261210"])
                 self.assertEqual(2, code)
