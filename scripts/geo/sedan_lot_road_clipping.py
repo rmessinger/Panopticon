@@ -311,6 +311,16 @@ def receipt_record(result: ClipResult, **inputs) -> dict:
     }
 
 
+def road_runs(road: Road, lots: list[Lot]) -> list[tuple[bool, list[tuple[float, float, float]]]]:
+    """Splits a road at lot boundaries, as clip_roads does: (inside any lot, UTM x, y, z points) in line order."""
+    points = _road_points(road)
+    if not points:
+        return []
+    areas = [_area(index, lot) for index, lot in enumerate(lots)]
+    candidates = [area for area in areas if _overlaps(area.bbox, _box(points))]
+    return [(inside, [(x, y, z) for x, y, z, _ in run]) for inside, run in _runs(_split(points, candidates))]
+
+
 def _utm_xy(token: str) -> tuple[float, float]:
     lon, lat, _ = parse_coordinate(token)
     return to_utm(lon, lat)
