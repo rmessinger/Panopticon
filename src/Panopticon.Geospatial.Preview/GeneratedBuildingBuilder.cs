@@ -49,36 +49,37 @@ public static class GeneratedBuildingBuilder
     private const int TrianglesPerSegmentLimit = SegmentVertexLimit / 3;
     private const int RoofVariantOffset = 4;
 
-    internal static (BuildingLayerSet? Layer, IReadOnlyList<GeneratedMapPackageNotice> Diagnostics, IReadOnlyList<GeneratedMapPackageNotice> Conflicts) Build(
+    internal static (BuildingLayerSet? Layer, IReadOnlyList<GeneratedMapPackageNotice> Diagnostics, IReadOnlyList<GeneratedMapPackageNotice> Conflicts, GeneratedBuildingKitPlacementSummary? Kit) Build(
         IReadOnlyList<GeneratedFeature> features,
         PayloadGridDefinition grid,
-        IReadOnlyList<Chunk> chunks)
+        IReadOnlyList<Chunk> chunks,
+        bool buildingKit = false)
     {
         var conflicts = new List<GeneratedMapPackageNotice>();
         var parts = CollectParts(features, conflicts);
 
         if (conflicts.Count > 0)
         {
-            return (null, [], conflicts);
+            return (null, [], conflicts, null);
         }
 
         var buildings = GroupPartsIntoBuildings(parts, conflicts);
 
         if (conflicts.Count > 0)
         {
-            return (null, [], conflicts);
+            return (null, [], conflicts, null);
         }
 
         if (buildings.Count == 0)
         {
-            return (null, [], conflicts);
+            return (null, [], conflicts, null);
         }
 
         ResolveHeights(buildings, conflicts, out var sourceHeights, out var usageFallbacks, out var globalFallbacks);
 
         if (conflicts.Count > 0)
         {
-            return (null, [], conflicts);
+            return (null, [], conflicts, null);
         }
 
         var transform = grid.Transform;
@@ -90,6 +91,7 @@ public static class GeneratedBuildingBuilder
         var chunkTriangles = new Dictionary<(int ChunkX, int ChunkY), Dictionary<int, List<MeshTriangle>>>();
         var gabledCount = 0;
         var flatCount = 0;
+        var kitTotals = buildingKit ? new BuildingKitTotals() : null;
 
         foreach (var building in buildings)
         {
@@ -105,7 +107,7 @@ public static class GeneratedBuildingBuilder
 
             if (conflicts.Count > 0)
             {
-                return (null, [], conflicts);
+                return (null, [], conflicts, null);
             }
 
             var failureReasons = localParts.Select(RoofFailureReason).ToArray();
@@ -125,17 +127,43 @@ public static class GeneratedBuildingBuilder
 
             var baseZ = building.SupportMinZ - SinkGameUnits;
             var eaveZ = building.SupportMaxZ + building.HeightGameUnits;
+            BuildingKitDetails? kit = null;
+
+            if (kitTotals is not null)
+            {
+                kit = PlaceBuildingKit(
+                    building,
+                    localParts,
+                    gabled,
+                    eaveZ,
+                    transform.MetersPerGameUnit,
+                    transform.VerticalExaggeration,
+                    latticeWidth,
+                    latticeHeight,
+                    grid.ChunksX,
+                    grid.ChunksY,
+                    chunkLookup,
+                    conflicts,
+                    kitTotals);
+
+                if (conflicts.Count > 0)
+                {
+                    return (null, [], conflicts, null);
+                }
+            }
+
             var buildingParts = new List<BuildingPart>(localParts.Length);
 
-            foreach (var localPart in localParts)
+            for (var partIndex = 0; partIndex < localParts.Length; partIndex++)
             {
+                var localPart = localParts[partIndex];
                 if (GeneratedMapPackageConverter.ConvertVectorGeometry(localPart.Geometry, conflicts) is not { } footprint)
                 {
                     conflicts.Add(new GeneratedMapPackageNotice(
                         GeneratedMapPackageDiagnosticCodes.BuildingConflict,
                         $"Building '{building.SourceId}/{building.FeatureId}' part '{localPart.StableId}' carries an unsupported footprint geometry.",
                         [localPart.StableId]));
-                    return (null, [], conflicts);
+                    return (null, [], conflicts, null);
                 }
 
                 var (centroidX, centroidY) = FirstPolygonCentroid(localPart.Polygons);
@@ -153,7 +181,12 @@ public static class GeneratedBuildingBuilder
                         GeneratedMapPackageDiagnosticCodes.BuildingConflict,
                         $"Building '{building.SourceId}/{building.FeatureId}' part '{localPart.StableId}' geometry generation failed: {ex.Message}",
                         [localPart.StableId]));
-                    return (null, [], conflicts);
+                    return (null, [], conflicts, null);
+                }
+
+                if (kit is not null)
+                {
+                    AppendPartKitTriangles(chunkTriangles, chunkX, chunkY, partIndex, kit);
                 }
             }
 
@@ -202,7 +235,7 @@ public static class GeneratedBuildingBuilder
             CultureInfo.InvariantCulture,
             $"Generated {layerBuildings.Count} buildings from {parts.Count} source parts ({sourceHeights} source heights, {usageFallbacks} usage-median fallbacks, {globalFallbacks} global-median fallbacks; roofs: {gabledCount} gabled, {flatCount} flat; triangles: {triangleCount}; mesh chunks: {meshChunks.Count}).");
 
-        return (new BuildingLayerSet(layerBuildings, meshChunks), [new GeneratedMapPackageNotice(GeneratedMapPackageDiagnosticCodes.BuildingGenerated, summary)], conflicts);
+        return (new BuildingLayerSet(layerBuildings, meshChunks), [new GeneratedMapPackageNotice(GeneratedMapPackageDiagnosticCodes.BuildingGenerated, summary)], conflicts, kitTotals?.Summary());
     }
 
     private static BuildingMeshSegment BuildSegment(int variant, List<MeshTriangle> triangles, int offset, int count)
@@ -455,34 +488,11 @@ public static class GeneratedBuildingBuilder
         {
             for (var gx = gxMin; gx <= gxMax; gx++)
             {
-                var chunkX = Math.Min(gx / IntervalsPerChunk, chunksX - 1);
-                var chunkY = Math.Min(gy / IntervalsPerChunk, chunksY - 1);
-                var coreWidth = Math.Min(CorePointsPerChunkAxis, latticeWidth - (chunkX * IntervalsPerChunk));
-                var coreHeight = Math.Min(CorePointsPerChunkAxis, latticeHeight - (chunkY * IntervalsPerChunk));
-                var storedWidth = coreWidth + 2;
-                var expectedSamples = storedWidth * (coreHeight + 2);
-                var chunk = chunkLookup[(chunkX, chunkY)];
-                var samples = chunk.Heights.Samples;
-
-                if (samples.Count != expectedSamples)
+                if (!TryReadTerrainSample(gx, gy, latticeWidth, latticeHeight, chunksX, chunksY, chunkLookup, conflicts, out var value))
                 {
-                    conflicts.Add(new GeneratedMapPackageNotice(
-                        GeneratedMapPackageDiagnosticCodes.BuildingConflict,
-                        $"Chunk ({chunkX}, {chunkY}) stores {samples.Count} terrain height samples; conservative-skirt seating expects {expectedSamples}."));
                     return;
                 }
 
-                var sample = samples[(((gy - (chunkY * IntervalsPerChunk)) + 1) * storedWidth) + ((gx - (chunkX * IntervalsPerChunk)) + 1)];
-
-                if (!float.IsFinite(sample))
-                {
-                    conflicts.Add(new GeneratedMapPackageNotice(
-                        GeneratedMapPackageDiagnosticCodes.BuildingConflict,
-                        $"Chunk ({chunkX}, {chunkY}) terrain height sample at lattice point ({gx}, {gy}) is not finite."));
-                    return;
-                }
-
-                var value = (double)sample;
                 supportMin = Math.Min(supportMin, value);
                 supportMax = Math.Max(supportMax, value);
             }
@@ -490,6 +500,83 @@ public static class GeneratedBuildingBuilder
 
         building.SupportMinZ = supportMin;
         building.SupportMaxZ = supportMax;
+    }
+
+    private static bool TryReadTerrainSample(
+        int gx,
+        int gy,
+        int latticeWidth,
+        int latticeHeight,
+        int chunksX,
+        int chunksY,
+        Dictionary<(int Cx, int Cy), Chunk> chunkLookup,
+        List<GeneratedMapPackageNotice> conflicts,
+        out double value)
+    {
+        value = 0d;
+        var chunkX = Math.Min(gx / IntervalsPerChunk, chunksX - 1);
+        var chunkY = Math.Min(gy / IntervalsPerChunk, chunksY - 1);
+        var coreWidth = Math.Min(CorePointsPerChunkAxis, latticeWidth - (chunkX * IntervalsPerChunk));
+        var coreHeight = Math.Min(CorePointsPerChunkAxis, latticeHeight - (chunkY * IntervalsPerChunk));
+        var storedWidth = coreWidth + 2;
+        var expectedSamples = storedWidth * (coreHeight + 2);
+        var chunk = chunkLookup[(chunkX, chunkY)];
+        var samples = chunk.Heights.Samples;
+
+        if (samples.Count != expectedSamples)
+        {
+            conflicts.Add(new GeneratedMapPackageNotice(
+                GeneratedMapPackageDiagnosticCodes.BuildingConflict,
+                $"Chunk ({chunkX}, {chunkY}) stores {samples.Count} terrain height samples; conservative-skirt seating expects {expectedSamples}."));
+            return false;
+        }
+
+        var sample = samples[(((gy - (chunkY * IntervalsPerChunk)) + 1) * storedWidth) + ((gx - (chunkX * IntervalsPerChunk)) + 1)];
+
+        if (!float.IsFinite(sample))
+        {
+            conflicts.Add(new GeneratedMapPackageNotice(
+                GeneratedMapPackageDiagnosticCodes.BuildingConflict,
+                $"Chunk ({chunkX}, {chunkY}) terrain height sample at lattice point ({gx}, {gy}) is not finite."));
+            return false;
+        }
+
+        value = sample;
+        return true;
+    }
+
+    private static double TerrainHeightAt(
+        double x,
+        double y,
+        int latticeWidth,
+        int latticeHeight,
+        int chunksX,
+        int chunksY,
+        Dictionary<(int Cx, int Cy), Chunk> chunkLookup,
+        List<GeneratedMapPackageNotice> conflicts)
+    {
+        var fx = x / SampleSpacing;
+        var fy = y / SampleSpacing;
+        var cellX = Math.Floor(fx);
+        var cellY = Math.Floor(fy);
+        var tx = fx - cellX;
+        var ty = fy - cellY;
+        var gx0 = ClampIndex(cellX, latticeWidth - 1);
+        var gy0 = ClampIndex(cellY, latticeHeight - 1);
+        var gx1 = Math.Min(gx0 + 1, latticeWidth - 1);
+        var gy1 = Math.Min(gy0 + 1, latticeHeight - 1);
+
+        if (!TryReadTerrainSample(gx0, gy0, latticeWidth, latticeHeight, chunksX, chunksY, chunkLookup, conflicts, out var h00)
+            || !TryReadTerrainSample(gx1, gy0, latticeWidth, latticeHeight, chunksX, chunksY, chunkLookup, conflicts, out var h10)
+            || !TryReadTerrainSample(gx0, gy1, latticeWidth, latticeHeight, chunksX, chunksY, chunkLookup, conflicts, out var h01)
+            || !TryReadTerrainSample(gx1, gy1, latticeWidth, latticeHeight, chunksX, chunksY, chunkLookup, conflicts, out var h11))
+        {
+            return double.NaN;
+        }
+
+        var low = h00 + ((h10 - h00) * tx);
+        var high = h01 + ((h11 - h01) * tx);
+        return low + ((high - low) * ty);
     }
 
     // Feature geometry is already in game units; no origin or scale applies.
@@ -634,6 +721,179 @@ public static class GeneratedBuildingBuilder
 
         return triangles;
     }
+
+    private static BuildingKitDetails PlaceBuildingKit(
+        BuildingSource building,
+        LocalPart[] parts,
+        bool gabled,
+        double eaveZ,
+        double metersPerGameUnit,
+        double verticalExaggeration,
+        int latticeWidth,
+        int latticeHeight,
+        int chunksX,
+        int chunksY,
+        Dictionary<(int Cx, int Cy), Chunk> chunkLookup,
+        List<GeneratedMapPackageNotice> conflicts,
+        BuildingKitTotals totals)
+    {
+        var mainPartIndex = 0;
+        var mainPartArea = OuterRingArea(parts[0]);
+
+        for (var index = 1; index < parts.Length; index++)
+        {
+            var area = OuterRingArea(parts[index]);
+
+            if (area > mainPartArea)
+            {
+                mainPartArea = area;
+                mainPartIndex = index;
+            }
+        }
+
+        var mainPart = parts[mainPartIndex];
+        var doorPolygonIndex = 0;
+        var doorPolygonArea = mainPart.Polygons.Count > 0 ? Math.Abs(SignedArea(mainPart.Polygons[0].Outer.Points)) : 0d;
+
+        for (var index = 1; index < mainPart.Polygons.Count; index++)
+        {
+            var area = Math.Abs(SignedArea(mainPart.Polygons[index].Outer.Points));
+
+            if (area > doorPolygonArea)
+            {
+                doorPolygonArea = area;
+                doorPolygonIndex = index;
+            }
+        }
+
+        Func<double, double, double> ground = (x, y) => TerrainHeightAt(x, y, latticeWidth, latticeHeight, chunksX, chunksY, chunkLookup, conflicts);
+        var doorPolygon = mainPart.Polygons.Count > 0 ? mainPart.Polygons[doorPolygonIndex] : null;
+        var door = GeneratedBuildingKit.PlaceDoor(
+            doorPolygon is { } polygon ? KitRing(polygon.Outer.Points) : [],
+            metersPerGameUnit,
+            verticalExaggeration,
+            eaveZ,
+            ground);
+
+        if (door.SkipReason is { } doorSkip)
+        {
+            CountSkip(totals.DoorSkips, doorSkip);
+        }
+        else
+        {
+            totals.Doors++;
+            totals.Triangles += 2;
+        }
+
+        GeneratedBuildingKitChimney chimney;
+
+        if (!gabled || doorPolygon is null)
+        {
+            chimney = new GeneratedBuildingKitChimney([], GeneratedBuildingKit.SkipRoofNotGabled);
+        }
+        else
+        {
+            var hull = StripCollinear(UniqueRingVertices(doorPolygon.Outer.Points));
+            chimney = TryCreateRoofFrame(hull, eaveZ, out var frame)
+                ? GeneratedBuildingKit.PlaceChimney(frame, KitRing(hull), metersPerGameUnit, verticalExaggeration)
+                : new GeneratedBuildingKitChimney([], GeneratedBuildingKit.SkipRoofNotGabled);
+        }
+
+        if (chimney.SkipReason is { } chimneySkip)
+        {
+            CountSkip(totals.ChimneySkips, chimneySkip);
+        }
+        else
+        {
+            totals.Chimneys++;
+            totals.Triangles += 2 * chimney.Faces.Count;
+        }
+
+        var windowQuadsByPart = new List<GeneratedBuildingKitQuad>[parts.Length];
+
+        for (var partIndex = 0; partIndex < parts.Length; partIndex++)
+        {
+            var quads = new List<GeneratedBuildingKitQuad>();
+
+            for (var polygonIndex = 0; polygonIndex < parts[partIndex].Polygons.Count; polygonIndex++)
+            {
+                var withDoor = partIndex == mainPartIndex && polygonIndex == doorPolygonIndex ? door : null;
+                var windows = GeneratedBuildingKit.PlaceWindows(
+                    KitRing(parts[partIndex].Polygons[polygonIndex].Outer.Points),
+                    building.HeightMeters,
+                    metersPerGameUnit,
+                    verticalExaggeration,
+                    building.SupportMaxZ,
+                    withDoor);
+                quads.AddRange(windows.Quads);
+
+                foreach (var (reason, count) in windows.Skips)
+                {
+                    CountSkip(totals.WindowSkips, reason, count);
+                }
+            }
+
+            windowQuadsByPart[partIndex] = quads;
+            totals.Windows += quads.Count;
+            totals.Triangles += 2 * quads.Count;
+        }
+
+        return new BuildingKitDetails
+        {
+            MainPartIndex = mainPartIndex,
+            WindowQuadsByPart = windowQuadsByPart,
+            DoorQuad = door.Quad,
+            ChimneyFaces = chimney.Faces,
+        };
+    }
+
+    private static void AppendPartKitTriangles(
+        Dictionary<(int ChunkX, int ChunkY), Dictionary<int, List<MeshTriangle>>> chunkTriangles,
+        int chunkX,
+        int chunkY,
+        int partIndex,
+        BuildingKitDetails kit)
+    {
+        if (!chunkTriangles.TryGetValue((chunkX, chunkY), out var buckets))
+        {
+            buckets = [];
+            chunkTriangles.Add((chunkX, chunkY), buckets);
+        }
+
+        AppendKitQuads(Bucket(buckets, GeneratedBuildingMaterialVariants.KitWindowVariant), kit.WindowQuadsByPart[partIndex]);
+
+        if (partIndex != kit.MainPartIndex)
+        {
+            return;
+        }
+
+        if (kit.DoorQuad is { } doorQuad)
+        {
+            AppendKitQuads(Bucket(buckets, GeneratedBuildingMaterialVariants.KitDoorVariant), [doorQuad]);
+        }
+
+        AppendKitQuads(Bucket(buckets, GeneratedBuildingMaterialVariants.KitChimneyVariant), kit.ChimneyFaces);
+    }
+
+    private static void AppendKitQuads(List<MeshTriangle> triangles, IReadOnlyList<GeneratedBuildingKitQuad> quads)
+    {
+        foreach (var quad in quads)
+        {
+            foreach (var (a, b, c) in quad.Triangles())
+            {
+                triangles.Add(new MeshTriangle(a, b, c));
+            }
+        }
+    }
+
+    private static double OuterRingArea(LocalPart part) =>
+        part.Polygons.Sum(polygon => Math.Abs(SignedArea(polygon.Outer.Points)));
+
+    private static GeneratedBuildingKitPoint[] KitRing(LocalPoint[] points) =>
+        points.Select(point => new GeneratedBuildingKitPoint(point.X, point.Y)).ToArray();
+
+    private static void CountSkip(SortedDictionary<string, int> skips, string reason, int count = 1) =>
+        skips[reason] = skips.GetValueOrDefault(reason) + count;
 
     private static void AppendWallRings(List<MeshTriangle> triangles, LocalRing ring, bool outerRing, double baseZ, double eaveZ, double textureScale)
     {
@@ -785,38 +1045,7 @@ public static class GeneratedBuildingBuilder
         }
 
         var ridgeZ = eaveZ + (Math.Tan(GableSlopeRadians) * maxPerpendicular);
-        var nodes = new List<RoofNode>(hull.Length + 2);
-        var gableEnds = new List<GableEnd>(4);
-
-        for (var index = 0; index < hull.Length; index++)
-        {
-            var next = (index + 1) % hull.Length;
-            var here = across[index];
-            var there = across[next];
-
-            if (here == 0d)
-            {
-                nodes.Add(new RoofNode(hull[index], ridgeZ, index));
-                gableEnds.Add(new GableEnd((index - 1 + hull.Length) % hull.Length, hull[index]));
-                gableEnds.Add(new GableEnd(index, hull[index]));
-            }
-            else
-            {
-                nodes.Add(new RoofNode(hull[index], eaveZ, index));
-            }
-
-            if (here == 0d || there == 0d || (here > 0d) == (there > 0d))
-            {
-                continue;
-            }
-
-            var fraction = here / (here - there);
-            var crossing = new LocalPoint(
-                hull[index].X + ((hull[next].X - hull[index].X) * fraction),
-                hull[index].Y + ((hull[next].Y - hull[index].Y) * fraction));
-            nodes.Add(new RoofNode(crossing, ridgeZ, -1));
-            gableEnds.Add(new GableEnd(index, crossing));
-        }
+        var (nodes, gableEnds) = BuildRoofNodes(hull, across, eaveZ, ridgeZ);
 
         var ridgeIndices = new List<int>(2);
 
@@ -869,6 +1098,103 @@ public static class GeneratedBuildingBuilder
                 centroid,
                 wallTextureScale);
         }
+    }
+
+    private static (List<RoofNode> Nodes, List<GableEnd> GableEnds) BuildRoofNodes(LocalPoint[] hull, double[] across, double eaveZ, double ridgeZ)
+    {
+        var nodes = new List<RoofNode>(hull.Length + 2);
+        var gableEnds = new List<GableEnd>(4);
+
+        for (var index = 0; index < hull.Length; index++)
+        {
+            var next = (index + 1) % hull.Length;
+            var here = across[index];
+            var there = across[next];
+
+            if (here == 0d)
+            {
+                nodes.Add(new RoofNode(hull[index], ridgeZ, index));
+                gableEnds.Add(new GableEnd((index - 1 + hull.Length) % hull.Length, hull[index]));
+                gableEnds.Add(new GableEnd(index, hull[index]));
+            }
+            else
+            {
+                nodes.Add(new RoofNode(hull[index], eaveZ, index));
+            }
+
+            if (here == 0d || there == 0d || (here > 0d) == (there > 0d))
+            {
+                continue;
+            }
+
+            var fraction = here / (here - there);
+            var crossing = new LocalPoint(
+                hull[index].X + ((hull[next].X - hull[index].X) * fraction),
+                hull[index].Y + ((hull[next].Y - hull[index].Y) * fraction));
+            nodes.Add(new RoofNode(crossing, ridgeZ, -1));
+            gableEnds.Add(new GableEnd(index, crossing));
+        }
+
+        return (nodes, gableEnds);
+    }
+
+    private static bool TryCreateRoofFrame(LocalPoint[] hull, double eaveZ, out GeneratedBuildingKitRoofFrame frame)
+    {
+        frame = new GeneratedBuildingKitRoofFrame(default, default, default, 0d, 0d, 0d, 0d, 0d);
+
+        if (hull.Length < 3)
+        {
+            return false;
+        }
+
+        var origin = AreaCentroid(hull);
+        var axis = LongerMinimumRectangleAxis(hull);
+        var perpendicular = new LocalPoint(-axis.Y, axis.X);
+        var across = new double[hull.Length];
+        var tMax = 0d;
+
+        for (var index = 0; index < hull.Length; index++)
+        {
+            var dx = hull[index].X - origin.X;
+            var dy = hull[index].Y - origin.Y;
+            across[index] = (dx * perpendicular.X) + (dy * perpendicular.Y);
+            tMax = Math.Max(tMax, Math.Abs(across[index]));
+        }
+
+        var ridgeZ = eaveZ + (Math.Tan(GableSlopeRadians) * tMax);
+        var (nodes, _) = BuildRoofNodes(hull, across, eaveZ, ridgeZ);
+        var ridgeCount = 0;
+        double ridgeUMin = 0d;
+        double ridgeUMax = 0d;
+
+        for (var index = 0; index < nodes.Count; index++)
+        {
+            if (nodes[index].Z != ridgeZ)
+            {
+                continue;
+            }
+
+            var u = ((nodes[index].Point.X - origin.X) * axis.X) + ((nodes[index].Point.Y - origin.Y) * axis.Y);
+            ridgeCount++;
+            ridgeUMin = ridgeCount == 1 ? u : Math.Min(ridgeUMin, u);
+            ridgeUMax = ridgeCount == 1 ? u : Math.Max(ridgeUMax, u);
+        }
+
+        if (ridgeCount != 2)
+        {
+            return false;
+        }
+
+        frame = new GeneratedBuildingKitRoofFrame(
+            new GeneratedBuildingKitPoint(origin.X, origin.Y),
+            new GeneratedBuildingKitPoint(axis.X, axis.Y),
+            new GeneratedBuildingKitPoint(perpendicular.X, perpendicular.Y),
+            ridgeUMin,
+            ridgeUMax,
+            tMax,
+            ridgeZ,
+            Math.Tan(GableSlopeRadians));
+        return true;
     }
 
     private static int ChainEdgeKey(List<RoofNode> chain, double eaveZ)
@@ -1289,6 +1615,37 @@ public static class GeneratedBuildingBuilder
     private sealed record LocalPart(string StableId, GeoGeometry Geometry, IReadOnlyList<LocalPolygon> Polygons);
 
     private sealed record MeshTriangle(BuildingVertex A, BuildingVertex B, BuildingVertex C);
+
+    private sealed class BuildingKitDetails
+    {
+        public int MainPartIndex { get; init; }
+
+        public List<GeneratedBuildingKitQuad>[] WindowQuadsByPart { get; init; } = [];
+
+        public GeneratedBuildingKitQuad? DoorQuad { get; init; }
+
+        public IReadOnlyList<GeneratedBuildingKitQuad> ChimneyFaces { get; init; } = [];
+    }
+
+    private sealed class BuildingKitTotals
+    {
+        public int Doors { get; set; }
+
+        public int Windows { get; set; }
+
+        public int Chimneys { get; set; }
+
+        public int Triangles { get; set; }
+
+        public SortedDictionary<string, int> DoorSkips { get; } = new(StringComparer.Ordinal);
+
+        public SortedDictionary<string, int> WindowSkips { get; } = new(StringComparer.Ordinal);
+
+        public SortedDictionary<string, int> ChimneySkips { get; } = new(StringComparer.Ordinal);
+
+        public GeneratedBuildingKitPlacementSummary Summary() =>
+            new(Doors, Windows, Chimneys, Triangles, DoorSkips, WindowSkips, ChimneySkips);
+    }
 
     private sealed record BuildingPartSource(
         string StableId,
