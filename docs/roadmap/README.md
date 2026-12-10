@@ -550,9 +550,9 @@ Progress counts follow the [implementation checklist](implementation-checklist.m
 | R3 - Map package output | `█████░░░░░` | 1 / 2 |
 | R4 - WorldBuilder import workflow | `██████████` | 1 / 1 |
 | R5 - Validation and scale proof | `░░░░░░░░░░` | 0 / 1 |
-| R6 - Real-world map detail | `░░░░░░░░░░` | 0 / 16 |
+| R6 - Real-world map detail | `░░░░░░░░░░` | 0 / 1 |
 | R7 - Earth curvature (later goal) | `░░░░░░░░░░` | 0 / 1 |
-| Track R total | `████░░░░░░` | 13 / 32 |
+| Track R total | `███████▋░░` | 13 / 17 |
 
 ---
 
