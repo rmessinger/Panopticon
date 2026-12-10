@@ -18,7 +18,7 @@ internal sealed class SedanPavedAreasProofFactAttribute : FactAttribute
 
     internal const string BuildingMaterialsVariable = "PANOPTICON_SEDAN_PAVED_AREAS_BUILDING_MATERIALS";
 
-    internal const string InputsRoot = "/mnt/pit2/panopticon/geo-proof/r6-g2-paved-areas-v1/inputs-v2";
+    internal const string InputsRoot = "/mnt/pit2/panopticon/geo-proof/r6-g2-paved-areas-v1/inputs-v3";
 
     internal const string ShowcaseRoot = "/mnt/pit2/panopticon/geo-proof/r5-showcase-v1";
 
