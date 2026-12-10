@@ -123,6 +123,39 @@ public sealed class MapPackageTerrainOverlayTests
     }
 
     [Fact]
+    public void TextureMember_FollowsHolesAndRoundTrips()
+    {
+        using var scratch = new ScratchRoot();
+        var packageDir = Path.Combine(scratch.Root, "texture-member");
+        var original = BuildModel(overlays: BuildOverlays());
+
+        Assert.True(LegacyMapPackageImporter.Import(original, packageDir).Success);
+
+        var root = JsonNode.Parse(File.ReadAllText(Path.Combine(packageDir, MapPackageFormat.ManifestFileName)))!.AsObject();
+        var lot = root["terrainOverlays"]!.AsArray()[0]!.AsObject();
+        var keys = lot.Select(pair => pair.Key).ToList();
+        Assert.Equal("ConcreteType3", lot["texture"]!.GetValue<string>());
+        Assert.True(keys.IndexOf("holes") < keys.IndexOf("texture"));
+        Assert.Contains("\"texture\": \"ConcreteType3\"", File.ReadAllText(Path.Combine(packageDir, MapPackageFormat.ManifestFileName)), StringComparison.Ordinal);
+
+        var reloaded = new PackageReader(packageDir).Read().TerrainOverlays!.Overlays;
+        Assert.Equal("ConcreteType3", reloaded[0].Texture);
+        Assert.Equal("ConcreteType6", reloaded[1].Texture);
+    }
+
+    [Fact]
+    public void BlankTexture_FailsStructuralValidation()
+    {
+        AssertStructuralRejection(overlay => overlay with { Texture = " " });
+    }
+
+    [Fact]
+    public void MissingTexture_FailsStructuralValidation()
+    {
+        AssertStructuralRejection(overlay => overlay with { Texture = null });
+    }
+
+    [Fact]
     public void BlankId_FailsStructuralValidation()
     {
         AssertStructuralRejection(overlay => overlay with { Id = " " });
@@ -258,7 +291,8 @@ public sealed class MapPackageTerrainOverlayTests
                     new TerrainOverlayPosition(800d, 900d),
                     new TerrainOverlayPosition(600d, 900d),
                 ],
-            ]);
+            ],
+            texture: "ConcreteType3");
 
         var square = new TerrainOverlay(
             "square-0",
@@ -268,7 +302,8 @@ public sealed class MapPackageTerrainOverlayTests
                 new TerrainOverlayPosition(1200d, 300d),
                 new TerrainOverlayPosition(1400d, 300d),
                 new TerrainOverlayPosition(1300d, 480.5d),
-            ]);
+            ],
+            texture: "ConcreteType6");
 
         return new TerrainOverlayLayerSet([lot, square]);
     }
@@ -410,6 +445,7 @@ public sealed class MapPackageTerrainOverlayTests
             Assert.Equal(left.Id, right.Id);
             Assert.Equal(left.SourceId, right.SourceId);
             Assert.Equal(left.Material, right.Material);
+            Assert.Equal(left.Texture, right.Texture);
             Assert.Equal(RingText(left.OuterRing), RingText(right.OuterRing));
             Assert.Equal(
                 string.Join("|", (left.InnerRings ?? []).Select(RingText)),

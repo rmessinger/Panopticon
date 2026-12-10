@@ -17,7 +17,8 @@ public sealed record TerrainOverlay
         string sourceId,
         string material,
         IReadOnlyList<TerrainOverlayPosition> outerRing,
-        IReadOnlyList<IReadOnlyList<TerrainOverlayPosition>>? innerRings = null)
+        IReadOnlyList<IReadOnlyList<TerrainOverlayPosition>>? innerRings = null,
+        string? texture = null)
     {
         ArgumentNullException.ThrowIfNull(outerRing);
         Id = id;
@@ -25,6 +26,7 @@ public sealed record TerrainOverlay
         Material = material;
         OuterRing = outerRing.ToArray();
         InnerRings = innerRings?.Select(ring => (IReadOnlyList<TerrainOverlayPosition>)ring.ToArray()).ToArray();
+        Texture = texture;
     }
 
     public string Id { get; }
@@ -39,4 +41,10 @@ public sealed record TerrainOverlay
 
     /// <summary>Defensive copy of the hole rings, or null when the overlay has no holes.</summary>
     public IReadOnlyList<IReadOnlyList<TerrainOverlayPosition>>? InnerRings { get; }
+
+    /// <summary>
+    /// Canonical terrain texture name drawn over the terrain, as stored in <c>BlendTileData.Textures</c>.
+    /// Null when the overlay has no texture binding; such overlays are not rendered.
+    /// </summary>
+    public string? Texture { get; }
 }

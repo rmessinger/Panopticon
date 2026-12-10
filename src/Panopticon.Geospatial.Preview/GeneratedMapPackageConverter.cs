@@ -313,7 +313,7 @@ public static class GeneratedMapPackageConverter
         var terrainOverlayDiagnostics = new List<GeneratedMapPackageNotice>();
 
         if (terrainOverlayRules is { Count: > 0 }
-            && !GeneratedTerrainOverlayBuilder.TryPlan(sourceFeatures, grid, metadata.Palette.Names, terrainOverlayRules, terrainOverlays, terrainOverlayDiagnostics))
+            && !GeneratedTerrainOverlayBuilder.TryPlan(sourceFeatures, grid, metadata.Palette.Names, textureMap, terrainOverlayRules, terrainOverlays, terrainOverlayDiagnostics))
         {
             return Failed(terrainOverlayDiagnostics);
         }
