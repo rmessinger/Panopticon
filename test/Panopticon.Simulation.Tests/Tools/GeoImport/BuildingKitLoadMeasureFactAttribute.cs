@@ -15,6 +15,7 @@ internal sealed class BuildingKitLoadMeasureFactAttribute : FactAttribute
     internal const string LabelVariable = "PANOPTICON_R6_LOAD_MEASURE_LABEL";
     internal const string FramesVariable = "PANOPTICON_R6_LOAD_MEASURE_FRAMES";
     internal const string BaselineVariable = "PANOPTICON_R6_LOAD_MEASURE_BASELINE";
+    internal const string ExtraCameraVariable = "PANOPTICON_R6_LOAD_MEASURE_EXTRA_CAMERA";
 
     public readonly SageGame[] Games;
 

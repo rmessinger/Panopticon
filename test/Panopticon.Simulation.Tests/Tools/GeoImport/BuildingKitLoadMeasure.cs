@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
@@ -44,6 +45,7 @@ internal static class BuildingKitLoadMeasure
         var output = Environment.GetEnvironmentVariable(BuildingKitLoadMeasureFactAttribute.OutputVariable)?.Trim();
         var label = Environment.GetEnvironmentVariable(BuildingKitLoadMeasureFactAttribute.LabelVariable)?.Trim();
         var frames = Environment.GetEnvironmentVariable(BuildingKitLoadMeasureFactAttribute.FramesVariable)?.Trim();
+        var extraCameraValue = Environment.GetEnvironmentVariable(BuildingKitLoadMeasureFactAttribute.ExtraCameraVariable)?.Trim();
         var baseline = Environment.GetEnvironmentVariable(BuildingKitLoadMeasureFactAttribute.BaselineVariable)?.Trim();
 
         Assert.False(string.IsNullOrWhiteSpace(package), $"Missing {BuildingKitLoadMeasureFactAttribute.PackageVariable}.");
@@ -51,7 +53,7 @@ internal static class BuildingKitLoadMeasure
         Assert.False(File.Exists(output!), $"Refusing to overwrite the existing measurement sample: {output}.");
 
         object sample = string.IsNullOrWhiteSpace(baseline)
-            ? Measure(package!, label, frames)
+            ? Measure(package!, label, frames, extraCameraValue)
             : MeasurePaired(baseline, package!, label, frames);
 
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
@@ -157,8 +159,11 @@ internal static class BuildingKitLoadMeasure
         }
     }
 
-    private static LoadSample Measure(string package, string? label, string? frames)
+    private static LoadSample Measure(string package, string? label, string? frames, string? extraCameraValue)
     {
+        var extraCamera = string.IsNullOrWhiteSpace(frames) || string.IsNullOrWhiteSpace(extraCameraValue)
+            ? null
+            : ParseExtraCamera(extraCameraValue);
         var statics = MeasureStatic(package);
         var (packageReadMs, packageReadMedianMs, model) = MeasurePackageReads(package);
         var segments = model.Buildings is { } buildings
@@ -208,6 +213,10 @@ internal static class BuildingKitLoadMeasure
             var cameras = Cameras
                 .Select(camera => MeasureCamera(game, camera, frames, fileStem))
                 .ToArray();
+            if (extraCamera is not null)
+            {
+                CaptureExtraCamera(game, extraCamera, frames!, fileStem);
+            }
 
             return new LoadSample(
                 label,
@@ -253,6 +262,61 @@ internal static class BuildingKitLoadMeasure
         {
             Directory.Delete(userData, true);
         }
+    }
+
+    private static LoadCamera ParseExtraCamera(string value)
+    {
+        const string expected = "name:height:pitch:lookAtX:lookAtY";
+        var parts = value.Split(':');
+        if (parts.Length != 5 || string.IsNullOrWhiteSpace(parts[0]))
+        {
+            Assert.Fail($"Invalid extra camera value '{value}'. Expected format: {expected}.");
+            return null!;
+        }
+
+        var heightValid = double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var height);
+        var pitchValid = parts[2].Length == 0 ||
+                         double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+        var lookAtXValid = double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var lookAtX);
+        var lookAtYValid = double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var lookAtY);
+        if (!heightValid || !pitchValid || !lookAtXValid || !lookAtYValid)
+        {
+            Assert.Fail($"Invalid extra camera value '{value}'. Expected format: {expected}.");
+            return null!;
+        }
+
+        double? pitch = parts[2].Length == 0
+            ? null
+            : double.Parse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture);
+        return new LoadCamera(parts[0], height, pitch, new Vector2((float)lookAtX, (float)lookAtY));
+    }
+
+    private static void CaptureExtraCamera(Game game, LoadCamera camera, string frames, string fileStem)
+    {
+        for (var pass = 0; pass < AimPasses; pass++)
+        {
+            var view = game.Scene3D.TacticalView;
+            view.InitHeightForMap();
+            view.SetAngleAndPitchToDefault();
+            view.SnapHeightAboveGround((float)camera.Height);
+            if (camera.Pitch is { } pitch)
+            {
+                view.SetPitch((float)pitch);
+            }
+
+            view.LookAt(new Vector3(camera.LookAt, 0f));
+            for (var frame = 0; frame < AimFramesPerPass; frame++)
+            {
+                game.Panel.EnsureFrame(new Panopticon.Mathematics.Rectangle(0, 0, FrameSize, FrameSize));
+                game.Render();
+            }
+        }
+
+        Directory.CreateDirectory(frames);
+        FrameCapturer.CaptureToPng(
+            game.GraphicsDevice,
+            game.Panel.Framebuffer.ColorTargets[0].Target,
+            Path.Combine(frames, $"{fileStem}-{camera.Name}.png"));
     }
 
     private static StaticSample MeasureStatic(string package)
