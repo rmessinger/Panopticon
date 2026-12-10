@@ -1701,8 +1701,12 @@ are not supported inputs.
   - AC: one operator-supplied area passes control points, round-trips through WorldBuilder, and
     plays; B1 records import time and peak memory.
 
-### R6: Earth curvature (later goal, depends on R5)
-- [ ] R6 Observer-relative Earth curvature for line of sight, rendering, and long-range ballistics.
+### R6: Real-world map detail (depends on R5)
+- [ ] Sedan feature-class parity: water, vegetation, native roads, sidewalks, paved areas, bridges, textured and detailed buildings, and shadows.
+  - AC: each opt-in feature class appears in the installed engine and has an independently reviewed capture against the pinned 2022 ortho; packages without the feature remain byte-identical.
+
+### R7: Earth curvature (later goal, depends on R6)
+- [ ] R7 Observer-relative Earth curvature for line of sight, rendering, and long-range ballistics.
   - AC: with `EarthCurvature` on, line of sight over a map spanning tens of kilometres matches the
     curved-Earth answer with refraction, the rendered horizon agrees, and with it off behaviour is
     unchanged.
