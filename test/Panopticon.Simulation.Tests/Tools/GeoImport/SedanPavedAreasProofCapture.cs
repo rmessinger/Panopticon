@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Text.Json.Serialization;
 using System.Threading;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
@@ -39,7 +40,7 @@ internal static partial class SedanPavedAreasProofFlow
     private const float FitStartHeight = 100f;
     private const float FitMaxHeight = 1e6f;
     private const double FitMargin = 0.08;
-    private const double GroundGridStep = 50;
+    private const double GroundGridStep = 10;
     private const double GroundGridPad = 100;
     private const int NoiseWaitMilliseconds = 30_000;
 
@@ -132,7 +133,12 @@ internal static partial class SedanPavedAreasProofFlow
 
     internal sealed record TopDownFit(Vector3 Position, Vector3 Target, Vector3 Up, float Height, Vector2 LookAt, IReadOnlyList<GroundPoint> GroundControlPoints);
 
-    internal sealed record GroundPoint(double X, double Y, double U, double V);
+    /// <summary>World point and its frame pixel; the JSON names match the compose script's control keys.</summary>
+    internal sealed record GroundPoint(
+        [property: JsonPropertyName("x")] double X,
+        [property: JsonPropertyName("y")] double Y,
+        [property: JsonPropertyName("u")] double U,
+        [property: JsonPropertyName("v")] double V);
 
     internal sealed record RuntimeCounters(int OverlayCount, int MeshBuildCount, int RenderedCount);
 
@@ -640,6 +646,7 @@ internal static partial class SedanPavedAreasProofFlow
                     reason = !own || assessable == true ? null : isException ? NamedExceptionReason : RibbonCoveredReason,
                 };
             }),
+            groundControlStep = topDown is null ? (double?)null : GroundGridStep,
             groundControlPoints = topDown?.GroundControlPoints,
             passed = metrics.Passed,
         };
