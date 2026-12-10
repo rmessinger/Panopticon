@@ -1,6 +1,7 @@
-"""Contracts for the v2 paved-areas compose script: homography, targets, triptychs, sheet, refusals.
+"""Contracts for the v2 paved-areas compose script: piecewise warp, targets, triptychs, sheet, refusals.
 
-Synthetic frames and a synthetic renders.json in a temporary directory. No real ortho, no network.
+Synthetic frames, a synthetic height-aware projection and a synthetic renders.json in a temporary
+directory. No real ortho, no network.
 """
 
 import contextlib
@@ -25,28 +26,65 @@ SPEC.loader.exec_module(compose)
 
 FRAME = 200
 GEO = {"originEasting": 639841.9969767919, "originNorthing": 5506768.178955606, "metersPerGameUnit": 0.3048}
-GROUND_POINTS = [(0, 0), (FRAME, 0), (0, FRAME), (FRAME, FRAME), (100, 50), (40, 160)]
 TOPDOWN_A = "topdown-osm-way-560300500"
 TOPDOWN_B = "topdown-osm-relation-6932649-1"
 DEFAULT_SHOTS = ("aerial", "parking-closeup", "pedestrian-closeup", "lot-topdown", TOPDOWN_A, TOPDOWN_B)
 TOP = ("aerial", "parking-closeup", "pedestrian-closeup", compose.ORTHO_COMPARE)
 DATE = "20261210"
 
+# Straight-down camera over a bumpy surface: each ground point projects at its own terrain height.
+CAMERA_HEIGHT = 300.0
+FOCAL = 300.0
+CENTRE = 75.0
+LATTICE_AXIS = (0.0, 50.0, 100.0, 150.0)
+# A 12.5 unit lattice on a smooth bowl of terrain: a homography misses by more than 2 px, while the
+# piecewise warp stays inside 0.5 px. At the proof's 50 unit spacing the two errors are not separable.
+BOWL_STEP = 12.5
+BOWL_AXIS = tuple(BOWL_STEP * k for k in range(13))
 
-def similarity_world(u, v):
-    scale, angle, tx, ty = 0.5, 0.3, 1000.0, 2000.0
-    cos, sin = math.cos(angle), math.sin(angle)
-    return (scale * (cos * u - sin * v) + tx, scale * (sin * u + cos * v) + ty)
+
+def bumpy_height(x, y):
+    return 30.0 * ((x - CENTRE) / CENTRE) ** 2 - 15.0 * ((y - CENTRE) / CENTRE) ** 2
 
 
-def control_points(noise_px=0.0):
+def projected(x, y):
+    depth = CAMERA_HEIGHT - bumpy_height(x, y)
+    return (FOCAL * (x - CENTRE) / depth + FRAME / 2, -FOCAL * (y - CENTRE) / depth + FRAME / 2)
+
+
+def bumpy_points(axis=BOWL_AXIS):
     points = []
-    for index, (u, v) in enumerate(GROUND_POINTS):
-        x, y = similarity_world(u, v)
-        if index == 0 and noise_px:
-            x += noise_px
-        points.append({"x": x, "y": y, "u": u, "v": v})
+    for x in axis:
+        for y in axis:
+            u, v = projected(x, y)
+            points.append({"x": x, "y": y, "u": u, "v": v})
     return points
+
+
+def flat_points():
+    """Affine stand-in for the synthetic fixture: u = 0.5 X + 10, v = 190 - 0.5 Y."""
+    points = []
+    for x in LATTICE_AXIS:
+        for y in LATTICE_AXIS:
+            points.append({"x": x, "y": y, "u": 0.5 * x + 10, "v": 190 - 0.5 * y})
+    return points
+
+
+def homography_rms(frame, world):
+    """Test-only least-squares homography from world to frame, returning the RMS residual in frame pixels."""
+    rows, rhs = [], []
+    for (u, v), (x, y) in zip(frame, world):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
+        rhs.append(u)
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y])
+        rhs.append(v)
+    solution = np.linalg.lstsq(np.asarray(rows, float), np.asarray(rhs, float), rcond=None)[0]
+    a, b, c, d, e, f, g, h = solution
+    errors = []
+    for (u, v), (x, y) in zip(frame, world):
+        w = g * x + h * y + 1
+        errors.append(math.hypot((a * x + b * y + c) / w - u, (d * x + e * y + f) / w - v))
+    return float(np.sqrt(np.mean(np.square(errors))))
 
 
 def write_frame(path, rgb):
@@ -58,7 +96,7 @@ def needs_control_points(name):
     return name == compose.LOT_TOP_SHOT or name.startswith(compose.TOPDOWN_PREFIX)
 
 
-def synthetic_run(root, shots=DEFAULT_SHOTS, noisy=None, drop_points=None):
+def synthetic_run(root, shots=DEFAULT_SHOTS, drop_points=None):
     run = root / "run-1"
     records = []
     for name in shots:
@@ -71,7 +109,7 @@ def synthetic_run(root, shots=DEFAULT_SHOTS, noisy=None, drop_points=None):
         write_frame(run / "frames" / f"{name}-gate-masks.png", (255, 0, 0))
         record = {"shot": name, "frames": frames}
         if needs_control_points(name):
-            record["groundControlPoints"] = control_points(noise_px=10.0 if noisy == name else 0.0)
+            record["groundControlPoints"] = flat_points()
             record["topDown"] = True
         records.append(record)
     if drop_points:
@@ -101,21 +139,63 @@ def run_main(argv):
     return code, out.getvalue(), err.getvalue()
 
 
-class HomographyTests(unittest.TestCase):
-    def test_similarity_is_recovered_and_maps_corners(self):
-        frame = [(u, v) for u, v in GROUND_POINTS]
-        world = [similarity_world(u, v) for u, v in GROUND_POINTS]
-        homography = compose.fit_homography(frame, world)
-        corners = np.array([(0, 0), (FRAME, 0), (0, FRAME), (FRAME, FRAME)], dtype=float)
-        mapped = compose.apply_homography(homography, corners)
-        expected = np.array([similarity_world(u, v) for u, v in corners])
-        self.assertLess(float(np.max(np.abs(mapped - expected))), 1e-6)
+def triangles_for(points, name="synthetic", step=compose.LATTICE_STEP):
+    return compose.lattice_triangles({"shot": name, "groundControlPoints": points}, step)
 
-    def test_residual_is_zero_for_exact_control_points(self):
-        frame = [(u, v) for u, v in GROUND_POINTS]
-        world = [similarity_world(u, v) for u, v in GROUND_POINTS]
-        homography = compose.fit_homography(frame, world)
-        self.assertLess(compose.residual_px_rms(homography, frame, world), 1e-6)
+
+class PiecewiseWarpTests(unittest.TestCase):
+    def test_piecewise_warp_places_test_points_within_half_a_pixel_on_a_bumpy_surface(self):
+        points = bumpy_points()
+        frame = [(p["u"], p["v"]) for p in points]
+        world = [(p["x"], p["y"]) for p in points]
+        self.assertGreater(homography_rms(frame, world), 2.0)
+        triangles, _ = triangles_for(points, step=BOWL_STEP)
+        for x, y in ((30.0, 120.0), (77.3, 22.9), (141.0, 99.0), (12.5, 61.0)):
+            true_frame = projected(x, y)
+            located = compose.locate_world(triangles, *true_frame)
+            self.assertIsNotNone(located)
+            back = projected(*located)
+            self.assertLess(math.hypot(back[0] - true_frame[0], back[1] - true_frame[1]), 0.5, (x, y))
+
+    def test_cells_and_triangles_follow_the_lattice(self):
+        triangles, cells = triangles_for(bumpy_points(), step=BOWL_STEP)
+        self.assertEqual(144, cells)
+        self.assertEqual(288, len(triangles))
+        triangles, cells = triangles_for(flat_points())
+        self.assertEqual(9, cells)
+        self.assertEqual(18, len(triangles))
+
+    def test_flipped_cell_is_refused(self):
+        points = flat_points()
+        points = [p for p in points if p["x"] in (0.0, 50.0) and p["y"] in (0.0, 50.0)]
+        for p in points:
+            if p["x"] == 50.0 and p["y"] == 0.0:
+                p["u"] = -40.0
+        with self.assertRaises(compose.ComposeError) as raised:
+            triangles_for(points)
+        self.assertIn("flipped", str(raised.exception))
+
+    def test_incomplete_lattice_is_refused(self):
+        points = [{"x": 0.0, "y": 0.0, "u": 10.0, "v": 190.0}, {"x": 50.0, "y": 0.0, "u": 60.0, "v": 190.0},
+                  {"x": 0.0, "y": 50.0, "u": 10.0, "v": 140.0}, {"x": 100.0, "y": 100.0, "u": 110.0, "v": 90.0}]
+        with self.assertRaises(compose.ComposeError) as raised:
+            triangles_for(points)
+        self.assertIn("no complete lattice cell", str(raised.exception))
+
+    def test_off_lattice_point_is_refused(self):
+        points = flat_points()
+        points[0]["x"] = 12.0
+        with self.assertRaises(compose.ComposeError) as raised:
+            triangles_for(points)
+        self.assertIn("off the 50 unit lattice", str(raised.exception))
+
+    def test_warp_reports_cells_and_a_coverage_share(self):
+        triangles, cells = triangles_for(flat_points())
+        image, share = compose.warp_ortho(triangles, GEO, ortho_stub(), FRAME)
+        self.assertEqual(9, cells)
+        self.assertEqual((FRAME, FRAME), image.size)
+        self.assertGreater(share, 0.0)
+        self.assertLessEqual(share, 1.0)
 
 
 class TargetPlanTests(unittest.TestCase):
@@ -248,6 +328,22 @@ class TargetPlanTests(unittest.TestCase):
             self.assertIn(f"shot {TOPDOWN_B} has no groundControlPoints", err)
             self.assertFalse(viewer.exists())
 
+    def test_flipped_topdown_cell_is_refused_before_any_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run, receipt = synthetic_run(root)
+            for shot in receipt["shots"]:
+                if shot["shot"] == TOPDOWN_A:
+                    for point in shot["groundControlPoints"]:
+                        if point["x"] == 50.0 and point["y"] == 50.0:
+                            point["u"] = -40.0
+            (run / "receipts" / "renders.json").write_text(json.dumps(receipt), encoding="utf-8")
+            viewer = root / "viewer"
+            code, _, err = run_main(["--run", str(run), "--viewer-dir", str(viewer), "--date", DATE])
+            self.assertEqual(2, code)
+            self.assertIn("flipped", err)
+            self.assertFalse(viewer.exists())
+
     def test_shot_without_control_points_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -273,7 +369,9 @@ class TargetPlanTests(unittest.TestCase):
             self.assertEqual([entry["target"] for entry in lower], [entry["target"] for entry in upper])
             for before, after in zip(lower, upper):
                 if before["kind"] == "ortho":
-                    self.assertTrue(np.allclose(before["homography"], after["homography"], atol=1e-9))
+                    self.assertEqual(before["cells"], after["cells"])
+                    for a, b in zip(before["triangles"], after["triangles"]):
+                        self.assertTrue(np.allclose(a["affine"], b["affine"], atol=1e-9))
 
     def test_control_point_missing_a_key_is_refused_with_its_name(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -287,23 +385,12 @@ class TargetPlanTests(unittest.TestCase):
                 compose.plan_targets(receipt, str(run), str(root / "viewer"), "v2", DATE, TOP)
             self.assertIn("missing v", str(raised.exception))
 
-    def test_fit_residual_above_two_pixels_is_refused(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            run, receipt = synthetic_run(root, noisy="lot-topdown")
-            with self.assertRaises(compose.ComposeError) as raised:
-                compose.plan_targets(receipt, str(run), str(root / "viewer"), "v2", DATE, TOP)
-            self.assertIn("RMS", str(raised.exception))
-
 
 class TriptychAndSheetTests(unittest.TestCase):
     def entry_for(self, receipt, name):
         shot = next(s for s in receipt["shots"] if s["shot"] == name)
-        return {"kind": "ortho", "shot": name, "date": DATE,
-                "off": shot["frames"]["off"]["path"], "on": shot["frames"]["on"]["path"],
-                "homography": compose.fit_homography([(u, v) for u, v in GROUND_POINTS],
-                                                     [similarity_world(u, v) for u, v in GROUND_POINTS]),
-                "geo": GEO}
+        return compose.ortho_plan(shot, GEO, "unused.png", DATE) | {
+            "off": shot["frames"]["off"]["path"], "on": shot["frames"]["on"]["path"]}
 
     def test_three_panel_triptych_has_expected_width_and_middle_panel(self):
         with tempfile.TemporaryDirectory() as tmp:
