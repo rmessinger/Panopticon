@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Compose side-by-side viewer panels from a paved-areas proof run.
+"""Compose viewer panels and evidence images from a paved-areas proof run (version 2).
 
-Reads receipts/renders.json, writes full-frame and 1:1 changed-area composites,
-and copies the source frames into the viewer frame directory.
+Reads receipts/renders.json. For every shot it writes an off-versus-on composite, a 1:1 changed-area
+composite, and copies of the off, on, bare-off, bare-on and gate-mask frames. The two top-down shots
+also get a three-panel ortho compare: overlay off, overlay on, and the 2022 BD ORTHO warped to the
+frame through the shot's ground control points.
 
-Placement: full composites for --top-level shots go to the viewer directory.
-All other outputs go under frames/r6-g2-paved-areas-<version>/.
+Placement: --top-level names go to the viewer directory, everything else to
+frames/r6-g2-paved-areas-<version>/. The ortho compare for lot-topdown is top-level when named in
+--top-level; the castle strip compare is always in the frames directory.
 
-The script refuses to overwrite any target. --dry-run prints the planned paths.
+The script refuses to overwrite any target (exit 2, lists the existing paths) and refuses a shot
+whose ground control fit exceeds 2 px RMS (exit 2, nothing written). --dry-run prints the plan.
 Successful writes report each path and its SHA-256 digest.
 
 Usage:
     python3 scripts/r6-g2-paved-areas/compose_paved_areas.py
-        --run <run dir> --viewer-dir <dir> --date 20261210 [--version v1]
-        [--top-level aerial,parking-closeup,pedestrian-closeup]
-        [--panel 1600] [--crop 760] [--dry-run]
+        --run <run dir> --viewer-dir <dir> --date 20261210 [--version v2]
+        [--top-level aerial,parking-closeup,pedestrian-closeup,ortho-compare]
+        [--inputs <inputs-v2 dir>] [--panel 1600] [--ortho-panel 1200] [--crop 760] [--dry-run]
 """
 
 import argparse
@@ -23,8 +27,13 @@ import json
 import os
 import shutil
 import sys
+from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFont
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "geo"))
+from sedan_paved_areas_inputs import read_ortho  # noqa: E402
 
 BACKGROUND = (24, 24, 28)
 HEADER_HEIGHT = 48
@@ -37,12 +46,27 @@ BOTTOM_MARGIN = 8
 HEADER_COLOR = (225, 240, 250)
 CAPTION_COLOR = (200, 210, 220)
 TRACK = "r6-g2-paved-areas"
-DEFAULT_TOP_LEVEL = "aerial,parking-closeup,pedestrian-closeup"
+DEFAULT_VERSION = "v2"
+DEFAULT_TOP_LEVEL = "aerial,parking-closeup,pedestrian-closeup,ortho-compare"
+ORTHO_COMPARE = "ortho-compare"
+LOT_TOP_SHOT = "lot-topdown"
+CASTLE_SHOT = "castle-strip-topdown"
+ORTHO_PATH = "prepared/sedan-ortho-32631.tif"
+ORTHO_RMS_LIMIT_PX = 2.0
+FRAME_KINDS = (("paved-off", "off"), ("paved-on", "on"), ("bare-off", "bareOff"), ("bare-on", "bareOn"))
+
+
+class ComposeError(Exception):
+    pass
 
 
 def load_receipt(run_dir):
-    with open(os.path.join(run_dir, "receipts", "renders.json")) as fh:
+    with open(os.path.join(run_dir, "receipts", "renders.json"), encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def default_inputs(run_dir):
+    return os.path.join(os.path.dirname(os.path.abspath(run_dir)), "inputs-v2")
 
 
 def composite_path(target_dir, name, version, date, crop):
@@ -54,36 +78,148 @@ def frames_dir(viewer_dir, version):
     return os.path.join(viewer_dir, "frames", f"{TRACK}-{version}")
 
 
-def shot_sources(shot):
+def ortho_compare_name(shot_name, version, date):
+    return f"trackr-{TRACK}-{shot_name}-{version}-{date}.png"
+
+
+def normalisation(points):
+    mean = points.mean(axis=0)
+    spread = np.sqrt(((points - mean) ** 2).sum(axis=1)).mean()
+    if spread == 0:
+        raise ComposeError("ground control points are all identical")
+    scale = np.sqrt(2.0) / spread
+    return np.array([[scale, 0.0, -scale * mean[0]], [0.0, scale, -scale * mean[1]], [0.0, 0.0, 1.0]])
+
+
+def apply_homography(matrix, points):
+    homogeneous = np.column_stack([points, np.ones(len(points))]) @ matrix.T
+    return homogeneous[:, :2] / homogeneous[:, 2:3]
+
+
+def fit_homography(frame_points, world_points):
+    """Least-squares homography from frame pixels to world XY, with Hartley normalisation."""
+    uv = np.asarray(frame_points, dtype=float)
+    xy = np.asarray(world_points, dtype=float)
+    if len(uv) < 4:
+        raise ComposeError("at least four ground control points are required")
+    tu, tx = normalisation(uv), normalisation(xy)
+    pu, px = apply_homography(tu, uv), apply_homography(tx, xy)
+    rows, rhs = [], []
+    for (u, v), (x, y) in zip(pu, px):
+        rows.append([u, v, 1, 0, 0, 0, -x * u, -x * v])
+        rhs.append(x)
+        rows.append([0, 0, 0, u, v, 1, -y * u, -y * v])
+        rhs.append(y)
+    matrix = np.asarray(rows)
+    if np.linalg.matrix_rank(matrix) < 8:
+        raise ComposeError("ground control points are degenerate")
+    solution = np.linalg.lstsq(matrix, np.asarray(rhs), rcond=None)[0]
+    normalised = np.append(solution, 1.0).reshape(3, 3)
+    homography = np.linalg.inv(tx) @ normalised @ tu
+    return homography / homography[2, 2]
+
+
+def residual_px_rms(homography, frame_points, world_points):
+    predicted = apply_homography(np.linalg.inv(homography), np.asarray(world_points, dtype=float))
+    error = predicted - np.asarray(frame_points, dtype=float)
+    return float(np.sqrt((error ** 2).sum(axis=1).mean()))
+
+
+def shot_homography(shot):
+    points = shot.get("groundControlPoints")
+    if not points:
+        raise ComposeError(f"shot {shot['shot']} has no groundControlPoints")
+    frame = [(point["u"], point["v"]) for point in points]
+    world = [(point["x"], point["y"]) for point in points]
+    homography = fit_homography(frame, world)
+    rms = residual_px_rms(homography, frame, world)
+    if rms > ORTHO_RMS_LIMIT_PX:
+        raise ComposeError(f"shot {shot['shot']} ground control fit residual {rms:.3f} px RMS exceeds "
+                           f"{ORTHO_RMS_LIMIT_PX} px")
+    return homography
+
+
+def frame_to_ortho(homography, geo, ortho):
+    """Frame pixels to ortho pixels: world to UTM (geo), then UTM to the ortho georeference."""
+    origin_e, origin_n = geo["originEasting"], geo["originNorthing"]
+    scale = geo["metersPerGameUnit"]
+    world_to_utm = np.array([[scale, 0.0, origin_e], [0.0, scale, origin_n], [0.0, 0.0, 1.0]])
+    utm_to_ortho = np.array([[1.0 / ortho.dx, 0.0, -ortho.x0 / ortho.dx],
+                             [0.0, -1.0 / ortho.dy, ortho.y0 / ortho.dy],
+                             [0.0, 0.0, 1.0]])
+    return utm_to_ortho @ world_to_utm @ homography
+
+
+def perspective_coefficients(frame_to_ortho_matrix, panel, frame):
+    """PIL PERSPECTIVE coefficients mapping output (panel) pixels to ortho pixels."""
+    scale = frame / panel
+    matrix = frame_to_ortho_matrix @ np.diag([scale, scale, 1.0])
+    matrix = matrix / matrix[2, 2]
+    return tuple(float(value) for value in (matrix[0, 0], matrix[0, 1], matrix[0, 2],
+                                            matrix[1, 0], matrix[1, 1], matrix[1, 2],
+                                            matrix[2, 0], matrix[2, 1]))
+
+
+def warp_ortho(ortho, frame_to_ortho_matrix, panel, frame):
+    image = Image.fromarray(ortho.pixels)
+    coefficients = perspective_coefficients(frame_to_ortho_matrix, panel, frame)
+    return image.transform((panel, panel), Image.Transform.PERSPECTIVE, coefficients,
+                           resample=Image.Resampling.BICUBIC)
+
+
+def shot_entries(shot, run, viewer_dir, version, date, top_level):
+    name = shot["shot"]
     off = shot["frames"]["off"]["path"]
-    sources = [off, shot["frames"]["on"]["path"]]
-    sources.append(os.path.join(os.path.dirname(off), f"{shot['shot']}-gate-masks.png"))
-    return sources
+    on = shot["frames"]["on"]["path"]
+    directory = frames_dir(viewer_dir, version)
+    composite_directory = viewer_dir if name in top_level else directory
+    entries = [
+        {"kind": "composite", "target": composite_path(composite_directory, name, version, date, False),
+         "shot": name, "off": off, "on": on, "date": date, "crop": False},
+        {"kind": "crop", "target": composite_path(directory, name, version, date, True),
+         "shot": name, "off": off, "on": on, "date": date, "crop": True},
+    ]
+    sources = [(kind, shot["frames"][key]["path"]) for kind, key in FRAME_KINDS]
+    sources.append(("gate-masks", os.path.join(run, "frames", f"{name}-gate-masks.png")))
+    for kind, source in sources:
+        entries.append({"kind": "copy", "source": source,
+                        "target": os.path.join(directory, f"{name}-{kind}-{version}-{date}.png")})
+    return entries
 
 
-def plan_targets(receipt, viewer_dir, version, date, top_level):
-    plan = []
-    frame_directory = frames_dir(viewer_dir, version)
+def find_shot(receipt, name):
     for shot in receipt["shots"]:
-        name = shot["shot"]
-        full_directory = viewer_dir if name in top_level else frame_directory
-        plan.append({"target": composite_path(full_directory, name, version, date, False),
-                     "kind": "composite", "shot": shot, "date": date})
-        plan.append({"target": composite_path(frame_directory, name, version, date, True),
-                     "kind": "crop", "shot": shot, "date": date})
-        for source in shot_sources(shot):
-            plan.append({"target": os.path.join(frame_directory,
-                                                f"{name}-{os.path.basename(source).split(name + '-', 1)[-1].removesuffix('.png')}-{version}-{date}.png"),
-                         "kind": "copy", "source": source})
+        if shot["shot"] == name:
+            return shot
+    raise ComposeError(f"shot {name} is missing from the proof receipt")
+
+
+def plan_targets(receipt, run, viewer_dir, version, date, top_level):
+    plan = []
+    directory = frames_dir(viewer_dir, version)
+    for shot in receipt["shots"]:
+        plan.extend(shot_entries(shot, run, viewer_dir, version, date, top_level))
+    geo_shot_names = [LOT_TOP_SHOT] if ORTHO_COMPARE in top_level else []
+    geo_shot_names.append(CASTLE_SHOT)
+    for name in geo_shot_names:
+        shot = find_shot(receipt, name)
+        if name == LOT_TOP_SHOT:
+            target = os.path.join(viewer_dir, ortho_compare_name(ORTHO_COMPARE, version, date))
+        else:
+            target = os.path.join(directory, ortho_compare_name("castle-strip-ortho", version, date))
+        entry = {"kind": "ortho", "shot": name, "off": shot["frames"]["off"]["path"],
+                 "on": shot["frames"]["on"]["path"], "date": date, "target": target,
+                 "homography": shot_homography(shot), "geo": receipt["geospatialTransform"]}
+        plan.append(entry)
     return plan
 
 
-def crop_box(frame_size, changed_bounds, crop):
+def crop_box(frame_size, changed, crop):
     width, height = frame_size
     side = min(crop, width, height)
-    if changed_bounds:
-        cx = (changed_bounds[0] + changed_bounds[2]) // 2
-        cy = (changed_bounds[1] + changed_bounds[3]) // 2
+    if changed:
+        cx = (changed[0] + changed[2]) // 2
+        cy = (changed[1] + changed[3]) // 2
     else:
         cx, cy = width // 2, height // 2
     x0 = min(max(cx - side // 2, 0), width - side)
@@ -97,9 +233,10 @@ def changed_bounds(off, on):
     return ImageChops.lighter(ImageChops.lighter(red, green), blue).getbbox()
 
 
-def build_composite(shot, date, panel, crop_side, is_crop):
-    off = Image.open(shot["frames"]["off"]["path"]).convert("RGB")
-    on = Image.open(shot["frames"]["on"]["path"]).convert("RGB")
+def build_composite(entry, panel, crop_side):
+    off = Image.open(entry["off"]).convert("RGB")
+    on = Image.open(entry["on"]).convert("RGB")
+    is_crop = entry["crop"]
     if is_crop:
         box = crop_box(off.size, changed_bounds(off, on), crop_side)
         left, right = off.crop(box), on.crop(box)
@@ -115,7 +252,8 @@ def build_composite(shot, date, panel, crop_side, is_crop):
     draw = ImageDraw.Draw(canvas)
     suffix = " 1:1 crop" if is_crop else ""
     draw.text((MARGIN, 14),
-              f"Sedan paved areas (WP1149), {shot['shot']}: paving off (left) versus on (right), {date}{suffix}",
+              f"Sedan paved areas (WP1149), {entry['shot']}: paving off (left) versus on (right), "
+              f"{entry['date']}{suffix}",
               fill=HEADER_COLOR, font=ImageFont.load_default(20))
     canvas.paste(left, (MARGIN, panel_top))
     right_x = MARGIN + panel_size + GAP
@@ -127,14 +265,43 @@ def build_composite(shot, date, panel, crop_side, is_crop):
     return canvas
 
 
-def execute_plan(plan, panel, crop):
+def build_ortho_compare(entry, ortho, panel):
+    off = Image.open(entry["off"]).convert("RGB")
+    on = Image.open(entry["on"]).convert("RGB")
+    frame = off.size[0]
+    warped = warp_ortho(ortho, frame_to_ortho(entry["homography"], entry["geo"], ortho), panel, frame)
+    panels = [off.resize((panel, panel), Image.LANCZOS), on.resize((panel, panel), Image.LANCZOS), warped]
+    captions = ["overlay off", "overlay on", "BD ORTHO 2022 (IGN), warped to the ground plane"]
+    panel_top = HEADER_HEIGHT + HEADER_GAP
+    width = MARGIN + 3 * panel + 2 * GAP + MARGIN
+    height = panel_top + panel + CAPTION_GAP + CAPTION_HEIGHT + BOTTOM_MARGIN
+    canvas = Image.new("RGB", (width, height), BACKGROUND)
+    draw = ImageDraw.Draw(canvas)
+    draw.text((MARGIN, 14),
+              f"Sedan parking overlay (WP1149), {entry['shot']}: overlay off | overlay on | "
+              f"BD ORTHO 2022 (IGN), {entry['date']}",
+              fill=HEADER_COLOR, font=ImageFont.load_default(20))
+    font = ImageFont.load_default(16)
+    for index, (image, caption) in enumerate(zip(panels, captions)):
+        x = MARGIN + index * (panel + GAP)
+        canvas.paste(image, (x, panel_top))
+        draw.text((x, panel_top + panel + CAPTION_GAP), caption, fill=CAPTION_COLOR, font=font)
+    return canvas
+
+
+def execute_plan(plan, panel, crop, ortho_panel, inputs):
     for directory in sorted({os.path.dirname(entry["target"]) for entry in plan}):
         os.makedirs(directory, exist_ok=True)
+    ortho = None
     for entry in plan:
         if entry["kind"] == "copy":
             shutil.copyfile(entry["source"], entry["target"])
+        elif entry["kind"] == "ortho":
+            if ortho is None:
+                ortho = read_ortho(Path(inputs) / ORTHO_PATH)
+            build_ortho_compare(entry, ortho, ortho_panel).save(entry["target"])
         else:
-            build_composite(entry["shot"], entry["date"], panel, crop, entry["kind"] == "crop").save(entry["target"])
+            build_composite(entry, panel, crop).save(entry["target"])
     return [entry["target"] for entry in plan]
 
 
@@ -147,23 +314,29 @@ def sha256_file(path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--run", required=True)
     parser.add_argument("--viewer-dir", required=True)
     parser.add_argument("--date", required=True)
-    parser.add_argument("--version", default="v1")
+    parser.add_argument("--version", default=DEFAULT_VERSION)
     parser.add_argument("--top-level", default=DEFAULT_TOP_LEVEL)
+    parser.add_argument("--inputs", default=None, help="inputs-v2 directory (default: next to the run directory)")
     parser.add_argument("--panel", type=int, default=1600)
+    parser.add_argument("--ortho-panel", type=int, default=1200)
     parser.add_argument("--crop", type=int, default=760)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     receipt = load_receipt(args.run)
     top_level = tuple(name.strip() for name in args.top_level.split(",") if name.strip())
-    known = {shot["shot"] for shot in receipt["shots"]}
+    known = {shot["shot"] for shot in receipt["shots"]} | {ORTHO_COMPARE}
     for name in top_level:
         if name not in known:
             parser.error(f"top-level shot not found in proof receipt: {name}")
-    plan = plan_targets(receipt, args.viewer_dir, args.version, args.date, top_level)
+    try:
+        plan = plan_targets(receipt, args.run, args.viewer_dir, args.version, args.date, top_level)
+    except ComposeError as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return 2
     if args.dry_run:
         for entry in plan:
             print(f"would write: {entry['target']}")
@@ -173,7 +346,11 @@ def main(argv=None):
         for path in existing:
             print(f"exists: {path}")
         return 2
-    for target in execute_plan(plan, args.panel, args.crop):
+    inputs = args.inputs or default_inputs(args.run)
+    if any(entry["kind"] == "ortho" for entry in plan) and not os.path.exists(Path(inputs) / ORTHO_PATH):
+        print(f"refused: ortho not found: {Path(inputs) / ORTHO_PATH}", file=sys.stderr)
+        return 2
+    for target in execute_plan(plan, args.panel, args.crop, args.ortho_panel, inputs):
         print(f"{target} {sha256_file(target)}")
     return 0
 

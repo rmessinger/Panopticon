@@ -6,12 +6,14 @@ from scripts.geo.sedan_bridges_inputs import to_utm
 from scripts.geo.sedan_trees_inputs import to_wgs84
 from scripts.geo.sedan_lot_road_clipping import (
     Lot,
+    Road,
     clip_roads,
     parse_coordinate,
     read_bridge_endpoints,
     read_lots,
     read_roads,
     receipt_record,
+    road_runs,
     write_roads,
 )
 
@@ -120,6 +122,18 @@ class RoadReadWriteTests(unittest.TestCase):
             "    </Folder>", "    <Extra/>\n    </Folder>")
         with self.assertRaises(ValueError):
             read_roads(text)
+
+
+class RoadRunsTests(unittest.TestCase):
+    def test_crossing_square_gives_out_in_out_runs_with_chord_inside(self):
+        road = Road("crossing", {}, [token_for(*P(-50, 50)), token_for(*P(150, 50))])
+        runs = road_runs(road, [square_lot("lot", 0, 0, 100, 100)])
+        self.assertEqual([False, True, False], [inside for inside, _ in runs])
+        inside_length = sum(
+            sum(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 for a, b in zip(points, points[1:]))
+            for inside, points in runs if inside)
+        self.assertAlmostEqual(100.0, inside_length, delta=0.2)
+        self.assertEqual(3, len(runs[1][1][0]))
 
 
 class LotAndBridgeReadingTests(unittest.TestCase):
