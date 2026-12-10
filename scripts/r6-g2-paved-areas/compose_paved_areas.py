@@ -5,10 +5,15 @@ Reads receipts/renders.json. For every ordinary shot it writes an off-versus-on 
 changed-area composite, and copies of the off, on, bare-off, bare-on and gate-mask frames.
 
 Every top-down shot (name starts with "topdown-", one per overlay) gets only the raw frame copies,
-under frames/r6-g2-paved-areas-<version>/topdown/, plus an ortho triptych (overlay off, overlay on,
-the 2022 BD ORTHO warped to the frame through the shot's ground control points). The triptychs are
-also laid out on one contact sheet. lot-topdown gets a top-level ortho compare when named in
---top-level.
+under frames/r6-g2-paved-areas-<version>/topdown/, plus an ortho triptych: overlay off, overlay on,
+and the 2022 BD ORTHO. The triptychs are also laid out on one contact sheet. lot-topdown gets a
+top-level ortho compare when named in --top-level.
+
+The ortho is warped piecewise affine over the proof's control lattice. The proof projects 50 game
+unit ground points at their terrain height, so one homography cannot describe the frame. Each lattice
+cell gives two triangles; each triangle maps frame pixels to world X, Y affinely, and the world point
+goes to ortho pixels through the UTM georeference. Frame pixels that no triangle covers stay black.
+A cell whose triangle flips or degenerates is refused, and so is a shot with no complete cell.
 
 The occlusion diagnostic (<run>/frames/occlusion-diagnostic.png) is copied into the frames
 directory, never to top level. A missing diagnostic refuses the job.
@@ -16,9 +21,9 @@ directory, never to top level. A missing diagnostic refuses the job.
 Placement: --top-level names go to the viewer directory, everything else to
 frames/r6-g2-paved-areas-<version>/.
 
-The script refuses to overwrite any target (exit 2, lists the existing paths), refuses a missing
-diagnostic or a shot without ground control points (exit 2, nothing written), and refuses a fit whose
-residual exceeds 2 px RMS. --dry-run prints the plan. Successful writes report each path and SHA-256.
+The script refuses to overwrite any target (exit 2, lists the existing paths) and refuses any
+job whose plan fails validation (exit 2, nothing written). --dry-run prints the plan. Successful
+writes report each path and its SHA-256, and each triptych prints its cells and frame coverage.
 
 Usage:
     python3 scripts/r6-g2-paved-areas/compose_paved_areas.py
@@ -59,7 +64,6 @@ ORTHO_COMPARE = "ortho-compare"
 LOT_TOP_SHOT = "lot-topdown"
 TOPDOWN_PREFIX = "topdown-"
 ORTHO_PATH = "prepared/sedan-ortho-32631.tif"
-ORTHO_RMS_LIMIT_PX = 2.0
 OCCLUSION_SOURCE = "occlusion-diagnostic.png"
 FRAME_KINDS = (("paved-off", "off"), ("paved-on", "on"), ("bare-off", "bareOff"), ("bare-on", "bareOn"))
 CELL_WIDTH = 600
@@ -70,6 +74,12 @@ SHEET_MARGIN = 8
 SHEET_GUTTER = 8
 SHEET_HEADER = 56
 LABEL_HEIGHT = 22
+LATTICE_STEP = 50.0
+LATTICE_TOLERANCE = 1e-3
+UV_CONFLICT_PX = 0.5
+DEGENERATE_AREA_PX = 1e-6
+INSIDE_EPSILON = 1e-9
+CONTROL_KEYS = ("x", "y", "u", "v")
 
 
 class ComposeError(Exception):
@@ -102,52 +112,6 @@ def sheet_name(version, date):
     return f"trackr-{TRACK}-topdown-ortho-sheet-{version}-{date}.png"
 
 
-def normalisation(points):
-    mean = points.mean(axis=0)
-    spread = np.sqrt(((points - mean) ** 2).sum(axis=1)).mean()
-    if spread == 0:
-        raise ComposeError("ground control points are all identical")
-    scale = np.sqrt(2.0) / spread
-    return np.array([[scale, 0.0, -scale * mean[0]], [0.0, scale, -scale * mean[1]], [0.0, 0.0, 1.0]])
-
-
-def apply_homography(matrix, points):
-    homogeneous = np.column_stack([points, np.ones(len(points))]) @ matrix.T
-    return homogeneous[:, :2] / homogeneous[:, 2:3]
-
-
-def fit_homography(frame_points, world_points):
-    """Least-squares homography from frame pixels to world XY, with Hartley normalisation."""
-    uv = np.asarray(frame_points, dtype=float)
-    xy = np.asarray(world_points, dtype=float)
-    if len(uv) < 4:
-        raise ComposeError("at least four ground control points are required")
-    tu, tx = normalisation(uv), normalisation(xy)
-    pu, px = apply_homography(tu, uv), apply_homography(tx, xy)
-    rows, rhs = [], []
-    for (u, v), (x, y) in zip(pu, px):
-        rows.append([u, v, 1, 0, 0, 0, -x * u, -x * v])
-        rhs.append(x)
-        rows.append([0, 0, 0, u, v, 1, -y * u, -y * v])
-        rhs.append(y)
-    matrix = np.asarray(rows)
-    if np.linalg.matrix_rank(matrix) < 8:
-        raise ComposeError("ground control points are degenerate")
-    solution = np.linalg.lstsq(matrix, np.asarray(rhs), rcond=None)[0]
-    normalised = np.append(solution, 1.0).reshape(3, 3)
-    homography = np.linalg.inv(tx) @ normalised @ tu
-    return homography / homography[2, 2]
-
-
-def residual_px_rms(homography, frame_points, world_points):
-    predicted = apply_homography(np.linalg.inv(homography), np.asarray(world_points, dtype=float))
-    error = predicted - np.asarray(frame_points, dtype=float)
-    return float(np.sqrt((error ** 2).sum(axis=1).mean()))
-
-
-CONTROL_KEYS = ("x", "y", "u", "v")
-
-
 def control_point_values(point):
     """Control point values keyed by lower-case name; the proof may write X, Y, U, V in capitals."""
     lowered = {str(key).lower(): value for key, value in point.items()}
@@ -157,54 +121,140 @@ def control_point_values(point):
     return lowered
 
 
-def shot_homography(shot):
-    points = shot.get("groundControlPoints")
-    if not points:
-        raise ComposeError(f"shot {shot['shot']} has no groundControlPoints")
-    values = [control_point_values(point) for point in points]
-    frame = [(value["u"], value["v"]) for value in values]
-    world = [(value["x"], value["y"]) for value in values]
-    homography = fit_homography(frame, world)
-    rms = residual_px_rms(homography, frame, world)
-    if rms > ORTHO_RMS_LIMIT_PX:
-        raise ComposeError(f"shot {shot['shot']} ground control fit residual {rms:.3f} px RMS exceeds "
-                           f"{ORTHO_RMS_LIMIT_PX} px")
-    return homography
+def signed_area(points):
+    (x1, y1), (x2, y2), (x3, y3) = points
+    return 0.5 * ((x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1))
 
 
-def frame_to_ortho(homography, geo, ortho):
-    """Frame pixels to ortho pixels: world to UTM (geo), then UTM to the ortho georeference."""
-    origin_e, origin_n = geo["originEasting"], geo["originNorthing"]
-    scale = geo["metersPerGameUnit"]
-    world_to_utm = np.array([[scale, 0.0, origin_e], [0.0, scale, origin_n], [0.0, 0.0, 1.0]])
-    utm_to_ortho = np.array([[1.0 / ortho.dx, 0.0, -ortho.x0 / ortho.dx],
-                             [0.0, -1.0 / ortho.dy, ortho.y0 / ortho.dy],
-                             [0.0, 0.0, 1.0]])
-    return utm_to_ortho @ world_to_utm @ homography
+def lattice_grid(shot, step):
+    """Control points indexed by lattice cell: (i, j) -> (u, v), with i = X / step and j = Y / step."""
+    grid = {}
+    for point in shot["groundControlPoints"]:
+        values = control_point_values(point)
+        x, y = float(values["x"]), float(values["y"])
+        i, j = round(x / step), round(y / step)
+        if abs(x / step - i) > LATTICE_TOLERANCE or abs(y / step - j) > LATTICE_TOLERANCE:
+            raise ComposeError(f"shot {shot['shot']}: control point ({x}, {y}) is off the {step:g} unit lattice")
+        uv = (float(values["u"]), float(values["v"]))
+        previous = grid.get((i, j))
+        if previous is not None and math.hypot(previous[0] - uv[0], previous[1] - uv[1]) > UV_CONFLICT_PX:
+            raise ComposeError(f"shot {shot['shot']}: lattice point at ({i * step:g}, {j * step:g}) "
+                               f"has two frame positions")
+        grid[(i, j)] = uv
+    return grid
 
 
-def perspective_coefficients(frame_to_ortho_matrix, panel, frame):
-    """PIL PERSPECTIVE coefficients mapping output (panel) pixels to ortho pixels."""
-    scale = frame / panel
-    matrix = frame_to_ortho_matrix @ np.diag([scale, scale, 1.0])
-    matrix = matrix / matrix[2, 2]
-    return tuple(float(value) for value in (matrix[0, 0], matrix[0, 1], matrix[0, 2],
-                                            matrix[1, 0], matrix[1, 1], matrix[1, 2],
-                                            matrix[2, 0], matrix[2, 1]))
+def lattice_triangles(shot, step=LATTICE_STEP):
+    """Two triangles per complete lattice cell, each with its frame-to-world affine map.
+
+    Returns (triangles, cells). Refuses a shot with no complete cell, a degenerate triangle, or a
+    triangle whose orientation differs from the majority (a flipped cell).
+    """
+    grid = lattice_grid(shot, step)
+    records = []
+    for i, j in sorted(grid):
+        quad = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+        if not all(corner in grid for corner in quad):
+            continue
+        for indices in (quad[0:3], [quad[0], quad[2], quad[3]]):
+            frame = np.array([grid[index] for index in indices], dtype=float)
+            world = np.array([(index[0] * step, index[1] * step) for index in indices], dtype=float)
+            records.append(((i * step, j * step), frame, world))
+    if not records:
+        raise ComposeError(f"shot {shot['shot']}: no complete lattice cell (needs four control points "
+                           f"on a {step:g} unit cell)")
+    signs = []
+    for cell, frame, world in records:
+        frame_area = signed_area(frame)
+        if abs(frame_area) < DEGENERATE_AREA_PX:
+            raise ComposeError(f"shot {shot['shot']}: cell at ({cell[0]:g}, {cell[1]:g}) projects to a "
+                               f"degenerate triangle")
+        signs.append(1 if frame_area * signed_area(world) > 0 else -1)
+    reference = 1 if signs.count(1) >= signs.count(-1) else -1
+    triangles = []
+    for (cell, frame, world), sign in zip(records, signs):
+        if sign != reference:
+            raise ComposeError(f"shot {shot['shot']}: cell at ({cell[0]:g}, {cell[1]:g}) projects to a flipped "
+                               f"triangle; top-down cells must stay upright")
+        affine = np.linalg.solve(np.column_stack([frame, np.ones(3)]), world)
+        triangles.append({"frame": frame, "affine": affine})
+    return triangles, len(records) // 2
 
 
-def warp_ortho(ortho, frame_to_ortho_matrix, panel, frame):
-    image = Image.fromarray(ortho.pixels)
-    coefficients = perspective_coefficients(frame_to_ortho_matrix, panel, frame)
-    return image.transform((panel, panel), Image.Transform.PERSPECTIVE, coefficients,
-                           resample=Image.Resampling.BICUBIC)
+def barycentric_inside(gx, gy, frame):
+    (x1, y1), (x2, y2), (x3, y3) = frame
+    determinant = (y2 - y3) * (x1 - x3) + (x3 - x2) * (y1 - y3)
+    l1 = ((y2 - y3) * (gx - x3) + (x3 - x2) * (gy - y3)) / determinant
+    l2 = ((y3 - y1) * (gx - x3) + (x1 - x3) * (gy - y3)) / determinant
+    l3 = 1.0 - l1 - l2
+    return (l1 >= -INSIDE_EPSILON) & (l2 >= -INSIDE_EPSILON) & (l3 >= -INSIDE_EPSILON)
+
+
+def locate_world(triangles, u, v):
+    """World (X, Y) of a frame point through the triangle that contains it, or None."""
+    for triangle in triangles:
+        if barycentric_inside(np.asarray(u, float), np.asarray(v, float), triangle["frame"]):
+            world = np.array([u, v, 1.0]) @ triangle["affine"]
+            return float(world[0]), float(world[1])
+    return None
+
+
+def sample_ortho(ortho, geo, world):
+    """Bilinear ortho colours for world (X, Y) rows, through the UTM georeference. Outside is black."""
+    easting = geo["originEasting"] + world[:, 0] * geo["metersPerGameUnit"]
+    northing = geo["originNorthing"] + world[:, 1] * geo["metersPerGameUnit"]
+    height, width = ortho.pixels.shape[:2]
+    col = (easting - ortho.x0) / ortho.dx - 0.5
+    row = (ortho.y0 - northing) / ortho.dy - 0.5
+    valid = (col >= 0) & (col <= width - 1) & (row >= 0) & (row <= height - 1)
+    col = np.clip(col, 0, width - 1)
+    row = np.clip(row, 0, height - 1)
+    c0 = np.floor(col).astype(int)
+    r0 = np.floor(row).astype(int)
+    c1 = np.minimum(c0 + 1, width - 1)
+    r1 = np.minimum(r0 + 1, height - 1)
+    fc = (col - c0)[:, None]
+    fr = (row - r0)[:, None]
+    pixels = ortho.pixels
+    top = pixels[r0, c0] * (1 - fc) + pixels[r0, c1] * fc
+    bottom = pixels[r1, c0] * (1 - fc) + pixels[r1, c1] * fc
+    colours = top * (1 - fr) + bottom * fr
+    colours[~valid] = 0
+    return colours
+
+
+def warp_ortho(triangles, geo, ortho, frame_size):
+    """Frame-sized ortho warp, piecewise affine over the triangles. Returns (image, covered share)."""
+    rgb = np.zeros((frame_size, frame_size, 3), dtype=np.float32)
+    covered = np.zeros((frame_size, frame_size), dtype=bool)
+    for triangle in triangles:
+        frame = triangle["frame"]
+        x0 = max(int(math.floor(frame[:, 0].min())), 0)
+        x1 = min(int(math.ceil(frame[:, 0].max())), frame_size - 1)
+        y0 = max(int(math.floor(frame[:, 1].min())), 0)
+        y1 = min(int(math.ceil(frame[:, 1].max())), frame_size - 1)
+        if x1 < x0 or y1 < y0:
+            continue
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+        inside = barycentric_inside(gx, gy, frame)
+        if not inside.any():
+            continue
+        px, py = gx[inside], gy[inside]
+        world = np.column_stack([px, py, np.ones_like(px)]) @ triangle["affine"]
+        rows = np.rint(py - 0.5).astype(int)
+        cols = np.rint(px - 0.5).astype(int)
+        rgb[rows, cols] = sample_ortho(ortho, geo, world)
+        covered[rows, cols] = True
+    image = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
+    return image, float(covered.mean())
 
 
 def copy_entries(shot, run, target_dir, version, date):
     name = shot["shot"]
     sources = [(kind, shot["frames"][key]["path"]) for kind, key in FRAME_KINDS]
     sources.append(("gate-masks", os.path.join(run, "frames", f"{name}-gate-masks.png")))
-    return [{"kind": "copy", "source": source, "target": os.path.join(target_dir, f"{name}-{kind}-{version}-{date}.png")}
+    return [{"kind": "copy", "source": source,
+             "target": os.path.join(target_dir, f"{name}-{kind}-{version}-{date}.png")}
             for kind, source in sources]
 
 
@@ -231,9 +281,12 @@ def find_shot(receipt, name):
 
 
 def ortho_plan(shot, geo, target, date):
+    if not shot.get("groundControlPoints"):
+        raise ComposeError(f"shot {shot['shot']} has no groundControlPoints")
+    triangles, cells = lattice_triangles(shot)
     return {"kind": "ortho", "shot": shot["shot"], "off": shot["frames"]["off"]["path"],
             "on": shot["frames"]["on"]["path"], "date": date, "target": target,
-            "homography": shot_homography(shot), "geo": geo}
+            "triangles": triangles, "cells": cells, "geo": geo}
 
 
 def plan_targets(receipt, run, viewer_dir, version, date, top_level):
@@ -319,12 +372,13 @@ def build_composite(entry, panel, crop_side):
 
 
 def ortho_panels(entry, ortho, panel):
-    """The three panels of a triptych: overlay off, overlay on, and the warped BD ORTHO."""
+    """The three panels of a triptych and the frame coverage share of the warped ortho."""
     off = Image.open(entry["off"]).convert("RGB")
     on = Image.open(entry["on"]).convert("RGB")
-    frame = off.size[0]
-    warped = warp_ortho(ortho, frame_to_ortho(entry["homography"], entry["geo"], ortho), panel, frame)
-    return [off.resize((panel, panel), Image.LANCZOS), on.resize((panel, panel), Image.LANCZOS), warped]
+    warped, share = warp_ortho(entry["triangles"], entry["geo"], ortho, off.size[0])
+    panels = [off.resize((panel, panel), Image.LANCZOS), on.resize((panel, panel), Image.LANCZOS),
+              warped.resize((panel, panel), Image.LANCZOS)]
+    return panels, share
 
 
 def triptych(panels, shot_name, date, panel):
@@ -347,7 +401,8 @@ def triptych(panels, shot_name, date, panel):
 
 
 def build_ortho_compare(entry, ortho, panel):
-    return triptych(ortho_panels(entry, ortho, panel), entry["shot"], entry["date"], panel)
+    panels, _ = ortho_panels(entry, ortho, panel)
+    return triptych(panels, entry["shot"], entry["date"], panel)
 
 
 def sheet_layout(count):
@@ -394,7 +449,8 @@ def execute_plan(plan, panel, crop, ortho_panel, inputs):
         elif kind == "ortho":
             if ortho is None:
                 ortho = read_ortho(Path(inputs) / ORTHO_PATH)
-            panels = ortho_panels(entry, ortho, ortho_panel)
+            panels, share = ortho_panels(entry, ortho, ortho_panel)
+            print(f"coverage {entry['shot']}: cells {entry['cells']}, frame coverage {100 * share:.1f}%")
             triptych(panels, entry["shot"], entry["date"], ortho_panel).save(entry["target"])
             if entry["shot"].startswith(TOPDOWN_PREFIX):
                 thumbnails[entry["shot"]] = [image.resize((PANEL_WIDTH, PANEL_WIDTH), Image.LANCZOS)
