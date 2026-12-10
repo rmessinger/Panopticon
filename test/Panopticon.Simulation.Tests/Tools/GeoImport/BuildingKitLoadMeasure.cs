@@ -44,16 +44,113 @@ internal static class BuildingKitLoadMeasure
         var output = Environment.GetEnvironmentVariable(BuildingKitLoadMeasureFactAttribute.OutputVariable)?.Trim();
         var label = Environment.GetEnvironmentVariable(BuildingKitLoadMeasureFactAttribute.LabelVariable)?.Trim();
         var frames = Environment.GetEnvironmentVariable(BuildingKitLoadMeasureFactAttribute.FramesVariable)?.Trim();
+        var baseline = Environment.GetEnvironmentVariable(BuildingKitLoadMeasureFactAttribute.BaselineVariable)?.Trim();
 
         Assert.False(string.IsNullOrWhiteSpace(package), $"Missing {BuildingKitLoadMeasureFactAttribute.PackageVariable}.");
         Assert.False(string.IsNullOrWhiteSpace(output), $"Missing {BuildingKitLoadMeasureFactAttribute.OutputVariable}.");
         Assert.False(File.Exists(output!), $"Refusing to overwrite the existing measurement sample: {output}.");
 
-        var sample = Measure(package!, label, frames);
+        object sample = string.IsNullOrWhiteSpace(baseline)
+            ? Measure(package!, label, frames)
+            : MeasurePaired(baseline, package!, label, frames);
 
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output!))!);
         File.WriteAllText(output!, JsonSerializer.Serialize(sample, options));
+    }
+
+    private static PairedLoadSample MeasurePaired(string baseline, string target, string? label, string? frames)
+    {
+        const int alternationCount = 4;
+        var orders = new string[alternationCount];
+        var baselineLoads = new double[alternationCount];
+        var targetLoads = new double[alternationCount];
+        var gpuAfterFirst = new long?[alternationCount];
+        var gpuAfterSecond = new long?[alternationCount];
+        var cameraSamples = Cameras.Select(camera => new PairedCameraSample(
+            camera.Name,
+            new double[alternationCount],
+            new double[alternationCount],
+            new double[alternationCount],
+            new double[alternationCount],
+            new int[alternationCount],
+            new int[alternationCount])).ToArray();
+        var userData = Path.Combine(Path.GetTempPath(), "opencode", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(userData);
+        try
+        {
+            using var game = new Game(
+                InstalledFilesTestData.GetInstallation(SageGame.CncGenerals),
+                preferredBackend: null,
+                new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userData },
+                window: null);
+
+            for (var alternation = 0; alternation < alternationCount; alternation++)
+            {
+                var baselineFirst = alternation % 2 == 0;
+                orders[alternation] = baselineFirst ? "baseline" : "target";
+                var firstPackage = baselineFirst ? baseline : target;
+                var secondPackage = baselineFirst ? target : baseline;
+                var firstStart = Stopwatch.GetTimestamp();
+                game.LoadMap(firstPackage, [], GameType.SinglePlayer);
+                var firstLoadMs = ElapsedMs(firstStart);
+                gpuAfterFirst[alternation] = GpuAllocatedBytes(game.GraphicsDevice);
+                MeasurePairedCameras(game, cameraSamples, alternation, baselineFirst, frames, label, "first");
+
+                var secondStart = Stopwatch.GetTimestamp();
+                game.LoadMap(secondPackage, [], GameType.SinglePlayer);
+                var secondLoadMs = ElapsedMs(secondStart);
+                gpuAfterSecond[alternation] = GpuAllocatedBytes(game.GraphicsDevice);
+                MeasurePairedCameras(game, cameraSamples, alternation, !baselineFirst, frames, label, "second");
+
+                if (baselineFirst)
+                {
+                    baselineLoads[alternation] = firstLoadMs;
+                    targetLoads[alternation] = secondLoadMs;
+                }
+                else
+                {
+                    targetLoads[alternation] = firstLoadMs;
+                    baselineLoads[alternation] = secondLoadMs;
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(userData, true);
+        }
+
+        return new PairedLoadSample(label, target, baseline, DateTimeOffset.Now, alternationCount,
+            orders, new PairedLoads(baselineLoads, targetLoads), gpuAfterFirst, gpuAfterSecond, cameraSamples);
+    }
+
+    private static void MeasurePairedCameras(
+        Game game,
+        IReadOnlyList<PairedCameraSample> samples,
+        int alternation,
+        bool baseline,
+        string? frames,
+        string? label,
+        string phase)
+    {
+        var fileStem = $"{(string.IsNullOrWhiteSpace(label) ? "package" : label)}-{alternation + 1}-{phase}";
+        for (var index = 0; index < Cameras.Length; index++)
+        {
+            var measured = MeasureCamera(game, Cameras[index], frames, fileStem);
+            var sample = samples[index];
+            if (baseline)
+            {
+                sample.BaselineMedianFrameMs[alternation] = measured.MedianFrameMs;
+                sample.BaselineP95FrameMs[alternation] = measured.P95FrameMs;
+                sample.BaselineDrawCalls[alternation] = measured.DrawCalls;
+            }
+            else
+            {
+                sample.TargetMedianFrameMs[alternation] = measured.MedianFrameMs;
+                sample.TargetP95FrameMs[alternation] = measured.P95FrameMs;
+                sample.TargetDrawCalls[alternation] = measured.DrawCalls;
+            }
+        }
     }
 
     private static LoadSample Measure(string package, string? label, string? frames)
@@ -419,4 +516,27 @@ internal static class BuildingKitLoadMeasure
         long WorkingSetAfterLoadBytes,
         long PeakWorkingSetBytes,
         IReadOnlyList<CameraSample> Cameras);
+
+    private sealed record PairedLoads(IReadOnlyList<double> BaselineMs, IReadOnlyList<double> TargetMs);
+
+    private sealed record PairedCameraSample(
+        string Name,
+        double[] BaselineMedianFrameMs,
+        double[] TargetMedianFrameMs,
+        double[] BaselineP95FrameMs,
+        double[] TargetP95FrameMs,
+        int[] BaselineDrawCalls,
+        int[] TargetDrawCalls);
+
+    private sealed record PairedLoadSample(
+        string? Label,
+        string Package,
+        string BaselinePackage,
+        DateTimeOffset GeneratedAtLocal,
+        int Alternations,
+        IReadOnlyList<string> Order,
+        PairedLoads Loads,
+        IReadOnlyList<long?> GpuAfterFirstLoadBytes,
+        IReadOnlyList<long?> GpuAfterSecondLoadBytes,
+        IReadOnlyList<PairedCameraSample> Cameras);
 }
