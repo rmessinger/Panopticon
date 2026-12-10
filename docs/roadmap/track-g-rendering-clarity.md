@@ -87,4 +87,4 @@ Hard dependencies are in the phase table above; these are the coordination notes
 - G12 reuses G7's pack storage pattern and mip builder and C3's PBR lighting terms. Track R
   generated buildings (R §5.4.1) can draw from the same CC0 material sources.
 - G13's view-mode seam is reusable by the [Track M](track-m-mass-battle.md) M5 spectator view;
-  [Track R](track-r-real-world-maps.md) R6 curvature applies to its horizon.
+  [Track R](track-r-real-world-maps.md) R7 curvature applies to its horizon.

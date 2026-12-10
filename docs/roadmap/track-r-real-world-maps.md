@@ -38,7 +38,8 @@ bathymetry, or scanned historical maps) take the next phase number.
 | R3. Map package output | Populate the H2 map interchange and write chunked terrain, generated assets, vector-derived layers, provenance, and diagnostics through H3 (sub-phase `B4b-7`). Also owns the deferred structure object placement, bridges, and building heights ([§5.4](deep-dives/r-real-world-maps.md#54-real-world-structures)). | A generated map writes and reloads as an H3 package with its provenance and layers intact. | In progress (WI-R3-01 done; B4b-7 blocked on H2/H3/B4a-5) | R2, B4a, H3 |
 | R4. WorldBuilder import workflow | Add transactional import, preview, cancellation, report display, and edit/save/reload in WorldBuilder on H6 (sub-phase `B4b-8`). | An import is one undoable transaction, cancellation leaves the session unchanged, and the result saves and reloads. | Done | R3, H6 |
 | R5. Validation and scale proof | Package and engine round-trips, one operator-supplied control-point proof, and B1 measurements (sub-phase `B4b-9`). | One operator-supplied area matches its control points within declared tolerances, round-trips through WorldBuilder, and plays; B1 records import time and peak memory. | Not started | R4 |
-| R6. Earth curvature | Later goal: observer-relative curvature drop with atmospheric refraction for line of sight and detection, then camera-relative terrain and object rendering and long-range ballistics; terrain and payload stay planar ([§4.1](deep-dives/r-real-world-maps.md#41-earth-curvature-r6-later-goal)). | On a map spanning tens of kilometres, line of sight between two points matches the curved-Earth answer within tolerance, and the rendered horizon agrees with it; with the option off, behaviour is unchanged. | Not started | R5 |
+| R6. Real-world map detail | Bring generated real-world maps to visual parity with the source area on the pinned Sedan proof: water, vegetation, native roads, sidewalks, paved areas (parking lots and squares), bridges, textured and detailed buildings, and shadows. | The Sedan package shows each feature class in the installed engine with independently reviewed captures against the pinned 2022 ortho. Every feature is opt-in, and packages without it stay byte-identical. | In progress | R5 |
+| R7. Earth curvature | Later goal: observer-relative curvature drop with atmospheric refraction for line of sight and detection, then camera-relative terrain and object rendering and long-range ballistics; terrain and payload stay planar ([§4.1](deep-dives/r-real-world-maps.md#41-earth-curvature-r7-later-goal)). | On a map spanning tens of kilometres, line of sight between two points matches the curved-Earth answer within tolerance, and the rendered horizon agrees with it; with the option off, behaviour is unchanged. | Not started | R6 |
 
 ## Phase resources
 
@@ -49,7 +50,14 @@ bathymetry, or scanned historical maps) take the next phase number.
 | R3 | [§6](deep-dives/r-real-world-maps.md#6-h2h3-and-worldbuilder-boundary) | [§10.1](deep-dives/r-real-world-maps.md#10-architecture-diagrams) | procedural building investigation [`WI-R3-01`](https://projects.reid-corp.com/work_packages/842); other cards wait for H2/H3 and B4a-5 |
 | R4 | [§6](deep-dives/r-real-world-maps.md#6-h2h3-and-worldbuilder-boundary) | [§10.2](deep-dives/r-real-world-maps.md#10-architecture-diagrams) | none until H6 |
 | R5 | [§8](deep-dives/r-real-world-maps.md#8-determinism-and-validation) | none | none until R4 |
-| R6 | [§4.1](deep-dives/r-real-world-maps.md#41-earth-curvature-r6-later-goal) | none yet | none until R5 |
+| R6 | Track phase definition | none yet | R5 |
+| R7 | [§4.1](deep-dives/r-real-world-maps.md#41-earth-curvature-r7-later-goal) | none yet | none until R6 |
+
+## R6 split and tickets
+
+R6 was split from R5 on 2026-12-09. Groups merged before the split carry “R5 group 6” to “R5 group 15” PR titles; new R6 groups number from group 1.
+
+R6 OpenProject tickets: #1072, #1073, #1074, #1075, #1076, #1080, #1081, #1082, #1096, #1097, #1143, #1146, #1147, #1149, #1150, #1151. R6 is phase #1152; R7 is phase #1153.
 
 ## Cross-track dependencies
 
@@ -57,7 +65,7 @@ bathymetry, or scanned historical maps) take the next phase number.
   interchange; R4 builds on H6's WorldBuilder read/write integration. The importer targets the
   interchange boundary instead of either storage implementation.
 - R5 records its import time and peak memory through [B1](track-b-scale.md).
-- R6 changes line of sight and detection that [Track W](track-w-western-front.md) W3a uses for
+- R7 changes line of sight and detection that [Track W](track-w-western-front.md) W3a uses for
   multi-kilometre observation and artillery.
 - [Track W](track-w-western-front.md) W3a (Sedan 1870) and W3b (Somme sector) consume the R2
   payload (`WI-B4b-18`) and R1 types (`WI-B4b-06`, `WI-B4b-16`); W3a owns the topology builder.

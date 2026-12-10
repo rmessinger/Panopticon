@@ -1,6 +1,6 @@
 # Deep Dive: Geospatial Map Generation
 
-> Expands phases R1 to R6 of [Track R: Real-World Maps](../track-r-real-world-maps.md)
+> Expands phases R1 to R7 of [Track R: Real-World Maps](../track-r-real-world-maps.md)
 > (formerly Track B phase B4b; sub-phase labels and card IDs keep the B4b prefix). Part of the
 > [Large-Scale RTS Roadmap](../README.md).
 >
@@ -58,7 +58,7 @@ Out of scope:
 - Google basemap imagery, Google 3D terrain, and data traced or digitized from them (§2);
 - automatically inferring object definitions from arbitrary feature names;
 - globe-scale coordinates (a spherical or Earth-centred world frame); Earth curvature on the
-  planar map is a later goal (R6, §4.1);
+  planar map is a later goal (R7, §4.1);
 - reconstructing buildings from imagery or from surface-model (DSM) elevation;
 - OpenStreetMap data until an ODbL decision is recorded;
 - merging a changed source dataset into arbitrary hand edits;
@@ -231,7 +231,7 @@ Supported coordinate systems:
 A custom central meridian lets one import cover several UTM zones, such as the whole Western Front
 (about 5 degrees of longitude, under 0.05% scale error at the edges). Import fails when the point
 scale error `|k/k0 - 1|` at any extent corner or edge midpoint exceeds `maxScaleError` (default
-0.001). Earth curvature is not applied before R6 (§4.1).
+0.001). Earth curvature is not applied before R7 (§4.1).
 
 Vertical datum is metadata only: the manifest records each source's datum (for example `EGM96`,
 `EGM2008`, or `unknown`), no geoid conversion runs, and sources that declare different known
@@ -292,9 +292,9 @@ may tighten either tolerance. Absolute vertical validation requires a declared v
 With `unknown`, the report marks absolute validation `not evaluated` and requires an explicit
 relative-elevation tolerance.
 
-### 4.1 Earth curvature (R6, later goal)
+### 4.1 Earth curvature (R7, later goal)
 
-R1 to R5 treat the projected map as flat. Curvature drop at distance `d` is `d^2 / (2 R_eff)`,
+R1 to R6 treat the projected map as flat. Curvature drop at distance `d` is `d^2 / (2 R_eff)`,
 with `R` 6,371 km and `R_eff = R / (1 - k)` for atmospheric refraction coefficient `k` (standard
 0.13):
 
@@ -309,7 +309,7 @@ Below about 5 km the drop is under the vertical tolerance of 1 m DEMs plus mark 
 observation and artillery lines of several kilometres, and any map spanning tens of kilometres,
 exceed it.
 
-R6 design constraints:
+R7 design constraints:
 
 - Curvature is observer-relative, so it is not baked into terrain heights: a drop baked relative
   to one origin is wrong for every other observer. Terrain chunks and the payload stay planar.
