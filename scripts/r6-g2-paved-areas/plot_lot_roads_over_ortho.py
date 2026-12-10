@@ -41,8 +41,13 @@ MAX_SIDE_PX = 1400
 SHEET_CELL_WIDTH = 520
 SHEET_COLUMNS = 4
 SHEET_GAP = 12
+SHEET_MARGIN = 8
 LEGEND_HEIGHT = 96
-TITLE_HEIGHT = 44
+TITLE_HEIGHT = 56
+TITLE_START_SIZE = 18
+TITLE_FLOOR_SIZE = 8
+TITLE_INSET = 10
+TITLE_LINE_PAD = 6
 ORTHO_PATH = "prepared/sedan-ortho-32631.tif"
 PARKING_PATH = "prepared/sedan-proof-parking.kml"
 SQUARES_PATH = "prepared/sedan-proof-pedestrian.kml"
@@ -234,47 +239,68 @@ def road_runs_for(entry, lots):
     return road_runs(entry["road"], lots)
 
 
-def title_font():
-    return ImageFont.load_default(18)
+def title_lines(lot, area, totals):
+    return [f"{lot.id}    area {area:,.0f} m2",
+            f"removed {totals['removed']:.1f} m    kept inside {totals['keptInside']:.1f} m    "
+            f"clipped {totals['clipped']:.1f} m"]
 
 
-def compose_panel(lot, image, area, totals):
-    text = (f"{lot.id}    area {area:,.0f} m2    removed {totals['removed']:.1f} m    "
-            f"kept inside {totals['keptInside']:.1f} m    clipped {totals['clipped']:.1f} m")
+def fitted_size(lines, max_width):
+    """Largest title font size, stepping down one size at a time, at which every line fits max_width."""
+    size = TITLE_START_SIZE
+    while size > TITLE_FLOOR_SIZE and any(
+            ImageFont.load_default(size).getlength(line) > max_width for line in lines):
+        size -= 1
+    return size
+
+
+def compose_panel(lines, image):
+    size = fitted_size(lines, image.width - 2 * TITLE_INSET)
+    font = ImageFont.load_default(size)
     canvas = Image.new("RGB", (image.width, image.height + TITLE_HEIGHT), BACKGROUND)
     canvas.paste(image, (0, TITLE_HEIGHT))
-    ImageDraw.Draw(canvas).text((10, 12), text, fill=TEXT, font=title_font())
+    draw = ImageDraw.Draw(canvas)
+    draw.text((TITLE_INSET, TITLE_LINE_PAD), lines[0], fill=TEXT, font=font)
+    draw.text((TITLE_INSET, TITLE_LINE_PAD + size + TITLE_LINE_PAD), lines[1], fill=TEXT, font=font)
     return canvas
 
 
-def contact_sheet(panels):
-    cells = []
-    for name, image in panels:
+def contact_sheet(cells):
+    """Cells are (title lines, untitled panel image). Titles share one font size that fits every cell."""
+    size = min(fitted_size(lines, SHEET_CELL_WIDTH) for lines, _ in cells)
+    font = ImageFont.load_default(size)
+    line_step = size + TITLE_LINE_PAD
+    header = line_step + size + TITLE_LINE_PAD
+    scaled = []
+    for lines, image in cells:
         if image.width > SHEET_CELL_WIDTH:
             factor = SHEET_CELL_WIDTH / image.width
             image = image.resize((SHEET_CELL_WIDTH, round(image.height * factor)), Image.LANCZOS)
-        cells.append((name, image))
-    rows = [cells[index:index + SHEET_COLUMNS] for index in range(0, len(cells), SHEET_COLUMNS)]
-    row_heights = [max(image.height for _, image in row) + 28 for row in rows]
-    width = SHEET_COLUMNS * SHEET_CELL_WIDTH + (SHEET_COLUMNS + 1) * SHEET_GAP
-    height = sum(row_heights) + (len(rows) + 1) * SHEET_GAP + LEGEND_HEIGHT
+        scaled.append((lines, image))
+    rows = [scaled[index:index + SHEET_COLUMNS] for index in range(0, len(scaled), SHEET_COLUMNS)]
+    row_heights = [header + max(image.height for _, image in row) for row in rows]
+    width = 2 * SHEET_MARGIN + SHEET_COLUMNS * SHEET_CELL_WIDTH + (SHEET_COLUMNS - 1) * SHEET_GAP
+    rows_height = sum(row_heights) + (len(rows) - 1) * SHEET_GAP
+    legend_y = SHEET_MARGIN + rows_height + SHEET_GAP
+    height = legend_y + LEGEND_HEIGHT + SHEET_MARGIN
     sheet = Image.new("RGB", (width, height), BACKGROUND)
     draw = ImageDraw.Draw(sheet)
-    font = ImageFont.load_default(14)
-    y = SHEET_GAP
+    y = SHEET_MARGIN
     for row, row_height in zip(rows, row_heights):
-        for column, (name, image) in enumerate(row):
-            x = SHEET_GAP + column * (SHEET_CELL_WIDTH + SHEET_GAP)
-            draw.text((x, y), name, fill=TEXT, font=font)
-            sheet.paste(image, (x, y + 22))
+        for column, (lines, image) in enumerate(row):
+            x = SHEET_MARGIN + column * (SHEET_CELL_WIDTH + SHEET_GAP)
+            draw.text((x, y), lines[0], fill=TEXT, font=font)
+            draw.text((x, y + line_step), lines[1], fill=TEXT, font=font)
+            sheet.paste(image, (x, y + header))
         y += row_height + SHEET_GAP
-    legend_y = y + SHEET_GAP
+    legend_font = ImageFont.load_default(14)
+    column_width = (width - 2 * SHEET_MARGIN) // 2
     for index, (label, colour) in enumerate(LEGEND):
         column, row = index % 2, index // 2
-        x = SHEET_GAP + column * (width // 2)
+        x = SHEET_MARGIN + column * column_width
         ly = legend_y + row * 22
         draw.rectangle([x, ly + 4, x + 14, ly + 18], fill=colour)
-        draw.text((x + 22, ly + 3), label, fill=TEXT, font=font)
+        draw.text((x + 22, ly + 3), label, fill=TEXT, font=legend_font)
     return sheet
 
 
@@ -311,10 +337,11 @@ def render(all_lots, selected, squares, roads, decisions, min_piece, ortho, out_
         image = draw_panel(lot, all_lots, squares, entries, ortho, full_size, final_size)
         area = polygon_area(lot.outer, lot.holes)
         totals, touching = lot_lengths(lot, entries)
-        composed = compose_panel(lot, image, area, totals)
+        lines = title_lines(lot, area, totals)
+        composed = compose_panel(lines, image)
         path = os.path.join(out_dir, panel_names[lot.id])
         composed.save(path)
-        panels.append((panel_names[lot.id], composed))
+        panels.append((lines, image))
         records.append({"lot": lot.id, "file": panel_names[lot.id], "areaSquareMeters": round(area, 1),
                         "widthPx": composed.width, "heightPx": composed.height,
                         "removedMeters": round(totals["removed"], 1),

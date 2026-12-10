@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
+from PIL import Image, ImageFont
 
 from scripts.geo.sedan_lot_road_clipping import DECISIONS, Lot, Road, clip_roads, read_lots, receipt_record, \
     road_runs, write_roads
@@ -91,6 +92,41 @@ class ColourTests(unittest.TestCase):
         stub = road("stub", [(-0.5, 50), (50, 50), (100.5, 50)])
         colours = plot.run_colours("clipped", road_runs(stub, [lot]), 1.0)
         self.assertEqual([plot.RED, plot.RED, plot.RED], colours)
+
+
+class TitleFitTests(unittest.TestCase):
+    TOTALS = {"removed": 1234.5, "keptInside": 987.6, "clipped": 456.7}
+
+    def setUp(self):
+        self.lot = Lot("osm-relation-6932649-1-with-a-long-identifier", [P(0, 0), P(10, 0), P(10, 10)], [])
+        self.lines = plot.title_lines(self.lot, 123456.0, self.TOTALS)
+
+    def test_cell_title_lines_fit_the_cell_width(self):
+        size = plot.fitted_size(self.lines, plot.SHEET_CELL_WIDTH)
+        font = ImageFont.load_default(size)
+        for line in self.lines:
+            self.assertLessEqual(font.getlength(line), plot.SHEET_CELL_WIDTH, line)
+        self.assertLess(size, plot.TITLE_START_SIZE)
+
+    def test_panel_title_lines_fit_the_panel_width(self):
+        width = 633
+        composed = plot.compose_panel(self.lines, Image.new("RGB", (width, 400), (9, 9, 9)))
+        self.assertEqual((width, 400 + plot.TITLE_HEIGHT), composed.size)
+        available = width - 2 * plot.TITLE_INSET
+        font = ImageFont.load_default(plot.fitted_size(self.lines, available))
+        for line in self.lines:
+            self.assertLessEqual(font.getlength(line), available, line)
+
+    def test_sheet_keeps_an_eight_pixel_margin_and_fits_titles(self):
+        self.assertEqual(8, plot.SHEET_MARGIN)
+        cells = [(self.lines, Image.new("RGB", (633, 859), (1, 2, 3))) for _ in range(5)]
+        sheet = plot.contact_sheet(cells)
+        width = 2 * plot.SHEET_MARGIN + plot.SHEET_COLUMNS * plot.SHEET_CELL_WIDTH + \
+            (plot.SHEET_COLUMNS - 1) * plot.SHEET_GAP
+        self.assertEqual(width, sheet.width)
+        column = [sheet.getpixel((plot.SHEET_MARGIN - 1, y)) for y in range(sheet.height)]
+        self.assertTrue(all(pixel == plot.BACKGROUND for pixel in column))
+        self.assertIn((1, 2, 3), [sheet.getpixel((plot.SHEET_MARGIN, y)) for y in range(sheet.height)])
 
 
 class ScriptTests(unittest.TestCase):
