@@ -145,12 +145,25 @@ def residual_px_rms(homography, frame_points, world_points):
     return float(np.sqrt((error ** 2).sum(axis=1).mean()))
 
 
+CONTROL_KEYS = ("x", "y", "u", "v")
+
+
+def control_point_values(point):
+    """Control point values keyed by lower-case name; the proof may write X, Y, U, V in capitals."""
+    lowered = {str(key).lower(): value for key, value in point.items()}
+    missing = [key for key in CONTROL_KEYS if key not in lowered]
+    if missing:
+        raise ComposeError(f"control point {point} is missing {', '.join(missing)}")
+    return lowered
+
+
 def shot_homography(shot):
     points = shot.get("groundControlPoints")
     if not points:
         raise ComposeError(f"shot {shot['shot']} has no groundControlPoints")
-    frame = [(point["u"], point["v"]) for point in points]
-    world = [(point["x"], point["y"]) for point in points]
+    values = [control_point_values(point) for point in points]
+    frame = [(value["u"], value["v"]) for value in values]
+    world = [(value["x"], value["y"]) for value in values]
     homography = fit_homography(frame, world)
     rms = residual_px_rms(homography, frame, world)
     if rms > ORTHO_RMS_LIMIT_PX:
