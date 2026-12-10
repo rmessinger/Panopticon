@@ -89,7 +89,7 @@ public sealed class BuildingTexturesCliTests
         }
     }
 
-    private static string MakeMaterials(string root)
+    internal static string MakeMaterials(string root)
     {
         Directory.CreateDirectory(root);
         var roles = new[] { "wall_brick", "wall_plaster", "roof_slate", "roof_clay" };
@@ -109,14 +109,14 @@ public sealed class BuildingTexturesCliTests
         return root;
     }
 
-    private static string MakeTerrainTextureMap(string root)
+    internal static string MakeTerrainTextureMap(string root)
     {
         var path = Path.Combine(root, "terrain-textures.json");
         File.WriteAllText(path, "{\"grass\":\"GrassType1\",\"paved\":\"AsphaltType1\"}");
         return path;
     }
 
-    private static void AssertMeshes(string package, int version)
+    internal static void AssertMeshes(string package, int version)
     {
         foreach (var mesh in Directory.GetFiles(Path.Combine(package, "buildings"), "chunk-*.bin"))
         {
@@ -126,7 +126,7 @@ public sealed class BuildingTexturesCliTests
         }
     }
 
-    private static string NewRoot()
+    internal static string NewRoot()
     {
         var root = Path.Combine(Path.GetTempPath(), "opencode", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
