@@ -16,7 +16,7 @@ public sealed class TerrainOverlayMesherTests
     private const double BoundaryTolerance = 1e-3;
 
     [Fact]
-    public void FlatSquare_AreaMatchesPolygonAndSitsOnFlatHeightPlusLift()
+    public void FlatSquare_AreaMatchesPolygonAndSitsOnFlatTerrainHeight()
     {
         var heights = HeightsFrom(8, (_, _) => 12);
         var overlay = CreateOverlay("square", [(5, 5), (35, 5), (35, 45), (5, 45)]);
@@ -25,7 +25,7 @@ public sealed class TerrainOverlayMesherTests
 
         Assert.NotEmpty(mesh.Indices);
         AssertRelativelyEqual(1200.0, XyArea(mesh), 1e-5);
-        var expectedZ = heights.GetHeight(0, 0) + heights.VerticalScale / 10f;
+        var expectedZ = heights.GetHeight(0, 0);
         foreach (var vertex in mesh.Vertices)
         {
             AssertNear(expectedZ, vertex.Position.Z, 1e-4, "flat overlay Z");
@@ -72,7 +72,7 @@ public sealed class TerrainOverlayMesherTests
             var u = vertex.Position.X / 10.0;
             var v = vertex.Position.Y / 10.0;
             var planeHeight = u + v <= 1 ? 0.0 : 40.0 * scale * (u + v - 1);
-            AssertNear(planeHeight + scale / 10f, vertex.Position.Z, 1e-4, "sloped cell Z");
+            AssertNear(planeHeight, vertex.Position.Z, 1e-4, "sloped cell Z");
         }
 
         var sampled = SampleZ(mesh, 5, 5);
@@ -94,7 +94,7 @@ public sealed class TerrainOverlayMesherTests
         foreach (var vertex in mesh.Vertices)
         {
             var lattice = (vertex.Position.X / 10.0) + (2 * vertex.Position.Y / 10.0) + 5;
-            AssertNear(lattice * scale + scale / 10f, vertex.Position.Z, 1e-3, "planar Z");
+            AssertNear(lattice * scale, vertex.Position.Z, 1e-3, "planar Z");
         }
     }
 

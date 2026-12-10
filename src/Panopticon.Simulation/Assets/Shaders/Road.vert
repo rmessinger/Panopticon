@@ -21,6 +21,9 @@ void main()
     vec3 worldPosition = in_Position;
 
     gl_Position = _GlobalConstants.ViewProjection * vec4(worldPosition, 1);
+    float ndcZ = gl_Position.z / gl_Position.w;
+    ndcZ -= 4.0 * abs(ndcZ) * 1.1920928955078125e-7;
+    gl_Position.z = ndcZ * gl_Position.w;
     out_WorldPosition = worldPosition;
 
     out_WorldNormal = in_Normal;
