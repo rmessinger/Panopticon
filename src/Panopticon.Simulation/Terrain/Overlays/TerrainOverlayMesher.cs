@@ -393,7 +393,9 @@ internal static class TerrainOverlayMesher
 
             return new RoadShaderResources.RoadVertex
             {
-                Position = new Vector3((float)world.X, (float)world.Y, (float)z + _heightMap.VerticalScale / 10f),
+                // Z sits exactly on the terrain plane. TerrainOverlay.vert biases depth toward the camera
+                // instead of lifting the position, because a world lift quantizes away at distance.
+                Position = new Vector3((float)world.X, (float)world.Y, (float)z),
                 Normal = normal,
                 UV = new Vector2((float)fx, (float)fy),
             };

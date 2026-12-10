@@ -11,7 +11,7 @@ internal sealed class TerrainOverlayShaderResources : ShaderSetBase
     public readonly Pipeline Pipeline;
 
     public TerrainOverlayShaderResources(ShaderSetStore store)
-        : base(store, "Road", "TerrainOverlay", RoadShaderResources.RoadVertex.VertexDescriptor)
+        : base(store, "TerrainOverlay", "TerrainOverlay", RoadShaderResources.RoadVertex.VertexDescriptor)
     {
         Pipeline = AddDisposable(store.GraphicsDevice.ResourceFactory.CreateGraphicsPipeline(
             new GraphicsPipelineDescription(
