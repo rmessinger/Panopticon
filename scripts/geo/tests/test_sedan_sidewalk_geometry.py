@@ -10,6 +10,7 @@ from scripts.geo.sedan_sidewalk_geometry import (
     blocked_intervals,
     blocked_mask,
     clean_offset,
+    clip_rectangle,
     corridor_capsules,
     keep_unblocked,
     offset_polyline,
@@ -241,6 +242,36 @@ class CorridorBuildTests(unittest.TestCase):
         self.assertEqual(caps[0].radius, 3.0)
         minx, miny, maxx, maxy = caps[1].bounds()
         self.assertEqual((minx, miny, maxx, maxy), (7.0, -3.0, 13.0, 13.0))
+
+
+class ClipRectangleTests(unittest.TestCase):
+    BOUNDS = (0.0, 0.0, 10.0, 10.0)
+
+    def test_segment_crossing_the_rectangle_yields_the_inside_interval(self):
+        pieces = clip_rectangle(np.array([[-5.0, 5.0], [15.0, 5.0]]), self.BOUNDS)
+        self.assertEqual(1, len(pieces))
+        self.assertTrue(np.array_equal(np.array([[0.0, 5.0], [10.0, 5.0]]), pieces[0]))
+
+    def test_leaving_and_re_entering_gives_two_pieces_ending_on_the_boundary(self):
+        line = np.array([[2.0, 2.0], [12.0, 2.0], [12.0, 8.0], [2.0, 8.0]])
+        pieces = clip_rectangle(line, self.BOUNDS)
+        self.assertEqual(2, len(pieces))
+        self.assertTrue(np.array_equal(np.array([[2.0, 2.0], [10.0, 2.0]]), pieces[0]))
+        self.assertTrue(np.array_equal(np.array([[10.0, 8.0], [2.0, 8.0]]), pieces[1]))
+
+    def test_fully_inside_polyline_is_returned_unchanged(self):
+        line = np.array([[1.0, 1.0], [4.0, 2.0], [9.0, 9.0]])
+        pieces = clip_rectangle(line, self.BOUNDS)
+        self.assertEqual(1, len(pieces))
+        self.assertTrue(np.array_equal(line, pieces[0]))
+
+    def test_fully_outside_polyline_yields_no_pieces(self):
+        self.assertEqual([], clip_rectangle(np.array([[20.0, 20.0], [30.0, 20.0]]), self.BOUNDS))
+
+    def test_point_exactly_on_the_boundary_is_kept(self):
+        pieces = clip_rectangle(np.array([[-5.0, 0.0], [0.0, 0.0], [5.0, 0.0]]), self.BOUNDS)
+        self.assertEqual(1, len(pieces))
+        self.assertTrue(np.array_equal(np.array([[0.0, 0.0], [5.0, 0.0]]), pieces[0]))
 
 
 if __name__ == "__main__":
