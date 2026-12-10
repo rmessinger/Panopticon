@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 """Compose viewer panels and evidence images from a paved-areas proof run (version 2).
 
-Reads receipts/renders.json. For every shot it writes an off-versus-on composite, a 1:1 changed-area
-composite, and copies of the off, on, bare-off, bare-on and gate-mask frames. The two top-down shots
-also get a three-panel ortho compare: overlay off, overlay on, and the 2022 BD ORTHO warped to the
-frame through the shot's ground control points.
+Reads receipts/renders.json. For every ordinary shot it writes an off-versus-on composite, a 1:1
+changed-area composite, and copies of the off, on, bare-off, bare-on and gate-mask frames.
+
+Every top-down shot (name starts with "topdown-", one per overlay) gets only the raw frame copies,
+under frames/r6-g2-paved-areas-<version>/topdown/, plus an ortho triptych (overlay off, overlay on,
+the 2022 BD ORTHO warped to the frame through the shot's ground control points). The triptychs are
+also laid out on one contact sheet. lot-topdown gets a top-level ortho compare when named in
+--top-level.
+
+The occlusion diagnostic (<run>/frames/occlusion-diagnostic.png) is copied into the frames
+directory, never to top level. A missing diagnostic refuses the job.
 
 Placement: --top-level names go to the viewer directory, everything else to
-frames/r6-g2-paved-areas-<version>/. The ortho compare for lot-topdown is top-level when named in
---top-level; the castle strip compare is always in the frames directory.
+frames/r6-g2-paved-areas-<version>/.
 
-The script refuses to overwrite any target (exit 2, lists the existing paths) and refuses a shot
-whose ground control fit exceeds 2 px RMS (exit 2, nothing written). --dry-run prints the plan.
-Successful writes report each path and its SHA-256 digest.
+The script refuses to overwrite any target (exit 2, lists the existing paths), refuses a missing
+diagnostic or a shot without ground control points (exit 2, nothing written), and refuses a fit whose
+residual exceeds 2 px RMS. --dry-run prints the plan. Successful writes report each path and SHA-256.
 
 Usage:
     python3 scripts/r6-g2-paved-areas/compose_paved_areas.py
@@ -24,6 +30,7 @@ Usage:
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import sys
@@ -50,10 +57,19 @@ DEFAULT_VERSION = "v2"
 DEFAULT_TOP_LEVEL = "aerial,parking-closeup,pedestrian-closeup,ortho-compare"
 ORTHO_COMPARE = "ortho-compare"
 LOT_TOP_SHOT = "lot-topdown"
-CASTLE_SHOT = "castle-strip-topdown"
+TOPDOWN_PREFIX = "topdown-"
 ORTHO_PATH = "prepared/sedan-ortho-32631.tif"
 ORTHO_RMS_LIMIT_PX = 2.0
+OCCLUSION_SOURCE = "occlusion-diagnostic.png"
 FRAME_KINDS = (("paved-off", "off"), ("paved-on", "on"), ("bare-off", "bareOff"), ("bare-on", "bareOn"))
+CELL_WIDTH = 600
+PANEL_GAP = 3
+PANEL_WIDTH = (CELL_WIDTH - 2 * PANEL_GAP) // 3
+SHEET_COLUMNS = 3
+SHEET_MARGIN = 8
+SHEET_GUTTER = 8
+SHEET_HEADER = 56
+LABEL_HEIGHT = 22
 
 
 class ComposeError(Exception):
@@ -78,8 +94,12 @@ def frames_dir(viewer_dir, version):
     return os.path.join(viewer_dir, "frames", f"{TRACK}-{version}")
 
 
-def ortho_compare_name(shot_name, version, date):
-    return f"trackr-{TRACK}-{shot_name}-{version}-{date}.png"
+def triptych_name(shot_name, version, date):
+    return f"trackr-{TRACK}-{shot_name}-ortho-{version}-{date}.png"
+
+
+def sheet_name(version, date):
+    return f"trackr-{TRACK}-topdown-ortho-sheet-{version}-{date}.png"
 
 
 def normalisation(points):
@@ -167,6 +187,14 @@ def warp_ortho(ortho, frame_to_ortho_matrix, panel, frame):
                            resample=Image.Resampling.BICUBIC)
 
 
+def copy_entries(shot, run, target_dir, version, date):
+    name = shot["shot"]
+    sources = [(kind, shot["frames"][key]["path"]) for kind, key in FRAME_KINDS]
+    sources.append(("gate-masks", os.path.join(run, "frames", f"{name}-gate-masks.png")))
+    return [{"kind": "copy", "source": source, "target": os.path.join(target_dir, f"{name}-{kind}-{version}-{date}.png")}
+            for kind, source in sources]
+
+
 def shot_entries(shot, run, viewer_dir, version, date, top_level):
     name = shot["shot"]
     off = shot["frames"]["off"]["path"]
@@ -179,12 +207,7 @@ def shot_entries(shot, run, viewer_dir, version, date, top_level):
         {"kind": "crop", "target": composite_path(directory, name, version, date, True),
          "shot": name, "off": off, "on": on, "date": date, "crop": True},
     ]
-    sources = [(kind, shot["frames"][key]["path"]) for kind, key in FRAME_KINDS]
-    sources.append(("gate-masks", os.path.join(run, "frames", f"{name}-gate-masks.png")))
-    for kind, source in sources:
-        entries.append({"kind": "copy", "source": source,
-                        "target": os.path.join(directory, f"{name}-{kind}-{version}-{date}.png")})
-    return entries
+    return entries + copy_entries(shot, run, directory, version, date)
 
 
 def find_shot(receipt, name):
@@ -194,23 +217,40 @@ def find_shot(receipt, name):
     raise ComposeError(f"shot {name} is missing from the proof receipt")
 
 
+def ortho_plan(shot, geo, target, date):
+    return {"kind": "ortho", "shot": shot["shot"], "off": shot["frames"]["off"]["path"],
+            "on": shot["frames"]["on"]["path"], "date": date, "target": target,
+            "homography": shot_homography(shot), "geo": geo}
+
+
 def plan_targets(receipt, run, viewer_dir, version, date, top_level):
-    plan = []
+    if "geospatialTransform" not in receipt:
+        raise ComposeError("proof receipt has no geospatialTransform")
+    geo = receipt["geospatialTransform"]
     directory = frames_dir(viewer_dir, version)
+    topdown_directory = os.path.join(directory, "topdown")
+    plan = []
+    topdown_shots = []
     for shot in receipt["shots"]:
-        plan.extend(shot_entries(shot, run, viewer_dir, version, date, top_level))
-    geo_shot_names = [LOT_TOP_SHOT] if ORTHO_COMPARE in top_level else []
-    geo_shot_names.append(CASTLE_SHOT)
-    for name in geo_shot_names:
-        shot = find_shot(receipt, name)
-        if name == LOT_TOP_SHOT:
-            target = os.path.join(viewer_dir, ortho_compare_name(ORTHO_COMPARE, version, date))
+        name = shot["shot"]
+        if name.startswith(TOPDOWN_PREFIX):
+            plan.extend(copy_entries(shot, run, topdown_directory, version, date))
+            plan.append(ortho_plan(shot, geo, os.path.join(directory, triptych_name(name, version, date)), date))
+            topdown_shots.append(name)
         else:
-            target = os.path.join(directory, ortho_compare_name("castle-strip-ortho", version, date))
-        entry = {"kind": "ortho", "shot": name, "off": shot["frames"]["off"]["path"],
-                 "on": shot["frames"]["on"]["path"], "date": date, "target": target,
-                 "homography": shot_homography(shot), "geo": receipt["geospatialTransform"]}
-        plan.append(entry)
+            plan.extend(shot_entries(shot, run, viewer_dir, version, date, top_level))
+    if ORTHO_COMPARE in top_level:
+        lot = find_shot(receipt, LOT_TOP_SHOT)
+        target = os.path.join(viewer_dir, f"trackr-{TRACK}-{ORTHO_COMPARE}-{version}-{date}.png")
+        plan.append(ortho_plan(lot, geo, target, date))
+    if topdown_shots:
+        plan.append({"kind": "sheet", "shots": topdown_shots, "date": date,
+                     "target": os.path.join(directory, sheet_name(version, date))})
+    occlusion = os.path.join(run, "frames", OCCLUSION_SOURCE)
+    if not os.path.exists(occlusion):
+        raise ComposeError(f"occlusion diagnostic missing: {occlusion}")
+    plan.append({"kind": "copy", "source": occlusion,
+                 "target": os.path.join(directory, f"occlusion-diagnostic-{version}-{date}.png")})
     return plan
 
 
@@ -265,12 +305,16 @@ def build_composite(entry, panel, crop_side):
     return canvas
 
 
-def build_ortho_compare(entry, ortho, panel):
+def ortho_panels(entry, ortho, panel):
+    """The three panels of a triptych: overlay off, overlay on, and the warped BD ORTHO."""
     off = Image.open(entry["off"]).convert("RGB")
     on = Image.open(entry["on"]).convert("RGB")
     frame = off.size[0]
     warped = warp_ortho(ortho, frame_to_ortho(entry["homography"], entry["geo"], ortho), panel, frame)
-    panels = [off.resize((panel, panel), Image.LANCZOS), on.resize((panel, panel), Image.LANCZOS), warped]
+    return [off.resize((panel, panel), Image.LANCZOS), on.resize((panel, panel), Image.LANCZOS), warped]
+
+
+def triptych(panels, shot_name, date, panel):
     captions = ["overlay off", "overlay on", "BD ORTHO 2022 (IGN), warped to the ground plane"]
     panel_top = HEADER_HEIGHT + HEADER_GAP
     width = MARGIN + 3 * panel + 2 * GAP + MARGIN
@@ -278,8 +322,8 @@ def build_ortho_compare(entry, ortho, panel):
     canvas = Image.new("RGB", (width, height), BACKGROUND)
     draw = ImageDraw.Draw(canvas)
     draw.text((MARGIN, 14),
-              f"Sedan parking overlay (WP1149), {entry['shot']}: overlay off | overlay on | "
-              f"BD ORTHO 2022 (IGN), {entry['date']}",
+              f"Sedan parking overlay (WP1149), {shot_name}: overlay off | overlay on | "
+              f"BD ORTHO 2022 (IGN), {date}",
               fill=HEADER_COLOR, font=ImageFont.load_default(20))
     font = ImageFont.load_default(16)
     for index, (image, caption) in enumerate(zip(panels, captions)):
@@ -289,17 +333,62 @@ def build_ortho_compare(entry, ortho, panel):
     return canvas
 
 
+def build_ortho_compare(entry, ortho, panel):
+    return triptych(ortho_panels(entry, ortho, panel), entry["shot"], entry["date"], panel)
+
+
+def sheet_layout(count):
+    """Sheet width, number of rows and height for count cells, three per row."""
+    width = 2 * SHEET_MARGIN + SHEET_COLUMNS * CELL_WIDTH + (SHEET_COLUMNS - 1) * SHEET_GUTTER
+    rows = max(1, math.ceil(count / SHEET_COLUMNS))
+    cell_height = LABEL_HEIGHT + PANEL_WIDTH
+    height = SHEET_MARGIN + SHEET_HEADER + rows * cell_height + (rows - 1) * SHEET_GUTTER + SHEET_MARGIN
+    return width, rows, height
+
+
+def build_sheet(cells, date):
+    """Cells are (label, [overlay off, overlay on, warped ortho]) with PANEL_WIDTH square panels."""
+    width, rows, height = sheet_layout(len(cells))
+    canvas = Image.new("RGB", (width, height), BACKGROUND)
+    draw = ImageDraw.Draw(canvas)
+    draw.text((SHEET_MARGIN, SHEET_MARGIN),
+              f"Sedan parking overlays (WP1149), top-down ortho compare, {date}",
+              fill=HEADER_COLOR, font=ImageFont.load_default(20))
+    draw.text((SHEET_MARGIN, SHEET_MARGIN + 30),
+              "overlay off | overlay on | BD ORTHO 2022 (IGN), warped to the ground plane",
+              fill=CAPTION_COLOR, font=ImageFont.load_default(14))
+    label_font = ImageFont.load_default(14)
+    cell_height = LABEL_HEIGHT + PANEL_WIDTH
+    for index, (label, panels) in enumerate(cells):
+        row, column = divmod(index, SHEET_COLUMNS)
+        x0 = SHEET_MARGIN + column * (CELL_WIDTH + SHEET_GUTTER)
+        y0 = SHEET_MARGIN + SHEET_HEADER + row * (cell_height + SHEET_GUTTER)
+        draw.text((x0, y0 + 3), label, fill=HEADER_COLOR, font=label_font)
+        for position, panel in enumerate(panels):
+            canvas.paste(panel, (x0 + position * (PANEL_WIDTH + PANEL_GAP), y0 + LABEL_HEIGHT))
+    return canvas
+
+
 def execute_plan(plan, panel, crop, ortho_panel, inputs):
     for directory in sorted({os.path.dirname(entry["target"]) for entry in plan}):
         os.makedirs(directory, exist_ok=True)
     ortho = None
+    thumbnails = {}
     for entry in plan:
-        if entry["kind"] == "copy":
+        kind = entry["kind"]
+        if kind == "copy":
             shutil.copyfile(entry["source"], entry["target"])
-        elif entry["kind"] == "ortho":
+        elif kind == "ortho":
             if ortho is None:
                 ortho = read_ortho(Path(inputs) / ORTHO_PATH)
-            build_ortho_compare(entry, ortho, ortho_panel).save(entry["target"])
+            panels = ortho_panels(entry, ortho, ortho_panel)
+            triptych(panels, entry["shot"], entry["date"], ortho_panel).save(entry["target"])
+            if entry["shot"].startswith(TOPDOWN_PREFIX):
+                thumbnails[entry["shot"]] = [image.resize((PANEL_WIDTH, PANEL_WIDTH), Image.LANCZOS)
+                                             for image in panels]
+        elif kind == "sheet":
+            cells = [(shot[len(TOPDOWN_PREFIX):], thumbnails[shot]) for shot in entry["shots"]]
+            build_sheet(cells, entry["date"]).save(entry["target"])
         else:
             build_composite(entry, panel, crop).save(entry["target"])
     return [entry["target"] for entry in plan]
