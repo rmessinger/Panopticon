@@ -15,7 +15,7 @@ internal sealed class TerrainOverlayShaderResources : ShaderSetBase
     {
         Pipeline = AddDisposable(store.GraphicsDevice.ResourceFactory.CreateGraphicsPipeline(
             new GraphicsPipelineDescription(
-                BlendStateDescription.Empty,
+                BlendStateDescription.SingleDisabled,
                 DepthStencilStateDescription.DepthOnlyLessEqual,
                 RasterizerStateDescriptionUtility.CullNoneSolid,
                 PrimitiveTopology.TriangleList,
