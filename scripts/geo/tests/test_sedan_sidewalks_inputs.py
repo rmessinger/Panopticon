@@ -1,0 +1,595 @@
+import hashlib
+import json
+import tempfile
+import unittest
+import urllib.error
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+from scripts.geo import sedan_sidewalks_inputs as module
+from scripts.geo.sedan_bridges_inputs import to_utm
+from scripts.geo.sedan_sidewalks_inputs import (
+    BlockerIndex,
+    Capsule,
+    MANIFEST,
+    METERS_PER_GAME_UNIT,
+    MAP_RECTANGLE,
+    MIN_PIECE_LENGTH_M,
+    OSM_MAP_URL,
+    PAVED_TEMPLATE,
+    PATH_TEMPLATE,
+    SIDEWALK_TEMPLATE,
+    SIDEWALKS_KML,
+    SIDEWALKS_SOURCE,
+    TEMPLATE_WIDTH_UNITS,
+    OsmLine,
+    Road,
+    SideContext,
+    build,
+    build_blockers,
+    derive_manifest,
+    derive_side,
+    fetch,
+    parse_expect,
+    select_sides,
+    sidewalk_kml,
+    validate_emitted,
+)
+from scripts.geo.sedan_trees_inputs import to_wgs84
+
+OFFSET = (TEMPLATE_WIDTH_UNITS[PAVED_TEMPLATE] + TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE]) / 2 * METERS_PER_GAME_UNIT
+CORRIDOR = OFFSET - 0.01
+SIDEWALK_HALF = TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE] / 2 * METERS_PER_GAME_UNIT
+ALL_SIDES = ("left", "right")
+X0 = 639841.9969767919
+Y0 = 5506768.178955606
+
+
+def line(points):
+    return np.array(points, dtype=float)
+
+
+def rect(x0, y0, x1, y1):
+    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=float)
+
+
+def road(cleabs, points, template=PAVED_TEMPLATE):
+    return Road(cleabs, "Route à 1 chaussée", template, line(points))
+
+
+def blockers_for(roads=(), buildings=(), water=(), bridges=(), paved=(), delta=0.0):
+    return build_blockers(list(roads), list(buildings), list(water), list(bridges), list(paved), delta=delta)
+
+
+def lonlat(points):
+    return " ".join(f"{lon:.9f},{lat:.9f},0" for lon, lat in (to_wgs84(x, y) for x, y in points))
+
+
+def placemark_line(pid, data, points):
+    values = "".join(f'<Data name="{k}"><value>{v}</value></Data>' for k, v in data.items())
+    return (f'<Placemark id="{pid}"><name>{pid}</name><ExtendedData>{values}</ExtendedData>'
+            f'<MultiGeometry><LineString><tessellate>1</tessellate>'
+            f'<coordinates>{lonlat(points)}</coordinates></LineString></MultiGeometry></Placemark>')
+
+
+def placemark_polygon(pid, data, rings):
+    outer, holes = rings[0], rings[1:]
+    boundaries = f'<outerBoundaryIs><LinearRing><coordinates>{lonlat(list(outer) + [outer[0]])}' \
+                 f'</coordinates></LinearRing></outerBoundaryIs>'
+    for hole in holes:
+        boundaries += f'<innerBoundaryIs><LinearRing><coordinates>{lonlat(list(hole) + [hole[0]])}' \
+                      f'</coordinates></LinearRing></innerBoundaryIs>'
+    values = "".join(f'<Data name="{k}"><value>{v}</value></Data>' for k, v in data.items())
+    return (f'<Placemark id="{pid}"><name>{pid}</name><ExtendedData>{values}</ExtendedData>'
+            f'<MultiGeometry><Polygon>{boundaries}</Polygon></MultiGeometry></Placemark>')
+
+
+def kml_document(document_id, placemarks):
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">'
+            f'<Document id="{document_id}"><Folder><name>f</name>{"".join(placemarks)}</Folder></Document></kml>')
+
+
+def ledger_identity_holds(accounting, tolerance=1e-6):
+    emitted = accounting["emitted"]["lengthMeters"]
+    trimmed = accounting["trimmedCrossings"]["lengthMeters"]
+    clipped = sum(accounting["clipped"][name]["lengthMeters"]
+                  for name in ("building", "water", "bridgeDeck", "pavedArea", "mapExtent"))
+    dropped = accounting["droppedShort"]["lengthMeters"]
+    return abs(accounting["candidates"]["lengthMeters"] - (emitted + trimmed + clipped + dropped)) <= tolerance
+
+
+def min_distance_to_segments(points, segments):
+    best = np.full(len(points), np.inf)
+    for a, b in segments:
+        a, b = np.array(a, float), np.array(b, float)
+        e = b - a
+        ee = float(e @ e)
+        t = np.clip(((points - a) @ e) / ee, 0.0, 1.0) if ee > 0 else np.zeros(len(points))
+        best = np.minimum(best, np.hypot(*(points - (a + t[:, None] * e)).T))
+    return best
+
+
+class SideSelectionTests(unittest.TestCase):
+    EAST = line([[0, 0], [100, 0]])
+    WEST = line([[100, 0], [0, 0]])
+
+    def context(self, tagged=(), footways=(), buildings=()):
+        return SideContext.build(list(tagged), list(footways), list(buildings))
+
+    def test_osm_both_gives_both_sides(self):
+        ctx = self.context(tagged=[OsmLine(11, "Rue", "both", line([[0, 2], [100, 2]]))])
+        decision = select_sides(self.EAST, PAVED_TEMPLATE, ctx)
+        self.assertEqual(ALL_SIDES, decision.sides)
+        self.assertEqual("osm-sidewalk-tag", decision.side_source)
+        self.assertEqual((11, "Rue", "both"), (decision.osm_way, decision.osm_name, decision.sidewalk_tag))
+        self.assertEqual(1.0, decision.matched_share)
+
+    def test_osm_left_follows_the_digitising_direction(self):
+        ctx = self.context(tagged=[OsmLine(12, None, "left", line([[0, 2], [100, 2]]))])
+        self.assertEqual(("left",), select_sides(self.EAST, PAVED_TEMPLATE, ctx).sides)
+        self.assertEqual(("right",), select_sides(self.WEST, PAVED_TEMPLATE, ctx).sides)
+
+    def test_osm_no_gives_none(self):
+        ctx = self.context(tagged=[OsmLine(13, None, "no", line([[0, 2], [100, 2]]))])
+        decision = select_sides(self.EAST, PAVED_TEMPLATE, ctx)
+        self.assertEqual((), decision.sides)
+        self.assertEqual("osm-sidewalk-tag", decision.side_source)
+
+    def test_unmatched_troncon_takes_footway_line_on_its_right(self):
+        ctx = self.context(footways=[line([[0, -6.5], [100, -6.5]])])
+        decision = select_sides(self.EAST, PAVED_TEMPLATE, ctx)
+        self.assertEqual(("right",), decision.sides)
+        self.assertEqual("osm-footway-line", decision.side_source)
+        self.assertIsNone(decision.urban)
+
+    def test_no_evidence_with_buildings_alongside_gives_both_by_rule(self):
+        ctx = self.context(buildings=[rect(0, 8, 100, 20)])
+        decision = select_sides(self.EAST, PAVED_TEMPLATE, ctx)
+        self.assertEqual(ALL_SIDES, decision.sides)
+        self.assertEqual(("rule", True), (decision.side_source, decision.urban))
+
+    def test_no_evidence_and_no_buildings_gives_none_by_rule(self):
+        decision = select_sides(self.EAST, PAVED_TEMPLATE, self.context())
+        self.assertEqual((), decision.sides)
+        self.assertEqual(("rule", False), (decision.side_source, decision.urban))
+
+    def test_dirt_path_never_gets_sidewalks(self):
+        ctx = self.context(buildings=[rect(0, 8, 100, 20)])
+        decision = select_sides(self.EAST, PATH_TEMPLATE, ctx)
+        self.assertEqual(((), "path"), (decision.sides, decision.side_source))
+
+
+class DerivationTests(unittest.TestCase):
+    def setUp(self):
+        # Fixtures use local coordinates near the origin, outside the real import rectangle.
+        patcher = mock.patch.object(module, "MAP_RECTANGLE", (-1e9, -1e9, 1e9, 1e9))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_straight_paved_road_gives_two_offsets_at_the_offset_distance(self):
+        pts = line([[0, 0], [100, 0]])
+        blockers = blockers_for(roads=[road("R1", [[0, 0], [100, 0]])])
+        for side, sign in (("left", 1), ("right", -1)):
+            with self.subTest(side):
+                pieces, accounting = derive_side(pts, side, blockers)
+                self.assertEqual(1, len(pieces))
+                self.assertTrue(np.allclose(pieces[0][:, 1], sign * OFFSET, atol=1e-9))
+                self.assertAlmostEqual(0.0, pieces[0][0, 0], places=9)
+                self.assertAlmostEqual(100.0, pieces[0][-1, 0], places=9)
+                self.assertEqual(1, accounting["emitted"]["polylines"])
+                self.assertEqual(100.0, round(accounting["candidates"]["lengthMeters"], 6))
+
+    def test_crossing_road_cuts_at_its_corridor_boundary(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        pieces, accounting = derive_side(line([[-50, 0], [50, 0]]), "left", blockers_for(roads=roads))
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(CORRIDOR, abs(pieces[0][-1, 0]), places=6)
+        self.assertAlmostEqual(CORRIDOR, abs(pieces[1][0, 0]), places=6)
+        self.assertEqual(1, accounting["trimmedCrossings"]["cuts"])
+        self.assertTrue(ledger_identity_holds(accounting))
+
+    def test_building_clips_the_offset(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        buildings = [rect(-5, 5, 5, 20)]
+        pieces, accounting = derive_side(line([[-50, 0], [50, 0]]), "left",
+                                         blockers_for(roads=roads, buildings=buildings))
+        self.assertEqual(2, len(pieces))
+        margin = SIDEWALK_HALF + 0.05
+        self.assertAlmostEqual(5 + margin, abs(pieces[0][-1, 0]), places=6)
+        self.assertEqual(1, accounting["clipped"]["building"]["cuts"])
+        self.assertTrue(ledger_identity_holds(accounting))
+
+    def test_water_clips_the_offset(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        water = [rect(-5, -5, 5, 10)]
+        pieces, accounting = derive_side(line([[-50, 0], [50, 0]]), "left",
+                                         blockers_for(roads=roads, water=water))
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(5 + SIDEWALK_HALF, abs(pieces[0][-1, 0]), places=6)
+        self.assertEqual(1, accounting["clipped"]["water"]["cuts"])
+
+    def test_parking_polygon_clips_the_offset(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        paved = [rect(-5, -5, 5, 10)]
+        pieces, accounting = derive_side(line([[-50, 0], [50, 0]]), "left",
+                                         blockers_for(roads=roads, paved=paved))
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(5 + SIDEWALK_HALF, abs(pieces[0][-1, 0]), places=6)
+        self.assertEqual(1, accounting["clipped"]["pavedArea"]["cuts"])
+        self.assertTrue(ledger_identity_holds(accounting))
+
+    def test_bridge_span_corridor_clips_the_offset(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        bridges = [line([[0, -20], [0, 20]])]
+        pieces, accounting = derive_side(line([[-50, 0], [50, 0]]), "left",
+                                         blockers_for(roads=roads, bridges=bridges))
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(CORRIDOR, abs(pieces[0][-1, 0]), places=6)
+        self.assertEqual(1, accounting["clipped"]["bridgeDeck"]["cuts"])
+
+    def test_sliver_shorter_than_the_minimum_is_dropped_and_counted(self):
+        roads = [road("E", [[0, 0], [10, 0]])]
+        bridges = [line([[7, -20], [7, 20]])]
+        pieces, accounting = derive_side(line([[0, 0], [10, 0]]), "left",
+                                         blockers_for(roads=roads, bridges=bridges))
+        self.assertEqual([], pieces)
+        self.assertLess(0.4568, MIN_PIECE_LENGTH_M)
+        self.assertEqual(1, accounting["droppedShort"]["polylines"])
+        self.assertTrue(ledger_identity_holds(accounting))
+
+    def test_hairpin_keeps_every_point_out_of_its_own_corridor(self):
+        hairpin = [[0, 0], [0, 30], [8, 30], [8, 0]]
+        roads = [road("H", hairpin)]
+        blockers = blockers_for(roads=roads)
+        segments = list(zip(hairpin[:-1], hairpin[1:]))
+        for side in ALL_SIDES:
+            with self.subTest(side):
+                pieces, accounting = derive_side(line(hairpin), side, blockers)
+                for piece in pieces:
+                    distances = min_distance_to_segments(piece, segments)
+                    self.assertTrue(np.all(distances >= CORRIDOR - 1e-9), distances.min())
+                self.assertTrue(ledger_identity_holds(accounting))
+
+
+class MapExtentTests(unittest.TestCase):
+    def test_map_extent_clips_the_offset(self):
+        roads = [road("E", [[X0 + 1100, Y0 + 500], [X0 + 1200, Y0 + 500]])]
+        pieces, accounting = derive_side(line([[X0 + 1100, Y0 + 500], [X0 + 1200, Y0 + 500]]), "left",
+                                         blockers_for(roads=roads))
+        self.assertEqual(1, len(pieces))
+        self.assertAlmostEqual(X0 + 1100, pieces[0][0, 0], places=6)
+        self.assertAlmostEqual(MAP_RECTANGLE[2], pieces[0][-1, 0], places=9)
+        self.assertAlmostEqual(X0 + 1170.432 - 0.01, MAP_RECTANGLE[2], places=6)
+        self.assertEqual(1, accounting["clipped"]["mapExtent"]["cuts"])
+        self.assertTrue(ledger_identity_holds(accounting))
+
+
+class ValidationTests(unittest.TestCase):
+    def test_vertex_inside_a_blocker_is_rejected(self):
+        blockers = {"road": BlockerIndex([Capsule((0, -1), (0, 1), 1.0)])}
+        with self.assertRaises(ValueError):
+            validate_emitted([{"id": "SW-x-L-1", "points": line([[0, 0], [10, 0]])}], blockers)
+
+    def test_self_intersection_is_rejected(self):
+        with self.assertRaises(ValueError):
+            validate_emitted([{"id": "SW-x-L-1", "points": line([[0, 0], [10, 10], [10, 0], [0, 10]])}], {})
+
+    def test_clean_polyline_is_accepted(self):
+        validate_emitted([{"id": "SW-x-L-1", "points": line([[0, 0], [10, 0]])}], {})
+
+
+class KmlTests(unittest.TestCase):
+    NS = {"k": "http://www.opengis.net/kml/2.2"}
+
+    def test_placemarks_carry_ids_data_template_and_round_trip_coordinates(self):
+        pieces = [
+            {"id": "SW-TRONROUT1-L-1", "cleabs": "TRONROUT1", "side": "left", "sidewalkSource": "rule",
+             "lengthMeters": 12.345, "points": line([[X0, Y0], [X0 + 10, Y0 + 0.5]])},
+            {"id": "SW-TRONROUT1-R-1", "cleabs": "TRONROUT1", "side": "right", "sidewalkSource": "osm-sidewalk-tag",
+             "lengthMeters": 3.0, "points": line([[X0, Y0 - 1], [X0 + 3, Y0 - 1]])},
+        ]
+        root = ET.fromstring(sidewalk_kml(pieces))
+        self.assertEqual(SIDEWALKS_SOURCE, root.find("k:Document", self.NS).get("id"))
+        placemarks = root.findall("k:Document/k:Folder/k:Placemark", self.NS)
+        self.assertEqual([p["id"] for p in pieces], [p.get("id") for p in placemarks])
+        self.assertEqual(len(set(p.get("id") for p in placemarks)), len(placemarks))
+        data = {node.get("name"): node.findtext("k:value", namespaces=self.NS)
+                for node in placemarks[0].findall("k:ExtendedData/k:Data", self.NS)}
+        self.assertEqual({"cleabs": "TRONROUT1", "side": "left", "sidewalkSource": "rule",
+                          "lengthMeters": "12.345", "roadTemplate": SIDEWALK_TEMPLATE}, data)
+        coordinates = placemarks[0].findtext("k:MultiGeometry/k:LineString/k:coordinates", namespaces=self.NS)
+        tessellate = placemarks[0].findtext("k:MultiGeometry/k:LineString/k:tessellate", namespaces=self.NS)
+        self.assertEqual("1", tessellate)
+        for pair, point in zip(coordinates.split(" "), pieces[0]["points"]):
+            lon, lat = map(float, pair.split(","))
+            easting, northing = to_utm(lon, lat)
+            self.assertLessEqual(np.hypot(easting - point[0], northing - point[1]), 0.002)
+
+
+class ManifestTests(unittest.TestCase):
+    def base(self):
+        return {"defaultMaterial": "grass",
+                "sources": [{"id": "sedan-extent"}, {"id": "sedan-proof-roads"}],
+                "featureMappings": [{"sourceId": "sedan-proof-roads"}],
+                "materialRules": [{"material": "asphalt", "attribute": "paletteEntry"}]}
+
+    def test_adds_exactly_one_source(self):
+        base = self.base()
+        derived = derive_manifest(base)
+        added = derived["sources"][-1]
+        self.assertEqual(SIDEWALKS_SOURCE, added["id"])
+        self.assertEqual("kml", added["kind"])
+        self.assertEqual(SIDEWALKS_KML, added["path"])
+        self.assertEqual("vector", added["role"])
+        self.assertTrue(added["label"].startswith("Derived Sedan sidewalks (WP1151)"))
+        self.assertIn("roadTemplate", added["label"])
+        self.assertEqual("IGN, Licence Ouverte 2.0; (c) OpenStreetMap contributors, ODbL 1.0", added["attribution"])
+        derived["sources"] = derived["sources"][:-1]
+        self.assertEqual(base, derived)
+
+    def test_refuses_a_base_that_already_carries_the_source(self):
+        base = derive_manifest(self.base())
+        with self.assertRaises(ValueError):
+            derive_manifest(base)
+
+    def test_manifest_name_and_sidewalk_path_are_pinned(self):
+        self.assertEqual("manifest-sidewalks.json", MANIFEST)
+        self.assertEqual("prepared/sedan-native-sidewalks.kml", SIDEWALKS_KML)
+
+
+class UrlAndExpectTests(unittest.TestCase):
+    def test_osm_map_url_uses_the_g2_bbox(self):
+        self.assertEqual("https://api.openstreetmap.org/api/0.6/map.json?bbox=", OSM_MAP_URL.split("{")[0])
+        self.assertEqual("https://api.openstreetmap.org/api/0.6/map.json?bbox=4.938680,49.696684,4.955321,49.707316",
+                         module.osm_map_url())
+
+    def test_parse_expect_requires_exactly_osm_map(self):
+        self.assertEqual({"osm-map": "ab"}, parse_expect(["osm-map=ab"]))
+        with self.assertRaises(ValueError):
+            parse_expect(["other=ab"])
+        with self.assertRaises(ValueError):
+            parse_expect([])
+        with self.assertRaises(ValueError):
+            parse_expect(["osm-map"])
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self.payload
+
+
+def osm_payload():
+    nodes = [{"type": "node", "id": n, "lat": 49.70 + n / 1e4, "lon": 4.94 + n / 1e4} for n in (1, 2)]
+    ways = [
+        {"type": "way", "id": 11, "nodes": [1, 2], "tags": {"highway": "primary", "sidewalk": "both", "name": "Rue"}},
+        {"type": "way", "id": 12, "nodes": [1, 2], "tags": {"highway": "footway", "footway": "sidewalk"}},
+    ]
+    relations = [{"type": "relation", "id": 13, "members": [], "tags": {"type": "route"}}]
+    return json.dumps({"version": "0.6", "elements": nodes + ways + relations}).encode()
+
+
+class FetchTests(unittest.TestCase):
+    def test_writes_raw_map_and_receipt_with_counts_and_hashes(self):
+        payload = osm_payload()
+        out = Path(tempfile.mkdtemp(prefix="sidewalks-fetch-")) / "out"
+        with mock.patch("urllib.request.urlopen", return_value=FakeResponse(payload)) as urlopen, \
+                mock.patch("scripts.geo.sedan_sidewalks_inputs.time.sleep") as sleep:
+            fetch(out)
+        self.assertEqual(1, urlopen.call_count)
+        self.assertEqual(0, sleep.call_count)
+        self.assertEqual(payload, (out / "raw" / "osm-map.json").read_bytes())
+        receipt = json.loads((out / "raw" / "fetch-receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual(["generated", "sources"], sorted(receipt))
+        source = receipt["sources"][0]
+        self.assertEqual("osm-map", source["name"])
+        self.assertEqual("raw/osm-map.json", source["file"])
+        self.assertEqual(module.osm_map_url(), source["url"])
+        self.assertEqual(hashlib.sha256(payload).hexdigest(), source["sha256"])
+        self.assertEqual(len(payload), source["bytes"])
+        self.assertEqual({"elements": 5, "nodes": 2, "ways": 2, "relations": 1, "highwayWays": 2,
+                          "sidewalkTaggedWays": 1, "footwaySidewalkWays": 1},
+                         {key: source[key] for key in ("elements", "nodes", "ways", "relations", "highwayWays",
+                                                       "sidewalkTaggedWays", "footwaySidewalkWays")})
+        self.assertIn("selection: highway ways carrying a sidewalk tag; highway=footway ways with footway=sidewalk",
+                      source["query"])
+        self.assertIn("fetchedAt", source)
+
+    def test_failing_download_writes_nothing(self):
+        out = Path(tempfile.mkdtemp(prefix="sidewalks-fail-")) / "out"
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("down")) as urlopen, \
+                mock.patch("scripts.geo.sedan_sidewalks_inputs.time.sleep") as sleep:
+            with self.assertRaises(ValueError):
+                fetch(out)
+        self.assertEqual(3, urlopen.call_count)
+        self.assertEqual(2, sleep.call_count)
+        self.assertFalse(out.exists())
+
+    def test_response_without_elements_is_retried_then_refused(self):
+        out = Path(tempfile.mkdtemp(prefix="sidewalks-noel-")) / "out"
+        bad = json.dumps({"remark": "runtime error"}).encode()
+        with mock.patch("urllib.request.urlopen", return_value=FakeResponse(bad)), \
+                mock.patch("scripts.geo.sedan_sidewalks_inputs.time.sleep"):
+            with self.assertRaises(ValueError):
+                fetch(out)
+        self.assertFalse(out.exists())
+
+    def test_existing_raw_map_is_refused(self):
+        out = Path(tempfile.mkdtemp(prefix="sidewalks-exists-")) / "out"
+        (out / "raw").mkdir(parents=True)
+        (out / "raw" / "osm-map.json").write_text("{}", encoding="utf-8")
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            with self.assertRaises(FileExistsError):
+                fetch(out)
+        self.assertEqual(0, urlopen.call_count)
+
+
+def sample_road_kml():
+    straight = [[X0 + 100, Y0 + 100], [X0 + 200, Y0 + 100]]
+    path = [[X0 + 100, Y0 + 300], [X0 + 200, Y0 + 300]]
+    return kml_document("sedan-proof-roads", [
+        placemark_line("TRONROUT1", {"cleabs": "TRONROUT1", "nature": "Route à 1 chaussée",
+                                     "roadTemplate": PAVED_TEMPLATE}, straight),
+        placemark_line("TRONROUT2", {"cleabs": "TRONROUT2", "nature": "Sentier",
+                                     "roadTemplate": PATH_TEMPLATE}, path),
+    ])
+
+
+class BuildEndToEndTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="sidewalks-e2e-"))
+        self.g2 = self.root / "g2"
+        prepared = self.g2 / "prepared"
+        prepared.mkdir(parents=True)
+        (prepared / "sedan-native-roads.kml").write_text(sample_road_kml(), encoding="utf-8")
+        (prepared / "sedan-proof-buildings.kml").write_text(kml_document("sedan-proof-buildings", [
+            placemark_polygon("BAT1", {"cleabs": "BAT1"}, [rect(X0 + 100, Y0 + 108, X0 + 200, Y0 + 130)]),
+        ]), encoding="utf-8")
+        (prepared / "sedan-proof-water.kml").write_text(kml_document("sedan-proof-water", [
+            placemark_polygon("WATER1", {}, [rect(X0 + 900, Y0 + 900, X0 + 950, Y0 + 950)]),
+        ]), encoding="utf-8")
+        (prepared / "sedan-proof-bridges.kml").write_text(kml_document("sedan-proof-bridges", [
+            placemark_line("SPAN1", {"cleabs": "SPAN1"}, [[X0 + 900, Y0 + 500], [X0 + 950, Y0 + 500]]),
+        ]), encoding="utf-8")
+        (prepared / "sedan-extent.kml").write_bytes(b"extent")
+        (prepared / "sedan-proof-parking.kml").write_text(kml_document("sedan-proof-parking", [
+            placemark_polygon("PARK1", {}, [rect(X0 + 400, Y0 + 400, X0 + 450, Y0 + 450)]),
+        ]), encoding="utf-8")
+        (prepared / "sedan-proof-pedestrian.kml").write_text(kml_document("sedan-proof-pedestrian", [
+            placemark_polygon("PED1", {}, [rect(X0 + 600, Y0 + 600, X0 + 650, Y0 + 650)]),
+        ]), encoding="utf-8")
+        (self.g2 / "textures-paved.json").write_text(json.dumps({"grass": "GrassType1"}), encoding="utf-8")
+        (self.g2 / "manifest-paved-on.json").write_text(json.dumps({
+            "defaultMaterial": "grass",
+            "sources": [{"id": "sedan-extent", "kind": "kml", "path": "prepared/sedan-extent.kml",
+                         "role": "extent", "label": "extent", "attribution": "IGN"}],
+            "featureMappings": [],
+            "materialRules": [{"material": "grass", "attribute": "paletteEntry"}],
+        }), encoding="utf-8")
+        listed = ["manifest-paved-on.json", "textures-paved.json", "prepared/sedan-extent.kml",
+                  "prepared/sedan-native-roads.kml", "prepared/sedan-proof-buildings.kml",
+                  "prepared/sedan-proof-water.kml", "prepared/sedan-proof-bridges.kml",
+                  "prepared/sedan-proof-parking.kml", "prepared/sedan-proof-pedestrian.kml"]
+        output = {"derivedFrom": {}, "files": {name: sha(self.g2 / name) for name in listed},
+                  "manifestExcludesItself": True}
+        (self.g2 / "output-manifest.json").write_text(json.dumps(output), encoding="utf-8")
+        self.g2_sha = sha(self.g2 / "output-manifest.json")
+        self.osm = self.make_raw(self.root / "inputs")
+
+    def make_raw(self, inputs):
+        raw = inputs / "raw"
+        raw.mkdir(parents=True)
+        payload = json.dumps({"version": "0.6", "elements": [
+            {"type": "node", "id": 1, "lat": to_wgs84(X0 + 100, Y0 + 90)[1], "lon": to_wgs84(X0 + 100, Y0 + 90)[0]},
+            {"type": "node", "id": 2, "lat": to_wgs84(X0 + 200, Y0 + 90)[1], "lon": to_wgs84(X0 + 200, Y0 + 90)[0]},
+            {"type": "way", "id": 21, "nodes": [1, 2], "tags": {"highway": "residential", "sidewalk": "both"}},
+        ]}).encode()
+        (raw / "osm-map.json").write_bytes(payload)
+        (raw / "fetch-receipt.json").write_text(json.dumps({"generated": "2026-12-10T00:00:00+01:00", "sources": [
+            {"name": "osm-map", "file": "raw/osm-map.json", "sha256": hashlib.sha256(payload).hexdigest()}]}),
+            encoding="utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
+    def run_build(self, inputs, expect=None):
+        expect = {"osm-map": self.osm} if expect is None else expect
+        with mock.patch.multiple(module, G2=self.g2, G2_OUTPUT_MANIFEST_SHA256=self.g2_sha):
+            return build(inputs, expect)
+
+    def test_build_writes_every_output_and_a_complete_output_manifest(self):
+        inputs = self.root / "inputs"
+        summary = self.run_build(inputs)
+        self.assertEqual(1, len(summary.splitlines()))
+        for name in ("prepared/sedan-native-sidewalks.kml", "manifest-sidewalks.json", "sidewalk-inventory.json",
+                     "output-manifest.json", "prepared/sedan-extent.kml", "prepared/sedan-native-roads.kml",
+                     "textures-paved.json"):
+            self.assertTrue((inputs / name).exists(), name)
+        inventory = json.loads((inputs / "sidewalk-inventory.json").read_text(encoding="utf-8"))
+        self.assertEqual(["aoi", "counts", "generated", "polylines", "roads", "rules", "sources"], sorted(inventory))
+        self.assertEqual(8.0, inventory["rules"]["templateWidths"]["Sidewalk"]["gameUnits"])
+        self.assertEqual(round(8.0 * 0.3048, 4), inventory["rules"]["templateWidths"]["Sidewalk"]["meters"])
+        self.assertEqual(["TRONROUT1", "TRONROUT2"], [record["cleabs"] for record in inventory["roads"]])
+        self.assertEqual("osm-sidewalk-tag", inventory["roads"][0]["sideSource"])
+        self.assertEqual(["left", "right"], inventory["roads"][0]["sides"])
+        self.assertEqual(2, inventory["counts"]["emitted"]["polylines"])
+        self.assertEqual({"osm": 2, "rule": 0}, {key: value["polylines"]
+                                                 for key, value in inventory["counts"]["emitted"]["bySource"].items()})
+        self.assertEqual("path", inventory["roads"][1]["sideSource"])
+        self.assertEqual([], inventory["roads"][1]["sides"])
+        self.assertEqual({"paved": 1, "path": 1}, inventory["counts"]["roads"])
+        self.assertEqual(inventory["counts"]["emitted"]["segments"],
+                         sum(len(polyline["points"]) - 1 for polyline in inventory["polylines"]))
+        self.assertEqual(set(inventory["counts"]["emitted"]["bySource"]), {"osm", "rule"})
+        output = json.loads((inputs / "output-manifest.json").read_text(encoding="utf-8"))
+        self.assertTrue(output["manifestExcludesItself"])
+        self.assertNotIn("output-manifest.json", output["files"])
+        self.assertEqual(self.osm, output["derivedFrom"]["raw"]["osm-map"])
+        self.assertEqual(self.g2_sha, output["derivedFrom"]["pavedAreasOutputManifestSha256"])
+        on_disk = sorted(p.relative_to(inputs).as_posix() for p in inputs.rglob("*")
+                         if p.is_file() and p.name != "output-manifest.json")
+        self.assertEqual(on_disk, sorted(output["files"]))
+        for name, digest in output["files"].items():
+            self.assertEqual(digest, sha(inputs / name), name)
+
+    def test_second_build_is_identical_apart_from_generated_fields(self):
+        first = self.root / "first"
+        second = self.root / "second"
+        self.make_raw(first)
+        self.run_build(first)
+        (second / "raw").mkdir(parents=True)
+        for name in ("osm-map.json", "fetch-receipt.json"):
+            (second / "raw" / name).write_bytes((first / "raw" / name).read_bytes())
+        self.run_build(second)
+        files_first = {p.relative_to(first).as_posix() for p in first.rglob("*") if p.is_file()}
+        files_second = {p.relative_to(second).as_posix() for p in second.rglob("*") if p.is_file()}
+        self.assertEqual(files_first, files_second)
+        for name in sorted(files_first - {"sidewalk-inventory.json", "output-manifest.json"}):
+            self.assertEqual((first / name).read_bytes(), (second / name).read_bytes(), name)
+        inv_first = json.loads((first / "sidewalk-inventory.json").read_text(encoding="utf-8"))
+        inv_second = json.loads((second / "sidewalk-inventory.json").read_text(encoding="utf-8"))
+        inv_first.pop("generated")
+        inv_second.pop("generated")
+        self.assertEqual(inv_first, inv_second)
+        out_first = json.loads((first / "output-manifest.json").read_text(encoding="utf-8"))
+        out_second = json.loads((second / "output-manifest.json").read_text(encoding="utf-8"))
+        out_first["files"].pop("sidewalk-inventory.json")
+        out_second["files"].pop("sidewalk-inventory.json")
+        self.assertEqual(out_first, out_second)
+
+    def test_rebuilding_into_the_same_directory_is_refused(self):
+        inputs = self.root / "inputs"
+        self.run_build(inputs)
+        with self.assertRaises(FileExistsError):
+            self.run_build(inputs)
+
+    def test_wrong_expect_sha256_is_refused(self):
+        inputs = self.root / "wrong"
+        self.make_raw(inputs)
+        with self.assertRaises(ValueError):
+            self.run_build(inputs, {"osm-map": "0" * 64})
+        self.assertFalse((inputs / "prepared" / "sedan-native-sidewalks.kml").exists())
+
+    def test_wrong_g2_pin_is_refused(self):
+        inputs = self.root / "pin"
+        self.make_raw(inputs)
+        with mock.patch.multiple(module, G2=self.g2, G2_OUTPUT_MANIFEST_SHA256="0" * 64):
+            with self.assertRaises(ValueError):
+                build(inputs, {"osm-map": self.osm})
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+if __name__ == "__main__":
+    unittest.main()
