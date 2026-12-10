@@ -95,6 +95,7 @@ public abstract class MockedGameTest : IDisposable
             _aiDecisionSpan = TimeSpan.Zero;
             return span;
         }
+
         public GameClient GameClient { get; }
         public VictorySystem VictorySystem { get; }
         public PlayerManager PlayerManager { get; }

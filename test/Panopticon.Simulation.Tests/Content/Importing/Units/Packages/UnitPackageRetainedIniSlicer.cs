@@ -80,6 +80,7 @@ public sealed class UnitPackageRetainedIniSlicer : IUnitPackageRetainedPayloadPr
                     "upgrade" => ContentKind.Upgrade,
                     _ => null,
                 }
+
                 : null;
 
             if (matchedKind is not null)
