@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Panopticon.Diagnostics;
 using Panopticon.Rendering;
 using Panopticon.Terrain.Decals;
+using Panopticon.Terrain.Overlays;
 using Veldrid;
 
 namespace Panopticon.Graphics.Shaders;
@@ -48,6 +49,7 @@ internal sealed class ShaderResourceManager : DisposableBase
     public readonly SpriteShaderResources Sprite;
     public readonly TerrainShaderResources Terrain;
     public readonly TerrainDecalShaderResources TerrainDecal;
+    public readonly TerrainOverlayShaderResources TerrainOverlay;
     public readonly ShadowDecalShaderResources ShadowDecal;
     public readonly WaterShaderResources Water;
 
@@ -78,6 +80,7 @@ internal sealed class ShaderResourceManager : DisposableBase
             Sprite = AddDisposable(new SpriteShaderResources(shaderSetStore));
             Terrain = AddDisposable(new TerrainShaderResources(shaderSetStore));
             TerrainDecal = AddDisposable(new TerrainDecalShaderResources(shaderSetStore));
+            TerrainOverlay = AddDisposable(new TerrainOverlayShaderResources(shaderSetStore));
             ShadowDecal = AddDisposable(new ShadowDecalShaderResources(shaderSetStore));
             Water = AddDisposable(new WaterShaderResources(shaderSetStore));
 

@@ -53,6 +53,11 @@ public class MapFile
     // Either PolygonTriggers (Generals, ZH, BFME I) or TriggerAreas + StandingWaterAreas + RiverAreas + StandingWaveAreas (BFME II and later)
     public PolygonTriggers PolygonTriggers { get; internal set; }
 
+#nullable enable
+    /// <summary>Polygon terrain overlays from the map package, or null when the package has none.</summary>
+    public TerrainOverlayLayerSet? TerrainOverlays { get; internal set; }
+#nullable restore
+
     [AddedIn(SageGame.Bfme2)]
     public TriggerAreas TriggerAreas { get; internal set; }
 
@@ -312,6 +317,7 @@ public class MapFile
             StandingWaveAreas = standingWaveAreas,
             GlobalWaterSettings = globalWaterSettings,
             PolygonTriggers = polygonTriggers,
+            TerrainOverlays = interchange.TerrainOverlays,
             WaypointsList = waypointsList,
             AssetList = assetList,
             GlobalVersion = globalVersion,
