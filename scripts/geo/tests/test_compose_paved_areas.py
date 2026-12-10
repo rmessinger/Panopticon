@@ -259,6 +259,34 @@ class TargetPlanTests(unittest.TestCase):
             with self.assertRaises(compose.ComposeError):
                 compose.plan_targets(receipt, str(run), str(root / "viewer"), "v2", DATE, TOP)
 
+    def test_control_points_with_capitalised_keys_plan_like_lower_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run, receipt = synthetic_run(root)
+            lower = compose.plan_targets(receipt, str(run), str(root / "viewer"), "v2", DATE, TOP)
+            for shot in receipt["shots"]:
+                if "groundControlPoints" in shot:
+                    shot["groundControlPoints"] = [{key.upper(): value for key, value in point.items()}
+                                                   for point in shot["groundControlPoints"]]
+            (run / "receipts" / "renders.json").write_text(json.dumps(receipt), encoding="utf-8")
+            upper = compose.plan_targets(receipt, str(run), str(root / "viewer"), "v2", DATE, TOP)
+            self.assertEqual([entry["target"] for entry in lower], [entry["target"] for entry in upper])
+            for before, after in zip(lower, upper):
+                if before["kind"] == "ortho":
+                    self.assertTrue(np.allclose(before["homography"], after["homography"], atol=1e-9))
+
+    def test_control_point_missing_a_key_is_refused_with_its_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run, receipt = synthetic_run(root)
+            for shot in receipt["shots"]:
+                if shot["shot"] == TOPDOWN_A:
+                    for point in shot["groundControlPoints"]:
+                        del point["v"]
+            with self.assertRaises(compose.ComposeError) as raised:
+                compose.plan_targets(receipt, str(run), str(root / "viewer"), "v2", DATE, TOP)
+            self.assertIn("missing v", str(raised.exception))
+
     def test_fit_residual_above_two_pixels_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
