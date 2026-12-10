@@ -139,6 +139,25 @@ def run_main(argv):
     return code, out.getvalue(), err.getvalue()
 
 
+def flat_frame(x, y):
+    """Frame position of a world point on the affine stand-in fixture used with grid_points."""
+    return 0.5 * x + 10, 190 - 0.5 * y
+
+
+def grid_points(x_count=8, y_count=9, step=10.0, moved=None):
+    """A 10 unit lattice of 8 by 9 points on the affine fixture; moved replaces (i, j) frame positions."""
+    moved = moved or {}
+    points = []
+    for i in range(x_count):
+        for j in range(y_count):
+            x, y = step * i, step * j
+            u, v = flat_frame(x, y)
+            if (i, j) in moved:
+                u, v = moved[(i, j)]
+            points.append({"x": x, "y": y, "u": u, "v": v})
+    return points
+
+
 def triangles_for(points, name="synthetic", step=None):
     return compose.lattice_triangles({"shot": name, "groundControlPoints": points}, step)
 
@@ -216,6 +235,23 @@ class PiecewiseWarpTests(unittest.TestCase):
         image, share = compose.warp_ortho(triangles, GEO, ortho_stub(), 1600)
         self.assertEqual((1600, 1600), image.size)
         self.assertGreater(share, 0.8)
+
+    def test_lattice_with_one_flipped_cell_is_warped_with_that_cell_skipped(self):
+        plan = compose.lattice_plan({"shot": "flip", "groundControlPoints": grid_points(moved={(0, 0): (20.0, 190.0)})})
+        self.assertEqual(56, plan["cells"])
+        self.assertEqual(1, plan["skipped"])
+        self.assertEqual(110, len(plan["triangles"]))
+        self.assertIsNone(compose.locate_world(plan["triangles"], 11.0, 187.0))
+        located = compose.locate_world(plan["triangles"], *flat_frame(35.0, 35.0))
+        self.assertIsNotNone(located)
+        self.assertLess(math.hypot(located[0] - 35.0, located[1] - 35.0), 1e-6)
+
+    def test_shot_with_skipped_cells_above_two_percent_is_refused(self):
+        points = grid_points(moved={(0, 0): (20.0, 190.0), (7, 8): (50.0, 160.0)})
+        with self.assertRaises(compose.ComposeError) as raised:
+            compose.lattice_plan({"shot": "flip2", "groundControlPoints": points})
+        self.assertIn("2 of 56 complete cells", str(raised.exception))
+        self.assertIn("2% limit", str(raised.exception))
 
     def test_mixed_steps_are_refused(self):
         points = [{"x": x, "y": y, "u": 0.0, "v": 0.0} for x in (0.0, 10.0, 20.0) for y in (0.0, 25.0, 50.0)]

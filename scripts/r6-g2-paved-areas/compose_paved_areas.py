@@ -14,7 +14,9 @@ on a regular lattice (the step is detected per shot from the control points) at 
 one homography cannot describe the frame. Each lattice
 cell gives two triangles; each triangle maps frame pixels to world X, Y affinely, and the world point
 goes to ortho pixels through the UTM georeference. Frame pixels that no triangle covers stay black.
-A cell whose triangle flips or degenerates is refused, and so is a shot with no complete cell.
+A cell whose triangle flips or degenerates is skipped and reported (parallax folds on steep terrain);
+a shot whose skipped cells exceed 2 percent of its complete cells is refused, and so is a shot with no
+complete cell.
 
 The occlusion diagnostic (<run>/frames/occlusion-diagnostic.png) is copied into the frames
 directory, never to top level. A missing diagnostic refuses the job.
@@ -79,6 +81,7 @@ LATTICE_TOLERANCE = 1e-3
 STEP_TOLERANCE = 1e-6
 UV_CONFLICT_PX = 0.5
 DEGENERATE_AREA_PX = 1e-6
+SKIPPED_SHARE_LIMIT = 0.02
 INSIDE_EPSILON = 1e-9
 CONTROL_KEYS = ("x", "y", "u", "v")
 
@@ -166,43 +169,58 @@ def lattice_grid(shot, step):
     return grid
 
 
-def lattice_triangles(shot, step=None):
-    """Two triangles per complete lattice cell, each with its frame-to-world affine map.
+def lattice_plan(shot, step=None):
+    """Triangles for the complete lattice cells that project upright, with the skipped-cell count.
 
-    Returns (triangles, cells). The step is detected from the control points when not given.
-    Refuses a shot with no complete cell, a degenerate triangle, or a triangle whose orientation
-    differs from the majority (a flipped cell).
+    A cell is skipped when either of its triangles is degenerate or flipped against the shot's majority
+    orientation (parallax folds on steep terrain seen from above). A skipped cell's frame area is left
+    unwarped. Refuses a shot with no complete cell, or whose skipped cells exceed SKIPPED_SHARE_LIMIT of
+    its complete cells.
     """
     step = detect_lattice_step(shot, step)
     grid = lattice_grid(shot, step)
-    records = []
+    cells = []
     for i, j in sorted(grid):
         quad = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
         if not all(corner in grid for corner in quad):
             continue
+        triangles = []
         for indices in (quad[0:3], [quad[0], quad[2], quad[3]]):
             frame = np.array([grid[index] for index in indices], dtype=float)
             world = np.array([(index[0] * step, index[1] * step) for index in indices], dtype=float)
-            records.append(((i * step, j * step), frame, world))
-    if not records:
+            triangles.append((frame, world, signed_area(frame), signed_area(world)))
+        cells.append(((i * step, j * step), triangles))
+    if not cells:
         raise ComposeError(f"shot {shot['shot']}: no complete lattice cell (needs four control points "
                            f"on a {step:g} unit cell)")
-    signs = []
-    for cell, frame, world in records:
-        frame_area = signed_area(frame)
-        if abs(frame_area) < DEGENERATE_AREA_PX:
-            raise ComposeError(f"shot {shot['shot']}: cell at ({cell[0]:g}, {cell[1]:g}) projects to a "
-                               f"degenerate triangle")
-        signs.append(1 if frame_area * signed_area(world) > 0 else -1)
+    signs = [1 if frame_area * world_area > 0 else -1
+             for _, triangles in cells
+             for _, _, frame_area, world_area in triangles
+             if abs(frame_area) >= DEGENERATE_AREA_PX]
     reference = 1 if signs.count(1) >= signs.count(-1) else -1
-    triangles = []
-    for (cell, frame, world), sign in zip(records, signs):
-        if sign != reference:
-            raise ComposeError(f"shot {shot['shot']}: cell at ({cell[0]:g}, {cell[1]:g}) projects to a flipped "
-                               f"triangle; top-down cells must stay upright")
-        affine = np.linalg.solve(np.column_stack([frame, np.ones(3)]), world)
-        triangles.append({"frame": frame, "affine": affine})
-    return triangles, len(records) // 2
+    kept = []
+    skipped = 0
+    for origin, triangles in cells:
+        upright = all(abs(frame_area) >= DEGENERATE_AREA_PX
+                      and (1 if frame_area * world_area > 0 else -1) == reference
+                      for _, _, frame_area, world_area in triangles)
+        if not upright:
+            skipped += 1
+            continue
+        for frame, world, _, _ in triangles:
+            affine = np.linalg.solve(np.column_stack([frame, np.ones(3)]), world)
+            kept.append({"frame": frame, "affine": affine, "cell": origin})
+    share = skipped / len(cells)
+    if share > SKIPPED_SHARE_LIMIT:
+        raise ComposeError(f"shot {shot['shot']}: {skipped} of {len(cells)} complete cells ({100 * share:.1f}%) "
+                           f"are flipped or degenerate, above the {100 * SKIPPED_SHARE_LIMIT:g}% limit")
+    return {"triangles": kept, "cells": len(cells), "skipped": skipped, "step": step}
+
+
+def lattice_triangles(shot, step=None):
+    """(triangles, complete cells) for a shot; see lattice_plan for the skipped-cell rule."""
+    plan = lattice_plan(shot, step)
+    return plan["triangles"], plan["cells"]
 
 
 def barycentric_inside(gx, gy, frame):
@@ -307,11 +325,11 @@ def find_shot(receipt, name):
 def ortho_plan(shot, geo, target, date, lattice_step=None):
     if not shot.get("groundControlPoints"):
         raise ComposeError(f"shot {shot['shot']} has no groundControlPoints")
-    step = detect_lattice_step(shot, lattice_step)
-    triangles, cells = lattice_triangles(shot, step)
+    plan = lattice_plan(shot, lattice_step)
     return {"kind": "ortho", "shot": shot["shot"], "off": shot["frames"]["off"]["path"],
             "on": shot["frames"]["on"]["path"], "date": date, "target": target,
-            "triangles": triangles, "cells": cells, "step": step, "geo": geo}
+            "triangles": plan["triangles"], "cells": plan["cells"], "skipped": plan["skipped"],
+            "step": plan["step"], "geo": geo}
 
 
 def plan_targets(receipt, run, viewer_dir, version, date, top_level, lattice_step=None):
@@ -476,8 +494,9 @@ def execute_plan(plan, panel, crop, ortho_panel, inputs):
             if ortho is None:
                 ortho = read_ortho(Path(inputs) / ORTHO_PATH)
             panels, share = ortho_panels(entry, ortho, ortho_panel)
+            skipped_share = 100 * entry["skipped"] / entry["cells"]
             print(f"coverage {entry['shot']}: step {entry['step']:g}, cells {entry['cells']}, "
-                  f"frame coverage {100 * share:.1f}%")
+                  f"skipped {entry['skipped']} ({skipped_share:.2f}%), frame coverage {100 * share:.1f}%")
             triptych(panels, entry["shot"], entry["date"], ortho_panel).save(entry["target"])
             if entry["shot"].startswith(TOPDOWN_PREFIX):
                 thumbnails[entry["shot"]] = [image.resize((PANEL_WIDTH, PANEL_WIDTH), Image.LANCZOS)
