@@ -21,19 +21,22 @@ internal sealed class TerrainOverlayRenderer : DisposableBase
     private readonly Texture _textureArray;
     private readonly TerrainShaderResources.TextureInfo[] _textureDetails;
     private readonly Texture _macroTexture;
-    private readonly string[] _paletteNames;
+    private readonly string[] _textureNames;
+    private readonly int[] _textureIndices;
     private readonly bool _macroTextureStretched;
     private readonly IReadOnlyList<TerrainOverlay> _overlays;
     private readonly RectangleF[] _overlayBounds;
     private readonly RenderBucket _bucket;
     private readonly List<TerrainOverlayRenderObject> _objects = new();
-    private readonly HashSet<string> _unknownMaterials = new(StringComparer.Ordinal);
     private bool _dirty = true;
 
     internal int MeshBuildCount { get; private set; }
 
-    /// <summary>Overlay entries in the map layer, including entries skipped for an unknown material.</summary>
+    /// <summary>Overlay entries in the map layer, including entries whose texture did not resolve.</summary>
     internal int OverlayCount => _overlays.Count;
+
+    /// <summary>Overlay entries whose <see cref="TerrainOverlay.Texture"/> resolves to a layer of the map.</summary>
+    internal int RenderedOverlayCount { get; }
 
     internal TerrainOverlayRenderer(
         AssetLoadContext context,
@@ -51,11 +54,51 @@ internal sealed class TerrainOverlayRenderer : DisposableBase
         _textureArray = textureArray;
         _textureDetails = textureDetails;
         _macroTexture = macroTexture;
-        _paletteNames = blendTileData.Textures.Select(texture => texture.Name).ToArray();
+        _textureNames = blendTileData.Textures.Select(texture => texture.Name).ToArray();
         _macroTextureStretched = macroTextureStretched;
         _overlays = overlays ?? Array.Empty<TerrainOverlay>();
         _overlayBounds = _overlays.Select(BoundsOf).ToArray();
+        _textureIndices = ResolveTextureIndices();
+        RenderedOverlayCount = _textureIndices.Count(index => index >= 0);
         _bucket = scene.CreateRenderBucket("TerrainOverlays", 3);
+    }
+
+    /// <summary>
+    /// Returns the texture array layer of <paramref name="overlay"/>, or -1 when its texture is null or
+    /// names no layer of <paramref name="textureNames"/>. Comparison is ordinal.
+    /// </summary>
+    internal static int ResolveTextureIndex(string[] textureNames, TerrainOverlay overlay)
+    {
+        ArgumentNullException.ThrowIfNull(textureNames);
+        ArgumentNullException.ThrowIfNull(overlay);
+
+        if (overlay.Texture is null)
+        {
+            return -1;
+        }
+
+        return Array.IndexOf(textureNames, overlay.Texture);
+    }
+
+    private int[] ResolveTextureIndices()
+    {
+        var indices = new int[_overlays.Count];
+        var warned = new HashSet<string?>(StringComparer.Ordinal);
+
+        for (var index = 0; index < _overlays.Count; index++)
+        {
+            var overlay = _overlays[index];
+            indices[index] = ResolveTextureIndex(_textureNames, overlay);
+
+            if (indices[index] < 0 && warned.Add(overlay.Texture))
+            {
+                Logger.Warn(overlay.Texture is null
+                    ? $"Terrain overlay '{overlay.Id}' has no terrain texture; skipped."
+                    : $"Terrain overlay '{overlay.Id}' names terrain texture '{overlay.Texture}', which is not in the map's blend textures; skipped.");
+            }
+        }
+
+        return indices;
     }
 
     internal void Invalidate() => _dirty = true;
@@ -90,37 +133,37 @@ internal sealed class TerrainOverlayRenderer : DisposableBase
         ClearObjects();
 
         var groups = new SortedDictionary<int, List<TerrainOverlayMesh>>();
-        foreach (var overlay in _overlays)
+        for (var index = 0; index < _overlays.Count; index++)
         {
-            var paletteIndex = ResolvePaletteIndex(overlay);
-            if (paletteIndex < 0)
+            var textureIndex = _textureIndices[index];
+            if (textureIndex < 0)
             {
                 continue;
             }
 
-            var mesh = TerrainOverlayMesher.Build(_heightMap, overlay);
+            var mesh = TerrainOverlayMesher.Build(_heightMap, _overlays[index]);
             if (mesh.Indices.Length == 0)
             {
                 continue;
             }
 
-            if (!groups.TryGetValue(paletteIndex, out var meshes))
+            if (!groups.TryGetValue(textureIndex, out var meshes))
             {
                 meshes = new List<TerrainOverlayMesh>();
-                groups.Add(paletteIndex, meshes);
+                groups.Add(textureIndex, meshes);
             }
 
             meshes.Add(mesh);
         }
 
-        foreach (var (paletteIndex, meshes) in groups)
+        foreach (var (textureIndex, meshes) in groups)
         {
             var renderObject = new TerrainOverlayRenderObject(
                 _context,
                 Merge(meshes),
                 _textureArray,
                 _macroTexture,
-                CreateConstants(paletteIndex));
+                CreateConstants(textureIndex));
             _bucket.AddObject(renderObject);
             _objects.Add(renderObject);
         }
@@ -129,18 +172,7 @@ internal sealed class TerrainOverlayRenderer : DisposableBase
         MeshBuildCount++;
     }
 
-    private int ResolvePaletteIndex(TerrainOverlay overlay)
-    {
-        var index = Array.IndexOf(_paletteNames, overlay.Material);
-        if (index < 0 && _unknownMaterials.Add(overlay.Material))
-        {
-            Logger.Warn($"Terrain overlay '{overlay.Id}' names palette material '{overlay.Material}', which is not in the blend palette; skipped.");
-        }
-
-        return index;
-    }
-
-    private TerrainOverlayShaderResources.TerrainOverlayConstants CreateConstants(int paletteIndex)
+    private TerrainOverlayShaderResources.TerrainOverlayConstants CreateConstants(int textureIndex)
     {
         // HeightMap dimensions exclude the unrendered last row and column; the terrain's MapSize
         // uses the full height-map data, which is one larger in each direction.
@@ -149,8 +181,8 @@ internal sealed class TerrainOverlayRenderer : DisposableBase
         {
             MapBorderWidth = new Vector2(_heightMap.BorderWidth * scale),
             MapSize = new Vector2((_heightMap.Width + 1) * scale, (_heightMap.Height + 1) * scale),
-            TextureIndex = paletteIndex,
-            CellSize = (int)_textureDetails[paletteIndex].CellSize,
+            TextureIndex = textureIndex,
+            CellSize = (int)_textureDetails[textureIndex].CellSize,
             IsMacroTextureStretched = _macroTextureStretched ? 1 : 0,
             Padding0 = 0,
         };

@@ -23,13 +23,16 @@ public static class GeneratedTerrainOverlayBuilder
 
     /// <summary>
     /// Appends the overlays of every selected polygon to <paramref name="overlays"/>, sorted by source
-    /// then overlay ID. Returns false with a fatal notice when any selected feature is invalid; the
-    /// caller writes no package then. Non-polygon and fully clipped-away features add an informational notice.
+    /// then overlay ID. Each overlay carries the canonical terrain texture that <paramref name="textureMap"/>
+    /// resolves for its material. Returns false with a fatal notice when any selected feature is invalid,
+    /// or its material has no resolvable texture; the caller writes no package then. Non-polygon and fully
+    /// clipped-away features add an informational notice.
     /// </summary>
     public static bool TryPlan(
         IReadOnlyList<GeneratedFeature> features,
         PayloadGridDefinition grid,
         IReadOnlyList<string> paletteNames,
+        PreviewTextureMap? textureMap,
         IReadOnlyList<TerrainOverlayRule> rules,
         List<TerrainOverlay> overlays,
         List<GeneratedMapPackageNotice> diagnostics)
@@ -66,6 +69,17 @@ public static class GeneratedTerrainOverlayBuilder
             if (!materials.Contains(material))
             {
                 diagnostics.Add(Failure(stableId, $"Terrain overlay feature '{stableId}' names material '{material}', which is not in the blend palette; no package was written."));
+                return false;
+            }
+
+            string? texture = null;
+            var resolution = textureMap is null
+                ? PreviewTextureResolution.MissingBinding
+                : textureMap.TryResolve(material, out texture);
+
+            if (resolution != PreviewTextureResolution.Resolved)
+            {
+                diagnostics.Add(Failure(stableId, $"Terrain overlay feature '{stableId}' names material '{material}', which has no resolvable terrain texture binding ({resolution}); no package was written."));
                 return false;
             }
 
@@ -133,7 +147,7 @@ public static class GeneratedTerrainOverlayBuilder
                     return false;
                 }
 
-                planned.Add(new TerrainOverlay(id, feature.SourceId, material, outer, holes.Length == 0 ? null : holes));
+                planned.Add(new TerrainOverlay(id, feature.SourceId, material, outer, holes.Length == 0 ? null : holes, texture));
             }
         }
 

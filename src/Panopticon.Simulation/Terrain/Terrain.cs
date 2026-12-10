@@ -90,6 +90,7 @@ public sealed class Terrain : DisposableBase
     private readonly HashSet<uint> _seenShadowDecals = new();
     internal int DecalMeshBuildCount => _decalRenderer.MeshBuildCount;
     internal int TerrainOverlayCount => _overlayRenderer?.OverlayCount ?? 0;
+    internal int RenderedTerrainOverlayCount => _overlayRenderer?.RenderedOverlayCount ?? 0;
     internal int TerrainOverlayMeshBuildCount => _overlayRenderer?.MeshBuildCount ?? 0;
 
     private float _causticsIndex;

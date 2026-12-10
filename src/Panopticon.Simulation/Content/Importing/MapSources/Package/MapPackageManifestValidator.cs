@@ -1053,6 +1053,11 @@ public static class MapPackageManifestValidator
                 diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.TerrainOverlays, $"Terrain overlay '{overlay.Id}' has an empty or whitespace Material."));
             }
 
+            if (string.IsNullOrWhiteSpace(overlay.Texture))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.TerrainOverlays, $"Terrain overlay '{overlay.Id}' has an empty or whitespace Texture."));
+            }
+
             ValidateTerrainOverlayRing(overlay.Id, "outer ring", overlay.Outer, diagnostics);
 
             if (overlay.Holes is null)

@@ -15,6 +15,7 @@ using Panopticon.Geospatial.Interchange;
 using Panopticon.Geospatial.Manifest;
 using Panopticon.Geospatial.Payload;
 using Panopticon.Geospatial.Payload.Models;
+using Panopticon.Geospatial.Preview;
 using Xunit;
 using GeneratedFeature = Panopticon.Geospatial.Features.GeneratedFeature;
 
@@ -166,11 +167,50 @@ public sealed class GeneratedMapPackageTerrainOverlayTests
         var overlays = new List<TerrainOverlay>();
         var notices = new List<GeneratedMapPackageNotice>();
 
-        var planned = GeneratedTerrainOverlayBuilder.TryPlan([feature], Grid(), PreviewPayloadFixture.PaletteNames, Rules, overlays, notices);
+        var planned = GeneratedTerrainOverlayBuilder.TryPlan(
+            [feature], Grid(), PreviewPayloadFixture.PaletteNames, PreviewPayloadFixture.DefaultTextureMap(), Rules, overlays, notices);
 
         Assert.False(planned);
         Assert.Empty(overlays);
         Assert.Contains(notices, notice => notice.Code == GeneratedMapPackageDiagnosticCodes.TerrainOverlayInvalid && notice.Message.Contains("non-finite", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void EmittedOverlays_CarryTheCanonicalTextureOfTheirMaterial()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: [Overlay("lot-a", Square(100, 100, 200, 200), "dirt")]);
+        var package = Path.Combine(scratch.Root, "package");
+
+        var result = ConvertPayload(scratch.Root, package, Rules, ConcreteDirtTextureMap());
+
+        Assert.True(result.Success, Joined(result));
+        var overlay = Assert.Single(result.Model!.TerrainOverlays!.Overlays);
+        Assert.Equal("dirt", overlay.Material);
+        Assert.Equal("ConcreteType3", overlay.Texture);
+        Assert.Contains("\"texture\": \"ConcreteType3\"", File.ReadAllText(Path.Combine(package, "manifest.json")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MaterialWithoutCanonicalTexture_FailsTryPlanWithoutOverlays()
+    {
+        // A map that binds only grass and dirt leaves rock unresolvable, so rock overlays fail the plan.
+        var textureMap = PreviewTextureMap.FromJson(
+            """{ "grass": "GrassType1", "dirt": "DirtMediumType1" }""",
+            new PreviewPayloadFixture.FakeCatalog(),
+            new GeoDiagnosticBag());
+        var feature = Overlay("lot-rock", Square(100, 100, 200, 200), "rock");
+        var overlays = new List<TerrainOverlay>();
+        var notices = new List<GeneratedMapPackageNotice>();
+
+        var planned = GeneratedTerrainOverlayBuilder.TryPlan(
+            [feature], Grid(), PreviewPayloadFixture.PaletteNames, textureMap!, Rules, overlays, notices);
+
+        Assert.False(planned);
+        Assert.Empty(overlays);
+        Assert.Contains(notices, notice => notice.Code == GeneratedMapPackageDiagnosticCodes.TerrainOverlayInvalid
+            && notice.Message.Contains("material 'rock'", StringComparison.Ordinal)
+            && notice.Message.Contains("texture", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -268,7 +308,11 @@ public sealed class GeneratedMapPackageTerrainOverlayTests
         Assert.False(Directory.Exists(package));
     }
 
-    private static GeneratedMapPackageResult ConvertPayload(string payloadRoot, string package, IReadOnlyList<TerrainOverlayRule>? terrainOverlayRules)
+    private static GeneratedMapPackageResult ConvertPayload(
+        string payloadRoot,
+        string package,
+        IReadOnlyList<TerrainOverlayRule>? terrainOverlayRules,
+        PreviewTextureMap? textureMap = null)
     {
         using var reader = PreviewPayloadFixture.OpenPayload(payloadRoot);
 
@@ -276,8 +320,24 @@ public sealed class GeneratedMapPackageTerrainOverlayTests
             reader,
             MapName,
             package,
-            PreviewPayloadFixture.DefaultTextureMap(),
+            textureMap ?? PreviewPayloadFixture.DefaultTextureMap(),
             terrainOverlayRules: terrainOverlayRules);
+    }
+
+    /// <summary>Binds dirt to a catalog block whose canonical name differs from the default binding.</summary>
+    private static PreviewTextureMap ConcreteDirtTextureMap()
+    {
+        var textureMap = PreviewTextureMap.FromJson(
+            """{ "grass": "GrassType1", "dirt": "ConcreteType3", "rock": "RockType1" }""",
+            new ConcreteCatalog(),
+            new GeoDiagnosticBag());
+
+        return textureMap!;
+    }
+
+    private sealed class ConcreteCatalog : ITerrainTextureCatalog
+    {
+        public IReadOnlyCollection<string> TerrainTextureNames { get; } = ["GrassType1", "ConcreteType3", "RockType1"];
     }
 
     private static GeneratedFeature Overlay(string featureId, GeoGeometry geometry, string? material = "dirt", string sourceId = SourceId)

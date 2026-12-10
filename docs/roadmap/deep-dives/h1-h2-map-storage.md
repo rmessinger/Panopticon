@@ -617,4 +617,4 @@ Residual limits:
 
 ### Terrain overlay layer
 
-The optional terrain overlay layer is the manifest `terrainOverlays` member, written after `buildings`. Each entry holds an `id`, a `sourceId`, a `material` naming a palette entry, an `outer` ring, and optional `holes`. Rings are in map-local game units. The member is omitted when no overlays exist. A package with this layer is version 4.
+The optional terrain overlay layer is the manifest `terrainOverlays` member, written after `buildings`. Each entry holds an `id`, a `sourceId`, a `material` naming a palette entry, an `outer` ring, optional `holes`, and a `texture` naming the canonical terrain texture in `BlendTileData.Textures`. Rings are in map-local game units. The member is omitted when no overlays exist. A package with this layer is version 4.
