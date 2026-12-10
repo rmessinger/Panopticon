@@ -12,6 +12,7 @@ import re
 import statistics
 import sys
 from bisect import bisect_right
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
@@ -36,7 +37,7 @@ FOOTER = "    </Folder>\n  </Document>\n</kml>\n"
 PLACEMARK = re.compile(r'      <Placemark id="[^"]*">\n.*?\n      </Placemark>\n', re.S)
 COORDINATES = re.compile(r"<coordinates>.*?</coordinates>", re.S)
 
-DECISIONS = ("kept-bridge", "kept-importance", "kept-edge", "clipped", "removed")
+DECISIONS = ("kept-named", "kept-bridge", "kept-importance", "kept-edge", "clipped", "removed")
 THROUGH_IMPORTANCE_MAX = 4
 EDGE_TIGHT_METERS = 8.0
 EDGE_NEAR_METERS = 10.0
@@ -83,6 +84,7 @@ class Decision:
     outer_share: float | None = None
     tight_share: float | None = None
     outside_meters: float | None = None
+    reason: str | None = None
 
 
 @dataclass
@@ -186,9 +188,14 @@ def clip_roads(
     min_piece_meters: float = MIN_PIECE_METERS,
     depth_cap_meters: float = DEPTH_CAP_METERS,
     bridge_join_radius_meters: float = BRIDGE_JOIN_RADIUS_METERS,
+    named_keeps: Mapping[str, str] | None = None,
 ) -> ClipResult:
+    """Clips roads at lot boundaries. A road named in named_keeps (id to reason) is kept intact and decided
+    kept-named before any other rule; every other decision is independent of it."""
+    named = dict(named_keeps or {})
     areas = [_area(index, lot) for index, lot in enumerate(lots)]
     rules = {
+        "namedKeeps": dict(named),
         "throughImportanceMax": through_importance_max,
         "edgeTightMeters": edge_tight_meters,
         "edgeNearMeters": edge_near_meters,
@@ -228,7 +235,9 @@ def clip_roads(
         level = _importance_level(importance)
         outside_length = sum(_length(run) for run in outside_runs)
         edge = None
-        if any(_near_point(point, bridge_endpoints, bridge_join_radius_meters) for point in points):
+        if road.id in named:
+            decision = "kept-named"
+        elif any(_near_point(point, bridge_endpoints, bridge_join_radius_meters) for point in points):
             decision = "kept-bridge"
         elif level is not None and level <= through_importance_max:
             decision = "kept-importance"
@@ -272,6 +281,7 @@ def clip_roads(
             outer_share=None if edge is None else round(edge.near_share, 3),
             tight_share=None if edge is None else round(edge.tight_share, 3),
             outside_meters=None if edge is None else round(outside_length, 1),
+            reason=named.get(road.id) if decision == "kept-named" else None,
         ))
 
     totals = {
@@ -305,6 +315,7 @@ def receipt_record(result: ClipResult, **inputs) -> dict:
                 "outerShare": decision.outer_share,
                 "tightShare": decision.tight_share,
                 "outsideMeters": decision.outside_meters,
+                "reason": decision.reason,
             }
             for decision in result.decisions
         ],
