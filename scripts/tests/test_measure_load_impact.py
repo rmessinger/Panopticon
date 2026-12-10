@@ -27,6 +27,18 @@ def sample(offset=0):
     return value
 
 
+def paired_sample(baseline=(10, 20), target=(12, 24), frame_baseline=(10, 20),
+                  frame_target=(10.2, 20.4)):
+    return {
+        "loads": {"baselineMs": list(baseline), "targetMs": list(target)},
+        "cameras": [{
+            "name": "aerial",
+            "baselineMedianFrameMs": list(frame_baseline),
+            "targetMedianFrameMs": list(frame_target),
+        }],
+    }
+
+
 class MeasureLoadImpactTests(unittest.TestCase):
     def test_statistics(self):
         result = measure.metric_summary([1, 2, 3, 4, 5])
@@ -36,7 +48,7 @@ class MeasureLoadImpactTests(unittest.TestCase):
         self.assertEqual(result["relativeSpread"], 4 / 3)
 
     def test_rotation_and_comparison_material(self):
-        packages, comparisons = measure.aggregate({
+        packages, comparisons, _ = measure.aggregate({
             "plain": [sample(), sample()],
             "textured": [sample(), sample()],
             "kit": [sample(348), sample(348)],
@@ -45,13 +57,38 @@ class MeasureLoadImpactTests(unittest.TestCase):
         kit_change = comparisons[1]["metrics"]["triangles"]["ratio"]
         self.assertEqual(kit_change, 4.48)
         self.assertIn("triangles", [item["metric"] for item in comparisons[1]["material"]])
-        self.assertNotIn("aerial.medianFrameMs",
-                         [item["metric"] for item in comparisons[1]["material"]])
+        self.assertIn("aerial.medianFrameMs",
+                      [item["metric"] for item in comparisons[1]["material"]])
         order = [name for repeat in range(3)
                  for name in (["plain", "textured", "kit"][repeat % 3:] +
                               ["plain", "textured", "kit"][:repeat % 3])]
         self.assertEqual(order, ["plain", "textured", "kit", "textured", "kit", "plain",
                                  "kit", "plain", "textured"])
+
+    def test_paired_aggregation_pools_alternations(self):
+        result = measure.summarize_paired([paired_sample(), paired_sample((30,), (36,), (5,), (6,))])
+        self.assertEqual(result["alternations"], 3)
+        self.assertEqual(result["loads"]["pairedDeltaMedianMs"], 4)
+        self.assertEqual(result["loads"]["pairedDeltaIqrMs"], 2)
+        self.assertEqual(result["loads"]["relativeChange"], 0.2)
+        self.assertAlmostEqual(result["cameras"]["aerial"]["pairedDeltaMedianMs"], 0.4)
+
+    def test_paired_comparison_uses_paired_verdict_basis(self):
+        samples = {"plain": [sample(), sample()], "textured": [sample(), sample()],
+                   "kit": [sample(), sample()]}
+        paired = {
+            "building textures off vs on": [("paired-one.json", paired_sample())],
+            "building kit off vs on": [("paired-two.json", paired_sample((10,), (12,), (10,), (10.2,)))],
+        }
+        _, comparisons, results = measure.aggregate(samples, paired)
+        metrics = comparisons[0]["metrics"]
+        self.assertEqual(metrics["mapLoadMs"]["relativeChange"], 0.2)
+        self.assertEqual(metrics["mapLoadMs"]["basis"], "paired")
+        self.assertEqual(metrics["aerial.medianFrameMs"]["basis"], "paired")
+        material = [item["metric"] for item in comparisons[0]["material"]]
+        self.assertIn("mapLoadMs", material)
+        self.assertNotIn("aerial.medianFrameMs", material)
+        self.assertEqual(results["building textures off vs on"]["samples"], ["paired-one.json"])
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -91,6 +128,22 @@ class MeasureLoadImpactTests(unittest.TestCase):
                   for line in output.getvalue().splitlines()]
         self.assertEqual(labels, ["plain", "textured", "kit", "textured", "kit", "plain",
                                   "kit", "plain", "textured"])
+        runner.assert_not_called()
+
+    def test_paired_dry_run_and_existing_path_do_not_launch(self):
+        output = io.StringIO()
+        with patch.object(measure, "run_sample") as runner, redirect_stdout(output):
+            self.assertEqual(measure.main(["--run", str(self.run), "--repeats", "1",
+                                           "--paired-repeats", "1", "--dry-run"]), 0)
+        self.assertIn("paired-plain-to-textured-1.json", output.getvalue())
+        runner.assert_not_called()
+        occupied = self.run / "receipts" / "load-samples" / "paired-plain-to-textured-1.json"
+        occupied.parent.mkdir(parents=True)
+        occupied.touch()
+        with patch.object(measure, "run_sample") as runner, redirect_stdout(output := io.StringIO()):
+            self.assertEqual(measure.main(["--run", str(self.run), "--repeats", "1",
+                                           "--paired-repeats", "1"]), 2)
+        self.assertIn("exists:", output.getvalue())
         runner.assert_not_called()
 
     def test_blank_install_fails(self):
