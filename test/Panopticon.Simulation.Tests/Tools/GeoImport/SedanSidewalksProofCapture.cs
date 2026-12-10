@@ -30,6 +30,9 @@ internal static partial class SedanSidewalksProofFlow
     private const string SidewalkNetwork = "Road_Sidewalk";
     private const int ExpectedWaterTriggers = 9;
 
+    /// <summary>Accepted polygon terrain overlays (parking and pedestrian) in each package.</summary>
+    private const int ExpectedOverlayCount = 24;
+
     /// <summary>Predeclared share of changed pixels that must lie on the projected sidewalk strips.</summary>
     private const double StripShareFloor = 0.90;
 
@@ -87,6 +90,7 @@ internal static partial class SedanSidewalksProofFlow
         var beforeCaptures = new Dictionary<string, Capture>(StringComparer.Ordinal);
 
         game.LoadMap(before, [], GameType.SinglePlayer);
+        var beforeRuntime = PrimeTerrain(game, "before");
         Assert.Equal(["Road_DirtPath1", "Road_TwoLaneDarkDotted"], NetworkNames(game).Distinct(StringComparer.Ordinal));
         foreach (var shot in shots)
         {
@@ -94,6 +98,7 @@ internal static partial class SedanSidewalksProofFlow
         }
 
         game.LoadMap(after, [], GameType.SinglePlayer);
+        var afterRuntime = PrimeTerrain(game, "after");
         var roads = game.Scene3D.Roads.ToArray();
         Assert.Equal(["Road_DirtPath1", "Road_Sidewalk", "Road_TwoLaneDarkDotted"], NetworkNames(game).Distinct(StringComparer.Ordinal));
         var triggers = WaterTriggers(after);
@@ -173,9 +178,42 @@ internal static partial class SedanSidewalksProofFlow
                 height = intersection.Shot.Height,
                 @override = intersection.Override,
             },
+            terrainOverlays = new
+            {
+                before = RuntimeReceipt(beforeRuntime),
+                after = RuntimeReceipt(afterRuntime),
+            },
             shots = results,
         };
     }
+
+    /// <summary>Terrain update once per load, mirroring Scene3D's logic tick with a zero delta, then one render.</summary>
+    private static RuntimeCounters PrimeTerrain(Game game, string label)
+    {
+        game.Panel.EnsureFrame(new Panopticon.Mathematics.Rectangle(0, 0, FrameSize, FrameSize));
+        var terrain = game.Scene3D.Terrain ?? throw new InvalidOperationException($"{label}: the loaded map has no terrain.");
+        terrain.Update(
+            game.Scene3D.Waters,
+            TimeInterval.Zero,
+            game.EffectiveGraphicsSettings,
+            game.Scene3D.Camera,
+            game.AssetStore.GameData.Current.UseShadowDecals);
+        game.Render();
+        var counters = new RuntimeCounters(terrain.TerrainOverlayCount, terrain.TerrainOverlayMeshBuildCount, terrain.RenderedTerrainOverlayCount);
+        Assert.True(counters.OverlayCount == ExpectedOverlayCount,
+            $"{label}: TerrainOverlayCount {counters.OverlayCount}, expected {ExpectedOverlayCount}.");
+        Assert.True(counters.RenderedCount == ExpectedOverlayCount,
+            $"{label}: RenderedTerrainOverlayCount {counters.RenderedCount}, expected {ExpectedOverlayCount}.");
+        Assert.True(counters.MeshBuildCount >= 1, $"{label}: no terrain overlay mesh was built.");
+        return counters;
+    }
+
+    private static object RuntimeReceipt(RuntimeCounters counters) => new
+    {
+        TerrainOverlayCount = counters.OverlayCount,
+        TerrainOverlayMeshBuildCount = counters.MeshBuildCount,
+        RenderedTerrainOverlayCount = counters.RenderedCount,
+    };
 
     private static string[] NetworkNames(Game game) =>
         game.Scene3D.Roads.Select(road => road.DebugName).Order(StringComparer.Ordinal).ToArray();
@@ -516,4 +554,6 @@ internal static partial class SedanSidewalksProofFlow
     private sealed record Capture(string Path, string Sha256, byte[] Pixels, Matrix4x4 ViewProjection, double BrightShare);
 
     private sealed record Difference(long Changed, long OnStrip, long WaterExcluded, double OnStripShare);
+
+    private sealed record RuntimeCounters(int OverlayCount, int MeshBuildCount, int RenderedCount);
 }
