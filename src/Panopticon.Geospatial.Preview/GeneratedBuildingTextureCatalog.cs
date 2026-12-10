@@ -4,7 +4,18 @@ namespace Panopticon.Geospatial.Preview;
 
 internal sealed record GeneratedBuildingTextureCatalog(
     string License,
-    IReadOnlyList<GeneratedBuildingTextureCatalogMaterial> Materials);
+    IReadOnlyList<GeneratedBuildingTextureCatalogMaterial> Materials,
+    GeneratedBuildingTextureCatalogKit? Kit = null);
+
+internal sealed record GeneratedBuildingTextureCatalogKit(
+    string Slug,
+    string Name,
+    string PageUrl,
+    string License,
+    string ZipSha256,
+    int SheetSizePx,
+    IReadOnlyDictionary<string, string> Files,
+    IReadOnlyDictionary<string, IReadOnlyList<int>> CellsPx);
 
 internal sealed record GeneratedBuildingTextureCatalogMaterial(
     string AssetId,
