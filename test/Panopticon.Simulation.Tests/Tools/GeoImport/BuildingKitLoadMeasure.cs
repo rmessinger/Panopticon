@@ -85,6 +85,10 @@ internal static class BuildingKitLoadMeasure
                 new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userData },
                 window: null);
 
+            // The first LoadMap of every process is JIT-cold; warm it up untimed so no
+            // recorded load carries that cost.
+            game.LoadMap(baseline, [], GameType.SinglePlayer);
+
             for (var alternation = 0; alternation < alternationCount; alternation++)
             {
                 var baselineFirst = alternation % 2 == 0;
