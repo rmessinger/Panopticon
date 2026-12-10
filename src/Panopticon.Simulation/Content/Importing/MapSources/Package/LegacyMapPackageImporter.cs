@@ -264,9 +264,15 @@ public sealed class LegacyMapPackageImporter
             }
         }
 
-        var packageVersion = buildingsEntry is not null
-            ? MapPackageFormat.BuildingPackageVersion
-            : vectorEntry is null ? MapPackageFormat.CurrentPackageVersion : MapPackageFormat.VectorPackageVersion;
+        IReadOnlyList<MapPackageTerrainOverlay>? terrainOverlayEntries = interchange.TerrainOverlays is { Overlays.Count: > 0 } overlayLayer
+            ? overlayLayer.Overlays.Select(MapPackageTerrainOverlay.FromModel).ToArray()
+            : null;
+
+        var packageVersion = terrainOverlayEntries is not null
+            ? MapPackageFormat.TerrainOverlayPackageVersion
+            : buildingsEntry is not null
+                ? MapPackageFormat.BuildingPackageVersion
+                : vectorEntry is null ? MapPackageFormat.CurrentPackageVersion : MapPackageFormat.VectorPackageVersion;
 
         var manifest = new MapPackageManifest(
             MapPackageFormat.PackageFormatName,
@@ -282,7 +288,8 @@ public sealed class LegacyMapPackageImporter
             retainedEntries,
             companions,
             vectorEntry,
-            buildingsEntry);
+            buildingsEntry,
+            terrainOverlayEntries);
 
         var payloadProvider = new InterchangePayloadProvider(
             chunkLookup,

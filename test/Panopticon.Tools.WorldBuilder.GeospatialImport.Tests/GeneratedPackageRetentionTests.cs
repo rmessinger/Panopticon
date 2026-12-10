@@ -72,6 +72,54 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     }
 
     [Fact]
+    public void CapturedGeneratedContent_RetainsTerrainOverlays()
+    {
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "overlay-retention")).Document!;
+        var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
+        var map = new PackageReader(reference).Read();
+        var overlays = new TerrainOverlayLayerSet(
+        [
+            new TerrainOverlay(
+                "lot-0",
+                "parking-lots",
+                map.Blend.Palette.First().Name,
+                [
+                    new TerrainOverlayPosition(100d, 100d),
+                    new TerrainOverlayPosition(200d, 100d),
+                    new TerrainOverlayPosition(200d, 200d),
+                ]),
+        ]);
+        var interchange = map with { TerrainOverlays = overlays };
+
+        var captured = GeneratedPackageContent.Capture(interchange, document.MapFile)!;
+        var applied = captured.ApplyTo(interchange with { TerrainOverlays = null });
+
+        Assert.NotNull(applied.TerrainOverlays);
+        var overlay = Assert.Single(applied.TerrainOverlays!.Overlays);
+        Assert.Equal("lot-0", overlay.Id);
+        Assert.Equal(overlays.Overlays[0].Material, overlay.Material);
+        Assert.Equal(3, overlay.OuterRing.Count);
+    }
+
+    [Fact]
+    public void InterchangeWithoutPackageOnlyData_CapturesNull()
+    {
+        var plainPackage = Path.Combine(_scratchRoot, "plain-capture");
+        var plain = NewMapFactory.Create(new NewMapParameters
+        {
+            PlayableWidth = 30,
+            PlayableHeight = 30,
+            InitialHeight = 10,
+            BorderWidth = 6,
+        });
+        plain.SaveAsPackage(plainPackage);
+
+        var plainEditor = EditorMap.OpenPackage(plainPackage);
+
+        Assert.Null(GeneratedPackageContent.Capture(new PackageReader(plainPackage).Read(), plainEditor.MapFile));
+    }
+
+    [Fact]
     public void SaveAsPackage_AfterTempCleanup_ReemitsEveryGeneratedMember_IdenticalAssetHashes()
     {
         var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);

@@ -12,7 +12,7 @@ namespace Panopticon.Content.Importing.MapSources;
 /// <summary>
 /// Package-only members retained with a document so SavePackage can re-emit them: chunk
 /// materials, masks, and imagery, geospatial transform, nodata policy, blend, vector layers,
-/// buildings, and the mapped waypoints the editor does not materialize. Every package open
+/// buildings, terrain overlays, and the mapped waypoints the editor does not materialize. Every package open
 /// captures the members the package carries; a package without such members captures null and
 /// opens and saves exactly as before.
 /// </summary>
@@ -34,6 +34,7 @@ public sealed class GeneratedPackageContent
         BlendModel blend,
         VectorLayerSet? vectorLayers,
         BuildingLayerSet? buildings,
+        TerrainOverlayLayerSet? terrainOverlays,
         WaypointSet? waypoints,
         ushort[,]? tilesAtOpen,
         bool[,]? impassabilityAtOpen,
@@ -48,6 +49,7 @@ public sealed class GeneratedPackageContent
         Blend = blend;
         VectorLayers = vectorLayers;
         Buildings = buildings;
+        TerrainOverlays = terrainOverlays;
         Waypoints = waypoints;
         TilesAtOpen = tilesAtOpen;
         ImpassabilityAtOpen = impassabilityAtOpen;
@@ -73,6 +75,9 @@ public sealed class GeneratedPackageContent
 
     public BuildingLayerSet? Buildings { get; }
 
+    /// <summary>Polygon terrain overlays the package carries, re-emitted by a retained save.</summary>
+    public TerrainOverlayLayerSet? TerrainOverlays { get; }
+
     /// <summary>Mapped waypoints the package carries that the editor does not materialize, re-emitted by a retained save.</summary>
     public WaypointSet? Waypoints { get; }
 
@@ -90,7 +95,7 @@ public sealed class GeneratedPackageContent
     /// and elevation state so a later save can detect conflicting edits; null when the package
     /// carries no package-only data (no chunk materials, masks, or imagery; no geospatial
     /// transform; the legacy default nodata policy; an empty blend palette; no vector features;
-    /// no buildings or mesh chunks; and no manifest waypoint that an editor waypoint object
+    /// no buildings or mesh chunks; no terrain overlays; and no manifest waypoint that an editor waypoint object
     /// does not re-emit).
     /// </summary>
     public static GeneratedPackageContent? Capture(MapInterchange interchange, MapFile mapFile)
@@ -120,6 +125,7 @@ public sealed class GeneratedPackageContent
             interchange.Blend,
             interchange.VectorLayers,
             interchange.Buildings,
+            interchange.TerrainOverlays,
             waypoints,
             CopyOrNull(blendTileData?.Tiles),
             CopyOrNull(blendTileData?.Impassability),
@@ -140,7 +146,8 @@ public sealed class GeneratedPackageContent
             || interchange.Blend.Palette.Count > 0
             || (interchange.VectorLayers is { } vectorLayers && vectorLayers.Features.Count > 0)
             || (interchange.Buildings is { } buildings
-                && (buildings.Buildings.Count > 0 || buildings.MeshChunks.Count > 0)))
+                && (buildings.Buildings.Count > 0 || buildings.MeshChunks.Count > 0))
+            || (interchange.TerrainOverlays is { Overlays.Count: > 0 }))
         {
             return true;
         }
@@ -309,6 +316,7 @@ public sealed class GeneratedPackageContent
             Blend = Blend,
             VectorLayers = VectorLayers,
             Buildings = Buildings,
+            TerrainOverlays = TerrainOverlays,
             Waypoints = MergeWaypoints(rebuilt.Waypoints, Waypoints),
         };
     }

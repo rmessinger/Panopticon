@@ -26,7 +26,8 @@ public sealed record MapPackageManifest
         IReadOnlyList<MapPackageRetainedEntry>? retainedSections = null,
         IReadOnlyList<MapPackageCompanionEntry>? companions = null,
         MapPackageVectorLayerEntry? vectorLayer = null,
-        MapPackageBuildingsEntry? buildings = null)
+        MapPackageBuildingsEntry? buildings = null,
+        IReadOnlyList<MapPackageTerrainOverlay>? terrainOverlays = null)
     {
         Format = format ?? string.Empty;
         PackageVersion = packageVersion;
@@ -42,6 +43,7 @@ public sealed record MapPackageManifest
         Companions = companions?.ToArray();
         VectorLayer = vectorLayer;
         Buildings = buildings;
+        TerrainOverlays = terrainOverlays?.ToArray();
     }
 
     public string Format { get; init; } = MapPackageFormat.PackageFormatName;
@@ -71,6 +73,8 @@ public sealed record MapPackageManifest
     public MapPackageVectorLayerEntry? VectorLayer { get; init; }
 
     public MapPackageBuildingsEntry? Buildings { get; init; }
+
+    public IReadOnlyList<MapPackageTerrainOverlay>? TerrainOverlays { get; init; }
 
     public string ToJson() => MapPackageManifestJson.Serialize(this);
 

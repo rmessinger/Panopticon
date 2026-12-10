@@ -43,6 +43,7 @@ public static class MapPackageManifestValidator
         ValidateCompanions(manifest, diagnostics);
         ValidateVectorLayer(manifest.VectorLayer, diagnostics);
         ValidateBuildings(manifest.Buildings, diagnostics);
+        ValidateTerrainOverlays(manifest.TerrainOverlays, diagnostics);
 
         if (diagnostics.Count > 100)
         {
@@ -65,25 +66,32 @@ public static class MapPackageManifestValidator
                 $"Package format '{manifest.Format}' is not the expected format '{MapPackageFormat.PackageFormatName}'."));
         }
 
-        if (manifest.PackageVersion is not (MapPackageFormat.CurrentPackageVersion or MapPackageFormat.VectorPackageVersion or MapPackageFormat.BuildingPackageVersion))
+        if (manifest.PackageVersion is < MapPackageFormat.CurrentPackageVersion or > MapPackageFormat.TerrainOverlayPackageVersion)
         {
             diagnostics.Add(new MapPackageDiagnostic(
                 MapPackageDiagnostic.PackageVersion,
-                $"Package version {manifest.PackageVersion} is not supported; expected version {MapPackageFormat.CurrentPackageVersion}, {MapPackageFormat.VectorPackageVersion}, or {MapPackageFormat.BuildingPackageVersion}."));
+                $"Package version {manifest.PackageVersion} is not supported; expected version {MapPackageFormat.CurrentPackageVersion} through {MapPackageFormat.TerrainOverlayPackageVersion}."));
         }
 
-        if (manifest.VectorLayer is not null && manifest.PackageVersion is not (MapPackageFormat.VectorPackageVersion or MapPackageFormat.BuildingPackageVersion))
+        if (manifest.VectorLayer is not null && manifest.PackageVersion < MapPackageFormat.VectorPackageVersion)
         {
             diagnostics.Add(new MapPackageDiagnostic(
                 MapPackageDiagnostic.PackageVersion,
-                $"Package version {manifest.PackageVersion} carries a vector layer; a vector layer requires version {MapPackageFormat.VectorPackageVersion} or {MapPackageFormat.BuildingPackageVersion}."));
+                $"Package version {manifest.PackageVersion} carries a vector layer; a vector layer requires version {MapPackageFormat.VectorPackageVersion} or later."));
         }
 
-        if (manifest.Buildings is not null && manifest.PackageVersion != MapPackageFormat.BuildingPackageVersion)
+        if (manifest.Buildings is not null && manifest.PackageVersion < MapPackageFormat.BuildingPackageVersion)
         {
             diagnostics.Add(new MapPackageDiagnostic(
                 MapPackageDiagnostic.PackageVersion,
-                $"Package version {manifest.PackageVersion} carries a building layer; a building layer requires version {MapPackageFormat.BuildingPackageVersion}."));
+                $"Package version {manifest.PackageVersion} carries a building layer; a building layer requires version {MapPackageFormat.BuildingPackageVersion} or later."));
+        }
+
+        if (manifest.TerrainOverlays is not null && manifest.PackageVersion < MapPackageFormat.TerrainOverlayPackageVersion)
+        {
+            diagnostics.Add(new MapPackageDiagnostic(
+                MapPackageDiagnostic.PackageVersion,
+                $"Package version {manifest.PackageVersion} carries terrain overlays; terrain overlays require version {MapPackageFormat.TerrainOverlayPackageVersion}."));
         }
 
         if (manifest.SchemaVersion != MapInterchange.CurrentSchemaVersion)
@@ -105,6 +113,8 @@ public static class MapPackageManifestValidator
             MapPackageDiagnostic.NullComponent,
             $"Required component '{name}' is null; its dependent checks are skipped."));
     }
+
+    private const string TerrainOverlayDiagnosticCode = "terrain-overlay";
 
     private static readonly HashSet<string> ValidSourceKinds = new(StringComparer.Ordinal)
     {
@@ -1005,6 +1015,90 @@ public static class MapPackageManifestValidator
             if (!ValidTextureValue(binding.TileSizeMeters, 100))
             {
                 diagnostics.Add(new MapPackageDiagnostic(MapPackageDiagnostic.BuildingLayer, $"Building texture binding for variant {binding.MaterialVariant} has invalid tile size."));
+            }
+        }
+    }
+
+    private static void ValidateTerrainOverlays(IReadOnlyList<MapPackageTerrainOverlay>? overlays, List<MapPackageDiagnostic> diagnostics)
+    {
+        if (overlays is null)
+        {
+            return;
+        }
+
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var overlay in overlays)
+        {
+            if (overlay is null)
+            {
+                RequireComponent(overlay, "TerrainOverlay", diagnostics);
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(overlay.Id))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, "Terrain overlay has an empty or whitespace Id."));
+            }
+            else if (!seenIds.Add(overlay.Id))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, $"Terrain overlay Id '{overlay.Id}' is duplicated."));
+            }
+
+            if (string.IsNullOrWhiteSpace(overlay.SourceId))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, $"Terrain overlay '{overlay.Id}' has an empty or whitespace SourceId."));
+            }
+
+            if (string.IsNullOrWhiteSpace(overlay.Material))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, $"Terrain overlay '{overlay.Id}' has an empty or whitespace Material."));
+            }
+
+            ValidateTerrainOverlayRing(overlay.Id, "outer ring", overlay.Outer, diagnostics);
+
+            if (overlay.Holes is null)
+            {
+                continue;
+            }
+
+            for (var index = 0; index < overlay.Holes.Count; index++)
+            {
+                ValidateTerrainOverlayRing(overlay.Id, $"hole {index}", overlay.Holes[index], diagnostics);
+            }
+        }
+    }
+
+    private static void ValidateTerrainOverlayRing(
+        string overlayId,
+        string ringName,
+        IReadOnlyList<MapPackageTerrainOverlayPosition>? ring,
+        List<MapPackageDiagnostic> diagnostics)
+    {
+        if (ring is null)
+        {
+            diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, $"Terrain overlay '{overlayId}' {ringName} is null."));
+            return;
+        }
+
+        if (ring.Count < 3)
+        {
+            diagnostics.Add(new MapPackageDiagnostic(TerrainOverlayDiagnosticCode, $"Terrain overlay '{overlayId}' {ringName} has {ring.Count} positions; at least 3 are required."));
+        }
+
+        foreach (var position in ring)
+        {
+            if (position is null)
+            {
+                RequireComponent(position, $"Terrain overlay '{overlayId}' {ringName} position", diagnostics);
+                continue;
+            }
+
+            if (!double.IsFinite(position.X) || !double.IsFinite(position.Y))
+            {
+                diagnostics.Add(new MapPackageDiagnostic(
+                    TerrainOverlayDiagnosticCode,
+                    $"Terrain overlay '{overlayId}' {ringName} has a non-finite position ({position.X}, {position.Y})."));
             }
         }
     }

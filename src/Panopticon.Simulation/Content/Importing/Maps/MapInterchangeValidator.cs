@@ -43,6 +43,8 @@ public static class MapInterchangeValidator
 
     private const int MaxPaletteEntries = 256;
 
+    private const string TerrainOverlayDiagnosticCode = "terrain-overlay";
+
     private const int MaxVectorGeometryDepth = 16;
 
     private const int MaxMeshVerticesPerSegment = 65535;
@@ -74,6 +76,7 @@ public static class MapInterchangeValidator
         ValidateProvenance(map, stableIds, diagnostics);
         ValidateVectorLayers(map, diagnostics);
         ValidateBuildings(map, diagnostics);
+        ValidateTerrainOverlays(map, diagnostics);
         ValidateRetainedSections(map, diagnostics);
         return diagnostics;
     }
@@ -1032,6 +1035,42 @@ public static class MapInterchangeValidator
         diagnostics.Add(new MapInterchangeDiagnostic(
             MapInterchangeDiagnostic.VectorLayer,
             $"{subject} point position ({position.X}, {position.Y}, {position.AltitudeMeters}) is not finite."));
+    }
+
+    private static void ValidateTerrainOverlays(MapInterchange map, List<MapInterchangeDiagnostic> diagnostics)
+    {
+        var layer = map.TerrainOverlays;
+
+        if (layer is null)
+        {
+            return;
+        }
+
+        var paletteNames = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var entry in map.Blend.Palette)
+        {
+            if (entry is not null)
+            {
+                paletteNames.Add(entry.Name);
+            }
+        }
+
+        foreach (var overlay in layer.Overlays)
+        {
+            if (overlay is null)
+            {
+                AddNullComponent(diagnostics, "TerrainOverlayLayerSet.Overlays entry");
+                continue;
+            }
+
+            if (!paletteNames.Contains(overlay.Material))
+            {
+                diagnostics.Add(new MapInterchangeDiagnostic(
+                    TerrainOverlayDiagnosticCode,
+                    $"Terrain overlay '{overlay.Id}' names material '{overlay.Material}', which is not an entry of the blend palette."));
+            }
+        }
     }
 
     private static void ValidateBuildings(MapInterchange map, List<MapInterchangeDiagnostic> diagnostics)

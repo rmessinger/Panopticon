@@ -13,6 +13,8 @@ public static class MapPackageFormat
 
     public const int BuildingPackageVersion = 3;
 
+    public const int TerrainOverlayPackageVersion = 4;
+
     public const string ManifestFileName = "manifest.json";
 
     public const string EncodingFloat32Le = "float32-le";
