@@ -44,6 +44,8 @@ public static class GeneratedBuildingKit
     public const string SkipDoorSpan = "door-span";
     /// <summary>Skip reason for insufficient roof area.</summary>
     public const string SkipRoofTooSmall = "roof-too-small";
+    /// <summary>Skip reason for a building whose roof is flat, so there is no chimney.</summary>
+    public const string SkipRoofNotGabled = "roof-not-gabled";
 
     /// <summary>Places one door on the longest wall of a ring.</summary>
     public static GeneratedBuildingKitDoor PlaceDoor(IReadOnlyList<GeneratedBuildingKitPoint> ring, double metersPerGameUnit, double verticalExaggeration, double eaveZ, Func<double, double, double> groundHeightAt)

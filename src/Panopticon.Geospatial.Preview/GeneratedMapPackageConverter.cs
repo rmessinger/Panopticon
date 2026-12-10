@@ -69,11 +69,19 @@ public static class GeneratedMapPackageConverter
         CancellationToken cancellationToken = default,
         IReadOnlyList<string>? selectedWaterSourceIds = null,
         IReadOnlyList<RoadRule>? roadRules = null,
-        string? buildingTexturesDirectory = null)
+        string? buildingTexturesDirectory = null,
+        bool buildingKit = false)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetPackageRoot);
+
+        if (buildingKit && buildingTexturesDirectory is null)
+        {
+            return Failed([Notice(
+                GeneratedMapPackageDiagnosticCodes.BuildingKitInvalid,
+                "The building kit needs --building-textures <dir> for the kit textures; no package was written.")]);
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -188,7 +196,7 @@ public static class GeneratedMapPackageConverter
         // Buildings consume the same original emissions as BuildVectorLayers, before
         // provenance dedupe, so one source part mapped into several mask features still
         // yields one building part.
-        var (buildings, buildingDiagnostics, buildingConflicts) = GeneratedBuildingBuilder.Build(sourceFeatures, grid, chunks);
+        var (buildings, buildingDiagnostics, buildingConflicts, kitSummary) = GeneratedBuildingBuilder.Build(sourceFeatures, grid, chunks, buildingKit);
 
         if (buildingConflicts.Count > 0)
         {
@@ -200,16 +208,36 @@ public static class GeneratedMapPackageConverter
         {
             if (buildings is null)
             {
-                return Failed([Notice(GeneratedMapPackageDiagnosticCodes.BuildingTexturesInvalid, "The payload has no generated buildings to texture; no package was written.")]);
+                return Failed([Notice(buildingKit ? GeneratedMapPackageDiagnosticCodes.BuildingKitInvalid : GeneratedMapPackageDiagnosticCodes.BuildingTexturesInvalid, "The payload has no generated buildings to texture; no package was written.")]);
             }
 
-            if (!GeneratedBuildingTextures.TryLoad(buildingTexturesDirectory, out var textures, out var textureError))
+            BuildingTextureSet? textures;
+            string? textureError;
+            if (buildingKit)
+            {
+                if (!GeneratedBuildingTextures.TryLoadKit(buildingTexturesDirectory, kitSummary!, out textures, out textureError))
+                {
+                    return Failed([Notice(GeneratedMapPackageDiagnosticCodes.BuildingKitInvalid, $"{textureError}; no package was written.")]);
+                }
+            }
+            else if (!GeneratedBuildingTextures.TryLoad(buildingTexturesDirectory, out textures, out textureError))
             {
                 return Failed([Notice(GeneratedMapPackageDiagnosticCodes.BuildingTexturesInvalid, $"{textureError}; no package was written.")]);
             }
 
             buildings = new BuildingLayerSet(buildings.Buildings, buildings.MeshChunks, textures);
-            buildingDiagnostics = [.. buildingDiagnostics, Notice(GeneratedMapPackageDiagnosticCodes.BuildingTexturesApplied, $"Carried {textures.Files.Count} texture files, {textures.Files.Count - 1} base-colour maps, and {textures.Bindings.Count} material bindings.")];
+            buildingDiagnostics = [.. buildingDiagnostics, Notice(
+                GeneratedMapPackageDiagnosticCodes.BuildingTexturesApplied,
+                buildingKit
+                    ? $"Carried {textures.Files.Count} texture files, 4 base-colour maps, 3 kit cells, and {textures.Bindings.Count} material bindings."
+                    : $"Carried {textures.Files.Count} texture files, {textures.Files.Count - 1} base-colour maps, and {textures.Bindings.Count} material bindings.")];
+
+            if (buildingKit)
+            {
+                buildingDiagnostics = [.. buildingDiagnostics, Notice(
+                    GeneratedMapPackageDiagnosticCodes.BuildingKitApplied,
+                    $"Placed {kitSummary!.Doors} doors, {kitSummary.Windows} windows and {kitSummary.Chimneys} chimneys ({kitSummary.Triangles} triangles); skipped: doors {SkipList(kitSummary.DoorSkips)}; windows {SkipList(kitSummary.WindowSkips)}; chimneys {SkipList(kitSummary.ChimneySkips)}.")];
+            }
         }
 
         var (features, provenanceFeatures, dedupeDiagnostics, sourceConflicts) = DedupeFeatures(sourceFeatures);
@@ -332,6 +360,11 @@ public static class GeneratedMapPackageConverter
         if (buildingTexturesDirectory is not null)
         {
             limitations = [.. limitations, "Building textures carry base colour only; normal and roughness maps are not shipped."];
+        }
+
+        if (buildingKit)
+        {
+            limitations = [.. limitations, "Building kit details are decorative facade quads and chimney boxes; they have no collision and no gameplay effect."];
         }
 
         if (heightQuantizer.ChangedCount > 0)
@@ -1929,6 +1962,9 @@ public static class GeneratedMapPackageConverter
         ManifestMaskCoverage? Coverage);
 
     private static GeneratedMapPackageNotice Notice(string code, string message) => new(code, message, []);
+
+    private static string SkipList(IReadOnlyDictionary<string, int> skips) =>
+        skips.Count == 0 ? "none" : string.Join(", ", skips.Select(pair => $"{pair.Key} {pair.Value}"));
 
     private static string NoticeText(GeneratedMapPackageNotice notice) => $"{notice.Code}: {notice.Message}";
 
