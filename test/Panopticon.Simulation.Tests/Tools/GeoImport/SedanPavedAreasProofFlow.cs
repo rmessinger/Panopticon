@@ -9,27 +9,20 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
-using Panopticon.Geospatial;
-using Panopticon.Geospatial.Features;
-using Panopticon.Geospatial.Grid;
+using Panopticon.Content.Importing.Maps;
+using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Geospatial.Interchange;
-using Panopticon.Geospatial.Payload;
-using Panopticon.Geospatial.Projection;
-using Panopticon.Geospatial.Readers;
 using Panopticon.Tools.GeoImport;
 using Xunit;
 
 namespace Panopticon.Tests.Tools.GeoImport;
 
 /// <summary>
-/// WP1149 installed proof. Imports three Sedan variants (baseline without the paved-areas
-/// rule, control with the rule off, paved with the rule on), gates byte identity of the
-/// baseline package against the frozen r5 showcase package and gates the rule-only member
-/// delta, censuses the material lattice against the parking and pedestrian polygon sources,
-/// then captures before/after frames in the installed game. Writes only into the fresh run
-/// directory. The optional PANOPTICON_SEDAN_PAVED_AREAS_BUILDING_MATERIALS variable packages
-/// the paved pair with the building kit so the published frames show the full branch look;
-/// the baseline stays plain for the frozen-identity gate.
+/// WP1149 installed proof, version 2. Imports three Sedan variants (baseline, paved-off, paved-on),
+/// gates package identity, the off-to-on delta, the terrain overlay layer, the clipped road set, and
+/// the installed render (pixel gates in <see cref="SedanPavedAreasProofCapture"/>). Writes only into
+/// the fresh run directory. PANOPTICON_SEDAN_PAVED_AREAS_BUILDING_MATERIALS optionally packages the
+/// paved pair with the building kit; the baseline stays plain for the frozen-identity gate.
 /// </summary>
 internal static partial class SedanPavedAreasProofFlow
 {
@@ -37,25 +30,21 @@ internal static partial class SedanPavedAreasProofFlow
     private const string BridgeSource = "sedan-proof-bridges";
     private const string RoadSource = "sedan-proof-roads";
     private const string RoadTemplateAttribute = "roadTemplate";
+    private const string OverlaySourceArgument = "sedan-proof-parking;sedan-proof-pedestrian";
+    private const string OverlayAttribute = "terrainOverlay";
     private const int FrameSize = 1600;
-
-    /// <summary>UTM zone 31N: the projected CRS of the Sedan payloads and polygon sources.</summary>
-    private const int ProjectedEpsg = 32631;
-
-    /// <summary>Share of in-polygon lattice samples that must carry the polygon's material.</summary>
-    private const double CoverageFloor = 0.99;
+    private const int ExpectedOverlayCount = 24;
+    private const int ExpectedParkingCount = 16;
+    private const int ExpectedPedestrianCount = 8;
+    private const int BaselineFileCount = 52;
+    private const int PlainPackageVersion = 3;
+    private const int OverlayPackageVersion = 4;
+    private const double OverlayAreaRelativeTolerance = 0.01;
 
     private static readonly string[] Variants = ["baseline", "paved-off", "paved-on"];
 
-    /// <summary>The palette prefix shared by every variant; the paved rule only appends to it.</summary>
-    private static readonly string[] BasePalette = ["grass", "dirt", "asphalt"];
-
-    private static readonly CameraShot[] Shots =
-    [
-        new("aerial", 4500f, -0.6283f, new Vector2(1804.462f, 1804.4622f)),
-        new("parking-closeup", 700f, null, new Vector2(1580f, 600f)),
-        new("pedestrian-closeup", 700f, null, new Vector2(1805f, 1306f)),
-    ];
+    /// <summary>Members the paved rule may change on top of the off package: the manifest and the road vectors.</summary>
+    private static readonly string[] AllowedPavedChanges = ["manifest.json", "vectors/vector-features.json"];
 
     public static void Run()
     {
@@ -79,9 +68,27 @@ internal static partial class SedanPavedAreasProofFlow
         var baselineMembers = members["baseline"];
         var offMembers = members["paved-off"];
         var onMembers = members["paved-on"];
-        AssertBaselineIdentity(Members(SedanPavedAreasProofFactAttribute.BaselinePackage), baselineMembers, 52, "baseline");
+
+        // Gate 1: the baseline package is byte identical to the frozen 52-member package.
+        AssertBaselineIdentity(Members(SedanPavedAreasProofFactAttribute.BaselinePackage), baselineMembers, BaselineFileCount, "baseline");
+
+        // Gate 2: the paved rule changes only the manifest and the road vectors.
         var offToOn = AssertPavedDelta(offMembers, onMembers);
         var baselineToOff = Delta(baselineMembers, offMembers);
+
+        // Gate 3: overlay layer on the paved package only, with the inventory ids and areas.
+        var geo = ReadGeo(Path.Combine(packages["paved-on"], "manifest.json"));
+        var onModelOverlays = new PackageReader(packages["paved-on"]).Read().TerrainOverlays?.Overlays ?? [];
+        var buildingOverlap = BuildingOverlapShares(packages["paved-on"], onModelOverlays);
+        var overlays = AssertOverlayPackages(packages, verification, geo, buildingOverlap);
+
+        // Gate 4: road clipping, checked on the package manifests against the receipt.
+        var lots = overlays.OnOverlays.Where(overlay => overlay.Material == SedanPavedAreasProofFactAttribute.ParkingMaterial)
+            .Select(ToPlanar)
+            .ToArray();
+        var roadsOff = ReadRoadFeatures(packages["paved-off"]);
+        var roadsOn = ReadRoadFeatures(packages["paved-on"]);
+        var roadGate = AssertRoadGate(roadsOff, roadsOn, verification.Decisions, lots, geo.MetersPerGameUnit);
 
         WriteJson(Path.Combine(receipts, "packages.json"), new
         {
@@ -91,47 +98,68 @@ internal static partial class SedanPavedAreasProofFlow
             baselineIdentical = true,
             baselineFileCount = baselineMembers.Count,
             buildingMaterials = BuildingMaterialsReceipt(buildingMaterials),
+            packageVersions = new
+            {
+                baseline = ReadPackageVersion(packages["baseline"]),
+                off = ReadPackageVersion(packages["paved-off"]),
+                on = ReadPackageVersion(packages["paved-on"]),
+            },
             deltas = new { baselineToOff, offToOn },
         });
 
-        var censuses = new Dictionary<string, VariantCensus>(StringComparer.Ordinal);
-        foreach (var variant in Variants)
+        var decisionLabels = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var decision in verification.Decisions)
         {
-            censuses[variant] = Census(variant, Path.Combine(run, "payload-" + variant));
+            decisionLabels[decision.Id] = decision.Decision;
+            foreach (var output in decision.OutputIds)
+            {
+                decisionLabels[output] = $"{decision.Decision}-output of {decision.Id}";
+            }
         }
 
-        AssertBaselinePalette(censuses["baseline"]);
-        Assert.Equal(censuses["baseline"].Indices.Length, censuses["paved-off"].Indices.Length);
-        Assert.Equal(censuses["baseline"].Chunks, censuses["paved-on"].Chunks);
-        var parking = LoadPolygons(Path.Combine(inputs, "prepared", "sedan-proof-parking.kml"));
-        var pedestrian = LoadPolygons(Path.Combine(inputs, "prepared", "sedan-proof-pedestrian.kml"));
-        var containment = AssertCensus(censuses["paved-off"], censuses["paved-on"], parking, pedestrian);
-
-        WriteJson(Path.Combine(receipts, "census.json"), new
+        var nearbyStreets = overlays.OnOverlays.ToDictionary(
+            overlay => overlay.Id,
+            overlay => (IReadOnlyList<NearbyStreet>)NearbyStreetsOf(overlay, roadsOn, decisionLabels, geo.MetersPerGameUnit),
+            StringComparer.Ordinal);
+        var capture = CaptureInstalled(
+            run,
+            frames,
+            packages,
+            new CaptureInputs(
+                overlays.OnOverlays,
+                roadsOff,
+                roadsOn,
+                geo,
+                roadGate.Kept.Select(keep => keep.Id).ToArray(),
+                roadGate.InsideAfterMeters,
+                roadGate.CheckedRoadFeatures,
+                buildingOverlap,
+                nearbyStreets));
+        WriteJson(Path.Combine(receipts, "overlays.json"), new
         {
-            inputs = new
+            overlays = overlays.Records,
+            assessment = capture.Assessments,
+            exceptions = capture.Exceptions,
+            overlayCount = overlays.OnOverlays.Count,
+            roads = new
             {
-                root = inputs,
-                files = verification.FileHashes,
-                textures = new
+                keptIds = roadGate.Kept.Select(keep => keep.Id),
+                kept = roadGate.Kept.Select(keep => new
                 {
-                    parking = verification.ParkingTexture,
-                    pedestrian = verification.PedestrianTexture,
-                },
+                    id = keep.Id,
+                    decision = keep.Decision,
+                    insideMeters = keep.InsideMeters,
+                    receiptInsideMeters = keep.ReceiptInsideMeters,
+                }),
+                insideAfterMeters = roadGate.InsideAfterMeters,
+                checkedRoadFeatures = roadGate.CheckedRoadFeatures,
+                decisionCount = roadGate.DecisionCount,
             },
-            inventory = verification.Inventory.ToDictionary(pair => pair.Key, pair => pair.Value.Receipt(), StringComparer.Ordinal),
-            origin = new
-            {
-                easting = censuses["paved-on"].Origin.X,
-                northing = censuses["paved-on"].Origin.Y,
-                metersPerGameUnit = censuses["paved-on"].MetersPerGameUnit,
-            },
-            variants = Variants.ToDictionary(variant => variant, variant => censuses[variant].Receipt(), StringComparer.Ordinal),
-            containment,
         });
 
-        var renders = CaptureInstalled(run, frames, packages, censuses["paved-on"]);
-        WriteJson(Path.Combine(receipts, "renders.json"), renders);
+        WriteJson(Path.Combine(receipts, "renders.json"), capture.Receipt);
+        Assert.True(capture.Failures.Count == 0,
+            "Pixel or runtime gates failed:" + Environment.NewLine + string.Join(Environment.NewLine, capture.Failures));
     }
 
     private static InputsVerification VerifyInputs(string root)
@@ -151,21 +179,38 @@ internal static partial class SedanPavedAreasProofFlow
         var pedestrian = RequireTexture(textures.RootElement, SedanPavedAreasProofFactAttribute.PedestrianMaterial);
 
         using var inventory = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "paved-inventory.json")));
-        var classes = new Dictionary<string, InventoryClass>(StringComparer.Ordinal);
+        var overlays = new List<InventoryOverlay>();
         foreach (var property in inventory.RootElement.GetProperty("classes").EnumerateObject())
         {
-            var counts = property.Value.GetProperty("counts");
-            classes[property.Name] = new InventoryClass(
-                counts.GetProperty("candidates").GetInt32(),
-                counts.GetProperty("kept").GetInt32(),
-                counts.GetProperty("clipped").GetInt32(),
-                counts.GetProperty("dropped").GetInt32(),
-                property.Value.GetProperty("placemarks").GetInt32());
+            var material = property.Value.GetProperty("material").GetString() ?? string.Empty;
+            foreach (var polygon in property.Value.GetProperty("polygons").EnumerateArray())
+            {
+                if (polygon.GetProperty("status").GetString() != "kept")
+                {
+                    continue;
+                }
+
+                overlays.Add(new InventoryOverlay(
+                    polygon.GetProperty("id").GetString()!,
+                    material,
+                    polygon.GetProperty("areaSquareMeters").GetDouble()));
+            }
         }
 
-        Assert.True(classes.ContainsKey(SedanPavedAreasProofFactAttribute.ParkingMaterial), "paved-inventory.json lacks the parking class.");
-        Assert.True(classes.ContainsKey(SedanPavedAreasProofFactAttribute.PedestrianMaterial), "paved-inventory.json lacks the pedestrian class.");
-        return new InputsVerification(hashes, classes, parking, pedestrian);
+        Assert.Equal(ExpectedOverlayCount, overlays.Count);
+        Assert.Equal(ExpectedParkingCount, overlays.Count(overlay => overlay.Material == SedanPavedAreasProofFactAttribute.ParkingMaterial));
+        Assert.Equal(ExpectedPedestrianCount, overlays.Count(overlay => overlay.Material == SedanPavedAreasProofFactAttribute.PedestrianMaterial));
+
+        using var clipping = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "road-clipping.json")));
+        var decisions = clipping.RootElement.GetProperty("decisions").EnumerateArray()
+            .Select(decision => new RoadDecision(
+                decision.GetProperty("id").GetString()!,
+                decision.GetProperty("decision").GetString()!,
+                decision.GetProperty("outputIds").EnumerateArray().Select(id => id.GetString()!).ToArray(),
+                decision.GetProperty("insideMeters").GetDouble()))
+            .ToArray();
+
+        return new InputsVerification(hashes, overlays, decisions, parking, pedestrian);
     }
 
     private static string RequireTexture(JsonElement textures, string material)
@@ -199,7 +244,12 @@ internal static partial class SedanPavedAreasProofFlow
                 "--imagery-cache",
                 SedanPavedAreasProofFactAttribute.ImageryCache,
             ]));
-            commands.Add(("package-" + variant, PackageArguments(Path.Combine(run, "payload-" + variant), packages[variant], textures, variant == "baseline" ? null : buildingMaterials)));
+            commands.Add(("package-" + variant, PackageArguments(
+                Path.Combine(run, "payload-" + variant),
+                packages[variant],
+                textures,
+                baseline ? null : buildingMaterials,
+                variant == "paved-on")));
         }
 
         var seconds = new Dictionary<string, double>(StringComparer.Ordinal);
@@ -223,11 +273,14 @@ internal static partial class SedanPavedAreasProofFlow
         return (packages, members, seconds);
     }
 
-    private static string[] PackageArguments(string payload, string package, string textures, string? buildingMaterials)
+    private static string[] PackageArguments(string payload, string package, string textures, string? buildingMaterials, bool terrainOverlays)
     {
         var extras = buildingMaterials is null
             ? Array.Empty<string>()
             : ["--building-textures", buildingMaterials, "--building-kit"];
+        var overlays = terrainOverlays
+            ? ["--terrain-overlay-source", OverlaySourceArgument, "--terrain-overlay-attribute", OverlayAttribute]
+            : Array.Empty<string>();
         return
         [
             "package",
@@ -248,6 +301,7 @@ internal static partial class SedanPavedAreasProofFlow
             "--road-template-attribute",
             RoadTemplateAttribute,
             .. extras,
+            .. overlays,
         ];
     }
 
@@ -275,277 +329,178 @@ internal static partial class SedanPavedAreasProofFlow
     }
 
     /// <summary>
-    /// The only package members turning the paved rule on may rewrite: the material chunks
-    /// that carry the painted cells, the blend tiles derived from them (retained terrain
-    /// texture tiles per lattice sample), and the package manifest.
+    /// Gate 2. Nothing is added or removed, and the only changed members are the manifest and the road
+    /// vectors. The material chunks and BlendTileData are therefore identical: no per-cell painting.
     /// </summary>
-    private static bool IsAllowedPavedChange(string name) =>
-        name == "manifest.json"
-        || name.StartsWith("layers/materials_", StringComparison.Ordinal)
-        || name == "retained/BlendTileData.bin";
-
     private static string[] AssertPavedDelta(SortedDictionary<string, string> off, SortedDictionary<string, string> on)
     {
         var added = on.Keys.Except(off.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         var removed = off.Keys.Except(on.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        var changed = off.Keys.Intersect(on.Keys, StringComparer.Ordinal)
-            .Where(name => off[name] != on[name])
-            .Order(StringComparer.Ordinal).ToArray();
-        Assert.Empty(added);
-        Assert.Empty(removed);
-        Assert.Contains(changed, name => name.StartsWith("layers/materials_", StringComparison.Ordinal));
+        Assert.True(added.Length == 0, $"Turning the overlay on added members: {string.Join(", ", added)}.");
+        Assert.True(removed.Length == 0, $"Turning the overlay on removed members: {string.Join(", ", removed)}.");
+        var changed = Delta(off, on);
         foreach (var name in changed)
         {
-            Assert.True(IsAllowedPavedChange(name), $"Turning the material rule on also changed '{name}'.");
+            Assert.True(AllowedPavedChanges.Contains(name, StringComparer.Ordinal),
+                $"Turning the overlay on also changed '{name}', which is not allowed.");
         }
 
-        return Delta(off, on);
+        Assert.Contains("manifest.json", changed, StringComparer.Ordinal);
+        Assert.Contains("vectors/vector-features.json", changed, StringComparer.Ordinal);
+        return changed;
     }
 
-    private static void AssertBaselinePalette(VariantCensus baseline)
+    internal sealed record Geo(double OriginEasting, double OriginNorthing, double MetersPerGameUnit);
+
+    private sealed record OverlayFacts(IReadOnlyList<TerrainOverlay> OnOverlays, IReadOnlyList<object> Records);
+
+    private static Geo ReadGeo(string manifestPath)
     {
-        Assert.DoesNotContain(SedanPavedAreasProofFactAttribute.ParkingMaterial, baseline.Palette);
-        Assert.DoesNotContain(SedanPavedAreasProofFactAttribute.PedestrianMaterial, baseline.Palette);
+        using var document = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+        var transform = document.RootElement.GetProperty("layout").GetProperty("geospatialTransform");
+        return new Geo(
+            transform.GetProperty("originEasting").GetProperty("value").GetDouble(),
+            transform.GetProperty("originNorthing").GetProperty("value").GetDouble(),
+            transform.GetProperty("metersPerGameUnit").GetDouble());
     }
 
-    private static VariantCensus Census(string variant, string payload)
+    private static int ReadPackageVersion(string package)
     {
-        var diagnostics = new GeoDiagnosticBag();
-        using var reader = GeneratedMapPayloadReader.Open(payload, diagnostics);
-        Assert.NotNull(reader);
-        Assert.False(diagnostics.HasErrors, string.Join(Environment.NewLine, diagnostics.Items.Select(item => item.Message)));
-        var grid = reader!.Metadata.Grid;
-        var palette = reader.Metadata.Palette.Names.ToArray();
-        var features = reader.Metadata.Features
-            .Select(feature => (feature.SourceId, feature.FeatureId, feature.Kind))
-            .ToArray();
-        var indices = new List<byte>();
-        for (var cy = 0; cy < grid.ChunksY; cy++)
+        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(package, "manifest.json")));
+        return document.RootElement.GetProperty("packageVersion").GetInt32();
+    }
+
+    /// <summary>Gate 3: overlay presence, versions, ids, materials, and areas against the inventory.</summary>
+    private static OverlayFacts AssertOverlayPackages(IReadOnlyDictionary<string, string> packages, InputsVerification verification, Geo geo, IReadOnlyDictionary<string, double> buildingOverlap)
+    {
+        Assert.Null(new PackageReader(packages["baseline"]).Read().TerrainOverlays);
+        Assert.Null(new PackageReader(packages["paved-off"]).Read().TerrainOverlays);
+        Assert.Equal(PlainPackageVersion, ReadPackageVersion(packages["paved-off"]));
+
+        var on = new PackageReader(packages["paved-on"]).Read().TerrainOverlays?.Overlays
+            ?? throw new InvalidDataException("paved-on package carries no terrain overlays.");
+        Assert.Equal(OverlayPackageVersion, ReadPackageVersion(packages["paved-on"]));
+        Assert.Equal(ExpectedOverlayCount, on.Count);
+
+        var inventory = verification.Overlays.ToDictionary(overlay => overlay.Id, StringComparer.Ordinal);
+        var onIds = on.Select(overlay => overlay.Id).Order(StringComparer.Ordinal).ToArray();
+        var inventoryIds = inventory.Keys.Order(StringComparer.Ordinal).ToArray();
+        var idDifference = onIds.Except(inventoryIds, StringComparer.Ordinal).Concat(inventoryIds.Except(onIds, StringComparer.Ordinal)).ToArray();
+        Assert.True(idDifference.Length == 0, $"Overlay ids differ from the inventory kept ids: {string.Join(", ", idDifference)}.");
+
+        var records = new List<object>();
+        foreach (var overlay in on.OrderBy(overlay => overlay.Id, StringComparer.Ordinal))
         {
-            for (var cx = 0; cx < grid.ChunksX; cx++)
+            var expected = inventory[overlay.Id];
+            Assert.True(overlay.Material == expected.Material,
+                $"Overlay {overlay.Id} has material {overlay.Material}; the inventory says {expected.Material}.");
+            var expectedTexture = overlay.Material == SedanPavedAreasProofFactAttribute.ParkingMaterial
+                ? verification.ParkingTexture
+                : verification.PedestrianTexture;
+            Assert.True(overlay.Texture == expectedTexture,
+                $"Overlay {overlay.Id} is bound to texture {overlay.Texture ?? "(none)"}; textures-paved.json says {expectedTexture}.");
+            var packageArea = PolygonArea(ToPlanar(overlay)) * geo.MetersPerGameUnit * geo.MetersPerGameUnit;
+            var relative = Math.Abs(packageArea - expected.AreaSquareMeters) / expected.AreaSquareMeters;
+            Assert.True(relative <= OverlayAreaRelativeTolerance,
+                $"Overlay {overlay.Id} area {packageArea:F3} m^2 differs from inventory {expected.AreaSquareMeters:F3} m^2 by {relative:P2}.");
+            records.Add(new
             {
-                var chunk = reader.ReadMaterial(cx, cy, diagnostics);
-                Assert.NotNull(chunk);
-                indices.AddRange(chunk!.Indices.ToArray());
+                id = overlay.Id,
+                material = overlay.Material,
+                packageAreaSquareMeters = packageArea,
+                inventoryAreaSquareMeters = expected.AreaSquareMeters,
+                relativeError = relative,
+                buildingOverlapShare = buildingOverlap[overlay.Id],
+            });
+        }
+
+        Assert.Equal(ExpectedParkingCount, on.Count(overlay => overlay.Material == SedanPavedAreasProofFactAttribute.ParkingMaterial));
+        Assert.Equal(ExpectedPedestrianCount, on.Count(overlay => overlay.Material == SedanPavedAreasProofFactAttribute.PedestrianMaterial));
+        return new OverlayFacts(on, records);
+    }
+
+    /// <summary>
+    /// Share of each lot's area under a generated building footprint: lot samples on a 1 game unit grid
+    /// (cell centres) that lie inside the lot and inside any footprint ring, outer ring minus holes.
+    /// </summary>
+    internal static Dictionary<string, double> BuildingOverlapShares(string package, IReadOnlyList<TerrainOverlay> overlays)
+    {
+        var footprints = new List<(double MinX, double MinY, double MaxX, double MaxY, PlanarPolygon Polygon)>();
+        using (var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(package, "buildings", "buildings.json"))))
+        {
+            foreach (var building in document.RootElement.GetProperty("buildings").EnumerateArray())
+            {
+                foreach (var part in building.GetProperty("parts").EnumerateArray())
+                {
+                    var rings = part.GetProperty("footprint").GetProperty("rings").EnumerateArray()
+                        .Select(ring => ring.EnumerateArray().Select(point => new Vector2d(point.GetProperty("x").GetDouble(), point.GetProperty("y").GetDouble())).ToArray())
+                        .ToArray();
+                    if (rings.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var polygon = new PlanarPolygon(rings[0], rings.Skip(1).Cast<IReadOnlyList<Vector2d>>().ToArray());
+                    var (minX, minY, maxX, maxY) = Extent(rings[0]);
+                    footprints.Add((minX, minY, maxX, maxY, polygon));
+                }
             }
         }
 
-        var cells = indices.GroupBy(index => palette[index]).ToDictionary(group => group.Key, group => (long)group.Count(), StringComparer.Ordinal);
-        return new VariantCensus(
-            variant,
-            palette,
-            indices.ToArray(),
-            cells,
-            (grid.ChunksX, grid.ChunksY),
-            grid.Transform.OriginEastingNorthing,
-            grid.Transform.MetersPerGameUnit,
-            features);
-    }
-
-    private static object AssertCensus(VariantCensus off, VariantCensus on, ProjectedPolygon[] parking, ProjectedPolygon[] pedestrian)
-    {
-        Assert.Equal(off.Palette, on.Palette);
-        Assert.Equal(BasePalette, on.Palette.Take(BasePalette.Length).ToArray());
-        Assert.Contains(SedanPavedAreasProofFactAttribute.ParkingMaterial, on.Palette);
-        Assert.Contains(SedanPavedAreasProofFactAttribute.PedestrianMaterial, on.Palette);
-        Assert.Equal(off.Features, on.Features);
-        Assert.Equal(0L, off.CellsByMaterial.GetValueOrDefault(SedanPavedAreasProofFactAttribute.ParkingMaterial));
-        Assert.Equal(0L, off.CellsByMaterial.GetValueOrDefault(SedanPavedAreasProofFactAttribute.PedestrianMaterial));
-        Assert.True(on.CellsByMaterial.GetValueOrDefault(SedanPavedAreasProofFactAttribute.ParkingMaterial) > 0, "The paved variant paints no parking cells.");
-        Assert.True(on.CellsByMaterial.GetValueOrDefault(SedanPavedAreasProofFactAttribute.PedestrianMaterial) > 0, "The paved variant paints no pedestrian cells.");
-
-        var parkingIndex = (byte)Array.IndexOf(on.Palette, SedanPavedAreasProofFactAttribute.ParkingMaterial);
-        var pedestrianIndex = (byte)Array.IndexOf(on.Palette, SedanPavedAreasProofFactAttribute.PedestrianMaterial);
-        long parkingSamples = 0;
-        long parkingViolations = 0;
-        long pedestrianSamples = 0;
-        long pedestrianViolations = 0;
-        long insideParking = 0;
-        long parkingMaterialInside = 0;
-        long insidePedestrianOnly = 0;
-        long pedestrianMaterialInside = 0;
-        long unchangedElsewhere = 0;
-        long changedElsewhere = 0;
-        var points = ChunkLayout.PointsPerChunkAxis;
-        var origin = on.Origin;
-        var metersPerGameUnit = on.MetersPerGameUnit;
-        var offset = 0;
-        for (var cy = 0; cy < on.Chunks.Y; cy++)
+        var shares = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var overlay in overlays)
         {
-            for (var cx = 0; cx < on.Chunks.X; cx++)
+            var lot = ToPlanar(overlay);
+            var (minX, minY, maxX, maxY) = Extent(lot.Outer);
+            long lotSamples = 0;
+            long overlapSamples = 0;
+            for (var x = Math.Floor(minX) + 0.5; x < maxX; x += 1)
             {
-                for (var y = 0; y < points; y++)
+                for (var y = Math.Floor(minY) + 0.5; y < maxY; y += 1)
                 {
-                    for (var x = 0; x < points; x++)
+                    var point = new Vector2d(x, y);
+                    if (!PointInPolygon(lot, point))
                     {
-                        var sample = offset + (y * points) + x;
-                        var onIndex = on.Indices[sample];
-                        var offIndex = off.Indices[sample];
-                        var gx = (cx * ChunkLayout.IntervalsPerChunk) + x;
-                        var gy = (cy * ChunkLayout.IntervalsPerChunk) + y;
-                        var easting = origin.X + ((gx * ChunkLayout.SampleSpacingGameUnits) * metersPerGameUnit);
-                        var northing = origin.Y + ((gy * ChunkLayout.SampleSpacingGameUnits) * metersPerGameUnit);
-                        var inParking = ContainsAny(parking, easting, northing);
-                        var inPedestrian = ContainsAny(pedestrian, easting, northing);
-                        if (inParking)
-                        {
-                            insideParking++;
-                            if (onIndex == parkingIndex)
-                            {
-                                parkingMaterialInside++;
-                            }
-                        }
+                        continue;
+                    }
 
-                        if (inPedestrian && !inParking)
+                    lotSamples++;
+                    foreach (var (fMinX, fMinY, fMaxX, fMaxY, polygon) in footprints)
+                    {
+                        if (x >= fMinX && x <= fMaxX && y >= fMinY && y <= fMaxY && PointInPolygon(polygon, point))
                         {
-                            insidePedestrianOnly++;
-                            if (onIndex == pedestrianIndex)
-                            {
-                                pedestrianMaterialInside++;
-                            }
-                        }
-
-                        if (onIndex != parkingIndex && onIndex != pedestrianIndex)
-                        {
-                            if (onIndex == offIndex)
-                            {
-                                unchangedElsewhere++;
-                            }
-                            else
-                            {
-                                changedElsewhere++;
-                            }
-
-                            continue;
-                        }
-
-                        if (onIndex == parkingIndex)
-                        {
-                            parkingSamples++;
-                            if (!inParking)
-                            {
-                                parkingViolations++;
-                            }
-                        }
-                        else
-                        {
-                            pedestrianSamples++;
-                            if (!inPedestrian || inParking)
-                            {
-                                pedestrianViolations++;
-                            }
+                            overlapSamples++;
+                            break;
                         }
                     }
                 }
-
-                offset += points * points;
             }
+
+            shares[overlay.Id] = lotSamples == 0 ? 0d : (double)overlapSamples / lotSamples;
         }
 
-        Assert.Equal(0L, changedElsewhere);
-        Assert.Equal(0L, parkingViolations);
-        Assert.Equal(0L, pedestrianViolations);
-        var parkingCoverage = insideParking == 0 ? 0d : (double)parkingMaterialInside / insideParking;
-        var pedestrianCoverage = insidePedestrianOnly == 0 ? 0d : (double)pedestrianMaterialInside / insidePedestrianOnly;
-        Assert.True(parkingCoverage >= CoverageFloor, $"Only {parkingCoverage:P4} of the samples inside parking polygons carry the parking material (floor {CoverageFloor:P0}).");
-        Assert.True(pedestrianCoverage >= CoverageFloor, $"Only {pedestrianCoverage:P4} of the samples inside pedestrian-only polygons carry the pedestrian material (floor {CoverageFloor:P0}).");
-
-        return new
-        {
-            parkingSamples,
-            parkingViolations,
-            parkingInside = parkingSamples - parkingViolations,
-            parkingCoverage,
-            pedestrianSamples,
-            pedestrianViolations,
-            pedestrianInside = pedestrianSamples - pedestrianViolations,
-            pedestrianCoverage,
-            unchangedElsewhere,
-            changedElsewhere,
-        };
+        return shares;
     }
 
-    private static ProjectedPolygon[] LoadPolygons(string kmlPath)
+    private static (double MinX, double MinY, double MaxX, double MaxY) Extent(IReadOnlyList<Vector2d> ring)
     {
-        var transformer = new WgsTransverseMercatorTransformer();
-        var target = CoordinateSystemId.FromEpsg(ProjectedEpsg);
-        var diagnostics = new GeoDiagnosticBag();
-        var features = new KmlReader().Read(kmlPath, new GeospatialImportLimits(), diagnostics);
-        Assert.False(diagnostics.HasErrors, string.Join(Environment.NewLine, diagnostics.Items.Select(item => item.Message)));
-        var polygons = features.SelectMany(PolygonsOf).ToArray();
-        Assert.NotEmpty(polygons);
-        return polygons.Select(polygon => ProjectPolygon(polygon, transformer, target)).ToArray();
+        var minX = ring.Min(point => point.X);
+        var minY = ring.Min(point => point.Y);
+        var maxX = ring.Max(point => point.X);
+        var maxY = ring.Max(point => point.Y);
+        return (minX, minY, maxX, maxY);
     }
 
-    private static IEnumerable<GeoPolygon> PolygonsOf(GeospatialFeature feature) => feature.Geometry switch
+    internal static PlanarPolygon ToPlanar(TerrainOverlay overlay)
     {
-        GeoPolygon polygon => [polygon],
-        GeoMultiGeometry multi => multi.Geometries.OfType<GeoPolygon>().ToArray(),
-        _ => [],
-    };
-
-    private static ProjectedPolygon ProjectPolygon(GeoPolygon polygon, WgsTransverseMercatorTransformer transformer, CoordinateSystemId target) =>
-        new(
-            ProjectRing(polygon.OuterRing, transformer, target),
-            polygon.InnerRings.Select(ring => ProjectRing(ring, transformer, target)).ToArray());
-
-    private static ProjectedRing ProjectRing(GeoRing ring, WgsTransverseMercatorTransformer transformer, CoordinateSystemId target)
-    {
-        var points = ring.Positions
-            .Select(position => transformer.Transform(position.Coordinate, CoordinateSystemId.Wgs84, target))
-            .ToArray();
-        double minX = double.MaxValue;
-        double minY = double.MaxValue;
-        double maxX = double.MinValue;
-        double maxY = double.MinValue;
-        foreach (var point in points)
+        var outer = overlay.OuterRing.Select(position => new Vector2d(position.X, position.Y)).ToArray();
+        var holes = new List<IReadOnlyList<Vector2d>>();
+        foreach (var ring in overlay.InnerRings ?? [])
         {
-            minX = Math.Min(minX, point.X);
-            minY = Math.Min(minY, point.Y);
-            maxX = Math.Max(maxX, point.X);
-            maxY = Math.Max(maxY, point.Y);
+            holes.Add(ring.Select(position => new Vector2d(position.X, position.Y)).ToArray());
         }
 
-        return new ProjectedRing(points, minX, minY, maxX, maxY);
-    }
-
-    private static bool ContainsAny(ProjectedPolygon[] polygons, double x, double y) =>
-        polygons.Any(polygon => InsidePolygon(polygon, x, y));
-
-    /// <summary>Even-odd containment against the outer ring with holes excluded, bbox-guarded per ring.</summary>
-    private static bool InsidePolygon(ProjectedPolygon polygon, double x, double y)
-    {
-        var outer = polygon.Outer;
-        if (x < outer.MinX || x > outer.MaxX || y < outer.MinY || y > outer.MaxY || !EvenOddContains(outer.Points, x, y))
-        {
-            return false;
-        }
-
-        foreach (var hole in polygon.Holes)
-        {
-            if (x >= hole.MinX && x <= hole.MaxX && y >= hole.MinY && y <= hole.MaxY && EvenOddContains(hole.Points, x, y))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool EvenOddContains(Vector2d[] points, double x, double y)
-    {
-        var inside = false;
-        for (int i = 0, j = points.Length - 1; i < points.Length; j = i++)
-        {
-            var a = points[i];
-            var b = points[j];
-            if ((a.Y > y) != (b.Y > y) && x < ((b.X - a.X) * (y - a.Y) / (b.Y - a.Y)) + a.X)
-            {
-                inside = !inside;
-            }
-        }
-
-        return inside;
+        return new PlanarPolygon(outer, holes);
     }
 
     private static string[] Delta(SortedDictionary<string, string> before, SortedDictionary<string, string> after) =>
@@ -564,43 +519,12 @@ internal static partial class SedanPavedAreasProofFlow
     private static void WriteJson(string path, object value) =>
         File.WriteAllText(path, JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }));
 
-    private sealed record CameraShot(string Name, float Height, float? Pitch, Vector2 LookAt);
+    internal sealed record InventoryOverlay(string Id, string Material, double AreaSquareMeters);
 
-    private sealed record InputsVerification(
+    internal sealed record InputsVerification(
         Dictionary<string, string> FileHashes,
-        Dictionary<string, InventoryClass> Inventory,
+        IReadOnlyList<InventoryOverlay> Overlays,
+        IReadOnlyList<RoadDecision> Decisions,
         string ParkingTexture,
         string PedestrianTexture);
-
-    private sealed record InventoryClass(int Candidates, int Kept, int Clipped, int Dropped, int Placemarks)
-    {
-        public object Receipt() => new
-        {
-            counts = new { candidates = Candidates, kept = Kept, clipped = Clipped, dropped = Dropped },
-            placemarks = Placemarks,
-        };
-    }
-
-    private sealed record ProjectedRing(Vector2d[] Points, double MinX, double MinY, double MaxX, double MaxY);
-
-    private sealed record ProjectedPolygon(ProjectedRing Outer, ProjectedRing[] Holes);
-
-    private sealed record VariantCensus(
-        string Name,
-        string[] Palette,
-        byte[] Indices,
-        Dictionary<string, long> CellsByMaterial,
-        (int X, int Y) Chunks,
-        Vector2d Origin,
-        double MetersPerGameUnit,
-        (string SourceId, string FeatureId, GeneratedFeatureKind Kind)[] Features)
-    {
-        public object Receipt() => new
-        {
-            name = Name,
-            palette = Palette,
-            cellsByMaterial = CellsByMaterial,
-            totalSamples = Indices.Length,
-        };
-    }
 }
