@@ -770,6 +770,92 @@ public class GeoImportPackageCliTests
             ]);
     }
 
+    [Fact]
+    public void Package_SidewalkSourceBesideRoadSource_AddsOnlyRoadObjectsAndLeavesOtherMembersByteIdentical()
+    {
+        using var scratch = new CliScratchRoot();
+        StageRoadAndSidewalkPayload(scratch.Root);
+        var payload = Path.Combine(scratch.Root, "payload");
+        var plain = Path.Combine(scratch.Root, "plain");
+        var roadsOnly = Path.Combine(scratch.Root, "roads-only");
+        var withSidewalks = Path.Combine(scratch.Root, "with-sidewalks");
+
+        var plainRun = RunPackageCli(payload, plain);
+        var roadsRun = RunPackageCli(payload, roadsOnly, "--road-source", "roads", "--road-template", "TwoLaneDarkDotted", "--road-template-attribute", "roadTemplate");
+        var sidewalkRun = RunPackageCli(payload, withSidewalks, "--road-source", "roads;sidewalks", "--road-template", "TwoLaneDarkDotted", "--road-template-attribute", "roadTemplate");
+
+        Assert.Equal(0, plainRun.ExitCode);
+        Assert.Equal(0, roadsRun.ExitCode);
+        Assert.Equal(0, sidewalkRun.ExitCode);
+
+        var summary = Assert.Single(sidewalkRun.Out, line => line.Contains("GEO-PKG-033", StringComparison.Ordinal));
+        Assert.Contains("Emitted 6 road segment(s) (", summary, StringComparison.Ordinal);
+        const string countsPrefix = "segment(s) (";
+        var counts = summary[(summary.IndexOf(countsPrefix, StringComparison.Ordinal) + countsPrefix.Length)..summary.LastIndexOf(')')];
+        Assert.Equal(
+            new[] { "DirtPath1 1", "Sidewalk 3", "TwoLaneDarkDotted 2" },
+            counts.Split(", ").Order(StringComparer.Ordinal).ToArray());
+        Assert.DoesNotContain(
+            sidewalkRun.Out.Concat(sidewalkRun.Error),
+            line => line.Contains("GEO-PKG-034", StringComparison.Ordinal) && line.Contains("sidewalks/", StringComparison.Ordinal));
+
+        Assert.Empty(ObjectTypeNames(plain));
+        var roadNames = ObjectTypeNames(roadsOnly);
+        var sidewalkNames = ObjectTypeNames(withSidewalks);
+        Assert.Equal(roadNames.Length + 6, sidewalkNames.Length);
+        Assert.Equal(roadNames, sidewalkNames.Take(roadNames.Length));
+        Assert.All(sidewalkNames.Skip(roadNames.Length), name => Assert.Equal("Sidewalk", name));
+
+        var plainMembers = PackageMembers(plain);
+        var roadMembers = PackageMembers(roadsOnly);
+        var sidewalkMembers = PackageMembers(withSidewalks);
+        Assert.Equal(plainMembers.Keys, roadMembers.Keys);
+        Assert.Equal(roadMembers.Keys, sidewalkMembers.Keys);
+
+        var roadChanged = ChangedMembers(plainMembers, roadMembers);
+        var sidewalkChanged = ChangedMembers(roadMembers, sidewalkMembers);
+        Assert.Contains("manifest.json", roadChanged);
+        Assert.All(sidewalkChanged, name => Assert.Contains(name, roadChanged));
+
+        Assert.All(
+            plainMembers.Where(pair => pair.Key.StartsWith("layers/", StringComparison.Ordinal)),
+            pair =>
+            {
+                Assert.Equal(pair.Value, roadMembers[pair.Key]);
+                Assert.Equal(pair.Value, sidewalkMembers[pair.Key]);
+            });
+    }
+
+    private static void StageRoadAndSidewalkPayload(string root)
+    {
+        StagePayload(
+            root,
+            [
+                new(GeneratedFeatureKind.Annotation, Line((20d, 40d), (40d, 40d), (40d, 40d), (60d, 60d)), "roads", "road-main", "roads/road-main#0", -1),
+                new(GeneratedFeatureKind.Annotation, Line((40d, 40d), (40d, 80d)), "roads", "road-path", "roads/road-path#0", -1, new Dictionary<string, string> { ["roadTemplate"] = "DirtPath1" }),
+                new(GeneratedFeatureKind.Annotation, Line((10d, 10d), (10d, 10d)), "roads", "road-point", "roads/road-point#0", -1),
+                new(GeneratedFeatureKind.Annotation, Line((70d, 20d), (90d, 20d)), "sidewalks", "walk-short", "sidewalks/walk-short#0", -1, new Dictionary<string, string> { ["roadTemplate"] = "Sidewalk" }),
+                new(GeneratedFeatureKind.Annotation, Line((70d, 30d), (80d, 30d), (80d, 50d)), "sidewalks", "walk-bent", "sidewalks/walk-bent#0", -1, new Dictionary<string, string> { ["roadTemplate"] = "Sidewalk" }),
+            ]);
+    }
+
+    private static (int ExitCode, string[] Out, string[] Error) RunPackageCli(string payload, string output, params string[] roadOptions)
+    {
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+        var args = new List<string> { "package", "--payload", payload, "--out", output, "--name", "roads" };
+        args.AddRange(roadOptions);
+
+        var exitCode = GeoImportCli.Run(args.ToArray(), standardOut, errorOut, CancellationToken.None, KnownCatalog);
+        return (exitCode, Lines(standardOut), Lines(errorOut));
+    }
+
+    private static string[] ObjectTypeNames(string package) =>
+        new PackageReader(package).Read().Objects?.Objects.Select(placed => placed.Type.Name).ToArray() ?? [];
+
+    private static string[] ChangedMembers(IDictionary<string, byte[]> before, IDictionary<string, byte[]> after) =>
+        before.Where(pair => !pair.Value.AsSpan().SequenceEqual(after[pair.Key])).Select(pair => pair.Key).ToArray();
+
     private static void StagePayload(string root, List<GeneratedFeature> features)
     {
         var payloadRoot = Path.Combine(root, "payload");
