@@ -503,3 +503,51 @@ class BlockerIndex:
         bx0, by0, bx1, by1 = self._bounds.T
         mask = (bx0 <= maxx) & (bx1 >= minx) & (by0 <= maxy) & (by1 >= miny)
         return [self._blockers[i] for i in np.flatnonzero(mask)]
+
+
+def _rect_interval(a, d, xmin, ymin, xmax, ymax):
+    """Closed parameter interval (t0, t1) of a + t*d inside the rectangle, or None."""
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-d[0], a[0] - xmin), (d[0], xmax - a[0]), (-d[1], a[1] - ymin), (d[1], ymax - a[1])):
+        if p == 0.0:
+            if q < 0.0:
+                return None
+        else:
+            r = q / p
+            if p < 0.0:
+                t0 = max(t0, r)
+            else:
+                t1 = min(t1, r)
+        if t0 > t1:
+            return None
+    return t0, t1
+
+
+def clip_rectangle(points, bounds):
+    """Sub-polylines of `points` inside the axis-aligned rectangle bounds = (xmin, ymin, xmax, ymax); boundary points are kept."""
+    pts = _as_points(points)
+    xmin, ymin, xmax, ymax = (float(v) for v in bounds)
+    pieces = []
+    current = None
+    open_end = False
+    for i in range(len(pts) - 1):
+        a = pts[i]
+        d = pts[i + 1] - a
+        interval = _rect_interval(a, d, xmin, ymin, xmax, ymax)
+        if interval is None:
+            current = None
+            open_end = False
+            continue
+        t0, t1 = interval
+        p0 = np.clip(a + t0 * d, [xmin, ymin], [xmax, ymax])
+        p1 = np.clip(a + t1 * d, [xmin, ymin], [xmax, ymax])
+        if current is not None and open_end and t0 == 0.0:
+            if np.hypot(*(p1 - current[-1])) >= RING_CLOSE:
+                current.append(p1)
+        else:
+            current = [p0]
+            pieces.append(current)
+            if np.hypot(*(p1 - p0)) >= RING_CLOSE:
+                current.append(p1)
+        open_end = t1 == 1.0
+    return [np.array(piece) for piece in pieces if len(piece) >= 2]
