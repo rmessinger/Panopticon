@@ -273,6 +273,7 @@ public sealed class GeneratedBuildingTextureSetTests
             {
                 image.SaveAsJpeg(stream);
             }
+
             ImageBytes[index] = File.ReadAllBytes(path);
         }
 

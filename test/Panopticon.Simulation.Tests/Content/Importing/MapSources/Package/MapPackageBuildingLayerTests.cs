@@ -200,6 +200,7 @@ public sealed class MapPackageBuildingLayerTests
             Assert.True(MapPackageChunkCodec.TryDecodeHeights(Read(entry.Path), out var samples, out _));
             return samples!;
         }
+
         public byte[] GetMaterials(MapPackageLayerEntry entry) => Read(entry.Path);
         public byte[] GetMasks(MapPackageLayerEntry entry) => Read(entry.Path);
         public byte[] GetImagery(MapPackageLayerEntry entry) => Read(entry.Path);

@@ -752,6 +752,7 @@ internal static class SedanBuildingTexturesProofFlow
             Assert.Equal(new[] { "materialVariant", "texture", "tileSizeMeters" },
                 binding.EnumerateObject().Select(property => property.Name).OrderBy(name => name, StringComparer.Ordinal));
         }
+
         return new ModelSummary(buildings.Buildings.Count, buildings.MeshChunks.Count,
             buildings.MeshChunks.SelectMany(chunk => chunk.Segments).Sum(segment => segment.Indices.Count / 3),
             textures.Bindings.OrderBy(binding => binding.MaterialVariant).Select(binding => new BindingReceipt(
