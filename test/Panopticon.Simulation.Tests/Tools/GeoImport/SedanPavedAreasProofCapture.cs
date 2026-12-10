@@ -665,7 +665,8 @@ internal static partial class SedanPavedAreasProofFlow
 
                 var topDownName = TopDownName(lot.Id);
                 var own = analyses[topDownName].Metrics.Lots.Single(candidate => candidate.Id == lot.Id);
-                if (own.Passed != true)
+                // Only assessable lots that pass their own top-down shot; un-gated lots are not passes.
+                if (own.Passed != true || own.EvaluatedSamples < MinimumEvaluatedPerLot)
                 {
                     continue;
                 }
