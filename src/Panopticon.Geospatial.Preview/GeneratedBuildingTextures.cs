@@ -156,7 +156,7 @@ public static class GeneratedBuildingTextures
 
         var bindings = new List<BuildingTextureBinding>(8);
         var provenanceBindings = new List<GeneratedBuildingTextureProvenanceBinding>(8);
-        for (var variant = 0; variant < GeneratedBuildingMaterialVariants.VariantCount; variant++)
+        for (var variant = 0; variant < GeneratedBuildingMaterialVariants.SurfaceVariantCount; variant++)
         {
             var textureName = GeneratedBuildingMaterialVariants.RoleOf(variant) + ".rgba8";
             var tileSizeMeters = GeneratedBuildingMaterialVariants.TextureTileMeters(variant);
@@ -204,7 +204,7 @@ public static class GeneratedBuildingTextures
 
     private static bool HasMatchingMeshTileSize(string role, double materialTileMeters, out double meshTileMeters)
     {
-        var variant = Enumerable.Range(0, GeneratedBuildingMaterialVariants.VariantCount)
+        var variant = Enumerable.Range(0, GeneratedBuildingMaterialVariants.SurfaceVariantCount)
             .First(candidate => GeneratedBuildingMaterialVariants.RoleOf(candidate) == role);
         meshTileMeters = GeneratedBuildingMaterialVariants.TextureTileMeters(variant);
         return double.IsFinite(materialTileMeters) && Math.Abs(materialTileMeters - meshTileMeters) <= 1e-9;

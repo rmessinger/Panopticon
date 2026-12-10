@@ -5,7 +5,7 @@ namespace Panopticon.Graphics.Rendering;
 
 internal static class GeneratedBuildingPalette
 {
-    // Variants 0..3 are wall and gable-end materials; 4..7 are roof materials. Colours are sRGB.
+    // Variants 0..3 are wall and gable-end materials; 4..7 are roofs; 8..10 are kit details. Colours are sRGB.
     private static readonly Vector3[] Colours =
     [
         new(0.72f, 0.64f, 0.55f),
@@ -16,6 +16,9 @@ internal static class GeneratedBuildingPalette
         new(0.50f, 0.30f, 0.20f),
         new(0.32f, 0.30f, 0.28f),
         new(0.42f, 0.36f, 0.30f),
+        new(0.45f, 0.30f, 0.20f),
+        new(0.70f, 0.78f, 0.85f),
+        new(0.30f, 0.28f, 0.27f),
     ];
 
     public static Vector3 ColorFor(int materialVariant)
