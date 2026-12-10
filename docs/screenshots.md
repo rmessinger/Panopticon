@@ -521,6 +521,16 @@ eroded by 2 pixels before luminance statistics, and scrolling water is excluded 
 `SedanBuildingTexturesProofSurfaces.cs` are the reference implementation. Diagnostic frames
 `<shot>-surface-classes.png` and `<shot>-gate-masks.png` show surface classes and gated pixels.
 
+Frame medians are stable inside one process and move between processes, so generated-package load
+and frame comparisons use paired, interleaved loads. One `Game` loads baseline and target packages
+in turn for four alternations, swapping order on odd alternations. `test/Panopticon.Simulation.Tests/Tools/GeoImport/BuildingKitLoadMeasure.cs`
+samples one package per process, including static sizes, package reads, load time, GPU and managed
+memory, and two cameras. `scripts/r6-g1-building-kit/measure_load_impact.py` repeats samples in
+fresh processes, rotates package order, and aggregates medians and spread into
+`receipts/load-impact.json`. The Vulkan memory manager counter behind the GPU figures does not
+decrease when chunked sub-allocations are freed, so GPU memory is read only from fresh-process
+single samples, never from paired samples.
+
 ## Recipe: NavigationDeadlock case captures (WI-N6 GIF record)
 
 The `NavigationDeadlock` scenario captures per-case frame sequences for
