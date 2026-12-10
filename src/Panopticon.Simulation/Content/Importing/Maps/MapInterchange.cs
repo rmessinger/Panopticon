@@ -31,7 +31,8 @@ public sealed record MapInterchange
         MapPolygonTriggersRecord? polygonTriggers = null,
         MapWaypointPathsRecord? waypointPaths = null,
         VectorLayerSet? vectorLayers = null,
-        BuildingLayerSet? buildings = null)
+        BuildingLayerSet? buildings = null,
+        TerrainOverlayLayerSet? terrainOverlays = null)
     {
         ArgumentNullException.ThrowIfNull(retainedSections);
         SchemaVersion = schemaVersion;
@@ -54,6 +55,7 @@ public sealed record MapInterchange
         WaypointPaths = waypointPaths;
         VectorLayers = vectorLayers;
         Buildings = buildings;
+        TerrainOverlays = terrainOverlays;
     }
 
     public int SchemaVersion { get; init; }
@@ -95,4 +97,6 @@ public sealed record MapInterchange
     public VectorLayerSet? VectorLayers { get; init; }
 
     public BuildingLayerSet? Buildings { get; init; }
+
+    public TerrainOverlayLayerSet? TerrainOverlays { get; init; }
 }

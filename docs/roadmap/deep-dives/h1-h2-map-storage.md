@@ -615,3 +615,6 @@ Residual limits:
 - Global lighting uses the fixed converter defaults, time of day is Morning (following the 1-based `LegacyMapReader` precedent), and the waypoint path set is empty.
 - Render-only captures use an empty `Players` list. Playable sides need WP1024 and are not part of this layer.
 
+### Terrain overlay layer
+
+The optional terrain overlay layer is the manifest `terrainOverlays` member, written after `buildings`. Each entry holds an `id`, a `sourceId`, a `material` naming a palette entry, an `outer` ring, and optional `holes`. Rings are in map-local game units. The member is omitted when no overlays exist. A package with this layer is version 4.
