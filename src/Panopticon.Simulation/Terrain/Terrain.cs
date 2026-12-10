@@ -18,6 +18,7 @@ using Panopticon.Mathematics;
 using Panopticon.Rendering;
 using Panopticon.Terrain.Cdlod;
 using Panopticon.Terrain.Decals;
+using Panopticon.Terrain.Overlays;
 using Panopticon.Utilities;
 using Panopticon.Utilities.Extensions;
 using SixLabors.ImageSharp;
@@ -83,10 +84,13 @@ public sealed class Terrain : DisposableBase
 
     public TerrainDecalStore Decals { get; } = new();
     private readonly TerrainDecalRenderer _decalRenderer;
+    private readonly TerrainOverlayRenderer _overlayRenderer;
     public ShadowDecalStore ShadowDecals { get; } = new();
     private readonly ShadowDecalRenderer _shadowDecalRenderer;
     private readonly HashSet<uint> _seenShadowDecals = new();
     internal int DecalMeshBuildCount => _decalRenderer.MeshBuildCount;
+    internal int TerrainOverlayCount => _overlayRenderer?.OverlayCount ?? 0;
+    internal int TerrainOverlayMeshBuildCount => _overlayRenderer?.MeshBuildCount ?? 0;
 
     private float _causticsIndex;
 
@@ -177,6 +181,16 @@ public sealed class Terrain : DisposableBase
             OnDemandTextureLoader.DataRole);
 
         _decalRenderer = AddDisposable(new TerrainDecalRenderer(loadContext, heightMap, Decals, scene));
+        _overlayRenderer = AddDisposable(new TerrainOverlayRenderer(
+            loadContext,
+            HeightMap,
+            textureArray,
+            textureDetails,
+            macroTexture,
+            mapFile.BlendTileData,
+            mapFile.EnvironmentData?.IsMacroTextureStretched ?? false,
+            mapFile.TerrainOverlays?.Overlays,
+            scene));
         _shadowDecalRenderer = AddDisposable(new ShadowDecalRenderer(loadContext, heightMap, ShadowDecals, scene));
 
         _streaming = RequiresStreaming(HeightMap);
@@ -216,6 +230,7 @@ public sealed class Terrain : DisposableBase
     public void ApplyWorldSampler(Sampler worldSampler)
     {
         _decalRenderer.ApplyWorldSampler(worldSampler);
+        _overlayRenderer.ApplyWorldSampler(worldSampler);
         if (_materialSetSources == null)
         {
             return;
@@ -361,6 +376,7 @@ public sealed class Terrain : DisposableBase
     internal void OnHeightMapChanged(in RectangleF bounds)
     {
         _decalRenderer?.Invalidate(bounds);
+        _overlayRenderer?.Invalidate(bounds);
         if (_streaming)
         {
             var latticeBounds = ToLatticeBounds(bounds);
@@ -392,6 +408,7 @@ public sealed class Terrain : DisposableBase
     internal void OnHeightMapChanged()
     {
         _decalRenderer?.Invalidate();
+        _overlayRenderer?.Invalidate();
         if (_streaming)
         {
             _heightRangeProvider.Clear();
@@ -889,6 +906,7 @@ public sealed class Terrain : DisposableBase
     internal void Update(WaterSettings waterSettings, in TimeInterval time, GraphicsSettings settings, Camera camera = null, bool gameDataShadowDecals = true)
     {
         _decalRenderer.Update(settings);
+        _overlayRenderer.Update();
         _shadowDecalRenderer.Update(settings, gameDataShadowDecals);
         RadiusCursorDecals.Update(time);
 
