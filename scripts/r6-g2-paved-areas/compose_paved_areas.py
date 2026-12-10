@@ -9,8 +9,9 @@ under frames/r6-g2-paved-areas-<version>/topdown/, plus an ortho triptych: overl
 and the 2022 BD ORTHO. The triptychs are also laid out on one contact sheet. lot-topdown gets a
 top-level ortho compare when named in --top-level.
 
-The ortho is warped piecewise affine over the proof's control lattice. The proof projects 50 game
-unit ground points at their terrain height, so one homography cannot describe the frame. Each lattice
+The ortho is warped piecewise affine over the proof's control lattice. The proof projects ground points
+on a regular lattice (the step is detected per shot from the control points) at their terrain height, so
+one homography cannot describe the frame. Each lattice
 cell gives two triangles; each triangle maps frame pixels to world X, Y affinely, and the world point
 goes to ortho pixels through the UTM georeference. Frame pixels that no triangle covers stay black.
 A cell whose triangle flips or degenerates is refused, and so is a shot with no complete cell.
@@ -74,8 +75,8 @@ SHEET_MARGIN = 8
 SHEET_GUTTER = 8
 SHEET_HEADER = 56
 LABEL_HEIGHT = 22
-LATTICE_STEP = 50.0
 LATTICE_TOLERANCE = 1e-3
+STEP_TOLERANCE = 1e-6
 UV_CONFLICT_PX = 0.5
 DEGENERATE_AREA_PX = 1e-6
 INSIDE_EPSILON = 1e-9
@@ -126,6 +127,27 @@ def signed_area(points):
     return 0.5 * ((x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1))
 
 
+def smallest_step(values):
+    distinct = sorted({round(value, 6) for value in values})
+    gaps = [later - earlier for earlier, later in zip(distinct, distinct[1:]) if later - earlier > STEP_TOLERANCE]
+    return min(gaps) if gaps else None
+
+
+def detect_lattice_step(shot, override=None):
+    """The control lattice step of a shot: the smallest gap between distinct X values, which must equal the
+    smallest gap between distinct Y values. An explicit override replaces detection."""
+    if override is not None:
+        return float(override)
+    values = [control_point_values(point) for point in shot["groundControlPoints"]]
+    step_x = smallest_step([float(value["x"]) for value in values])
+    step_y = smallest_step([float(value["y"]) for value in values])
+    if step_x is None or step_y is None:
+        raise ComposeError(f"shot {shot['shot']}: no lattice step found in the control points")
+    if abs(step_x - step_y) > STEP_TOLERANCE:
+        raise ComposeError(f"shot {shot['shot']}: lattice step differs between X ({step_x:g}) and Y ({step_y:g})")
+    return step_x
+
+
 def lattice_grid(shot, step):
     """Control points indexed by lattice cell: (i, j) -> (u, v), with i = X / step and j = Y / step."""
     grid = {}
@@ -144,12 +166,14 @@ def lattice_grid(shot, step):
     return grid
 
 
-def lattice_triangles(shot, step=LATTICE_STEP):
+def lattice_triangles(shot, step=None):
     """Two triangles per complete lattice cell, each with its frame-to-world affine map.
 
-    Returns (triangles, cells). Refuses a shot with no complete cell, a degenerate triangle, or a
-    triangle whose orientation differs from the majority (a flipped cell).
+    Returns (triangles, cells). The step is detected from the control points when not given.
+    Refuses a shot with no complete cell, a degenerate triangle, or a triangle whose orientation
+    differs from the majority (a flipped cell).
     """
+    step = detect_lattice_step(shot, step)
     grid = lattice_grid(shot, step)
     records = []
     for i, j in sorted(grid):
@@ -280,16 +304,17 @@ def find_shot(receipt, name):
     raise ComposeError(f"shot {name} is missing from the proof receipt")
 
 
-def ortho_plan(shot, geo, target, date):
+def ortho_plan(shot, geo, target, date, lattice_step=None):
     if not shot.get("groundControlPoints"):
         raise ComposeError(f"shot {shot['shot']} has no groundControlPoints")
-    triangles, cells = lattice_triangles(shot)
+    step = detect_lattice_step(shot, lattice_step)
+    triangles, cells = lattice_triangles(shot, step)
     return {"kind": "ortho", "shot": shot["shot"], "off": shot["frames"]["off"]["path"],
             "on": shot["frames"]["on"]["path"], "date": date, "target": target,
-            "triangles": triangles, "cells": cells, "geo": geo}
+            "triangles": triangles, "cells": cells, "step": step, "geo": geo}
 
 
-def plan_targets(receipt, run, viewer_dir, version, date, top_level):
+def plan_targets(receipt, run, viewer_dir, version, date, top_level, lattice_step=None):
     if "geospatialTransform" not in receipt:
         raise ComposeError("proof receipt has no geospatialTransform")
     geo = receipt["geospatialTransform"]
@@ -301,14 +326,15 @@ def plan_targets(receipt, run, viewer_dir, version, date, top_level):
         name = shot["shot"]
         if name.startswith(TOPDOWN_PREFIX):
             plan.extend(copy_entries(shot, run, topdown_directory, version, date))
-            plan.append(ortho_plan(shot, geo, os.path.join(directory, triptych_name(name, version, date)), date))
+            plan.append(ortho_plan(shot, geo, os.path.join(directory, triptych_name(name, version, date)), date,
+                                   lattice_step))
             topdown_shots.append(name)
         else:
             plan.extend(shot_entries(shot, run, viewer_dir, version, date, top_level))
     if ORTHO_COMPARE in top_level:
         lot = find_shot(receipt, LOT_TOP_SHOT)
         target = os.path.join(viewer_dir, f"trackr-{TRACK}-{ORTHO_COMPARE}-{version}-{date}.png")
-        plan.append(ortho_plan(lot, geo, target, date))
+        plan.append(ortho_plan(lot, geo, target, date, lattice_step))
     if topdown_shots:
         plan.append({"kind": "sheet", "shots": topdown_shots, "date": date,
                      "target": os.path.join(directory, sheet_name(version, date))})
@@ -450,7 +476,8 @@ def execute_plan(plan, panel, crop, ortho_panel, inputs):
             if ortho is None:
                 ortho = read_ortho(Path(inputs) / ORTHO_PATH)
             panels, share = ortho_panels(entry, ortho, ortho_panel)
-            print(f"coverage {entry['shot']}: cells {entry['cells']}, frame coverage {100 * share:.1f}%")
+            print(f"coverage {entry['shot']}: step {entry['step']:g}, cells {entry['cells']}, "
+                  f"frame coverage {100 * share:.1f}%")
             triptych(panels, entry["shot"], entry["date"], ortho_panel).save(entry["target"])
             if entry["shot"].startswith(TOPDOWN_PREFIX):
                 thumbnails[entry["shot"]] = [image.resize((PANEL_WIDTH, PANEL_WIDTH), Image.LANCZOS)
@@ -482,6 +509,8 @@ def main(argv=None):
     parser.add_argument("--panel", type=int, default=1600)
     parser.add_argument("--ortho-panel", type=int, default=1200)
     parser.add_argument("--crop", type=int, default=760)
+    parser.add_argument("--lattice-step", type=float, default=None,
+                        help="control lattice step in game units (default: detected from each shot)")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     receipt = load_receipt(args.run)
@@ -491,7 +520,8 @@ def main(argv=None):
         if name not in known:
             parser.error(f"top-level shot not found in proof receipt: {name}")
     try:
-        plan = plan_targets(receipt, args.run, args.viewer_dir, args.version, args.date, top_level)
+        plan = plan_targets(receipt, args.run, args.viewer_dir, args.version, args.date, top_level,
+                            args.lattice_step)
     except ComposeError as error:
         print(f"refused: {error}", file=sys.stderr)
         return 2

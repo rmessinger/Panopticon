@@ -139,7 +139,7 @@ def run_main(argv):
     return code, out.getvalue(), err.getvalue()
 
 
-def triangles_for(points, name="synthetic", step=compose.LATTICE_STEP):
+def triangles_for(points, name="synthetic", step=None):
     return compose.lattice_triangles({"shot": name, "groundControlPoints": points}, step)
 
 
@@ -186,8 +186,51 @@ class PiecewiseWarpTests(unittest.TestCase):
         points = flat_points()
         points[0]["x"] = 12.0
         with self.assertRaises(compose.ComposeError) as raised:
-            triangles_for(points)
+            triangles_for(points, step=50.0)
         self.assertIn("off the 50 unit lattice", str(raised.exception))
+
+    def test_lattice_with_step_ten_is_detected_and_warped(self):
+        points = []
+        for x in range(0, 60, 10):
+            for y in range(0, 60, 10):
+                points.append({"x": float(x), "y": float(y), "u": 0.5 * x + 10, "v": 190 - 0.5 * y})
+        shot = {"shot": "ten", "groundControlPoints": points}
+        self.assertEqual(10.0, compose.detect_lattice_step(shot))
+        triangles, cells = compose.lattice_triangles(shot)
+        self.assertEqual(25, cells)
+        located = compose.locate_world(triangles, 0.5 * 23 + 10, 190 - 0.5 * 37)
+        self.assertIsNotNone(located)
+        self.assertLess(math.hypot(located[0] - 23.0, located[1] - 37.0), 1e-6)
+        image, share = compose.warp_ortho(triangles, GEO, ortho_stub(), FRAME)
+        self.assertGreater(share, 0.0)
+
+    def test_twelve_thousand_point_lattice_warps_in_one_pass(self):
+        points = []
+        for i in range(110):
+            for j in range(110):
+                x, y = 10.0 * i, 10.0 * j
+                points.append({"x": x, "y": y, "u": 1.4 * x + 50, "v": 1576 - 1.4 * y})
+        shot = {"shot": "dense", "groundControlPoints": points}
+        triangles, cells = compose.lattice_triangles(shot)
+        self.assertEqual(11881, cells)
+        image, share = compose.warp_ortho(triangles, GEO, ortho_stub(), 1600)
+        self.assertEqual((1600, 1600), image.size)
+        self.assertGreater(share, 0.8)
+
+    def test_mixed_steps_are_refused(self):
+        points = [{"x": x, "y": y, "u": 0.0, "v": 0.0} for x in (0.0, 10.0, 20.0) for y in (0.0, 25.0, 50.0)]
+        with self.assertRaises(compose.ComposeError) as raised:
+            compose.detect_lattice_step({"shot": "mixed", "groundControlPoints": points})
+        self.assertIn("lattice step differs between X (10) and Y (25)", str(raised.exception))
+
+    def test_no_step_is_refused(self):
+        points = [{"x": 5.0, "y": y, "u": 0.0, "v": 0.0} for y in (0.0, 10.0, 20.0, 30.0)]
+        with self.assertRaises(compose.ComposeError) as raised:
+            compose.detect_lattice_step({"shot": "line", "groundControlPoints": points})
+        self.assertIn("no lattice step found", str(raised.exception))
+
+    def test_explicit_step_overrides_detection(self):
+        self.assertEqual(12.5, compose.detect_lattice_step({"shot": "x", "groundControlPoints": []}, 12.5))
 
     def test_warp_reports_cells_and_a_coverage_share(self):
         triangles, cells = triangles_for(flat_points())
