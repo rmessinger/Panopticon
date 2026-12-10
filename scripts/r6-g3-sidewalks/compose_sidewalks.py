@@ -2,7 +2,7 @@
 """Compose viewer panels for the Sedan sidewalks proof (WP1151, R6 group 3).
 
 Plan panel (always written to the viewer top level): the 2022 BD ORTHO crop around
-the plan centre, plain (left) and with native roads, building footprints and derived
+the plan centre, plain (left) and with clipped native roads, building footprints and derived
 sidewalks (right).
 
 Frame composites (only with --run, from receipts/renders.json): per shot a full
@@ -52,7 +52,7 @@ DEFAULT_TOP_LEVEL = "town-closeup,intersection"
 DEFAULT_PLAN_NAME = "intersection"
 DEFAULT_PLAN_CENTER = (1569.0, 347.0)
 DEFAULT_ORTHO = "prepared/sedan-ortho-32631.tif"
-NATIVE_ROADS_KML = "prepared/sedan-native-roads.kml"
+NATIVE_ROADS_KML = "prepared/sedan-native-roads-clipped.kml"
 BUILDINGS_KML = "prepared/sedan-proof-buildings.kml"
 INVENTORY = "sidewalk-inventory.json"
 GAME_UNIT_METRES = 0.3048
@@ -77,7 +77,7 @@ FRAME_COPIES = (
 )
 PLAN_CAPTIONS = ("ortho", "ortho + sidewalks (orange)")
 PLAN_HEADER_BODY = (
-    "2022 BD ORTHO plain (left) and with native roads, building footprints and derived sidewalks (right)"
+    "2022 BD ORTHO plain (left) and with clipped native roads, building footprints and derived sidewalks (right)"
 )
 
 

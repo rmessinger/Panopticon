@@ -41,6 +41,9 @@ class OrthoGeometryTests(unittest.TestCase):
 
 
 class UnitTests(unittest.TestCase):
+    def test_plan_reads_the_clipped_native_roads(self):
+        self.assertEqual("prepared/sedan-native-roads-clipped.kml", compose.NATIVE_ROADS_KML)
+
     def test_game_units_to_utm(self):
         self.assertEqual(compose.game_to_utm(0, 0), (compose.AOI_EASTING, compose.AOI_NORTHING))
         east, north = compose.game_to_utm(1000, 500)
@@ -101,9 +104,12 @@ class EndToEndTests(unittest.TestCase):
         east, north = compose.AOI_EASTING, compose.AOI_NORTHING
         write_tiff(self.inputs / "prepared" / "sedan-ortho-32631.tif", 1000,
                    (0.0, 0.0, 0.0, east - 50.0, north + 150.0, 0.0), (0.2, 0.2, 0.0))
-        (self.inputs / "prepared" / "sedan-native-roads.kml").write_text(
+        (self.inputs / "prepared" / "sedan-native-roads-clipped.kml").write_text(
             '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><LineString>'
             "<coordinates>4.95,49.70,0 4.951,49.701,0</coordinates></LineString></Placemark></Document></kml>")
+        (self.inputs / "prepared" / "sedan-native-roads.kml").write_text(
+            '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><LineString>'
+            "<coordinates>4.9,49.70,0 4.901,49.701,0</coordinates></LineString></Placemark></Document></kml>")
         (self.inputs / "prepared" / "sedan-proof-buildings.kml").write_text(
             '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><Polygon><outerBoundaryIs>'
             "<LinearRing><coordinates>4.95,49.70,0 4.951,49.70,0 4.951,49.701,0 4.95,49.70,0</coordinates>"
@@ -172,6 +178,13 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(len(out.strip().splitlines()), 1 + 2 * 6)
         self.assertTrue(all(line.startswith("would write: ") for line in out.strip().splitlines()))
         self.assertFalse(self.viewer.exists())
+
+    def test_plan_loads_clipped_roads_not_unclipped(self):
+        roads = compose.load_plan_inputs(str(self.inputs))["roads"]
+        clipped = compose.kml_utm_paths(str(self.inputs / "prepared" / "sedan-native-roads-clipped.kml"), "LineString")
+        unclipped = compose.kml_utm_paths(str(self.inputs / "prepared" / "sedan-native-roads.kml"), "LineString")
+        self.assertEqual(clipped, roads)
+        self.assertNotEqual(unclipped, roads)
 
     def test_plan_only_without_run(self):
         code, out = self.run_main("--inputs", str(self.inputs), "--viewer-dir", str(self.viewer),

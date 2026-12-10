@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Derived sidewalk inputs for the Sedan installed proof (r6-g3, WP1151).
 
-Derives sidewalk centrelines beside the native paved road troncons of the pinned r6-g2
-inputs: offsets at road half width plus sidewalk half width, trimmed at road crossings,
+Derives sidewalk centrelines beside the clipped native paved road troncons of the pinned r6-g2
+inputs-v3 (prepared/sedan-native-roads-clipped.kml, the same roads the plan composite draws):
+offsets at road half width plus sidewalk half width, trimmed at road crossings,
 clipped against buildings, water and bridge decks. Sides come from OpenStreetMap sidewalk
 tags and footway lines where present, else from an urban rule. Writes one KML source, a
 manifest adding that source to the r6-g2 paved-on manifest, an inventory and an output
@@ -63,11 +64,11 @@ from sedan_sidewalk_geometry import (  # noqa: E402
 )
 from sedan_trees_inputs import to_wgs84  # noqa: E402
 
-G2 = Path("/mnt/pit2/panopticon/geo-proof/r6-g2-paved-areas-v1/inputs")
-G2_OUTPUT_MANIFEST_SHA256 = "1b040443fe6550ae2c63e6e914b15c4fa68ae8aa32ed38da47d5e0cdf6d753e1"
+G2 = Path("/mnt/pit2/panopticon/geo-proof/r6-g2-paved-areas-v1/inputs-v3")
+G2_OUTPUT_MANIFEST_SHA256 = "1667e5028f821f12e8272bed4da51eabb6499d090c0ac801c82f9901198993e1"
 G2_MANIFEST = "manifest-paved-on.json"
 G2_TEXTURES = "textures-paved.json"
-G2_ROADS = "prepared/sedan-native-roads.kml"
+G2_ROADS = "prepared/sedan-native-roads-clipped.kml"
 G2_BUILDINGS = "prepared/sedan-proof-buildings.kml"
 G2_WATER = "prepared/sedan-proof-water.kml"
 G2_BRIDGES = "prepared/sedan-proof-bridges.kml"
@@ -572,7 +573,7 @@ def derive_manifest(base: dict) -> dict:
     manifest = copy.deepcopy(base)
     manifest.setdefault("sources", []).append({
         "id": SIDEWALKS_SOURCE, "kind": "kml", "path": SIDEWALKS_KML, "role": "vector",
-        "label": ("Derived Sedan sidewalks (WP1151): offsets of the native paved road troncons at road half width "
+        "label": ("Derived Sedan sidewalks (WP1151): offsets of the clipped native paved road troncons at road half width "
                   "plus sidewalk half width, trimmed at road crossings and clipped against buildings, water and "
                   "bridge decks; sides from OpenStreetMap sidewalk tags where present, else an urban rule; the "
                   f"{TEMPLATE_ATTRIBUTE} attribute names the engine sidewalk template"),

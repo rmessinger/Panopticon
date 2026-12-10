@@ -19,9 +19,9 @@ internal sealed class SedanSidewalksProofFactAttribute : FactAttribute
     /// <summary>Optional <c>x,y,height</c> override of the pinned intersection shot, in game units, for exploratory runs.</summary>
     internal const string IntersectionVariable = "PANOPTICON_SEDAN_SIDEWALKS_INTERSECTION";
 
-    internal const string InputsRoot = "/mnt/pit2/panopticon/geo-proof/r6-g3-sidewalks-v1/inputs";
+    internal const string InputsRoot = "/mnt/pit2/panopticon/geo-proof/r6-g3-sidewalks-v1/inputs-v2";
 
-    internal const string BeforePackage = "/mnt/pit2/panopticon/geo-proof/r6-g2-paved-areas-v1/run-3/package-paved-on";
+    internal const string BeforePackage = "/mnt/pit2/panopticon/geo-proof/r6-g2-paved-areas-v1/run-6/package-paved-on";
 
     internal const string BuildingMaterials = "/mnt/pit2/panopticon/geo-proof/r3-01-buildings-kit-v1/materials";
 

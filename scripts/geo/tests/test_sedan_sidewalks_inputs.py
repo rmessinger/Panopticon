@@ -339,6 +339,12 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual("manifest-sidewalks.json", MANIFEST)
         self.assertEqual("prepared/sedan-native-sidewalks.kml", SIDEWALKS_KML)
 
+    def test_g2_inputs_are_the_clipped_v3_pin(self):
+        self.assertEqual(Path("/mnt/pit2/panopticon/geo-proof/r6-g2-paved-areas-v1/inputs-v3"), module.G2)
+        self.assertEqual("1667e5028f821f12e8272bed4da51eabb6499d090c0ac801c82f9901198993e1",
+                         module.G2_OUTPUT_MANIFEST_SHA256)
+        self.assertEqual("prepared/sedan-native-roads-clipped.kml", module.G2_ROADS)
+
 
 class UrlAndExpectTests(unittest.TestCase):
     def test_osm_map_url_uses_the_g2_bbox(self):
@@ -446,13 +452,24 @@ def sample_road_kml():
     ])
 
 
+def unclipped_road_kml():
+    # Stands in for the unclipped native roads: a road the clipped set does not carry, so any
+    # derivation that reads this file shows TRONROUT9 in its inventory.
+    extra = [[X0 + 100, Y0 + 700], [X0 + 200, Y0 + 700]]
+    return kml_document("sedan-proof-roads", [
+        placemark_line("TRONROUT9", {"cleabs": "TRONROUT9", "nature": "Route à 1 chaussée",
+                                     "roadTemplate": PAVED_TEMPLATE}, extra),
+    ])
+
+
 class BuildEndToEndTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="sidewalks-e2e-"))
         self.g2 = self.root / "g2"
         prepared = self.g2 / "prepared"
         prepared.mkdir(parents=True)
-        (prepared / "sedan-native-roads.kml").write_text(sample_road_kml(), encoding="utf-8")
+        (prepared / "sedan-native-roads-clipped.kml").write_text(sample_road_kml(), encoding="utf-8")
+        (prepared / "sedan-native-roads.kml").write_text(unclipped_road_kml(), encoding="utf-8")
         (prepared / "sedan-proof-buildings.kml").write_text(kml_document("sedan-proof-buildings", [
             placemark_polygon("BAT1", {"cleabs": "BAT1"}, [rect(X0 + 100, Y0 + 108, X0 + 200, Y0 + 130)]),
         ]), encoding="utf-8")
@@ -478,7 +495,8 @@ class BuildEndToEndTests(unittest.TestCase):
             "materialRules": [{"material": "grass", "attribute": "paletteEntry"}],
         }), encoding="utf-8")
         listed = ["manifest-paved-on.json", "textures-paved.json", "prepared/sedan-extent.kml",
-                  "prepared/sedan-native-roads.kml", "prepared/sedan-proof-buildings.kml",
+                  "prepared/sedan-native-roads.kml", "prepared/sedan-native-roads-clipped.kml",
+                  "prepared/sedan-proof-buildings.kml",
                   "prepared/sedan-proof-water.kml", "prepared/sedan-proof-bridges.kml",
                   "prepared/sedan-proof-parking.kml", "prepared/sedan-proof-pedestrian.kml"]
         output = {"derivedFrom": {}, "files": {name: sha(self.g2 / name) for name in listed},
@@ -512,13 +530,16 @@ class BuildEndToEndTests(unittest.TestCase):
         self.assertEqual(1, len(summary.splitlines()))
         for name in ("prepared/sedan-native-sidewalks.kml", "manifest-sidewalks.json", "sidewalk-inventory.json",
                      "output-manifest.json", "prepared/sedan-extent.kml", "prepared/sedan-native-roads.kml",
-                     "textures-paved.json"):
+                     "prepared/sedan-native-roads-clipped.kml", "textures-paved.json"):
             self.assertTrue((inputs / name).exists(), name)
+        self.assertEqual((self.g2 / "prepared" / "sedan-native-roads-clipped.kml").read_bytes(),
+                         (inputs / "prepared" / "sedan-native-roads-clipped.kml").read_bytes())
         inventory = json.loads((inputs / "sidewalk-inventory.json").read_text(encoding="utf-8"))
         self.assertEqual(["aoi", "counts", "generated", "polylines", "roads", "rules", "sources"], sorted(inventory))
         self.assertEqual(8.0, inventory["rules"]["templateWidths"]["Sidewalk"]["gameUnits"])
         self.assertEqual(round(8.0 * 0.3048, 4), inventory["rules"]["templateWidths"]["Sidewalk"]["meters"])
         self.assertEqual(["TRONROUT1", "TRONROUT2"], [record["cleabs"] for record in inventory["roads"]])
+        self.assertNotIn("TRONROUT9", json.dumps(inventory))
         self.assertEqual("osm-sidewalk-tag", inventory["roads"][0]["sideSource"])
         self.assertEqual(["left", "right"], inventory["roads"][0]["sides"])
         self.assertEqual(2, inventory["counts"]["emitted"]["polylines"])

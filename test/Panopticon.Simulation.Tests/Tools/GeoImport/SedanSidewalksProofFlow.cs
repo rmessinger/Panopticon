@@ -38,6 +38,8 @@ internal static partial class SedanSidewalksProofFlow
     private const string SidewalkSource = "sedan-proof-sidewalks";
     private const string TemplateAttribute = "roadTemplate";
     private const string SidewalkTemplate = "Sidewalk";
+    private const string OverlaySourceArgument = "sedan-proof-parking;sedan-proof-pedestrian";
+    private const string OverlayAttribute = "terrainOverlay";
 
     /// <summary>UTM zone 31N: the projected CRS of the Sedan payloads and polygon sources.</summary>
     private const int ProjectedEpsg = 32631;
@@ -93,6 +95,8 @@ internal static partial class SedanSidewalksProofFlow
                 "--road-template-attribute", TemplateAttribute,
                 "--building-textures", SedanSidewalksProofFactAttribute.BuildingMaterials,
                 "--building-kit",
+                "--terrain-overlay-source", OverlaySourceArgument,
+                "--terrain-overlay-attribute", OverlayAttribute,
             ],
             log);
         File.WriteAllText(Path.Combine(receipts, "cli.txt"), log.ToString());
