@@ -26,6 +26,7 @@ CAMERA_METRICS = ("medianFrameMs", "p95FrameMs", "minFrameMs", "maxFrameMs",
 THRESHOLDS = {
     "mapLoadMs": 0.10, "medianFrameMs": 0.10, "gpuDeltaBytes": 0.10,
     "managedDeltaBytes": 0.10, "packageBytes": 0.10, "triangles": 0.25,
+    "packageReadMedianMs": 0.10,
 }
 MEASUREMENT = {
     "packageReadWarmupReads": 2, "packageReads": 5, "warmupFrames": 30,

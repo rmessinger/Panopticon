@@ -39,6 +39,12 @@ def paired_sample(baseline=(10, 20), target=(12, 24), frame_baseline=(10, 20),
     }
 
 
+def package_read_sample(read_ms):
+    result = sample()
+    result["packageReadMedianMs"] = read_ms
+    return result
+
+
 class MeasureLoadImpactTests(unittest.TestCase):
     def test_statistics(self):
         result = measure.metric_summary([1, 2, 3, 4, 5])
@@ -64,6 +70,25 @@ class MeasureLoadImpactTests(unittest.TestCase):
                               ["plain", "textured", "kit"][:repeat % 3])]
         self.assertEqual(order, ["plain", "textured", "kit", "textured", "kit", "plain",
                                  "kit", "plain", "textured"])
+
+    def test_package_read_change_at_threshold_is_material(self):
+        _, comparisons, _ = measure.aggregate({
+            "plain": [package_read_sample(100.0), package_read_sample(100.0)],
+            "textured": [package_read_sample(100.0), package_read_sample(100.0)],
+            "kit": [package_read_sample(120.0), package_read_sample(120.0)],
+        })
+        material = [item["metric"] for item in comparisons[1]["material"]]
+        self.assertIn("packageReadMedianMs", material)
+        entry = next(item for item in comparisons[1]["material"] if item["metric"] == "packageReadMedianMs")
+        self.assertEqual(entry["threshold"], 0.10)
+
+    def test_package_read_change_below_threshold_is_not_material(self):
+        _, comparisons, _ = measure.aggregate({
+            "plain": [package_read_sample(100.0), package_read_sample(100.0)],
+            "textured": [package_read_sample(100.0), package_read_sample(100.0)],
+            "kit": [package_read_sample(105.0), package_read_sample(105.0)],
+        })
+        self.assertEqual([], comparisons[1]["material"])
 
     def test_paired_aggregation_pools_alternations(self):
         result = measure.summarize_paired([paired_sample(), paired_sample((30,), (36,), (5,), (6,))])
