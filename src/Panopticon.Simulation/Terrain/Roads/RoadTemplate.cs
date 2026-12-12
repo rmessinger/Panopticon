@@ -1,3 +1,5 @@
+using System;
+using System.Globalization;
 using Panopticon.Content;
 using Panopticon.Data.Ini;
 using Panopticon.Graphics;
@@ -42,9 +44,35 @@ public sealed class RoadTemplate : BaseAsset
         RoadWidthInTexture = roadWidthInTexture;
     }
 
+    /// <summary>
+    /// Map object property on generated road ends that scales the template width; the texture and
+    /// texture proportions stay those of the named template.
+    /// </summary>
+    public const string GeneratedWidthScaleKey = "roadWidthScale";
+
     public LazyAssetReference<TextureAsset> Texture { get; private set; }
     public float RoadWidth { get; private set; }
     public float RoadWidthInTexture { get; private set; }
+
+    /// <summary>The installed template a width-scaled template derives from; null for parsed templates.</summary>
+    public RoadTemplate? BaseTemplate { get; private set; }
+
+    /// <summary>
+    /// A copy of this template whose road width is scaled. Callers share one instance per base and scale,
+    /// because road networks only join segments of the same template instance.
+    /// </summary>
+    internal RoadTemplate WithWidthScale(float scale)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scale);
+
+        var derived = new RoadTemplate(
+            $"{Name}@{scale.ToString("R", CultureInfo.InvariantCulture)}",
+            RoadWidth * scale,
+            RoadWidthInTexture);
+        derived.Texture = Texture;
+        derived.BaseTemplate = this;
+        return derived;
+    }
 
     public override string ToString() => FullName;
 }
