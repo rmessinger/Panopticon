@@ -17,12 +17,22 @@ namespace Panopticon.Geospatial.Manifest;
 /// Optional feature attribute whose value, when present, names the road template for that
 /// feature instead of <paramref name="RoadTemplate"/>; the value must also be verified.
 /// </param>
+/// <param name="WidthScaleAttribute">
+/// Optional feature attribute whose value, when present, scales the template's road width for
+/// that feature (a finite number from <see cref="MinimumWidthScale"/> to <see cref="MaximumWidthScale"/>).
+/// The scale travels on both road-end objects as the runtime <c>roadWidthScale</c> property.
+/// </param>
 public sealed record RoadRule(
     string SourceId,
     string RoadTemplate = "TwoLane",
-    string? TemplateAttribute = null)
+    string? TemplateAttribute = null,
+    string? WidthScaleAttribute = null)
 {
     public const string DefaultRoadTemplate = "TwoLane";
+
+    public const double MinimumWidthScale = 0.1;
+
+    public const double MaximumWidthScale = 4.0;
 
     /// <summary>
     /// Road template names read from the installed Generals INI.big Data/INI/Roads.ini;

@@ -645,9 +645,9 @@ public static class GeoImportCli
 
         if (options.RoadSource is null)
         {
-            if (options.RoadTemplate is not null || options.RoadTemplateAttribute is not null)
+            if (options.RoadTemplate is not null || options.RoadTemplateAttribute is not null || options.RoadWidthScaleAttribute is not null)
             {
-                error = "--road-template and --road-template-attribute require --road-source";
+                error = "--road-template, --road-template-attribute and --road-width-scale-attribute require --road-source";
                 return false;
             }
 
@@ -668,6 +668,12 @@ public static class GeoImportCli
             return false;
         }
 
+        if (options.RoadWidthScaleAttribute is { } scaleAttribute && string.IsNullOrWhiteSpace(scaleAttribute))
+        {
+            error = "the road width scale attribute must not be blank";
+            return false;
+        }
+
         var template = options.RoadTemplate ?? RoadRule.DefaultRoadTemplate;
 
         if (!RoadRule.VerifiedTemplateNames.Contains(template, StringComparer.Ordinal))
@@ -678,7 +684,7 @@ public static class GeoImportCli
 
         rules = sourceIds
             .Distinct(StringComparer.Ordinal)
-            .Select(sourceId => new RoadRule(sourceId, template, options.RoadTemplateAttribute))
+            .Select(sourceId => new RoadRule(sourceId, template, options.RoadTemplateAttribute, options.RoadWidthScaleAttribute))
             .ToArray();
         return true;
     }
@@ -907,6 +913,9 @@ public static class GeoImportCli
 
         [Option("road-template-attribute", HelpText = "Feature attribute that, when present, names the verified road template for that feature instead of --road-template.")]
         public string? RoadTemplateAttribute { get; set; }
+
+        [Option("road-width-scale-attribute", HelpText = "Feature attribute that, when present, scales the road template width for that feature (a number from 0.1 to 4); requires --road-source.")]
+        public string? RoadWidthScaleAttribute { get; set; }
 
         [Option("terrain-overlay-source", HelpText = "Terrain overlay source IDs as a semicolon-separated list; every polygon of those sources becomes a terrain overlay drawn with its palette material.")]
         public string? TerrainOverlaySource { get; set; }
