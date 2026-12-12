@@ -98,6 +98,7 @@ PAVED_TEMPLATE = "TwoLaneDarkDotted"
 PATH_TEMPLATE = "DirtPath1"
 SIDEWALK_TEMPLATE = "Sidewalk"
 TEMPLATE_WIDTH_UNITS = {"TwoLaneDarkDotted": 35.0, "DirtPath1": 10.0, "Sidewalk": 8.0}
+TEMPLATE_WIDTH_IN_TEXTURE = {"TwoLaneDarkDotted": 0.9, "DirtPath1": 0.95, "Sidewalk": 0.9}
 METERS_PER_GAME_UNIT = 0.3048
 SAMPLE_STEP_M = 5.0
 MATCH_TOLERANCE_M = 12.0
@@ -167,8 +168,15 @@ def road_width_units(template: str, width_scale: float | None = None) -> float:
 
 
 def sidewalk_offset(template: str, width_scale: float | None = None) -> float:
-    """Sidewalk centreline offset in metres: road half width plus sidewalk half width."""
-    return (road_width_units(template, width_scale) + TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE]) / 2 * METERS_PER_GAME_UNIT
+    """Sidewalk centreline offset in metres: road half width plus sidewalk half width.
+
+    Scaled roads (WP1156) use the drawn ribbon widths (RoadWidth x RoadWidthInTexture) so the sidewalk
+    meets the road edge; unscaled roads keep the WP1151 RoadWidth offsets byte for byte."""
+    if width_scale is None:
+        return (road_width_units(template) + TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE]) / 2 * METERS_PER_GAME_UNIT
+    road = road_width_units(template, width_scale) * TEMPLATE_WIDTH_IN_TEXTURE[template]
+    sidewalk = TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE] * TEMPLATE_WIDTH_IN_TEXTURE[SIDEWALK_TEMPLATE]
+    return (road + sidewalk) / 2 * METERS_PER_GAME_UNIT
 
 
 def corridor_radius(template: str, width_scale: float | None = None) -> float:

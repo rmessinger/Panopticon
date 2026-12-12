@@ -16,7 +16,7 @@ internal sealed class SedanRoadWidthsProofFactAttribute : FactAttribute
 {
     internal const string OutputVariable = "PANOPTICON_SEDAN_ROAD_WIDTHS_PROOF_DIR";
 
-    internal const string InputsRoot = "/mnt/pit2/panopticon/geo-proof/r6-g4-road-widths-v1/inputs-v1";
+    internal const string InputsRoot = "/mnt/pit2/panopticon/geo-proof/r6-g4-road-widths-v1/inputs-v2";
 
     /// <summary>The accepted WP1151 package; the opt-out package must match it byte for byte.</summary>
     internal const string FrozenOffPackage = "/mnt/pit2/panopticon/geo-proof/r6-g3-sidewalks-v1/run-5/package-sidewalks";
