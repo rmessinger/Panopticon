@@ -93,6 +93,7 @@ SIDEWALKS_KML = "prepared/sedan-native-sidewalks.kml"
 MANIFEST = "manifest-sidewalks.json"
 INVENTORY = "sidewalk-inventory.json"
 TEMPLATE_ATTRIBUTE = "roadTemplate"
+WIDTH_SCALE_ATTRIBUTE = "roadWidthScale"
 PAVED_TEMPLATE = "TwoLaneDarkDotted"
 PATH_TEMPLATE = "DirtPath1"
 SIDEWALK_TEMPLATE = "Sidewalk"
@@ -137,6 +138,7 @@ class Road:
     nature: str
     template: str
     points: np.ndarray
+    width_scale: float | None = None
 
 
 @dataclass
@@ -158,9 +160,19 @@ class Decision:
     urban: bool | None = None
 
 
-def corridor_radius(template: str) -> float:
-    width = (TEMPLATE_WIDTH_UNITS[template] + TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE]) / 2 * METERS_PER_GAME_UNIT
-    return width - TRIM_TOLERANCE_M
+def road_width_units(template: str, width_scale: float | None = None) -> float:
+    """Template RoadWidth in game units, scaled like the engine scales a roadWidthScale road (WP1156)."""
+    width = TEMPLATE_WIDTH_UNITS[template]
+    return width if width_scale is None else width * width_scale
+
+
+def sidewalk_offset(template: str, width_scale: float | None = None) -> float:
+    """Sidewalk centreline offset in metres: road half width plus sidewalk half width."""
+    return (road_width_units(template, width_scale) + TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE]) / 2 * METERS_PER_GAME_UNIT
+
+
+def corridor_radius(template: str, width_scale: float | None = None) -> float:
+    return sidewalk_offset(template, width_scale) - TRIM_TOLERANCE_M
 
 
 def now_iso() -> str:
@@ -380,7 +392,7 @@ def build_blockers(roads, buildings, water, bridges, paved, delta: float = 0.0) 
     for road in roads:
         pts = dedupe(road.points)
         if len(pts) >= 2:
-            road_capsules.extend(corridor_capsules(pts, corridor_radius(road.template) + delta))
+            road_capsules.extend(corridor_capsules(pts, corridor_radius(road.template, road.width_scale) + delta))
     building_polygons = [Polygon(as_rings(polygon), SIDEWALK_HALF_METERS + CLIP_MARGIN_M + delta)
                          for polygon in buildings]
     water_polygons = [Polygon(as_rings(polygon), SIDEWALK_HALF_METERS + delta) for polygon in water]
@@ -444,13 +456,13 @@ def apply_step(pieces: list[np.ndarray], clip, step: dict) -> list[np.ndarray]:
     return out
 
 
-def derive_side(points, side: str, blockers: dict[str, BlockerIndex]):
+def derive_side(points, side: str, blockers: dict[str, BlockerIndex], offset_meters: float = OFFSET_METERS):
     """Offset one side of a troncon and clip it; returns (kept pieces, accounting)."""
     accounting = empty_accounting()
     troncon = dedupe(points)
     if len(troncon) < 2:
         return [], accounting
-    distance = OFFSET_METERS if side == "left" else -OFFSET_METERS
+    distance = offset_meters if side == "left" else -offset_meters
     offset = clean_offset(offset_polyline(troncon, distance, MITER_LIMIT))
     if len(offset) < 2:
         return [], accounting
@@ -489,10 +501,15 @@ def derive_all(roads: list[Road], ctx: SideContext, blockers: dict[str, BlockerI
                   "urban": decision.urban, "osmWay": decision.osm_way, "osmName": decision.osm_name,
                   "sidewalkTag": decision.sidewalk_tag, "matchedShare": decision.matched_share,
                   "sideSource": decision.side_source, "sides": list(decision.sides)}
+        offset_meters = OFFSET_METERS
+        if road.width_scale is not None:
+            offset_meters = sidewalk_offset(road.template, road.width_scale)
+            record["roadWidthScale"] = road.width_scale
+            record["offsetMeters"] = round(offset_meters, ACCOUNTING_DIGITS)
         emitted_polylines = emitted_segments = 0
         emitted_length = 0.0
         for side in decision.sides:
-            pieces, accounting = derive_side(road.points, side, blockers)
+            pieces, accounting = derive_side(road.points, side, blockers, offset_meters)
             add_into(total, accounting)
             for number, piece in enumerate(pieces, 1):
                 length = polyline_length(piece)
@@ -705,7 +722,10 @@ def load_roads(path: Path) -> list[Road]:
                        for node in placemark.iterfind(".//k:LineString", ns)]
         if len(coordinates) != 1:
             raise ValueError(f"expected one LineString for {placemark.get('id')}")
-        roads.append(Road(placemark.get("id"), data.get("nature", ""), template, parse_coordinates(coordinates[0])))
+        scale_text = data.get(WIDTH_SCALE_ATTRIBUTE)
+        width_scale = float(scale_text) if scale_text else None
+        roads.append(Road(placemark.get("id"), data.get("nature", ""), template, parse_coordinates(coordinates[0]),
+                          width_scale))
     return roads
 
 
