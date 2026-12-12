@@ -3,8 +3,8 @@
 > Operator-approved LiDAR HD ground-truth protocol for the
 > [WI-R2-01](https://projects.reid-corp.com/work_packages/839) Sedan proof, replacing the card's
 > levelling-benchmark vertical control; complements
-> [Deep Dive: Geospatial Map Generation](r-real-world-terrain.md) §8.1 in
-> [Track R: Real-World Terrain](../track-r-real-world-terrain.md).
+> [Deep Dive: Geospatial Map Generation](r-real-world-maps.md) §8.1 in
+> [Track R: Real-World Maps](../track-r-real-world-maps.md).
 >
 > Audience: human + agent design and execution of the Sedan vertical ground-truth proof.
 
@@ -188,7 +188,7 @@ informational, since the manifest declares lat/lon and leaves horizontal unevalu
 The grid origin is the exact SW corner of the projected 1100 m extent, E 639841.997, N 5506768.179
 (the AOI centre minus 550 m in both axes), not a centred rounded extent: the map extent rounds
 outward to whole chunks from that SW anchor, 3 x 3 chunks at this lattice, growing north-east only
-(the import rule of the [parent deep dive](r-real-world-terrain.md#4-coordinate-and-elevation-contract)
+(the import rule of the [parent deep dive](r-real-world-maps.md#4-coordinate-and-elevation-contract)
 section 4). The geographic KML extent polygon derives its own projected vertices by transforming the
 exact projected square back to EPSG:4326. None of this grid geometry opens DEM height data
 (section 5.1).
@@ -308,7 +308,7 @@ LATEST (2026-11-03T21:31-05:00): the FINAL pre-DEM benchmark freeze is complete 
 
 LATEST (2026-11-04T10:25-05:00): accepted source harness batch through 09b118bec (backend, wrapper, freeze repair, native proof harness). First real cached preparation attempt reached PRE-DEM and stopped at the PROJ cs2cs DMS-format defect (exit 2); the narrow fix is in progress and unreleased. All six tiles frozen, digest ea3e5f2e... unchanged; numeric proof not run; native Interactive case listed but untested; no proof PASS.
 
-LATEST (2026-11-05): the WI-R2-01 operator proof is complete at commit `03fb42f0a285d8507d9cfc37742d74026251d16e`, with routine validation at `bf23731d771bddaf0464fe6c2c74a28ab566ac4c`. Per-primary Budget A and Budget B, imagery controls, warm idempotence, evidence, and scope limits are recorded in [Deep Dive: Geospatial Map Generation](r-real-world-terrain.md#81-early-operator-proof-r2) §8.1.
+LATEST (2026-11-05): the WI-R2-01 operator proof is complete at commit `03fb42f0a285d8507d9cfc37742d74026251d16e`, with routine validation at `bf23731d771bddaf0464fe6c2c74a28ab566ac4c`. Per-primary Budget A and Budget B, imagery controls, warm idempotence, evidence, and scope limits are recorded in [Deep Dive: Geospatial Map Generation](r-real-world-maps.md#81-early-operator-proof-r2) §8.1.
 
 Numeric acceptance, operator decision of 2026-11-03 (fresh, made BEFORE any DEM comparison; not
 the retired wall-marker accuracy-plus-one allowance): engineering acceptance only, never a

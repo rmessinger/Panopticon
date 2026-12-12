@@ -7,18 +7,18 @@
 > Audience: human reference for roadmap decisions.
 
 - Earth curvature. Decision (2026-11-02): curvature on the planar map is a later Track R goal,
-  [R6](track-r-real-world-terrain.md), after R5. It is applied observer-relative with a
+  [R6](track-r-real-world-maps.md), after R5. It is applied observer-relative with a
   refraction coefficient to line of sight, detection, rendering, and long-range ballistics,
   behind an option that defaults off; terrain and payloads stay planar. Globe-scale coordinates
   remain out of scope. Magnitudes and constraints:
-  [§4.1](deep-dives/r-real-world-terrain.md#41-earth-curvature-r6-later-goal).
+  [§4.1](deep-dives/r-real-world-maps.md#41-earth-curvature-r6-later-goal).
 
 - Real-world structures. Decision (2026-11-02): through R2, structures exist only as imagery and
   as building footprints mapped to impassable, unbuildable mask regions
   ([`WI-R2-03`](https://projects.reid-corp.com/work_packages/841)); preparation profiles use
   bare-earth elevation. Structure object placement, bridges, and building heights are deferred to
   R3, where placed objects enter the map package; see
-  [§5.4](deep-dives/r-real-world-terrain.md#54-real-world-structures). OpenStreetMap footprints
+  [§5.4](deep-dives/r-real-world-maps.md#54-real-world-structures). OpenStreetMap footprints
   wait for a separate ODbL decision.
 
 - C10d decompressor provenance. Decision (2026-10-30): implement managed Oodle1 and BitKnit2
@@ -446,7 +446,7 @@
   metadata but does not authenticate to, scrape, or download from Google services. Repository
   tests use synthetic fixtures. This keeps the importer deterministic and service-independent
   while leaving source-data rights with the operator under the existing single-operator scope.
-  Affects [B4b](deep-dives/r-real-world-terrain.md).
+  Affects [B4b](deep-dives/r-real-world-maps.md).
   Revised (2026-11-02): the importer boundary is unchanged, but the primary sources are openly
   licensed national and Europe-wide datasets fetched by command-line preparation scripts
   (`scripts/geo/`, [`WI-R2-01`](https://projects.reid-corp.com/work_packages/839),
@@ -456,7 +456,7 @@
   traced or digitized from Google imagery is excluded.
 - R1/R2 standalone integration. Decision (2026-10-31): the origin, sampling footprint, generation
   order, payload validation, and preview offset contracts are fixed in
-  [B4b §4-6.1](deep-dives/r-real-world-terrain.md#4-coordinate-and-elevation-contract).
+  [B4b §4-6.1](deep-dives/r-real-world-maps.md#4-coordinate-and-elevation-contract).
   Explicit coordinates and pre-commit validation prevent ambiguous extents and partial output.
 - B4b geospatial pipeline. Decision: the B4b-1 deferred choices are settled as follows.
   1. Dependencies: `BitMiracle.LibTiff.NET` with in-house GeoTIFF key parsing; in-house WGS84
@@ -478,14 +478,14 @@
   9. Reimport: replace-only.
   10. Placement: new CPU-only `Panopticon.Geospatial` project with no engine references.
   B4b-1..6b proceed before B4a and H with a standalone payload; B4b-7..9 stay blocked. Affects
-  [B4b](deep-dives/r-real-world-terrain.md), [B4a-5](deep-dives/b4a-larger-maps.md),
+  [B4b](deep-dives/r-real-world-maps.md), [B4a-5](deep-dives/b4a-larger-maps.md),
   [H1-H2](track-h-storage-formats.md).
 - Western Front terrain currency. Decision: only the geographic area must be historical. Modern
   land cover, roads, and buildings from present-day sources are acceptable in W3a and W3b
   generated terrain; 1916 trench, wire, and crater state comes from W-track summaries, not from
   source imagery. W3a adds operator-digitized 1870 features (rail, bridges, fortress, inundations,
   border) over modern layers.
-  Affects [W3a-W3b](deep-dives/w3-w6-integration-experiments.md), [B4b](deep-dives/r-real-world-terrain.md).
+  Affects [W3a-W3b](deep-dives/w3-w6-integration-experiments.md), [B4b](deep-dives/r-real-world-maps.md).
 - Western Front decision gates. Decision: the twelve gates of the
   [Western Front charter](deep-dives/western-front-scale-simulation.md#11-decision-gates) are
   settled as follows, and the goal becomes [Track W](track-w-western-front.md).
@@ -534,7 +534,7 @@
 - Western Front sector. Decision: W3b covers lat 49.90-50.17 N, lon 2.52-2.80 E in UTM 31N at true
   scale (0.3048 m per game unit), from IGN RGE ALTI 1 m reprojected by the operator, modern
   OSM-derived features, and operator-digitized 1916 front lines. Regions are 1 km with 8 x 8 cells.
-  Affects [W3b](track-w-western-front.md), [B4b](deep-dives/r-real-world-terrain.md).
+  Affects [W3b](track-w-western-front.md), [B4b](deep-dives/r-real-world-maps.md).
 - Sedan 1870 interim goal. Decision: before the Somme, Track W simulates the Battle of Sedan,
   31 August 00:00 to 2 September 12:00 1870 local mean time, as phase W3a, the first geospatial
   battle and the large-scale proof of concept. The former W3 Somme sector becomes W3b and depends
@@ -849,7 +849,7 @@
   resolution as fallback. Navigation groups are transient and carry no AI intent. New options
   default off until N20. See the [deep dive](deep-dives/n-layered-navigation.md#6-decisions).
 - Real-world terrain scope. Decision (2026-10-31): geospatial map generation moves out of Track B
-  (phase B4b) into its own track, [Track R](track-r-real-world-terrain.md), as R1 to R5. It is a
+  (phase B4b) into its own track, [Track R](track-r-real-world-maps.md), as R1 to R5. It is a
   content and authoring pipeline rather than scale work, and new source types or generation stages
   take further R phases instead of growing a Track B sub-phase. Card IDs, sub-phase labels, the
   deep dive, and the plan keep their B4b names to avoid renaming every reference. W3a now depends

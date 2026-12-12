@@ -7,7 +7,7 @@
 > [E](track-e-naval-warfare.md) · [F](track-f-terrain-destruction.md) ·
 > [G](track-g-rendering-clarity.md) · [H](track-h-storage-formats.md) ·
 > [W](track-w-western-front.md) · [M](track-m-mass-battle.md) ·
-> [N](track-n-pathfinding-performance.md) · [R](track-r-real-world-terrain.md) · [X](track-x-fixes-tweaks.md)) and the deep dives as phases,
+> [N](track-n-pathfinding-performance.md) · [R](track-r-real-world-maps.md) · [X](track-x-fixes-tweaks.md)) and the deep dives as phases,
 > sub-phases, or dependencies change; see [Tree maintenance](#tree-maintenance).
 >
 > Audience: human overview of roadmap structure and dependency flow.
@@ -415,7 +415,7 @@ mindmap
         N19-2 Steering integration
       N20 Layered navigation verification ⮕
         N20-1 Layered target verification
-    R. Real-world terrain
+    R. Real-world maps
       R1 Geospatial import core ⮕
         B4b-1 Input contract and dependency spike
         B4b-2 Geospatial interchange

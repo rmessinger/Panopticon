@@ -1,6 +1,6 @@
 # Deep Dive: Geospatial Map Generation
 
-> Expands phases R1 to R6 of [Track R: Real-World Terrain](../track-r-real-world-terrain.md)
+> Expands phases R1 to R6 of [Track R: Real-World Maps](../track-r-real-world-maps.md)
 > (formerly Track B phase B4b; sub-phase labels and card IDs keep the B4b prefix). Part of the
 > [Large-Scale RTS Roadmap](../README.md).
 >
