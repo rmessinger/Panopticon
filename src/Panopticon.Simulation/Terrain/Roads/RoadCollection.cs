@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using Panopticon.Content.Loaders;
 using Panopticon.Graphics.Rendering;
 using Panopticon.Rendering;
@@ -38,7 +39,7 @@ public sealed class RoadCollection : DisposableBase, IReadOnlyList<Road>
 
         // An edge can only exist in one network.
 
-        var roadTemplateList = new RoadTemplateList(loadContext.AssetStore.RoadTemplates);
+        var roadTemplateList = new RoadTemplateList(loadContext.AssetStore.RoadTemplates.Concat(topology.DerivedTemplates));
 
         var networks = RoadNetwork.BuildNetworks(topology, roadTemplateList);
 

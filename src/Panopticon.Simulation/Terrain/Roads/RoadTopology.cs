@@ -11,6 +11,44 @@ internal sealed class RoadTopology
     public List<RoadTopologyNode> Nodes { get; } = new List<RoadTopologyNode>();
     public List<RoadTopologyEdge> Edges { get; } = new List<RoadTopologyEdge>();
 
+    /// <summary>Width-scaled templates created by <see cref="ResolveTemplate"/>, in creation order.</summary>
+    public List<RoadTemplate> DerivedTemplates { get; } = new List<RoadTemplate>();
+
+    private readonly Dictionary<(RoadTemplate Template, float Scale), RoadTemplate> _derivedTemplates = new();
+
+    /// <summary>
+    /// The template a road segment renders with: the installed template, or one shared width-scaled
+    /// copy per installed template and scale when the start object carries
+    /// <see cref="RoadTemplate.GeneratedWidthScaleKey"/>.
+    /// </summary>
+    public RoadTemplate ResolveTemplate(RoadTemplate template, MapObject start)
+    {
+        if (start.Properties.GetPropOrNull(RoadTemplate.GeneratedWidthScaleKey)?.GetReal() is not { } scale)
+        {
+            return template;
+        }
+
+        if (!float.IsFinite(scale) || scale <= 0f)
+        {
+            throw new System.IO.InvalidDataException(
+                $"Road {start.TypeName} at {start.Position} has invalid {RoadTemplate.GeneratedWidthScaleKey} {scale}.");
+        }
+
+        if (scale == 1f)
+        {
+            return template;
+        }
+
+        if (!_derivedTemplates.TryGetValue((template, scale), out var derived))
+        {
+            derived = template.WithWidthScale(scale);
+            _derivedTemplates.Add((template, scale), derived);
+            DerivedTemplates.Add(derived);
+        }
+
+        return derived;
+    }
+
     public void AddSegment(RoadTemplate template, MapObject start, MapObject end)
     {
         // ignore duplicate segments (e.g. in Alpine Assault)

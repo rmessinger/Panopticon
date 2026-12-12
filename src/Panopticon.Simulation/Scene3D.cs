@@ -295,7 +295,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
                         throw new InvalidDataException($"Missing road template: {mapObject.TypeName}");
                     }
 
-                    roadTopology.AddSegment(roadTemplate, mapObject, roadEnd);
+                    roadTopology.AddSegment(roadTopology.ResolveTemplate(roadTemplate, mapObject), mapObject, roadEnd);
                     break;
 
             }
