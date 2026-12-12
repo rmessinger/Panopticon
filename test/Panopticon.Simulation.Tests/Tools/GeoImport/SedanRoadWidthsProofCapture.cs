@@ -179,7 +179,8 @@ internal static partial class SedanRoadWidthsProofFlow
 
     /// <summary>
     /// Every paved network renders with a width-scaled TwoLaneDarkDotted whose rendered width
-    /// (RoadWidth x RoadWidthInTexture) is its band's width; DirtPath1 and Sidewalk stay installed.
+    /// (RoadWidth x RoadWidthInTexture) is its band's width; DirtPath1 and Sidewalk stay installed and
+    /// draw at the fractions the sidewalk clearance gate assumes.
     /// </summary>
     private static object AssertNetworkWidths(Road[] roads, WidthTable widths)
     {
@@ -201,6 +202,7 @@ internal static partial class SedanRoadWidthsProofFlow
             else
             {
                 Assert.Contains(template.Name, new[] { "DirtPath1", SidewalkTemplate });
+                Assert.Equal(DrawnFraction[template.Name], template.RoadWidthInTexture);
                 band = "installed";
             }
 

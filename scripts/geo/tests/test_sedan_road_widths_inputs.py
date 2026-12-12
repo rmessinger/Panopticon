@@ -80,3 +80,15 @@ class JunctionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SidewalkOffsetTests(unittest.TestCase):
+    def test_scaled_sidewalks_meet_the_drawn_road_edge(self):
+        from scripts.geo.sedan_sidewalks_inputs import sidewalk_offset
+        for band in BANDS:
+            sidewalk_half = 8.0 * 0.9 / 2 * 0.3048
+            self.assertAlmostEqual(sidewalk_offset("TwoLaneDarkDotted", float(band.scale_text)) - sidewalk_half, band.target_m / 2, places=3)
+
+    def test_unscaled_sidewalks_keep_the_road_width_offset(self):
+        from scripts.geo.sedan_sidewalks_inputs import sidewalk_offset
+        self.assertAlmostEqual(sidewalk_offset("TwoLaneDarkDotted"), 6.5532, places=9)

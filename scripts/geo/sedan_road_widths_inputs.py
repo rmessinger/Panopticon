@@ -14,8 +14,9 @@ keeps most junctions joined. Scales are relative to the template's rendered widt
 (RoadWidth x RoadWidthInTexture from the installed Roads.ini, legacy game units), so they stay
 valid when the runtime reads template widths in metres.
 
-Sidewalks are re-derived with sedan_sidewalks_inputs at the scaled road half width plus the
-sidewalk half width; side selection and clipping rules are unchanged.
+Sidewalks are re-derived with sedan_sidewalks_inputs at the drawn (RoadWidth x RoadWidthInTexture)
+scaled road half width plus the drawn sidewalk half width, so sidewalk and road edges meet; side
+selection and clipping rules are unchanged.
 
 Writes:
   prepared/sedan-native-roads-widths.kml      clipped roads plus roadWidthScale/roadWidthMeters/
@@ -286,7 +287,7 @@ def build_sidewalks(out: Path) -> tuple[str, dict]:
         "generated": sidewalks.now_iso(),
         "sources": {"derivedFrom": {"sidewalksOutputManifestSha256": G3_OUTPUT_MANIFEST_SHA256}},
         "rules": sidewalks.rules_record() | {"widthScaleAttribute": WIDTH_SCALE_ATTRIBUTE,
-                                             "offsetRule": "(RoadWidth x roadWidthScale + Sidewalk RoadWidth) / 2"},
+                                             "offsetRule": "(RoadWidth x roadWidthScale x RoadWidthInTexture + Sidewalk RoadWidth x RoadWidthInTexture) / 2"},
         "counts": sidewalks.rounded(sidewalks.counts_record(records, total, polylines)),
         "roads": sidewalks.rounded(records),
         "polylines": [{"id": polyline["id"], "cleabs": polyline["cleabs"], "side": polyline["side"],

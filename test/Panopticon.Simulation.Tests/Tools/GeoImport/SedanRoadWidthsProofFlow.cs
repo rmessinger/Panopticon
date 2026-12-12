@@ -43,12 +43,20 @@ internal static partial class SedanRoadWidthsProofFlow
     /// <summary>Tolerance for matching a placed sidewalk endpoint to an inventory point, in game units.</summary>
     private const float InventoryTolerance = 0.05f;
 
-    /// <summary>Lowest accepted sidewalk-to-roadway clearance in game units. The inputs trim 1 cm inside the touching distance.</summary>
+    /// <summary>Lowest accepted clearance between drawn sidewalk and roadway ribbons in game units. The inputs trim 1 cm inside the touching distance.</summary>
     private const float ClearanceFloor = -0.05f;
 
     private const float SampleSpacing = 0.5f;
 
     private const double MetersPerGameUnit = 0.3048;
+
+    /// <summary>RoadWidthInTexture per template: the engine draws RoadWidth x this fraction. The paved value is checked against road-widths.json and every value against the runtime networks.</summary>
+    private static readonly Dictionary<string, float> DrawnFraction = new(StringComparer.Ordinal)
+    {
+        [PavedTemplate] = 0.9f,
+        ["DirtPath1"] = 0.95f,
+        ["Sidewalk"] = 0.9f,
+    };
 
     /// <summary>The only package members the width opt-in may rewrite.</summary>
     private static readonly string[] AllowedChangedMembers = ["manifest.json", "vectors/vector-features.json"];
@@ -166,6 +174,7 @@ internal static partial class SedanRoadWidthsProofFlow
 
         Assert.NotEmpty(scales);
         Assert.All(scales.Values, scale => Assert.Contains(scale, bands.Select(band => band.Scale)));
+        Assert.Equal(DrawnFraction[PavedTemplate], (float)ini.GetProperty("RoadWidthInTexture").GetDouble());
         return new WidthTable(scales, bands, (float)ini.GetProperty("RoadWidthInTexture").GetDouble());
     }
 
@@ -310,7 +319,8 @@ internal static partial class SedanRoadWidthsProofFlow
                 start.StableId,
                 new Vector2((float)start.X.Value, (float)start.Y.Value),
                 new Vector2((float)end.X.Value, (float)end.Y.Value),
-                LegacyRoadWidths.Units[start.Type.Name] * scale));
+                LegacyRoadWidths.Units[start.Type.Name] * scale,
+                LegacyRoadWidths.Units[start.Type.Name] * scale * DrawnFraction[start.Type.Name]));
         }
 
         return segments.ToArray();
@@ -373,7 +383,7 @@ internal static partial class SedanRoadWidthsProofFlow
 
     private static bool Near(Vector2 a, Vector2 b) => Vector2.Distance(a, b) <= InventoryTolerance;
 
-    /// <summary>Minimum clearance over every sidewalk sample and every roadway segment at its scaled RoadWidth.</summary>
+    /// <summary>Minimum clearance over every sidewalk sample and every roadway segment, both at their drawn widths.</summary>
     private static Clearance MinimumClearance(Segment[] sidewalks, Segment[] roadways)
     {
         var minimum = float.PositiveInfinity;
@@ -387,7 +397,7 @@ internal static partial class SedanRoadWidthsProofFlow
                 samples++;
                 foreach (var road in roadways)
                 {
-                    var clearance = DistanceToSegment(point, road.Start, road.End) - ((road.RoadWidth + sidewalk.RoadWidth) / 2f);
+                    var clearance = DistanceToSegment(point, road.Start, road.End) - ((road.DrawnWidth + sidewalk.DrawnWidth) / 2f);
                     if (clearance < minimum)
                     {
                         minimum = clearance;
@@ -448,8 +458,8 @@ internal static partial class SedanRoadWidthsProofFlow
 
     private sealed record InventoryAgreement(int Matched, int Unmatched);
 
-    /// <summary>A placed road segment; <c>RoadWidth</c> is the template RoadWidth in legacy units times its width scale.</summary>
-    private sealed record Segment(string Template, string StableId, Vector2 Start, Vector2 End, float RoadWidth);
+    /// <summary>A placed road segment; <c>RoadWidth</c> is the template RoadWidth in legacy units times its width scale, <c>DrawnWidth</c> that times RoadWidthInTexture.</summary>
+    private sealed record Segment(string Template, string StableId, Vector2 Start, Vector2 End, float RoadWidth, float DrawnWidth);
 
     private sealed record Clearance(long Samples, float Minimum, string RoadwayStableId, string SidewalkStableId);
 
