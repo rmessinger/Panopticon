@@ -750,6 +750,96 @@ public class GeoImportPackageCliTests
     }
 
     [Fact]
+    public void Package_RoadWidthScaleAttribute_CarriesTheScaleOnBothEndsOfScaledRoadsOnly()
+    {
+        using var scratch = new CliScratchRoot();
+        StageScaledRoadPayload(scratch.Root, "0.42");
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--name", "roads", "--road-source", "roads", "--road-template", "TwoLaneDarkDotted", "--road-template-attribute", "roadTemplate", "--road-width-scale-attribute", "roadWidthScale"],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.True(exitCode == 0, errorOut.ToString());
+        Assert.Contains(Lines(standardOut), line => line.Contains("GEO-PKG-033", StringComparison.Ordinal) && line.Contains("3 road segment(s) (DirtPath1 1, TwoLaneDarkDotted x0.42 2)", StringComparison.Ordinal));
+        var objects = new PackageReader(package).Read().Objects!.Objects;
+        Assert.Equal(6, objects.Count);
+        Assert.All(objects.Take(4), placed => Assert.Equal(new MapPropertyValue.RealValue(0.42f), Assert.Single(placed.LegacyProperties, pair => pair.Key == "roadWidthScale").Value));
+        Assert.All(objects.Skip(4), placed => Assert.Empty(placed.LegacyProperties));
+    }
+
+    [Fact]
+    public void Package_WithoutRoadWidthScaleAttribute_IgnoresScalesAndMatchesTheUnscaledPackage()
+    {
+        using var scratch = new CliScratchRoot();
+        StageScaledRoadPayload(scratch.Root, "0.42");
+        var scaledPayload = Path.Combine(scratch.Root, "payload");
+        using var plainScratch = new CliScratchRoot();
+        StageRoadPayload(plainScratch.Root, "DirtPath1");
+        var plainPayload = Path.Combine(plainScratch.Root, "payload");
+        var ignored = Path.Combine(scratch.Root, "ignored");
+        var plain = Path.Combine(plainScratch.Root, "plain");
+
+        Assert.Equal(0, RunPackageCli(scaledPayload, ignored, "--road-source", "roads", "--road-template", "TwoLaneDarkDotted", "--road-template-attribute", "roadTemplate").ExitCode);
+        Assert.Equal(0, RunPackageCli(plainPayload, plain, "--road-source", "roads", "--road-template", "TwoLaneDarkDotted", "--road-template-attribute", "roadTemplate").ExitCode);
+
+        Assert.All(new PackageReader(ignored).Read().Objects!.Objects, placed => Assert.Empty(placed.LegacyProperties));
+        Assert.Equal(
+            new PackageReader(plain).Read().Objects!.Objects.Select(placed => (placed.StableId, placed.Type.Name, placed.X.Value, placed.Y.Value)),
+            new PackageReader(ignored).Read().Objects!.Objects.Select(placed => (placed.StableId, placed.Type.Name, placed.X.Value, placed.Y.Value)));
+    }
+
+    [Theory]
+    [InlineData("narrow")]
+    [InlineData("0")]
+    [InlineData("0.05")]
+    [InlineData("4.5")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    public void Package_InvalidRoadWidthScale_FailsWithTypedDiagnosticWithoutPublishing(string scale)
+    {
+        using var scratch = new CliScratchRoot();
+        StageScaledRoadPayload(scratch.Root, scale);
+        var package = Path.Combine(scratch.Root, "package");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--road-source", "roads", "--road-width-scale-attribute", "roadWidthScale"],
+            standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.NotEqual(0, exitCode);
+        Assert.False(Directory.Exists(package));
+        Assert.Contains(Lines(errorOut), line => line.Contains("GEO-PKG-045", StringComparison.Ordinal) && line.Contains($"'{scale}'", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(null, "roadWidthScale", "require --road-source")]
+    [InlineData("roads", " ", "width scale attribute must not be blank")]
+    public void Package_InvalidRoadWidthScaleSelection_FailsWithTypedDiagnosticWithoutPublishing(string? sourceIds, string attribute, string expected)
+    {
+        using var scratch = new CliScratchRoot();
+        StageScaledRoadPayload(scratch.Root, "0.42");
+        var package = Path.Combine(scratch.Root, "package");
+        var args = new List<string> { "package", "--payload", Path.Combine(scratch.Root, "payload"), "--out", package, "--road-width-scale-attribute", attribute };
+        if (sourceIds is not null)
+        {
+            args.AddRange(["--road-source", sourceIds]);
+        }
+
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(args.ToArray(), standardOut, errorOut, CancellationToken.None, KnownCatalog);
+
+        Assert.Equal(1, exitCode);
+        Assert.False(Directory.Exists(package));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("GEO-PKG-036:", StringComparison.Ordinal) && line.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Package_TerrainOverlayFlags_EmitOverlaysWithMaterialFromTheAttribute()
     {
         using var scratch = new CliScratchRoot();
@@ -835,6 +925,17 @@ public class GeoImportPackageCliTests
             [
                 new(GeneratedFeatureKind.Annotation, Line((20d, 40d), (40d, 40d), (40d, 40d), (60d, 60d)), "roads", "road-main", "roads/road-main#0", -1),
                 new(GeneratedFeatureKind.Annotation, Line((40d, 40d), (40d, 80d)), "roads", "road-path", "roads/road-path#0", -1, new Dictionary<string, string> { ["roadTemplate"] = pathTemplate }),
+                new(GeneratedFeatureKind.Annotation, Line((10d, 10d), (10d, 10d)), "roads", "road-point", "roads/road-point#0", -1),
+            ]);
+    }
+
+    private static void StageScaledRoadPayload(string root, string scale)
+    {
+        StagePayload(
+            root,
+            [
+                new(GeneratedFeatureKind.Annotation, Line((20d, 40d), (40d, 40d), (40d, 40d), (60d, 60d)), "roads", "road-main", "roads/road-main#0", -1, new Dictionary<string, string> { ["roadWidthScale"] = scale }),
+                new(GeneratedFeatureKind.Annotation, Line((40d, 40d), (40d, 80d)), "roads", "road-path", "roads/road-path#0", -1, new Dictionary<string, string> { ["roadTemplate"] = "DirtPath1" }),
                 new(GeneratedFeatureKind.Annotation, Line((10d, 10d), (10d, 10d)), "roads", "road-point", "roads/road-point#0", -1),
             ]);
     }
