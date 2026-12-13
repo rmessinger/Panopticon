@@ -9,7 +9,7 @@ Architecture: [loader architecture diagrams](#loader-architecture-diagrams). Cur
 |---|---|---|---|
 | [WI-X3-01](https://projects.reid-corp.com/work_packages/951) | Developed | Evaluate Bibata and game-icons.net cursors, produce comparison examples, assess the loader | none |
 
-Proposed follow-ups are listed in [proposed follow-up work packages](#proposed-follow-up-work-packages). `X3-2` through `X3-5` are OpenProject tickets in status `New`. `X3-6` is an optional draft pending operator decision.
+Proposed follow-ups are listed in [proposed follow-up work packages](#proposed-follow-up-work-packages). `X3-2` through `X3-5` are OpenProject tickets in status `New`. `X3-6` was dropped by the operator.
 
 ## Starting point
 
@@ -33,7 +33,7 @@ Superseded: the table below is the initial `WI-X3-01` evaluation baseline. It as
 | Pointer, scroll, animated busy | Bibata Cursor, Windows build | GPL-3.0 |
 | Action and invalid-action | game-icons.net SVGs, rasterized | CC BY 3.0 |
 
-Current recommendation: original in-repo Panopticon SVG art authored for this repository (`LICENSE.md`, GPL-3.0, or CC0-1.0), built into multi-size `.ani` files by a committed deterministic script. Ships as the default under `Enhanced`. `Legacy` keeps the Generals originals.
+Decision (operator, 2026-12-12): fully original in-repo Panopticon SVG art under `LICENSE.md` (GPL-3.0), built into multi-size `.ani` files by a committed deterministic script, with the generated `.ani` outputs committed. Ships as the default under `Enhanced`. `Legacy` keeps the Generals originals.
 
 ## WI-X3-01 results
 
@@ -141,7 +141,7 @@ Bibata Cursor:
 - Archive: `https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Classic-Windows.zip`, SHA-256 `b98eca4077d6e7796ff7e710e4d220ca13439f1118160d1e7b3db9e91fdec2be`.
 - License file: `https://raw.githubusercontent.com/ful1e5/Bibata_Cursor/v2.0.7/LICENSE`, GPL-3.0, SHA-256 `fe92c7ac268ce17193b98298336d3793a843a94eba9efc7ad112f9f48ad9b214`.
 - Attribution and obligations: retain the copyright notice, GPL-3.0 license text, and modification notices. Provide GPL-3.0 Section 6 Corresponding Source (SVGs and build configuration) for any conveyed binary `.cur` or `.ani` file.
-- Verdict: `User-installed optional pack` (recommended). Superseded (2026-12-12): this verdict covered the initial user-installed-only scope. Bibata is no longer a default-shipped source. The Bibata verdict stands for the optional `X3-6` pack. The default-shipped set is in [default-shipped art licensing re-evaluation](#default-shipped-art-licensing-re-evaluation).
+- Verdict: `User-installed optional pack` (recommended). Superseded (2026-12-12): this verdict covered the initial user-installed-only scope. Bibata is no longer a default-shipped source. The optional third-party pack builder (`X3-6`) was dropped; users may still point `CursorPackPath` at a self-built pack. The default-shipped set is in [default-shipped art licensing re-evaluation](#default-shipped-art-licensing-re-evaluation).
 - Original verdict text: GPL-3.0 matches `LICENSE.md`, and Bibata is standalone non-EA asset data separable from the EA-ported code governed by `LICENSE-EA.md`. Shipping compiled `.cur` and `.ani` files alone fails GPL-3.0 Section 6. Committing the multi-megabyte sources conflicts with repository hygiene and the operator-built pack convention in Track G G12.
 
 game-icons.net SVGs:
@@ -162,7 +162,7 @@ game-icons.net SVGs:
 | `lorc/targeting.svg` | Lorc | Targeting | `https://game-icons.net/1x1/lorc/targeting.html` | `https://raw.githubusercontent.com/game-icons/icons/82d948812bfe3f269ef8f731dcdb07b08160edc4/lorc/targeting.svg` | `db042c3dee6b8e10aff67344b0e59c596372e260456600755e7425461655b470` | CC BY 3.0 |
 
 - Attribution and obligations: credit each author with `Icons made by Delapouite, Lorc, and sbed. Available on https://game-icons.net`, link to CC BY 3.0, and state each modification (recoloring, outline, shadow, rotation, animation).
-- Verdict: `User-installed optional pack` (required). CC BY 3.0 is not GPL-3.0 compatible and cannot be relicensed under `LICENSE.md` or `LICENSE-EA.md`. An opt-in pack with a generated `ATTRIBUTIONS.md` keeps CC BY 3.0 assets out of the GPL-3.0 codebase. This verdict still holds under the scope revision: game-icons.net is never default-shipped, and it appears only in the optional `X3-6` pack.
+- Verdict: `User-installed optional pack` (required). CC BY 3.0 is not GPL-3.0 compatible and cannot be relicensed under `LICENSE.md` or `LICENSE-EA.md`. An opt-in pack with a generated `ATTRIBUTIONS.md` keeps CC BY 3.0 assets out of the GPL-3.0 codebase. This verdict still holds under the scope revision: game-icons.net is never default-shipped, and no repository script builds it (`X3-6` dropped).
 
 ### Inspection artifacts
 
@@ -310,16 +310,16 @@ Panopticon license: `LICENSE.md` is GPL-3.0. `LICENSE-EA.md` is GPL-3.0 with EA 
 
 | Source | Version and pin | License | GPL-3.0 and `LICENSE-EA.md` fit | RTS and scroll coverage | Default-shipped verdict |
 |---|---|---|---|---|---|
-| game-icons.net SVGs | Commit `82d948812bfe3f269ef8f731dcdb07b08160edc4` | CC BY 3.0 | Not GPL-3.0 compatible (FSF) | Action icons only | Excluded. User-installed optional pack only (`X3-6`) |
+| game-icons.net SVGs | Commit `82d948812bfe3f269ef8f731dcdb07b08160edc4` | CC BY 3.0 | Not GPL-3.0 compatible (FSF) | Action icons only | Excluded. Not shipped or scripted (`X3-6` dropped) |
 | Bibata Cursor SVG sources | `v2.0.7`, commit `35ccfe209a808e40d6c2ca60a46cbe4faf68b690`, 372 SVGs (638,260 B in `svg/groups/`) | GPL-3.0 | Compatible under `LICENSE.md` when sources and build script ship as GPL-3.0 Corresponding Source in a separate directory. Not under `LICENSE-EA.md` Section 7. | Pointer, busy, double-headed resize, 4-way move. No 4 diagonal single-headed scroll arrows. No RTS action cursors. | Reference only. Not the default. Mixed styles and third-party notice upkeep |
 | Kenney Cursor Pack | `v1.1` (`https://kenney.nl/assets/cursor-pack`, OpenGameArt `cursor-pack-1`), 180+ SVG and PNG cursors, 729 KB | CC0-1.0 | Compatible with GPL-3.0 and `LICENSE-EA.md`. No attribution obligation. | Pointers and directional arrows (rotatable to 8 scroll directions). Sparse on attack-move, capture, harvest, rally, garrison, waypoint. | Candidate source for pointer and scroll shapes. Not sufficient alone |
 | Tabler Icons | `v3.58.0` (`https://github.com/tabler/tabler-icons`) | MIT | Compatible. Requires the upstream copyright and MIT notice. | Single-headed arrows and RTS concepts. Authored as thin 24x24 UI stroke glyphs that need heavy silhouette restyling. | Candidate concept source. Requires restyling |
 | Lucide | `v1.91.0` (`https://github.com/lucide-icons/lucide`) | ISC, with MIT for Feather derivatives | Compatible. Requires ISC and MIT notices. | Same as Tabler. Thin 24x24 strokes. | Candidate concept source. Requires restyling |
 | Phosphor Core | `https://github.com/phosphor-icons/core` | MIT | Compatible. Requires the MIT notice. | Concept coverage similar to Tabler. Thin strokes. | Candidate concept source. Requires restyling |
 | Bootstrap Icons | `https://github.com/twbs/icons` | MIT | Compatible. Requires the MIT notice. | Concept coverage similar to Tabler. Thin strokes. | Candidate concept source. Requires restyling |
-| Original in-repo Panopticon SVG art | Authored for this repository, built by a committed deterministic script | `LICENSE.md` GPL-3.0, or CC0-1.0 per operator preference | Compatible. No third-party boundary. Source is in-repo Corresponding Source. | Covers all 21 convention rows, including 8 single-headed compass scroll arrows from one arrow rotated in 45-degree steps. One consistent high-contrast style. About 20-25 SVGs (under 50 KB total) plus the build script. | Recommended |
+| Original in-repo Panopticon SVG art | Authored for this repository, built by a committed deterministic script | `LICENSE.md` GPL-3.0 (operator decision) | Compatible. No third-party boundary. Source is in-repo Corresponding Source. | Covers all 21 convention rows, including 8 single-headed compass scroll arrows from one arrow rotated in 45-degree steps. One consistent high-contrast style. About 20-25 SVGs (under 50 KB total) plus the build script. | Selected |
 
-Recommendation: original in-repo Panopticon SVG art, authored for this repository under `LICENSE.md` (GPL-3.0), or CC0-1.0 if reuse is preferred. The art is built deterministically into multi-size 32, 48, and 64 px `.ani` files by a committed script. It ships as the default under `Enhanced`. `Legacy` keeps the Generals originals, and optional user-installed packs remain supported through `CursorPackPath`. Kenney Cursor Pack (CC0-1.0) is a permissible reference for pointer and scroll geometry, but it is not required.
+Recommendation: original in-repo Panopticon SVG art, authored for this repository under `LICENSE.md` (GPL-3.0). The art is built deterministically into multi-size 32, 48, and 64 px `.ani` files by a committed script. It ships as the default under `Enhanced`. `Legacy` keeps the Generals originals, and optional user-installed packs remain supported through `CursorPackPath`. Operator decisions (2026-12-12): GPL-3.0 license, fully original geometry (no Kenney bootstrap), generated `.ani` outputs committed alongside SVG sources and the build script.
 
 ## Loader architecture diagrams
 
@@ -513,9 +513,9 @@ sequenceDiagram
 
 ## Proposed follow-up work packages
 
-Scope revision (2026-12-12). The chain is `WI-X3-01` (OP #951), then `X3-2` (OP #1157), `X3-3` (OP #1158), `X3-4` (OP #1159), and `X3-5` (OP #1164). An optional independent branch runs from `X3-3` to `X3-6`.
+Scope revision (2026-12-12). The chain is `WI-X3-01` (OP #951), then `X3-2` (OP #1157), `X3-3` (OP #1158), `X3-4` (OP #1159), and `X3-5` (OP #1164).
 
-`X3-2` through `X3-4` are existing OpenProject tickets under WP #217, in status `New`, revised to the scope revision. `X3-5` is a new ticket under WP #217 in status `New`. `X3-6` is an optional draft pending operator decision. `Legacy` keeps the original cursor set. `Enhanced` is the default.
+`X3-2` through `X3-4` are existing OpenProject tickets under WP #217, in status `New`, revised to the scope revision. `X3-5` is a new ticket under WP #217 in status `New`. `X3-6` was dropped by the operator. `Legacy` keeps the original cursor set. `Enhanced` is the default.
 
 | ID | Status | Scope | Prerequisites |
 |---|---|---|---|
@@ -523,6 +523,6 @@ Scope revision (2026-12-12). The chain is `WI-X3-01` (OP #951), then `X3-2` (OP 
 | [X3-3](https://projects.reid-corp.com/work_packages/1158) | New | DPI-aware cursor selection, `Enhanced`/`Legacy` cursor source seam, optional `CursorPackPath`, and `Directions = 8` scroll lookup | X3-2 |
 | [X3-4](https://projects.reid-corp.com/work_packages/1159) | New | In-repo `Enhanced` RTS cursor SVG art set and deterministic multi-size `.ani` builder | X3-3 |
 | [X3-5](https://projects.reid-corp.com/work_packages/1164) | New | `Enhanced` preset RTS hover-context cursor mapping and input seams (select, gather, force-attack, attack-move passability, placement valid/invalid, special-power fallback, `Shift`/`Alt` modifier tracking, repair-dock check, 8-way scroll cursor, minimap hover) | X3-4 |
-| X3-6 | Draft (optional, pending operator decision) | Optional user-installed third-party cursor pack builder (Bibata and game-icons.net with attribution manifest) | X3-3 |
+| X3-6 | Dropped (operator, 2026-12-12) | Optional user-installed third-party cursor pack builder (Bibata and game-icons.net with attribution manifest) | X3-3 |
 
-`X3-5` does not implement the unimplemented order generators. `GuardOrderGenerator`, modal `Sell`, and `AddWaypoint` order execution stay out of scope or hook-ready.
+`X3-5` does not implement the unimplemented order generators. `GuardOrderGenerator`, modal `Sell`, and `AddWaypoint` order execution stay out of scope or hook-ready (operator confirmed 2026-12-12).
