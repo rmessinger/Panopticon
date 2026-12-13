@@ -1,15 +1,15 @@
 # X3: Cursor modernization
 
 > Audience: human + agent.
-> Phase and dependencies: [Track X](../track-x-fixes-tweaks.md). No dependencies. Sharp cursors at non-unity scale interact with Track G G1; opt-in presets follow the G2 `Faithful`/`Enhanced` convention.
+> Phase and dependencies: [Track X](../track-x-fixes-tweaks.md). No dependencies. Sharp cursors at non-unity scale interact with Track G G1. Scope revised 2026-12-12: standard RTS hover-context mapping and modernized in-repo default art ship under `Enhanced`. `Legacy` (`Faithful`) keeps the original Generals art and mapping unchanged. The `Faithful`/`Enhanced` convention follows Track G G2.
 
-Architecture: [loader architecture diagrams](#loader-architecture-diagrams). Current flow and the proposed opt-in seam are grounded in `WI-X3-01`.
+Architecture: [loader architecture diagrams](#loader-architecture-diagrams). Current flow and the proposed Enhanced/Legacy seam are grounded in `WI-X3-01`.
 
 | Card | Status | Scope | Prerequisites |
 |---|---|---|---|
 | [WI-X3-01](https://projects.reid-corp.com/work_packages/951) | Developed | Evaluate Bibata and game-icons.net cursors, produce comparison examples, assess the loader | none |
 
-Proposed follow-ups are listed in [proposed follow-up work packages](#proposed-follow-up-work-packages). They are OpenProject tickets in status `New`, not yet ready.
+Proposed follow-ups are listed in [proposed follow-up work packages](#proposed-follow-up-work-packages). `X3-2` through `X3-4` are OpenProject tickets in status `New`. `X3-5` and `X3-6` are drafts with tickets pending.
 
 ## Starting point
 
@@ -20,10 +20,20 @@ Proposed follow-ups are listed in [proposed follow-up work packages](#proposed-f
 
 ## Recommended path
 
+Scope revision (2026-12-12). The operator expanded X3 from user-installed replacement art to:
+
+- Standard RTS hover-context-to-cursor mapping, shown under `Enhanced` (default) and `Legacy` (original Generals) in [hover context convention table](#hover-context-to-cursor-convention-table).
+- Modernized default art under `Enhanced`, shipped in-repo and built deterministically from Panopticon-authored SVG sources. See [default-shipped art licensing re-evaluation](#default-shipped-art-licensing-re-evaluation).
+- `Legacy` (`Faithful`) keeps the original Generals art and mapping unchanged. Optional user-installed packs remain supported through `CursorPackPath`.
+
+Superseded: the table below is the initial `WI-X3-01` evaluation baseline. It assumed user-installed-only art with the original Generals mapping and is kept as evidence. It is no longer the recommendation for the default.
+
 | Role | Source | License |
 |---|---|---|
 | Pointer, scroll, animated busy | Bibata Cursor, Windows build | GPL-3.0 |
 | Action and invalid-action | game-icons.net SVGs, rasterized | CC BY 3.0 |
+
+Current recommendation: original in-repo Panopticon SVG art authored for this repository (`LICENSE.md`, GPL-3.0, or CC0-1.0), built into multi-size `.ani` files by a committed deterministic script. Ships as the default under `Enhanced`. `Legacy` keeps the Generals originals.
 
 ## WI-X3-01 results
 
@@ -39,6 +49,8 @@ Source: installed `Data/Cursors/` and `INI.big:Data\INI\Mouse.ini` (extracted to
 - 14 files are single-frame, 38 are multi-frame: 8 with `seq `, 30 without.
 - Roles: `pointer` 1, `scroll` 8, `invalid-action` 7, `action` 36.
 - Scroll compass directions from the `INAM` index: 0=E, 1=SE, 2=S, 3=SW, 4=W, 5=NW, 6=N, 7=NE. `SCCScroll4.ani` to `SCCScroll7.ani` use the same index.
+
+Superseded note (2026-12-12): the mapping and role columns record the original Generals mapping. `Legacy` keeps it unchanged. Under `Enhanced`, the mapping is replaced by the [hover context convention table](#hover-context-to-cursor-convention-table). The inventory itself stays valid as the `Legacy` reference set.
 
 | File | MouseCursor name(s) | Role | Frames / steps | Size / bpp | Hotspot | Rate (jiffies @ 60 Hz) / seq | Notes |
 |---|---|---|---|---|---|---|---|
@@ -99,6 +111,8 @@ Source: installed `Data/Cursors/` and `INI.big:Data\INI\Mouse.ini` (extracted to
 
 Ten cursors cover pointer, scroll, select, move, attack, attack-move, guard, no-action, repair, and enter. Seven are multi-frame (five with `seq`, two without). Candidate hotspots are measured in `loadcheck_results.json`. Bibata candidates (`sccpointer.ani`, `sccscroll0.ani`) preserve Bibata's native per-size hotspots: arrow tip `6,2` / `10,3` / `13,4` and center `16,16` / `24,24` / `32,32`. game-icons.net candidates place hotspots semantically at reticle center (`s/2, s/2`) or upper-left tool/pointer tip (`s/8, s/8`) to match each original cursor's click semantics, per `hot_for` in `build_candidates.py`.
 
+Superseded note (2026-12-12): these candidates are evaluation evidence only. game-icons.net art is excluded from default-shipped art because CC BY 3.0 is not GPL-3.0 compatible. The `Enhanced` default uses in-repo art, and the original hotspots remain the `Legacy` reference.
+
 | Cursor | Original file | Role | Candidate source | Target sizes | Original hotspot | Candidate hotspot (32 / 48 / 64 px) | Steps and timing (original) |
 |---|---|---|---|---|---|---|---|
 | Arrow (`Normal`, `Arrow`) | `sccpointer.ani` | pointer | Bibata `Pointer.cur` sub-image per size | 32 / 48 / 64 px | `13,13` | `6,2` / `10,3` / `13,4` | static, 1 frame |
@@ -115,7 +129,7 @@ Ten cursors cover pointer, scroll, select, move, attack, attack-move, guard, no-
 Gaps:
 
 - Bibata Windows supplies double-headed resize cursors (`Horz.cur`, `Vert.cur`, `Dgn1.cur`, `Dgn2.cur`) and 4-way `Move.cur`. It does not supply 8 single-headed compass scroll arrows. The `sccscroll0.ani` candidate uses `Horz.cur`.
-- Single-headed directional scroll arrows are not pinned. `delapouite/plain-arrow.svg` rotated in 45-degree increments is a clean fill for a full pack, pending a pin in X3-4.
+- Single-headed directional scroll arrows are not pinned. Superseded (2026-12-12): the `Enhanced` default draws its own single-headed compass arrow in-repo and rotates it in 45-degree increments for `scroll0..7`. No external arrow is pinned for the default. `delapouite/plain-arrow.svg` is not used.
 - `SCCGuard.ani` combines a geometric pointer primitive with `lorc/checked-shield.svg`. This keeps the original `(4,4)` pointer and shield semantic without mixing GPL-3.0 and CC BY 3.0 assets in one file.
 
 ### Pinned sources and licensing
@@ -127,7 +141,8 @@ Bibata Cursor:
 - Archive: `https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Classic-Windows.zip`, SHA-256 `b98eca4077d6e7796ff7e710e4d220ca13439f1118160d1e7b3db9e91fdec2be`.
 - License file: `https://raw.githubusercontent.com/ful1e5/Bibata_Cursor/v2.0.7/LICENSE`, GPL-3.0, SHA-256 `fe92c7ac268ce17193b98298336d3793a843a94eba9efc7ad112f9f48ad9b214`.
 - Attribution and obligations: retain the copyright notice, GPL-3.0 license text, and modification notices. Provide GPL-3.0 Section 6 Corresponding Source (SVGs and build configuration) for any conveyed binary `.cur` or `.ani` file.
-- Verdict: `User-installed optional pack` (recommended). GPL-3.0 matches `LICENSE.md`, and Bibata is standalone non-EA asset data separable from the EA-ported code governed by `LICENSE-EA.md`. Shipping compiled `.cur` and `.ani` files alone fails GPL-3.0 Section 6. Committing the multi-megabyte sources conflicts with repository hygiene and the operator-built pack convention in Track G G12.
+- Verdict: `User-installed optional pack` (recommended). Superseded (2026-12-12): this verdict covered the initial user-installed-only scope. Bibata is no longer a default-shipped source. The Bibata verdict stands for the optional `X3-6` pack. The default-shipped set is in [default-shipped art licensing re-evaluation](#default-shipped-art-licensing-re-evaluation).
+- Original verdict text: GPL-3.0 matches `LICENSE.md`, and Bibata is standalone non-EA asset data separable from the EA-ported code governed by `LICENSE-EA.md`. Shipping compiled `.cur` and `.ani` files alone fails GPL-3.0 Section 6. Committing the multi-megabyte sources conflicts with repository hygiene and the operator-built pack convention in Track G G12.
 
 game-icons.net SVGs:
 
@@ -147,7 +162,7 @@ game-icons.net SVGs:
 | `lorc/targeting.svg` | Lorc | Targeting | `https://game-icons.net/1x1/lorc/targeting.html` | `https://raw.githubusercontent.com/game-icons/icons/82d948812bfe3f269ef8f731dcdb07b08160edc4/lorc/targeting.svg` | `db042c3dee6b8e10aff67344b0e59c596372e260456600755e7425461655b470` | CC BY 3.0 |
 
 - Attribution and obligations: credit each author with `Icons made by Delapouite, Lorc, and sbed. Available on https://game-icons.net`, link to CC BY 3.0, and state each modification (recoloring, outline, shadow, rotation, animation).
-- Verdict: `User-installed optional pack` (required). CC BY 3.0 is not GPL-3.0 compatible and cannot be relicensed under `LICENSE.md` or `LICENSE-EA.md`. An opt-in pack with a generated `ATTRIBUTIONS.md` keeps CC BY 3.0 assets out of the GPL-3.0 codebase.
+- Verdict: `User-installed optional pack` (required). CC BY 3.0 is not GPL-3.0 compatible and cannot be relicensed under `LICENSE.md` or `LICENSE-EA.md`. An opt-in pack with a generated `ATTRIBUTIONS.md` keeps CC BY 3.0 assets out of the GPL-3.0 codebase. This verdict still holds under the scope revision: game-icons.net is never default-shipped, and it appears only in the optional `X3-6` pack.
 
 ### Inspection artifacts
 
@@ -207,13 +222,104 @@ Secondary observations:
 - `Cursor.cs:44-53` (`fixed`) and `Cursor.cs:68-77` (`pixelSpan.Pin()`) release the pixel pin before `SDL_CreateColorCursor` at `Cursor.cs:84`, which consumes the surface.
 - `RiffChunk.cs:59` rejects unknown RIFF chunks (`JUNK`, extra `INFO` subchunks). `InfoChunkContent.cs` rejects padded `INAM` and `IART` strings.
 
-Smallest working change. Standard multi-size `.ani` and `.cur` files carry PNG frames that `SixLabors.ImageSharp` already references, so no new sprite-sheet format is needed:
+Smallest working change. Superseded (2026-12-12): the opt-in and default wording in the last bullet below is replaced. `Enhanced` now defaults to in-repo modernized art, `Legacy` never loads packs, and `CursorPackPath` is an optional seam. Standard multi-size `.ani` and `.cur` files carry PNG frames that `SixLabors.ImageSharp` already references, so no new sprite-sheet format is needed:
 
 - `src/Panopticon.Simulation/Data/Ani/IconChunkContent.cs`: accept `numImages >= 1`, store all entries (mapping 0 to 256), and add `GetBestImage(int targetSize)`.
 - `src/Panopticon.Simulation/Data/Ani/IconImage.cs`: detect the PNG signature (`89 50 4E 47 0D 0A 1A 0A`) and decode PNG frames with `SixLabors.ImageSharp`.
 - `src/Panopticon.Simulation/Data/Ani/AniFile.cs`, `CurFile.cs`, `CursorFile.cs`: accept an optional `targetPixelSize` (default 32) for best-size selection. Synthesize sequential frames `0..Images.Length-1` using `Rates` or `DefaultFrameDisplayRate` when `Sequence` is null and `Images.Length > 1`.
 - `src/Panopticon.Simulation/Input/Cursors/Cursor.cs`: request `targetPx = (int)MathF.Round(32f * windowScale)`. Resize only when `image.Width != targetPx`, applying `targetPx / (float)image.Width` to size and hotspot. Keep the pixel pin alive through `SDL_CreateColorCursor`.
-- `src/Panopticon.Simulation/Input/Cursors/CursorManager.cs` and `src/Panopticon.Simulation/Graphics/GraphicsSettings.cs`: add an opt-in user cursor pack path. It defaults to `Original` (`null`) in `GraphicsSettings.Legacy()` and `GraphicsSettings.Enhanced()`. `Legacy` never loads user packs. When a pack path is set outside `Legacy`, `CursorManager` checks `<packDir>/<name>.ani` then `.cur`, with per-cursor fallback to `Data/Cursors/`.
+- `src/Panopticon.Simulation/Input/Cursors/CursorManager.cs` and `src/Panopticon.Simulation/Graphics/GraphicsSettings.cs`: add an optional user cursor pack path. It defaults to `null` in `GraphicsSettings.Legacy()`. Superseded (2026-12-12): `GraphicsSettings.Enhanced()` defaults to the in-repo modernized set rather than `null`. `Legacy` never loads user packs. Outside `Legacy`, a set pack path makes `CursorManager` check `<packDir>/<name>.ani` then `.cur`, with per-cursor fallback to the active default set.
+
+## Scope revision (2026-12-12)
+
+The revision adds hover-context cursor behavior and default-shipped art to X3. Loader evidence from `WI-X3-01` is unchanged. Paths are relative to `src/`.
+
+### Current hover-to-cursor code audit
+
+Frame pipeline:
+
+1. `Panopticon.Simulation/Game.cs:729-730` constructs `CursorManager` and sets `"Arrow"`.
+2. `Panopticon.Simulation/Game.cs:1206` pumps input messages in priority order: `WndInputMessageHandler` (`UIPriority`), `LookAtTranslator` (`MoveCameraPriority`), `SelectionMessageHandler`, then `OrderGeneratorInputHandler` (`OrderGeneratorPriority`).
+3. `Panopticon.Simulation/Scene3D.cs:561` calls `_orderGeneratorInputHandler.Update()`, which runs `OrderGeneratorSystem.UpdatePosition` (`OrderGeneratorInputHandler.cs:40-45`, `OrderGeneratorSystem.cs:40-48`). This sets `OrderGenerator.WorldPosition` and `WorldObject = game.Selection.FindClosestObject(mousePosition)` (`OrderGenerator.cs:28-32`).
+4. `Panopticon.Simulation/Scene3D.cs:577-579` calls `_orderGeneratorSystem.Update(gameTime, _orderGeneratorInputHandler.KeyModifiers)`, which calls `ActiveGenerator.GetCursor(keyModifiers)` (`OrderGeneratorSystem.cs:98-110`). A non-null cursor sets `Game.Cursors.IsCursorVisible = true` and calls `SetCursor(cursor, time)`. A `null` cursor sets `IsCursorVisible = false`.
+5. `Panopticon.Simulation/Game.cs:1230` calls `Cursors.Update(RenderTime)` (`Cursor.cs:129-140`).
+
+Code gaps:
+
+1. Scroll directions are not expanded. `CursorManager` ignores `MouseCursor.Directions = 8` (`MouseCursor.cs:19,25`, `CursorManager.cs:40-80`). `LookAtTranslator.SetScrolling` (`LookAtTranslator.cs:71`) saves `_prevCursor` and `StopScrolling` (`LookAtTranslator.cs:83`) restores it, but no code calls `_cursorManager.SetCursor` for scroll directions.
+2. Frozen no-`seq` frames. `CursorFile.cs:20-38` builds `AnimationFrames` only when `Sequence` is not null, so 30 multi-frame originals freeze on frame 0.
+3. Hidden build-placement cursor. `ConstructBuildingOrderGenerator.cs:159-165` computes `IsPlacementInvalid`, but `GetCursor()` returns `null`, which hides the OS cursor (`OrderGeneratorSystem.cs:106-109`).
+4. Stuck area powers. `SpecialPowerOrderGenerator.cs:70-78,151-155` returns `CursorName` or `InvalidCursorName`. Area and radius powers leave `CursorName` empty (`CommandButton.ini`, `RadiusCursorType`). `CursorManager.cs:46-50` then receives `mouseCursor == null` and leaves the previous cursor in place.
+5. Dead waypoint modifier path. `UnitOrderGenerator.cs:63-66` returns `OrderType.AddWaypoint` (`Cursors.cs:86`, `"Waypoint"`) on `KeyModifiers.Alt`. `OrderGeneratorInputHandler.cs:148-166` tracks only `ControlLeft` and `ControlRight`, never `Alt` or `Shift`. `UnitOrderGenerator.cs:46` throws `NotImplementedException`.
+6. Minimap cursor lock. `WndInputMessageHandler.cs:46-55` sets `"Arrow"` and `Cursors.IsCursorLocked = true` while hovering any WND control. `CursorManager.cs:42` returns early when locked. `ControlBarCallbacks.cs:53-86` (`LeftHUDInput`) handles `MouseDown` (moves selected units) and `MouseRightDown` (pans camera) on the radar, ignores `MouseMove`, and stays on `"Arrow"`.
+7. Missing `Guard` handler. `CommandButton.cs:255-261` yields `CommandType.Guard*`, which `CommandButtonCallback.cs:25-198` does not handle (`default: throw new NotImplementedException()`). No `GuardOrderGenerator` exists, and `SCCGuard.ani` is unmapped in `Mouse.ini`.
+8. Shared gather cursor. `UnitOrderGenerator.cs:124-131,353-361` emits `OrderType.GatherDumpSupplies`, which `Cursors.cs:83` maps to `"EnterFriendly"` (`SCCEnter.ani`), the same cursor as garrison entry.
+9. Repair-dock check. `UnitOrderGenerator.cs:189` tests `u.BodyModule.Health < 1` instead of `< MaxHealth`, so damaged vehicles at a repair dock or airfield are not detected correctly (`UnitOrderGenerator.cs:119-122,185-217`).
+10. Immediate sell. `CommandButtonCallback.cs:61-64` emits `OrderType.Sell` on the selected building with no targeting cursor. `SCCSell.ani` is unmapped in `Mouse.ini`.
+11. Unchecked attack-move. `AttackMoveOrderGenerator.cs:31-34` returns `"AttackMove"` without checking passability (started at `CommandButtonCallback.cs:83-85`, `OrderGeneratorSystem.cs:182-185`).
+12. Fog of war stub. `UnitOrderGenerator.cs:83-88,334-337` skips unrevealed-fog handling because `TerrainUnderTargetIsRevealed()` returns `true`.
+
+Default world hover and modal generators (reference for the table below):
+
+- No selection, or a non-owned selection (`UnitOrderGenerator.cs:55-59`): `OrderType.SetSelection` over an object, else `OrderType.Zero`. Both map to `"Arrow"` (`Cursors.cs:71-74`). `Scene25D.cs:144-160` (`DrawHoverCursorOutline`) draws a 20x20 white screen-space square when `LocalPlayer.HoveredUnit` is selectable (`SelectionSystem.cs:68`).
+- Force-fire (`UnitOrderGenerator.cs:68-71,143-172,219-227`): `KeyModifiers.Ctrl` gives `OrderType.ForceAttackGround` (`sccattack.ani`). `AttackObject` and `ForceAttackObject` use `sccattack.ani`. `SetSelection` over self maps to `"Arrow"`, and `null` maps to `"GenericInvalid"`.
+- Selected structure (`UnitOrderGenerator.cs:77-80,235-261`): `SetRallyPoint` over ground when `AutoRallyPoint`, `AttackObject` over an attackable enemy, `SetSelection` over a non-enemy, else `null`.
+- Terrain (`UnitOrderGenerator.cs:91-94,263-266`): `MoveTo` (`"Move"`) if passable or cliff-capable, else `null`.
+- Enemy (`UnitOrderGenerator.cs:97-100,268-271`): `AttackObject` (`"AttackObj"`) if attackable, else `null`.
+- Friendly structure with Dozer (`UnitOrderGenerator.cs:102-117`): `ResumeBuild` (`"ResumeConstruction"`) or `RepairStructure` (`"DoRepair"`).
+- Repair dock or airfield (`UnitOrderGenerator.cs:119-122,185-217`): `RepairVehicle` (`"GetRepaired"`, `SCCEnter.ani`).
+- Enterable garrison or transport (`UnitOrderGenerator.cs:134-137,273-276,364-374`): `Enter` (`"EnterFriendly"`) or `SetSelection`.
+- Other friendly or neutral objects (`UnitOrderGenerator.cs:139`): `SetSelection` (`"Arrow"`).
+- Rally point mode (`RallyPointOrderGenerator.cs:67-76`, started at `CommandButtonCallback.cs:79-81`, `OrderGeneratorSystem.cs:177-180`): `"SetRallyPoint"` over ground, `"Arrow"` over any object.
+- Construct placement (`ConstructBuildingOrderGenerator.cs:159-165`, started at `CommandButtonCallback.cs:50-52`, `OrderGeneratorSystem.cs:153-175`): see gap 3.
+- Special-power targeting (`SpecialPowerOrderGenerator.cs:70-78,151-155`, started at `CommandButtonCallback.cs:114-160`, using `CommandButton.CursorName` and `InvalidCursorName` parsed at `CommandButton.cs:34-35,101-102`). Covers `CaptureBuilding`, `Hack`, laser-guided missiles, charges, beacons, and radius powers.
+
+Camera scrolling (`LookAtTranslator.cs:26,64-85,311-338,438-515`): `IsEdgeScrollingEnabled` defaults to `false` (`LookAtTranslator.cs:26`). Edge scrolling has no cursor path (gap 1).
+
+### Hover context to cursor convention table
+
+Standard RTS genre conventions for hover context: pointer by default, a select cursor over own units, a move cursor over passable ground, a no-action cursor over invalid targets, an attack cursor over enemies, and dedicated cursors for modes and actions such as attack-move, guard, repair, capture, gather, sell, rally, and waypoint. The `Enhanced` shapes are original Panopticon art and do not reproduce any specific game's cursors. `Legacy` shows the original Generals behavior from the code audit above.
+
+| Hover context | Convention cursor shape | Enhanced behavior (default) | Legacy behavior (original Generals) | Code seam |
+|---|---|---|---|---|
+| No selection over ground or UI | `pointer` | Pointer over ground and UI | `Arrow` (`Zero` over ground, `Arrow` lock over UI) | `Game.cs:730`, `WndInputMessageHandler.cs:46-55`, `UnitOrderGenerator.cs:55-59`, `Cursors.cs:71` |
+| Hover own selectable unit | `select` | Select cursor over own selectable units (replaces `Scene25D.DrawHoverCursorOutline` square) | `Arrow` (`SetSelection`) plus `Scene25D` 20x20 white hover outline | `UnitOrderGenerator.cs:55-59`, `Cursors.cs:74`, `SelectionSystem.cs:68`, `Scene25D.cs:144-160` |
+| Selected unit(s) over passable ground | `move` | Move cursor | `Move` (`MoveTo`) | `UnitOrderGenerator.cs:91-94,263-266` |
+| Selected unit(s) over impassable terrain or invalid target | `no-action` | No-action cursor | `GenericInvalid` (`null`) | `UnitOrderGenerator.cs:91-94,263-266` |
+| Selected combat unit(s) over attackable enemy | `attack` | Attack cursor | `AttackObj` (`AttackObject`) | `UnitOrderGenerator.cs:97-100,268-271` |
+| Attack-move mode | `attack-move` | Attack-move cursor shown only over passable ground, `no-action` otherwise | `AttackMove` for any target (no passability check) | `AttackMoveOrderGenerator.cs:31-34`, `CommandButtonCallback.cs:83-85` |
+| Force-fire or attack-ground (`Ctrl` held) | `force-attack` | Distinct force-attack cursor over ground and objects | `sccattack.ani` for `ForceAttackGround` and `ForceAttackObject` | `UnitOrderGenerator.cs:68-71,143-172,219-227` |
+| Guard mode | `guard` | Guard cursor, once a guard order generator exists | Unhandled (`NotImplementedException`), `SCCGuard.ani` unmapped | `CommandButton.cs:255-261`, `CommandButtonCallback.cs:25-198` |
+| Selected unit(s) over garrisonable building or transport | `enter` | Enter cursor | `EnterFriendly` (`Enter`) | `UnitOrderGenerator.cs:134-137,273-276,364-374` |
+| Repair-capable unit over damaged friendly structure, or damaged vehicle or aircraft over friendly repair dock or airfield | `repair` | Repair cursor for structures and dock or airfield; corrected damage check | `DoRepair` for structures, `GetRepaired` (`SCCEnter.ani`) for docks, with the `< 1` check | `UnitOrderGenerator.cs:102-117,119-122,185-217` |
+| Infantry capture-building targeting | `capture` | Capture cursor over capturable structures, `no-action` otherwise | `CaptureBuilding` (`SCCHostile2.ani`) through `CursorName` | `SpecialPowerOrderGenerator.cs:70-78,151-155`, `CommandButton.cs:34-35,101-102` |
+| Harvester over supply warehouse or drop-off center | `gather` | Dedicated gather cursor, distinct from `enter` | `EnterFriendly` (`SCCEnter.ani`) | `UnitOrderGenerator.cs:124-131,353-361`, `Cursors.cs:83` |
+| Structure sell action or modal sell mode | `sell` | Sell cursor for targeting the building | Immediate `OrderType.Sell` with no cursor, `SCCSell.ani` unmapped | `CommandButtonCallback.cs:61-64` |
+| Set rally point | `rally` | Rally cursor over ground, `no-action` or pointer over objects | `SetRallyPoint` over ground, `Arrow` over objects | `RallyPointOrderGenerator.cs:67-76`, `CommandButtonCallback.cs:79-81`, `OrderGeneratorSystem.cs:177-180` |
+| Queued waypoint (`Shift` held) | `waypoint` | Waypoint cursor when `Shift` is tracked | Dead path: `Alt` is not tracked and `AddWaypoint` is unimplemented | `UnitOrderGenerator.cs:63-66`, `OrderGeneratorInputHandler.cs:148-166` |
+| Structure placement: valid location | `place-valid` | Valid placement cursor over the preview | No cursor (`GetCursor()` returns `null`) | `ConstructBuildingOrderGenerator.cs:159-165`, `OrderGeneratorSystem.cs:106-109` |
+| Structure placement: invalid location | `place-invalid` | Invalid placement cursor over the preview | No cursor (`GetCursor()` returns `null`) | `ConstructBuildingOrderGenerator.cs:159-165`, `OrderGeneratorSystem.cs:106-109` |
+| Special-power or ability targeting: valid target | `ability-valid` | Ability cursor for valid targets | `CursorName` when `AllowedTargets` is true | `SpecialPowerOrderGenerator.cs:70-78,151-155` |
+| Special-power or ability targeting: invalid target | `ability-invalid` | Invalid ability cursor, with a non-empty fallback for area powers | `InvalidCursorName`, or a stuck previous cursor when empty | `SpecialPowerOrderGenerator.cs:70-78,151-155`, `CursorManager.cs:46-50` |
+| Edge scroll in 8 directions (plus RMB scroll) | `scroll0..7` | Eight single-headed compass scroll cursors (`scroll0..7`) during edge scrolling, with RMB drag scroll | Edge scrolling off by default, no scroll cursor shown, RMB pans the camera | `LookAtTranslator.cs:26,64-85,311-338,438-515`, `CursorManager.cs:40-80`, `MouseCursor.cs:19,25` |
+| Hover over minimap or radar | `minimap` | Minimap cursor that reflects the click action (move or pan), with no lock to `Arrow` | `Arrow` lock; left click moves units, right click pans | `WndInputMessageHandler.cs:46-55`, `CursorManager.cs:42`, `ControlBarCallbacks.cs:53-86` |
+
+### Default-shipped art licensing re-evaluation
+
+Panopticon license: `LICENSE.md` is GPL-3.0. `LICENSE-EA.md` is GPL-3.0 with EA Section 7 Additional Terms on EA-ported code. `LICENSE.md` identifies `LICENSE-EA.md` as the most restrictive license. Default-shipped cursor art must be GPL-3.0 compatible, must be supplied as Corresponding Source when GPL-licensed, and must not impose EA Section 7 terms on third-party GPL-3.0 works.
+
+| Source | Version and pin | License | GPL-3.0 and `LICENSE-EA.md` fit | RTS and scroll coverage | Default-shipped verdict |
+|---|---|---|---|---|---|
+| game-icons.net SVGs | Commit `82d948812bfe3f269ef8f731dcdb07b08160edc4` | CC BY 3.0 | Not GPL-3.0 compatible (FSF) | Action icons only | Excluded. User-installed optional pack only (`X3-6`) |
+| Bibata Cursor SVG sources | `v2.0.7`, commit `35ccfe209a808e40d6c2ca60a46cbe4faf68b690`, 372 SVGs (638,260 B in `svg/groups/`) | GPL-3.0 | Compatible under `LICENSE.md` when sources and build script ship as GPL-3.0 Corresponding Source in a separate directory. Not under `LICENSE-EA.md` Section 7. | Pointer, busy, double-headed resize, 4-way move. No 4 diagonal single-headed scroll arrows. No RTS action cursors. | Reference only. Not the default. Mixed styles and third-party notice upkeep |
+| Kenney Cursor Pack | `v1.1` (`https://kenney.nl/assets/cursor-pack`, OpenGameArt `cursor-pack-1`), 180+ SVG and PNG cursors, 729 KB | CC0-1.0 | Compatible with GPL-3.0 and `LICENSE-EA.md`. No attribution obligation. | Pointers and directional arrows (rotatable to 8 scroll directions). Sparse on attack-move, capture, harvest, rally, garrison, waypoint. | Candidate source for pointer and scroll shapes. Not sufficient alone |
+| Tabler Icons | `v3.58.0` (`https://github.com/tabler/tabler-icons`) | MIT | Compatible. Requires the upstream copyright and MIT notice. | Single-headed arrows and RTS concepts. Authored as thin 24x24 UI stroke glyphs that need heavy silhouette restyling. | Candidate concept source. Requires restyling |
+| Lucide | `v1.91.0` (`https://github.com/lucide-icons/lucide`) | ISC, with MIT for Feather derivatives | Compatible. Requires ISC and MIT notices. | Same as Tabler. Thin 24x24 strokes. | Candidate concept source. Requires restyling |
+| Phosphor Core | `https://github.com/phosphor-icons/core` | MIT | Compatible. Requires the MIT notice. | Concept coverage similar to Tabler. Thin strokes. | Candidate concept source. Requires restyling |
+| Bootstrap Icons | `https://github.com/twbs/icons` | MIT | Compatible. Requires the MIT notice. | Concept coverage similar to Tabler. Thin strokes. | Candidate concept source. Requires restyling |
+| Original in-repo Panopticon SVG art | Authored for this repository, built by a committed deterministic script | `LICENSE.md` GPL-3.0, or CC0-1.0 per operator preference | Compatible. No third-party boundary. Source is in-repo Corresponding Source. | Covers all 21 convention rows, including 8 single-headed compass scroll arrows from one arrow rotated in 45-degree steps. One consistent high-contrast style. About 20-25 SVGs (under 50 KB total) plus the build script. | Recommended |
+
+Recommendation: original in-repo Panopticon SVG art, authored for this repository under `LICENSE.md` (GPL-3.0), or CC0-1.0 if reuse is preferred. The art is built deterministically into multi-size 32, 48, and 64 px `.ani` files by a committed script. It ships as the default under `Enhanced`. `Legacy` keeps the Generals originals, and optional user-installed packs remain supported through `CursorPackPath`. Kenney Cursor Pack (CC0-1.0) is a permissible reference for pointer and scroll geometry, but it is not required.
 
 ## Loader architecture diagrams
 
@@ -324,17 +430,24 @@ sequenceDiagram
     C->>SDL: SDL_CreateColorCursor(surface, hotX, hotY)
 ```
 
-Proposed opt-in seam, not implemented. Dashed relations and members marked proposed are the X3-2 and X3-3 additions. The original set remains the default.
+Proposed seam for the scope revision, not implemented. Dashed relations and members marked proposed are the X3-2, X3-3, and X3-5 additions. `Enhanced` is the default and loads the in-repo modernized art. `Legacy` keeps the original Generals art and mapping, and never loads user packs.
 
 ```mermaid
 classDiagram
     class GraphicsSettings {
         +Legacy() GraphicsSettings
         +Enhanced() GraphicsSettings
+        +CursorMappingPolicy CursorPolicy proposed
         +string CursorPackPath proposed
+    }
+    class CursorMappingPolicy {
+        <<enumeration>>
+        Enhanced
+        Legacy
     }
     class CursorManager {
         +SetCursor(string cursorName, TimeInterval time)
+        +int ScrollDirections proposed
         +string CursorPackPath proposed
     }
     class Cursor {
@@ -342,6 +455,7 @@ classDiagram
     }
     class CursorFile {
         +FromFileSystemEntry(FileSystemEntry entry, int targetPixelSize) proposed
+        +CursorAnimationFrame[] AnimationFrames
     }
     class AniFile {
         +FromFileSystemEntry(FileSystemEntry entry, int targetPixelSize) proposed
@@ -352,7 +466,8 @@ classDiagram
     class IconImage {
         +DecodePng() CursorImage proposed
     }
-    GraphicsSettings ..> CursorManager : pack path proposed
+    GraphicsSettings ..> CursorManager : policy and pack path proposed
+    CursorManager ..> CursorMappingPolicy : selects proposed
     CursorManager ..> Cursor : targetPx proposed
     Cursor ..> CursorFile : targetPixelSize proposed
     CursorFile ..> AniFile : targetPixelSize proposed
@@ -371,11 +486,18 @@ sequenceDiagram
     participant II as IconImage
     participant SDL as Sdl2Interop
     Caller->>CM: SetCursor(cursorName, time)
-    alt Legacy preset or pack path unset
-        CM->>CM: Data/Cursors/Image (current path)
-    else pack path set outside Legacy
-        CM->>CM: check packDir/name.ani, then name.cur
-        CM->>CM: fall back per cursor to Data/Cursors/
+    CM->>GS: CursorPolicy and CursorPackPath
+    alt Legacy policy
+        CM->>CM: Data/Cursors/Image with original mapping, no pack
+    else Enhanced policy
+        CM->>CM: in-repo Enhanced art (default)
+        opt CursorPackPath set
+            CM->>CM: check packDir/name.ani, then name.cur
+            CM->>CM: fall back per cursor to in-repo Enhanced art
+        end
+        opt scroll cursor with ScrollDirections 8
+            CM->>CM: select scroll0..7 by direction index
+        end
     end
     CM->>C: new Cursor(name, entry, windowScale, targetPx)
     C->>CF: FromFileSystemEntry(entry, targetPx)
@@ -391,10 +513,16 @@ sequenceDiagram
 
 ## Proposed follow-up work packages
 
-Each is an OpenProject ticket in status `New`, under WP #217. Each keeps the original cursor set as the default.
+Scope revision (2026-12-12). The chain is `WI-X3-01` (OP #951), then `X3-2` (OP #1157), `X3-3` (OP #1158), `X3-4` (OP #1159), and `X3-5`. An optional independent branch runs from `X3-3` to `X3-6`.
+
+`X3-2`, `X3-3`, and `X3-4` are existing OpenProject tickets under WP #217, in status `New`, revised to the scope revision. `X3-5` and `X3-6` are drafts under WP #217 with tickets pending. `Legacy` keeps the original cursor set. `Enhanced` is the default.
 
 | ID | Status | Scope | Prerequisites |
 |---|---|---|---|
 | [X3-2](https://projects.reid-corp.com/work_packages/1157) | New | Multi-size, PNG-frame, and sequential-frame support in the `Data/Ani` cursor parser | `WI-X3-01` |
-| [X3-3](https://projects.reid-corp.com/work_packages/1158) | New | DPI-aware native-size cursor selection in `Cursor`, and the opt-in cursor pack seam in `CursorManager` and `GraphicsSettings` | X3-2 |
-| [X3-4](https://projects.reid-corp.com/work_packages/1159) | New | Reproducible user-installed cursor pack builder script and attribution manifest | X3-3 |
+| [X3-3](https://projects.reid-corp.com/work_packages/1158) | New | DPI-aware cursor selection, `Enhanced`/`Legacy` cursor source seam, optional `CursorPackPath`, and `Directions = 8` scroll lookup | X3-2 |
+| [X3-4](https://projects.reid-corp.com/work_packages/1159) | New | In-repo `Enhanced` RTS cursor SVG art set and deterministic multi-size `.ani` builder | X3-3 |
+| X3-5 | Draft (ticket pending) | `Enhanced` preset RTS hover-context cursor mapping and input seams (select, gather, force-attack, attack-move passability, placement valid/invalid, special-power fallback, `Shift`/`Alt` modifier tracking, repair-dock check, 8-way scroll cursor, minimap hover) | X3-4 |
+| X3-6 | Draft (ticket pending, optional) | Optional user-installed third-party cursor pack builder (Bibata and game-icons.net with attribution manifest) | X3-3 |
+
+`X3-5` does not implement the unimplemented order generators. `GuardOrderGenerator`, modal `Sell`, and `AddWaypoint` order execution stay out of scope or hook-ready.
