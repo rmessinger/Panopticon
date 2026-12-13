@@ -1642,11 +1642,11 @@ complete H2a group merges. Each item corresponds to one card.
   - AC: deliberate semantic injections pass integrity checks but fail the shared comparer with
     named diagnostics; unmodified suite passes in the same run.
 
-## Track R: Real-World Terrain
+## Track R: Real-World Maps
 
-See [`track-r-real-world-terrain.md`](track-r-real-world-terrain.md). Formerly Track B phase B4b;
+See [`track-r-real-world-maps.md`](track-r-real-world-maps.md). Formerly Track B phase B4b;
 item labels and card IDs keep the B4b prefix. Design:
-[deep dive](deep-dives/r-real-world-terrain.md); cards:
+[deep dive](deep-dives/r-real-world-maps.md); cards:
 [plan](implementation/track-b-b4b-geospatial.md). Imports locally prepared KML/KMZ plus
 georeferenced DEM and imagery rasters with no network access; Google basemap imagery and terrain
 are not supported inputs.
@@ -1697,7 +1697,7 @@ are not supported inputs.
   - AC: import is one transaction; cancellation leaves the session unchanged.
 
 ### R5: Validation and scale proof
-- [ ] B4b-9 Validation and scale proof (WP1053, WP1054, WP1061, WP1062; implemented and review-ready, not merged; measurement in [section 8.2](deep-dives/r-real-world-terrain.md#82-r5-phase-proof-and-b1-real-area-measurement)).
+- [ ] B4b-9 Validation and scale proof (WP1053, WP1054, WP1061, WP1062; implemented and review-ready, not merged; measurement in [section 8.2](deep-dives/r-real-world-maps.md#82-r5-phase-proof-and-b1-real-area-measurement)).
   - AC: one operator-supplied area passes control points, round-trips through WorldBuilder, and
     plays; B1 records import time and peak memory.
 

@@ -180,7 +180,7 @@ classDiagram
 | Scb file | src/Panopticon.Simulation/Data/Scb/ScbFile.cs:22, :89-95 | Read: `MapFile.Parse` with a separate Scb root. Write: `CkMp` header, then its own map data. |
 | Round-trip test | test/Panopticon.Simulation.Tests/Data/Map/MapFileTests.cs:61-68 | Decompress, `FromStream`, `WriteTo` |
 
-The geospatial preview and GeoImport callers belong to [B4b](r-real-world-terrain.md).
+The geospatial preview and GeoImport callers belong to [B4b](r-real-world-maps.md).
 
 ### Consumers of parsed fields
 
@@ -218,7 +218,7 @@ Checked 2026-11-06 against this audit at base `bc908cf`: the choices settled in 
 | Settled choice | Consumer | Requirement | Audit evidence | Verdict |
 |---|---|---|---|---|
 | B4a owns runtime chunk residency and paging; H3 owns the on-disk chunk encoding it adopts | B4a (B4a-5 chunk store) | Residency and paging consume the on-disk chunk encoding reserved by H3 | Runtime consumers read whole resident sections today: `TerrainVisual.cs:42-51`, `PartitionCellManager.cs:92`, `Game.cs:797, :808` | Confirmed |
-| One file per chunk per layer, mirroring the B4b payload shape | B4b (B4b-7 writes generated packages) | Generated packages write the B4b payload shape through H2 and H3 | The geospatial preview and GeoImport callers are the B4b readers: `GeneratedMapPreviewBuilder.cs:115`, `PreviewMapTransaction.cs:198` ([B4b](r-real-world-terrain.md)) | Confirmed |
+| One file per chunk per layer, mirroring the B4b payload shape | B4b (B4b-7 writes generated packages) | Generated packages write the B4b payload shape through H2 and H3 | The geospatial preview and GeoImport callers are the B4b readers: `GeneratedMapPreviewBuilder.cs:115`, `PreviewMapTransaction.cs:198` ([B4b](r-real-world-maps.md)) | Confirmed |
 | Directory package container with `manifest.json` at the package root | H2 (map interchange) | Every payload value has a format-neutral interchange home | 29 heterogeneous sections dispatched by name-index indirection: loop `Asset.cs:41-51`, lookup `AssetNameCollection.cs:46-52`, payloads per the section inventory | Confirmed |
 | Raw little-endian arrays with JSON metadata; H3 owns manifest, schema, versioning, and chunk bytes | H3 (manifest schema, chunk reader and writer) | `manifest.json` names versions, chunk layout, layers, metadata, provenance, and hashes | Section-level ad hoc version integers per the inventory table (u16 per section, `Asset.cs:14-23`); no container version on Generals-era maps because `GlobalVersion` is Ra3-gated (`MapFile.cs:25`, `GlobalVersion.cs:10-15`) | Confirmed |
 | H3 owns the new format; H6 wires the WorldBuilder lifecycle to it | H6 (WorldBuilder authoring) | WorldBuilder authors, saves, and reloads a map in the new format | Today's write path `EditorMap.cs:61-63` calls `MapFile.WriteTo`, uncompressed only (`MapFile.cs:416-418`) in a fixed section order (`MapFile.cs:438-592`); ASCII read decode (`MapFile.cs:161`) against default write encoding (`MapFile.cs:415`); round-trip test skips listed maps (`MapFileTests.cs:25-57`) | Confirmed |
@@ -233,7 +233,7 @@ This section designs the format-neutral interchange for [WI-H2-01](https://proje
 
 One common interchange model, `MapInterchange`, serves four roles: the legacy adapter reference read, B4b-7 generated content, the runtime bridge, and H3 read and write serialization. H6 consumes the model through H3. H3 is not the only write consumer: B4b-7 generated packages and H6 saves write the same model.
 
-Ownership follows [`r-real-world-terrain.md`](r-real-world-terrain.md) section 6:
+Ownership follows [`r-real-world-maps.md`](r-real-world-maps.md) section 6:
 
 - B4b owns source parsing, coordinate normalization, generation policy, and diagnostics.
 - B4a owns chunked runtime terrain and streaming.
@@ -277,7 +277,7 @@ Every coordinate, height, spacing, and scale value declares its unit and frame. 
 
 | Quantity kind | Declared unit | Frame | Interchange home | Source |
 |---|---|---|---|---|
-| Horizontal sample spacing (lattice) | `GameUnit` | Map local XY, origin at southwest corner | `TerrainLayout.SampleSpacing` | [`r-real-world-terrain.md`](r-real-world-terrain.md) section 4, section 5.1a |
+| Horizontal sample spacing (lattice) | `GameUnit` | Map local XY, origin at southwest corner | `TerrainLayout.SampleSpacing` | [`r-real-world-maps.md`](r-real-world-maps.md) section 4, section 5.1a |
 | Vertical height samples | `GameUnit` as float32 | Map local Z, rebased to vertical origin | `HeightLayer` | section 4 elevation formula, section 5.1a |
 | Vertical scale and datum | `Meter` with datum label, plus dimensionless exaggeration | Source vertical | `TerrainLayout.GeospatialTransform` | section 4 |
 | Source horizontal coordinates | Source CRS unit (degree for EPSG:4326, meter for UTM) | Source CRS | `Provenance.SourceRecord` | section 4 |
@@ -287,7 +287,7 @@ Every coordinate, height, spacing, and scale value declares its unit and frame. 
 Adapter behavior, not contract:
 
 - Legacy engine XY and Z are read as `GameUnit` without conversion. Section 6.1 states that stored waypoint coordinates use engine XY, not indices.
-- Legacy elevations are 16-bit with vertical scale `0.0390625` when `ElevationsAre16Bit` is set, otherwise 8-bit with scale `0.625` (`HeightMapData.cs:15-17`). The legacy preview writes `gameZ / 0.0390625` with clamping and reported loss ([`r-real-world-terrain.md`](r-real-world-terrain.md) section 6.1).
+- Legacy elevations are 16-bit with vertical scale `0.0390625` when `ElevationsAre16Bit` is set, otherwise 8-bit with scale `0.625` (`HeightMapData.cs:15-17`). The legacy preview writes `gameZ / 0.0390625` with clamping and reported loss ([`r-real-world-maps.md`](r-real-world-maps.md) section 6.1).
 - Ten game units per sample is the lattice spacing in section 4 and section 5.1a. The legacy preview maps index `(i, j)` to engine XY `((i - border) * 10, (j - border) * 10)` (section 6.1).
 - The physical length of one engine unit is not a contract property. An existing feet-like reading is an adapter convention: the C4a animation notes apply the meters-to-feet factor `3.28084` to translation only ([`c4f-ee2-scale-animation.md`](c4f-ee2-scale-animation.md)).
 
@@ -369,7 +369,7 @@ Roles in the class diagram: `LegacyMapReader` and `PackageReader` implement the 
 
 ### Payload mapping
 
-Every item in the B4b payload ([`r-real-world-terrain.md`](r-real-world-terrain.md) section 6.1) has an interchange home. The payload version is source-schema provenance and is not the H2 interchange schema version. `report.json` is not package content; it maps to `ImportReport`, the import-result home, so diagnostics are kept without entering the package.
+Every item in the B4b payload ([`r-real-world-maps.md`](r-real-world-maps.md) section 6.1) has an interchange home. The payload version is source-schema provenance and is not the H2 interchange schema version. `report.json` is not package content; it maps to `ImportReport`, the import-result home, so diagnostics are kept without entering the package.
 
 | Payload item | Interchange home | Unit and frame | Notes |
 |---|---|---|---|

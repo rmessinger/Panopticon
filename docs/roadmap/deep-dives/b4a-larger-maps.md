@@ -250,7 +250,7 @@ WI-B4a-05 (`PaintSingleTileTool`, `PaintLargeTileTool`, `SpillPaintTool`, `MeshM
 ## Chunk contract (proposed)
 
 B4a adopts the B4b §5.1a layout as the proposed B4a-5 runtime chunk contract. The rationale is in
-[§5.1a](r-real-world-terrain.md#51a-chunk-layout). `RuntimeTerrainChunkStore` now exists in the tree as an additive store (bounded residency over chunk sources, dirty-protected eviction), but no whole-grid consumer uses it: the terrain streamer and resident materialization do not, so the binding described below remains proposed. The layout is already encoded in the interchange model
+[§5.1a](r-real-world-maps.md#51a-chunk-layout). `RuntimeTerrainChunkStore` now exists in the tree as an additive store (bounded residency over chunk sources, dirty-protected eviction), but no whole-grid consumer uses it: the terrain streamer and resident materialization do not, so the binding described below remains proposed. The layout is already encoded in the interchange model
 `MapInterchange` (`src/Panopticon.Simulation/Content/Importing/Maps/MapInterchange.cs:10`) through the
 constants in `MapChunkGeometry` (`src/Panopticon.Simulation/Content/Importing/Maps/MapChunkGeometry.cs:8-18`).
 
@@ -667,6 +667,6 @@ sequenceDiagram
 ## Related
 
 - Track B overview: [`../track-b-scale.md`](../track-b-scale.md)
-- B4b chunk layout: [`r-real-world-terrain.md#51a-chunk-layout`](r-real-world-terrain.md#51a-chunk-layout)
+- B4b chunk layout: [`r-real-world-maps.md#51a-chunk-layout`](r-real-world-maps.md#51a-chunk-layout)
 - Track H storage formats: [`../track-h-storage-formats.md`](../track-h-storage-formats.md)
 - Architecture snapshot: [`../agent/current-state.md`](../agent/current-state.md)
