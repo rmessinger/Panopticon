@@ -191,6 +191,40 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
         Assert.Contains(restored.Colliders, c => c.Intersects(new Ray(new Vector3(FirstCenter.X, FirstCenter.Y, 500f), -Vector3.UnitZ), out _));
     }
 
+    [GameFact(SageGame.CncGenerals)]
+    public void SameSeed_WithBuildingObjects_ProducesIdenticalObjectStateAndStream()
+    {
+        var first = RunBuildingScenario();
+        var second = RunBuildingScenario();
+
+        Assert.Equal(first, second);
+    }
+
+    private string RunBuildingScenario()
+    {
+        using var game = _game = CreateGame();
+        var scene = game.Scene3D;
+        GeneratedBuildingObjects.Materialize(game, TwoBuildingLayer());
+        var building = BuildingObjects(game).Single(o => o.Translation.X < 1500f);
+
+        var usa = scene.Players[0];
+        var attacker = Spawn("AmericaInfantryRanger", FirstCenter + new Vector3(AttackerStandoff, 0f, 0f), usa);
+        Step(30);
+        usa.SelectUnits(new[] { attacker });
+        var order = new Order(scene.GetPlayerIndex(usa), OrderType.ForceAttackObject);
+        order.AddObjectIdArgument(building.Id);
+        new OrderProcessor(game).Process([order]);
+        Step(600);
+
+        var lines = BuildingBodies(game)
+            .OrderBy(b => b.SourceId, StringComparer.Ordinal)
+            .Select(b => $"{b.SourceId}|{b.Hits.Count}|{string.Join(";", b.Hits.Select(h => $"{h.ImpactPosition}:{h.Amount}"))}")
+            .ToList();
+        lines.Add($"objects={scene.GameObjects.Objects.Count()} frame={game.GameLogic.CurrentFrame} draw={game.GameLogic.Random.Next(0, 1_000_000)}");
+        lines.AddRange(BuildingObjects(game).OrderBy(o => o.Translation.X).Select(o => o.Translation.ToString()));
+        return string.Join("\n", lines);
+    }
+
     private BuildingLayerSet TwoBuildingLayer()
     {
         return new BuildingLayerSet(
