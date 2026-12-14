@@ -20,7 +20,7 @@ public sealed class AniFile
 
     public CursorImage[] Images { get; private set; }
 
-    public static AniFile FromFileSystemEntry(FileSystemEntry entry)
+    public static AniFile FromFileSystemEntry(FileSystemEntry entry, int targetPixelSize = 32)
     {
         RiffChunk rootChunk;
         using (var stream = entry.Open())
@@ -64,7 +64,7 @@ public sealed class AniFile
 
                                 var iconChunkContent = (IconChunkContent)iconChunk.Content;
 
-                                result.Images[iconIndex++] = iconChunkContent.GetImage(0);
+                                result.Images[iconIndex++] = iconChunkContent.GetBestImage(targetPixelSize);
                             }
 
                             break;

@@ -22,9 +22,9 @@ public sealed class IconChunkContent : RiffChunkContent
         var type = reader.ReadUInt16AsEnum<IconType>();
 
         var numImages = reader.ReadUInt16();
-        if (numImages != 1)
+        if (numImages == 0)
         {
-            throw new NotSupportedException();
+            throw new InvalidDataException();
         }
 
         var iconDirEntries = new IconDirEntry[numImages];
@@ -66,15 +66,53 @@ public sealed class IconChunkContent : RiffChunkContent
     public CursorImage GetImage(int index)
     {
         var iconDirEntry = IconDirEntries[index];
+        var image = Images[index];
 
-        var pixels = Images[index].GetBgraPixels();
+        var pixels = image.GetBgraPixels();
 
         return new CursorImage(
-            iconDirEntry.Width,
-            iconDirEntry.Height,
+            (uint)image.Width,
+            (uint)image.Height,
             iconDirEntry.HotspotX,
             iconDirEntry.HotspotY,
             pixels);
+    }
+
+    /// <summary>
+    /// Selects the entry whose nominal size is exactly <paramref name="targetSize"/>, else the smallest entry larger than it, else the largest entry.
+    /// </summary>
+    public CursorImage GetBestImage(int targetSize)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(targetSize);
+
+        var smallestLargerIndex = -1;
+        var smallestLargerSize = int.MaxValue;
+        var largestIndex = 0;
+        var largestSize = -1;
+
+        for (var i = 0; i < IconDirEntries.Length; i++)
+        {
+            var entrySize = (int)Math.Max(IconDirEntries[i].Width, IconDirEntries[i].Height);
+
+            if (entrySize == targetSize)
+            {
+                return GetImage(i);
+            }
+
+            if (entrySize > targetSize && entrySize < smallestLargerSize)
+            {
+                smallestLargerIndex = i;
+                smallestLargerSize = entrySize;
+            }
+
+            if (entrySize > largestSize)
+            {
+                largestIndex = i;
+                largestSize = entrySize;
+            }
+        }
+
+        return GetImage(smallestLargerIndex >= 0 ? smallestLargerIndex : largestIndex);
     }
 }
 

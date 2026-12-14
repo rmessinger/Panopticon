@@ -8,11 +8,12 @@ namespace Panopticon.Data.Ani;
 /// </summary>
 public sealed class CursorFile
 {
-    public static CursorFile FromFileSystemEntry(FileSystemEntry entry)
+    /// <param name="targetPixelSize">Preferred nominal size (in pixels) of each image. Must be positive.</param>
+    public static CursorFile FromFileSystemEntry(FileSystemEntry entry, int targetPixelSize = 32)
     {
         if (entry.FilePath.EndsWith(".ani"))
         {
-            var aniFile = AniFile.FromFileSystemEntry(entry);
+            var aniFile = AniFile.FromFileSystemEntry(entry, targetPixelSize);
 
             var jiffy = TimeSpan.FromSeconds(1 / 60.0);
 
@@ -23,13 +24,21 @@ public sealed class CursorFile
 
                 for (var i = 0; i < animationFrames.Length; i++)
                 {
-                    var frameDuration = aniFile.Rates != null
-                        ? aniFile.Rates.Durations[i]
-                        : aniFile.DefaultFrameDisplayRate;
-
                     animationFrames[i] = new CursorAnimationFrame(
                         aniFile.Sequence.FrameIndices[i],
-                         frameDuration * jiffy);
+                        GetFrameDisplayRate(aniFile, i) * jiffy);
+                }
+            }
+            else if (aniFile.Images is { Length: > 1 })
+            {
+                // Without a seq chunk, the frames play once each in file order.
+                animationFrames = new CursorAnimationFrame[aniFile.Images.Length];
+
+                for (var i = 0; i < animationFrames.Length; i++)
+                {
+                    animationFrames[i] = new CursorAnimationFrame(
+                        (uint)i,
+                        GetFrameDisplayRate(aniFile, i) * jiffy);
                 }
             }
             else
@@ -43,7 +52,7 @@ public sealed class CursorFile
         }
         else if (entry.FilePath.EndsWith(".cur"))
         {
-            var curFile = CurFile.FromFileSystemEntry(entry);
+            var curFile = CurFile.FromFileSystemEntry(entry, targetPixelSize);
 
             return new CursorFile(
                 new[] { curFile.Image },
@@ -63,5 +72,12 @@ public sealed class CursorFile
     {
         Images = images;
         AnimationFrames = animationFrames;
+    }
+
+    private static uint GetFrameDisplayRate(AniFile aniFile, int index)
+    {
+        return aniFile.Rates != null && index < aniFile.Rates.Durations.Length
+            ? aniFile.Rates.Durations[index]
+            : aniFile.DefaultFrameDisplayRate;
     }
 }

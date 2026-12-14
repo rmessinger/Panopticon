@@ -4,8 +4,16 @@ namespace Panopticon.Data.Ani;
 
 public sealed class IconDirEntry
 {
-    public byte Width { get; private set; }
-    public byte Height { get; private set; }
+    /// <summary>
+    /// Nominal width (in pixels). A raw value of 0 means 256 in the ICO/CUR format.
+    /// </summary>
+    public uint Width { get; private set; }
+
+    /// <summary>
+    /// Nominal height (in pixels). A raw value of 0 means 256 in the ICO/CUR format.
+    /// </summary>
+    public uint Height { get; private set; }
+
     public byte NumColors { get; private set; }
     public byte Reserved { get; private set; }
     public ushort HotspotX { get; private set; }
@@ -21,8 +29,8 @@ public sealed class IconDirEntry
     {
         return new IconDirEntry
         {
-            Width = reader.ReadByte(),
-            Height = reader.ReadByte(),
+            Width = ReadDimension(reader),
+            Height = ReadDimension(reader),
             NumColors = reader.ReadByte(),
             Reserved = reader.ReadByte(),
             HotspotX = reader.ReadUInt16(),
@@ -30,5 +38,11 @@ public sealed class IconDirEntry
             DataSize = reader.ReadUInt32(),
             DataOffset = reader.ReadUInt32()
         };
+    }
+
+    private static uint ReadDimension(BinaryReader reader)
+    {
+        var raw = reader.ReadByte();
+        return raw == 0 ? 256u : raw;
     }
 }

@@ -8,7 +8,7 @@ public sealed class CurFile
 {
     public CursorImage Image { get; private set; }
 
-    public static CurFile FromFileSystemEntry(FileSystemEntry entry)
+    public static CurFile FromFileSystemEntry(FileSystemEntry entry, int targetPixelSize = 32)
     {
         using (var stream = entry.Open())
         using (var reader = new BinaryReader(stream, Encoding.ASCII, true))
@@ -17,7 +17,7 @@ public sealed class CurFile
 
             return new CurFile
             {
-                Image = content.GetImage(0)
+                Image = content.GetBestImage(targetPixelSize)
             };
         }
     }
