@@ -726,7 +726,7 @@ public sealed class Game : DisposableBase, IGame
 
             GameSystems.ForEach(gs => gs.Initialize());
 
-            Cursors = AddDisposable(new CursorManager(AssetStore, ContentManager, window));
+            Cursors = AddDisposable(new CursorManager(AssetStore, ContentManager, window, GraphicsSettings));
             Cursors.SetCursor("Arrow", CurrentGameTime);
 
             LauncherImage = LoadLauncherImage();
@@ -1289,6 +1289,7 @@ public sealed class Game : DisposableBase, IGame
             GraphicsLoadContext.StandardGraphicsResources.Settings.PrefilteredTerrainTextures);
         Scene3D?.Shadows.ApplyTier(GraphicsSettings.ShadowTier);
         Graphics?.RenderPipeline?.ApplySamplerSettings(GraphicsSettingsController.Effective);
+        Cursors?.ApplyGraphicsSettings(GraphicsSettingsController.Effective, RenderTime);
     }
 
     protected override void Dispose(bool disposeManagedResources)

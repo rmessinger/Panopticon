@@ -99,4 +99,95 @@ public class GraphicsSettingsTests : MockedGameTest
         Assert.NotSame(previous, Generals.GraphicsSettings);
         Assert.Equal(ShadowTier.High, Generals.GraphicsSettings.ShadowTier);
     }
+
+    [Fact]
+    public void LegacyPresetSelectsLegacyCursorPolicyWithoutPack()
+    {
+        var settings = GraphicsSettings.Legacy();
+
+        Assert.Equal(CursorMappingPolicy.Legacy, settings.CursorPolicy);
+        Assert.Null(settings.CursorPackPath);
+    }
+
+    [Fact]
+    public void EnhancedPresetSelectsEnhancedCursorPolicyWithoutPack()
+    {
+        var settings = GraphicsSettings.Enhanced();
+
+        Assert.Equal(CursorMappingPolicy.Enhanced, settings.CursorPolicy);
+        Assert.Null(settings.CursorPackPath);
+    }
+
+    [Fact]
+    public void WithCursorPolicyCopiesEveryOtherMember()
+    {
+        var source = GraphicsSettings.Enhanced().WithCursorPackPath("packs/cursors");
+
+        var changed = source.WithCursorPolicy(CursorMappingPolicy.Legacy);
+
+        Assert.Equal(CursorMappingPolicy.Legacy, changed.CursorPolicy);
+        Assert.Equal("packs/cursors", changed.CursorPackPath);
+        AssertAllNonCursorMembersEqual(source, changed);
+    }
+
+    [Fact]
+    public void WithCursorPackPathCopiesEveryOtherMember()
+    {
+        var source = GraphicsSettings.Enhanced();
+
+        var changed = source.WithCursorPackPath("packs/cursors");
+
+        Assert.Equal("packs/cursors", changed.CursorPackPath);
+        Assert.Equal(source.CursorPolicy, changed.CursorPolicy);
+        AssertAllNonCursorMembersEqual(source, changed);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t")]
+    public void WhitespaceCursorPackPathNormalizesToNull(string packPath)
+    {
+        var settings = GraphicsSettings.Enhanced().WithCursorPackPath(packPath);
+
+        Assert.Null(settings.CursorPackPath);
+    }
+
+    [Fact]
+    public void CursorSettingsSurviveEveryOtherWithCopy()
+    {
+        var settings = GraphicsSettings.Enhanced()
+            .WithCursorPolicy(CursorMappingPolicy.Enhanced)
+            .WithCursorPackPath("packs/cursors");
+
+        var copies = new[]
+        {
+            settings.WithRealisticProportions(true),
+            settings.WithTerrainDecals(123, TerrainDecalLighting.LegacyTint),
+            settings.WithPrefilteredTerrainTextures(false),
+            settings.WithShadowDecals(false),
+        };
+
+        foreach (var copy in copies)
+        {
+            Assert.Equal(CursorMappingPolicy.Enhanced, copy.CursorPolicy);
+            Assert.Equal("packs/cursors", copy.CursorPackPath);
+        }
+    }
+
+    private static void AssertAllNonCursorMembersEqual(GraphicsSettings expected, GraphicsSettings actual)
+    {
+        Assert.Equal(expected.SampleCount, actual.SampleCount);
+        Assert.Equal(expected.AlphaTestMode, actual.AlphaTestMode);
+        Assert.Equal(expected.ColourSpaceMode, actual.ColourSpaceMode);
+        Assert.Equal(expected.Anisotropy, actual.Anisotropy);
+        Assert.Equal(expected.MipLodBias, actual.MipLodBias);
+        Assert.Equal(expected.ShadowTier, actual.ShadowTier);
+        Assert.Equal(expected.UiMode, actual.UiMode);
+        Assert.Equal(expected.RealisticProportions, actual.RealisticProportions);
+        Assert.Equal(expected.PrefilteredTerrainTextures, actual.PrefilteredTerrainTextures);
+        Assert.Equal(expected.TerrainDecalLimit, actual.TerrainDecalLimit);
+        Assert.Equal(expected.TerrainDecalLighting, actual.TerrainDecalLighting);
+        Assert.Equal(expected.ShadowDecals, actual.ShadowDecals);
+    }
 }

@@ -2242,6 +2242,8 @@ Dependency: none. [Plan and cards](implementation/track-x-x3-cursor-modernizatio
   - AC: full inventory of the 52 originals; pinned sources with license verdicts; contact sheet and animated GIF in the shared directory; `CursorFile` load-check per candidate; loader assessment naming the smallest high-DPI change; follow-up cards `Draft` with the original set as default.
 - [x] X3-2 Multi-size, PNG-frame, and sequential-frame support in the Data/Ani cursor parser (OP #1157).
   - AC: `.cur` and `.ani` parsing accepts multi-image entries and PNG sub-images, selects the best size per `targetPixelSize`, synthesizes frames when `seq ` is absent, and is covered by synthetic `CursorFileTests`.
+- [x] X3-3 Cursor seam: DPI-aware native-size selection, `Enhanced`/`Legacy` cursor source policy, optional `CursorPackPath`, and `Directions = 8` scroll lookup (OP #1158).
+  - AC: cursors target 32 px scaled by the window scale and rounded, and resample only when the native width differs; 1x `Legacy` output is byte-identical to the previous path; `Enhanced` selects exact native multi-size `.cur` and `.ani` frames at 1.0, 1.5, and 2.0 scale; `Legacy` never opens `CursorPackPath` or the built-in enhanced source; `Enhanced` probes the pack as `.ani` then `.cur` before falling back per cursor; `Scroll` resolves all 8 directions; `CursorSeamTests` and `GraphicsSettingsTests` cover these, including a 37-name `Legacy` regression against the Generals `Mouse.ini` definitions.
 
 ### X4: ReplaySketch TabControl shell
 

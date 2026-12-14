@@ -19,7 +19,9 @@ public sealed class GraphicsSettings
         bool prefilteredTerrainTextures = false,
         int terrainDecalLimit = 500,
         TerrainDecalLighting terrainDecalLighting = TerrainDecalLighting.LegacyTint,
-        bool shadowDecals = true)
+        bool shadowDecals = true,
+        CursorMappingPolicy cursorPolicy = CursorMappingPolicy.Legacy,
+        string cursorPackPath = null)
     {
         SampleCount = sampleCount;
         AlphaTestMode = alphaTestMode;
@@ -33,6 +35,8 @@ public sealed class GraphicsSettings
         TerrainDecalLimit = terrainDecalLimit;
         TerrainDecalLighting = terrainDecalLighting;
         ShadowDecals = shadowDecals;
+        CursorPolicy = cursorPolicy;
+        CursorPackPath = string.IsNullOrWhiteSpace(cursorPackPath) ? null : cursorPackPath;
     }
 
     /// <summary>
@@ -48,7 +52,9 @@ public sealed class GraphicsSettings
         0f,
         ShadowTier.Original,
         UiMode.LegacyArt,
-        realisticProportions: false);
+        realisticProportions: false,
+        cursorPolicy: CursorMappingPolicy.Legacy,
+        cursorPackPath: null);
 
     /// <summary>
     /// The game default. Differs from <see cref="Legacy"/> on the shadow tier, the sample
@@ -70,7 +76,9 @@ public sealed class GraphicsSettings
         realisticProportions: false,
         prefilteredTerrainTextures: true,
         terrainDecalLimit: 2000,
-        terrainDecalLighting: TerrainDecalLighting.TerrainLit);
+        terrainDecalLighting: TerrainDecalLighting.TerrainLit,
+        cursorPolicy: CursorMappingPolicy.Enhanced,
+        cursorPackPath: null);
 
     /// <summary>
     /// Builds a settings value from explicit members. Used by the capability-clamping
@@ -88,7 +96,9 @@ public sealed class GraphicsSettings
         bool prefilteredTerrainTextures = false,
         int terrainDecalLimit = 500,
         TerrainDecalLighting terrainDecalLighting = TerrainDecalLighting.LegacyTint,
-        bool shadowDecals = true) => new(
+        bool shadowDecals = true,
+        CursorMappingPolicy cursorPolicy = CursorMappingPolicy.Legacy,
+        string cursorPackPath = null) => new(
         sampleCount,
         alphaTestMode,
         colourSpaceMode,
@@ -100,7 +110,9 @@ public sealed class GraphicsSettings
         prefilteredTerrainTextures,
         terrainDecalLimit,
         terrainDecalLighting,
-        shadowDecals);
+        shadowDecals,
+        cursorPolicy,
+        cursorPackPath);
 
     /// <summary>Multisample count for 3D render targets; 1 is single-sample.</summary>
     public int SampleCount { get; }
@@ -108,9 +120,31 @@ public sealed class GraphicsSettings
     public TerrainDecalLighting TerrainDecalLighting { get; }
     public bool ShadowDecals { get; }
 
+    /// <summary>Cursor source policy: <see cref="CursorMappingPolicy.Legacy"/> or <see cref="CursorMappingPolicy.Enhanced"/>.</summary>
+    public CursorMappingPolicy CursorPolicy { get; }
+
+    /// <summary>
+    /// Optional directory searched for <c>.ani</c> and <c>.cur</c> cursors under <see cref="CursorMappingPolicy.Enhanced"/>.
+    /// Null when unset. Whitespace-only values normalize to null.
+    /// </summary>
+    public string CursorPackPath { get; }
+
     public GraphicsSettings WithTerrainDecals(int limit, TerrainDecalLighting lighting) => new(
         SampleCount, AlphaTestMode, ColourSpaceMode, Anisotropy, MipLodBias,
-        ShadowTier, UiMode, RealisticProportions, PrefilteredTerrainTextures, limit, lighting, ShadowDecals);
+        ShadowTier, UiMode, RealisticProportions, PrefilteredTerrainTextures, limit, lighting, ShadowDecals,
+        CursorPolicy, CursorPackPath);
+
+    /// <summary>Returns a copy with the cursor source policy replaced. Every other member is carried over.</summary>
+    public GraphicsSettings WithCursorPolicy(CursorMappingPolicy cursorPolicy) => new(
+        SampleCount, AlphaTestMode, ColourSpaceMode, Anisotropy, MipLodBias,
+        ShadowTier, UiMode, RealisticProportions, PrefilteredTerrainTextures, TerrainDecalLimit, TerrainDecalLighting, ShadowDecals,
+        cursorPolicy, CursorPackPath);
+
+    /// <summary>Returns a copy with the cursor pack path replaced. Every other member is carried over.</summary>
+    public GraphicsSettings WithCursorPackPath(string cursorPackPath) => new(
+        SampleCount, AlphaTestMode, ColourSpaceMode, Anisotropy, MipLodBias,
+        ShadowTier, UiMode, RealisticProportions, PrefilteredTerrainTextures, TerrainDecalLimit, TerrainDecalLighting, ShadowDecals,
+        CursorPolicy, cursorPackPath);
 
     public AlphaTestMode AlphaTestMode { get; }
 
@@ -128,11 +162,13 @@ public sealed class GraphicsSettings
     /// <summary>Overrides terrain data selection only; a new session is required.</summary>
     public GraphicsSettings WithPrefilteredTerrainTextures(bool enabled) => new(
         SampleCount, AlphaTestMode, ColourSpaceMode, Anisotropy, MipLodBias,
-        ShadowTier, UiMode, RealisticProportions, enabled, TerrainDecalLimit, TerrainDecalLighting, ShadowDecals);
+        ShadowTier, UiMode, RealisticProportions, enabled, TerrainDecalLimit, TerrainDecalLighting, ShadowDecals,
+        CursorPolicy, CursorPackPath);
 
     public GraphicsSettings WithShadowDecals(bool enabled) => new(
         SampleCount, AlphaTestMode, ColourSpaceMode, Anisotropy, MipLodBias,
-        ShadowTier, UiMode, RealisticProportions, PrefilteredTerrainTextures, TerrainDecalLimit, TerrainDecalLighting, enabled);
+        ShadowTier, UiMode, RealisticProportions, PrefilteredTerrainTextures, TerrainDecalLimit, TerrainDecalLighting, enabled,
+        CursorPolicy, CursorPackPath);
 
     public ShadowTier ShadowTier { get; }
 
@@ -157,7 +193,22 @@ public sealed class GraphicsSettings
         PrefilteredTerrainTextures,
         TerrainDecalLimit,
         TerrainDecalLighting,
-        ShadowDecals);
+        ShadowDecals,
+        CursorPolicy,
+        CursorPackPath);
+}
+
+/// <summary>
+/// Cursor source selection. <c>Legacy</c> resolves only the original <c>Data/Cursors</c> art.
+/// <c>Enhanced</c> consults the optional cursor pack and built-in source before falling back per cursor.
+/// </summary>
+public enum CursorMappingPolicy
+{
+    /// <summary>Original Generals cursor art from <c>Data/Cursors</c>; the cursor pack is never read.</summary>
+    Legacy,
+
+    /// <summary>Cursor pack, then built-in enhanced source, then original art, per cursor.</summary>
+    Enhanced
 }
 
 public enum AlphaTestMode
