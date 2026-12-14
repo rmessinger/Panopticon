@@ -574,7 +574,10 @@ public sealed class Scene3D : DisposableBase, IScene3D
 
         DebugOverlay.Update(gameTime);
 
-        if (_orderGeneratorInputHandler != null)
+        // Screen-edge scrolling owns the cursor while active; an order generator update would overwrite it.
+        var screenEdgeScrolling = TacticalView.LookAtTranslator.IsScrolling
+            && TacticalView.LookAtTranslator.ScrollType == ScrollType.ScreenEdge;
+        if (_orderGeneratorInputHandler != null && !screenEdgeScrolling)
         {
             _orderGeneratorSystem.Update(gameTime, _orderGeneratorInputHandler.KeyModifiers);
         }

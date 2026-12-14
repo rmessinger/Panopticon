@@ -101,21 +101,21 @@ public class EnhancedCursorArtTests
         ("minimap", 1, 0, Static(), 32, 32),
     };
 
-    // Cursors that Enhanced resolves to built-in art through the Generals image aliases.
+    // Canonical Enhanced names resolve directly to their embedded .ani file. Generals image stems do not alias.
     public static TheoryData<string, string> EnhancedReachableCursors => new()
     {
-        { "Arrow", "pointer.ani" },
-        { "Select", "select.ani" },
-        { "Move", "move.ani" },
-        { "AttackObj", "attack.ani" },
-        { "AttackMove", "attack-move.ani" },
-        { "GenericInvalid", "no-action.ani" },
-        { "EnterFriendly", "enter.ani" },
-        { "DoRepair", "repair.ani" },
-        { "CaptureBuilding", "capture.ani" },
-        { "SetRallyPoint", "rally.ani" },
-        { "Waypoint", "waypoint.ani" },
-        { "Hack", "ability-valid.ani" },
+        { "pointer", "pointer.ani" },
+        { "select", "select.ani" },
+        { "move", "move.ani" },
+        { "attack", "attack.ani" },
+        { "attack-move", "attack-move.ani" },
+        { "no-action", "no-action.ani" },
+        { "enter", "enter.ani" },
+        { "repair", "repair.ani" },
+        { "capture", "capture.ani" },
+        { "rally", "rally.ani" },
+        { "waypoint", "waypoint.ani" },
+        { "ability-valid", "ability-valid.ani" },
     };
 
     public static TheoryData<string, int> EnhancedCursorSizes()
@@ -210,12 +210,22 @@ public class EnhancedCursorArtTests
 
     [Theory]
     [MemberData(nameof(EnhancedReachableCursors))]
-    public void EnhancedPolicyResolvesReachableMouseCursorsToBuiltInArt(string cursorName, string expectedFileName)
+    public void EnhancedPolicyResolvesCanonicalNamesToBuiltInArt(string cursorName, string expectedFileName)
     {
         var files = CreateFilesWithMouseArt();
         using var manager = CreateManager(files, GraphicsSettings.Enhanced());
 
         AssertResolvesFromEnhanced(manager.ResolveCursorEntry(cursorName), expectedFileName);
+    }
+
+    [Fact]
+    public void EnhancedFileSystemResolvesOnlyCanonicalFileNames()
+    {
+        Assert.NotNull(EnhancedCursorFileSystem.Instance.GetFile("pointer.ani"));
+        Assert.Null(EnhancedCursorFileSystem.Instance.GetFile("sccpointer.ani"));
+        Assert.Null(EnhancedCursorFileSystem.Instance.GetFile("SCCPointer.ani"));
+        Assert.Null(EnhancedCursorFileSystem.Instance.GetFile("sccfriendly.ani"));
+        Assert.Null(EnhancedCursorFileSystem.Instance.GetFile("scchostile.ani"));
     }
 
     [Theory]

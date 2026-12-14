@@ -9,7 +9,7 @@ Architecture: [loader architecture diagrams](#loader-architecture-diagrams). Cur
 |---|---|---|---|
 | [WI-X3-01](https://projects.reid-corp.com/work_packages/951) | Developed | Evaluate Bibata and game-icons.net cursors, produce comparison examples, assess the loader | none |
 
-Proposed follow-ups are listed in [proposed follow-up work packages](#proposed-follow-up-work-packages). `X3-2` through `X3-5` are OpenProject tickets in status `New`. `X3-6` was dropped by the operator.
+Proposed follow-ups are listed in [proposed follow-up work packages](#proposed-follow-up-work-packages). `X3-2` through `X3-5` are OpenProject tickets in status `Developed`. `X3-6` was dropped by the operator.
 
 ## Starting point
 
@@ -430,7 +430,7 @@ sequenceDiagram
     C->>SDL: SDL_CreateColorCursor(surface, hotX, hotY)
 ```
 
-The seam is partly implemented. X3-2 (multi-size, PNG-frame, and sequential-frame parsing in `Data/Ani`) and X3-3 (native-size selection, the `Enhanced`/`Legacy` source policy, optional `CursorPackPath`, and 8-way scroll lookup) are implemented. X3-4 (the in-repo `Enhanced` art set, embedded as 28 `.ani` files and resolved through `EnhancedCursorFileSystem`) is implemented. The X3-5 hover mapping remains pending. Dashed relations and members marked proposed are the X3-2, X3-3, and X3-5 additions. `Enhanced` is the default and loads the in-repo modernized art. `Legacy` keeps the original Generals art and mapping, and never loads user packs.
+The seam is implemented. X3-2 (multi-size, PNG-frame, and sequential-frame parsing in `Data/Ani`) and X3-3 (native-size selection, the `Enhanced`/`Legacy` source policy, optional `CursorPackPath`, and 8-way scroll lookup) are implemented. X3-4 (the in-repo `Enhanced` art set, embedded as 28 `.ani` files and resolved through `EnhancedCursorFileSystem`) is implemented. X3-5 (policy-aware hover-context mapping in `Cursors`, canonical `Enhanced` lookup in `CursorManager`, and the `Shift`/`Alt` and minimap input seams) is implemented without new diagram members. Dashed relations and members marked proposed are the X3-2 and X3-3 additions. `Enhanced` is the default and loads the in-repo modernized art. `Legacy` keeps the original Generals art and mapping, and never loads user packs.
 
 ```mermaid
 classDiagram
@@ -515,14 +515,14 @@ sequenceDiagram
 
 Scope revision (2026-12-12). The chain is `WI-X3-01` (OP #951), then `X3-2` (OP #1157), `X3-3` (OP #1158), `X3-4` (OP #1159), and `X3-5` (OP #1164).
 
-`X3-2`, `X3-3`, and `X3-4` are `Developed`. `X3-5` is `New`. `X3-3` and `X3-4` are existing OpenProject tickets under WP #217, revised to the scope revision. `X3-5` is a new ticket under WP #217. `X3-6` was dropped by the operator. `Legacy` keeps the original cursor set. `Enhanced` is the default.
+`X3-2`, `X3-3`, `X3-4`, and `X3-5` are `Developed`. `X3-3` and `X3-4` are existing OpenProject tickets under WP #217, revised to the scope revision. `X3-5` is a new ticket under WP #217. `X3-6` was dropped by the operator. `Legacy` keeps the original cursor set. `Enhanced` is the default.
 
 | ID | Status | Scope | Prerequisites |
 |---|---|---|---|
 | [X3-2](https://projects.reid-corp.com/work_packages/1157) | Developed | Multi-size, PNG-frame, and sequential-frame support in the `Data/Ani` cursor parser | `WI-X3-01` |
 | [X3-3](https://projects.reid-corp.com/work_packages/1158) | Developed | DPI-aware cursor selection, `Enhanced`/`Legacy` cursor source seam, optional `CursorPackPath`, and `Directions = 8` scroll lookup | X3-2 |
 | [X3-4](https://projects.reid-corp.com/work_packages/1159) | Developed | In-repo `Enhanced` RTS cursor SVG art set and deterministic multi-size `.ani` builder | X3-3 |
-| [X3-5](https://projects.reid-corp.com/work_packages/1164) | New | `Enhanced` preset RTS hover-context cursor mapping and input seams (select, gather, force-attack, attack-move passability, placement valid/invalid, special-power fallback, `Shift`/`Alt` modifier tracking, repair-dock check, 8-way scroll cursor, minimap hover) | X3-4 |
+| [X3-5](https://projects.reid-corp.com/work_packages/1164) | Developed | `Enhanced` preset RTS hover-context cursor mapping and input seams (select, gather, force-attack, attack-move passability, placement valid/invalid, special-power fallback, `Shift`/`Alt` modifier tracking, repair-dock check, 8-way scroll cursor, minimap hover) | X3-4 |
 | X3-6 | Dropped (operator, 2026-12-12) | Optional user-installed third-party cursor pack builder (Bibata and game-icons.net with attribution manifest) | X3-3 |
 
 `X3-5` does not implement the unimplemented order generators. `GuardOrderGenerator`, modal `Sell`, and `AddWaypoint` order execution stay out of scope or hook-ready (operator confirmed 2026-12-12).

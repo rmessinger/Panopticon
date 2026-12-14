@@ -727,7 +727,7 @@ public sealed class Game : DisposableBase, IGame
             GameSystems.ForEach(gs => gs.Initialize());
 
             Cursors = AddDisposable(new CursorManager(AssetStore, ContentManager, window, GraphicsSettings));
-            Cursors.SetCursor("Arrow", CurrentGameTime);
+            Cursors.SetCursor(Panopticon.Logic.OrderGenerators.Cursors.PointerForPolicy(GraphicsSettings.CursorPolicy), CurrentGameTime);
 
             LauncherImage = LoadLauncherImage();
 

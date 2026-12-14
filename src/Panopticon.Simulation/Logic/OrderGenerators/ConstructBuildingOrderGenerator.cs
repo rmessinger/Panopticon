@@ -114,14 +114,15 @@ public sealed class ConstructBuildingOrderGenerator : OrderGenerator, IDisposabl
         // TODO: Check that the builder can reach target position
         // TODO: Check that the terrain is even enough at the target position
 
-        var existingObjects = _scene.Game.PartitionCellManager.QueryObjects(
+        // Null-guarded so headless tests can construct the generator; live scenes always have both.
+        var existingObjects = _scene.Game?.PartitionCellManager?.QueryObjects(
             _previewObject,
             _previewObject.Translation,
             _previewObject.Geometry.BoundingSphereRadius,
             new PartitionQueries.CollidesWithObjectQuery(_previewObject));
 
         // as long as the items in our way are not structures and not owned by our enemy, we can build here
-        return !_scene.Quadtree.FindIntersecting(_previewObject).Any(u =>
+        return !(_scene.Quadtree?.FindIntersecting(_previewObject) ?? Enumerable.Empty<GameObject>()).Any(u =>
             u.Definition.KindOf.Get(ObjectKinds.Structure) ||
             _scene.LocalPlayer.Enemies.Contains(u.Owner));
     }
@@ -161,8 +162,17 @@ public sealed class ConstructBuildingOrderGenerator : OrderGenerator, IDisposabl
         _previewObject.IsPlacementInvalid = !IsValidPosition();
     }
 
-    // Use radial cursor.
-    public override string GetCursor(KeyModifiers keyModifiers) => null;
+    internal bool IsPlacementInvalidForTest
+    {
+        get => _previewObject.IsPlacementInvalid;
+        set => _previewObject.IsPlacementInvalid = value;
+    }
+
+    // Enhanced uses a placement cursor; Legacy returns null and the radial cursor is shown instead.
+    public override string GetCursor(KeyModifiers keyModifiers)
+    {
+        return Cursors.CursorForPlacement(!_previewObject.IsPlacementInvalid, CursorPolicy);
+    }
 
     public void Dispose()
     {

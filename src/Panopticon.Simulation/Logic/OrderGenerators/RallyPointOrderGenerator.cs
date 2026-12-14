@@ -67,7 +67,7 @@ public sealed class RallyPointOrderGenerator : OrderGenerator, IDisposable
     public override string GetCursor(KeyModifiers keyModifiers)
     {
         _currentOrder = GetCurrentOrder();
-        return Cursors.CursorForOrder(_currentOrder);
+        return Cursors.CursorForOrder(_currentOrder, CursorPolicy);
     }
 
     private OrderType GetCurrentOrder()

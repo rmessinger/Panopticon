@@ -10,6 +10,9 @@ namespace Panopticon.Input.Cursors;
 
 public sealed class CursorManager : DisposableBase
 {
+    private const string EnhancedScrollName = "scroll";
+    private const int ScrollDirectionCount = 8;
+
     private readonly Dictionary<string, Cursor> _cachedCursors = new();
     private Cursor _currentCursor;
 
@@ -126,6 +129,11 @@ public sealed class CursorManager : DisposableBase
     /// </summary>
     internal FileSystemEntry ResolveCursorEntry(string cursorName, int? directionIndex = null)
     {
+        if (TryFindCanonicalEnhancedEntry(cursorName, directionIndex, out _, out var canonicalEntry))
+        {
+            return canonicalEntry;
+        }
+
         var mouseCursor = FindMouseCursor(cursorName, ref directionIndex);
         if (mouseCursor == null)
         {
@@ -138,6 +146,17 @@ public sealed class CursorManager : DisposableBase
     private void SetCursorCore(string cursorName, int? directionIndex, in TimeInterval time)
     {
         if (IsCursorLocked) return;
+
+        if (TryFindCanonicalEnhancedEntry(cursorName, directionIndex, out var canonicalKey, out var canonicalEntry))
+        {
+            if (!_cachedCursors.TryGetValue(canonicalKey, out var canonicalCursor))
+            {
+                _cachedCursors[canonicalKey] = canonicalCursor = new Cursor(canonicalKey, canonicalEntry, _window?.CursorScale ?? 1.0f);
+            }
+
+            ActivateCursor(canonicalCursor, time);
+            return;
+        }
 
         var mouseCursor = FindMouseCursor(cursorName, ref directionIndex);
         if (mouseCursor == null)
@@ -159,6 +178,11 @@ public sealed class CursorManager : DisposableBase
             _cachedCursors[cacheKey] = cursor = new Cursor(cacheKey, cursorEntry, _window?.CursorScale ?? 1.0f);
         }
 
+        ActivateCursor(cursor, time);
+    }
+
+    private void ActivateCursor(Cursor cursor, in TimeInterval time)
+    {
         if (_currentCursor == cursor)
         {
             return;
@@ -166,6 +190,52 @@ public sealed class CursorManager : DisposableBase
 
         _currentCursor = cursor;
         _currentCursor.Apply(time);
+    }
+
+    /// <summary>
+    /// Under <see cref="CursorMappingPolicy.Enhanced"/>, probes the built-in canonical name (<c>pointer</c>,
+    /// <c>select</c>, <c>scroll3</c>) before the MouseCursor INI. A directional <c>scroll</c> request maps to
+    /// <c>scroll{direction}</c>. Returns false when no canonical entry exists, so the INI path runs unchanged.
+    /// </summary>
+    private bool TryFindCanonicalEnhancedEntry(
+        string cursorName,
+        int? directionIndex,
+        out string canonicalName,
+        out FileSystemEntry entry)
+    {
+        canonicalName = null;
+        entry = null;
+
+        if (_graphicsSettings.CursorPolicy != CursorMappingPolicy.Enhanced || string.IsNullOrWhiteSpace(cursorName))
+        {
+            return false;
+        }
+
+        if (directionIndex.HasValue)
+        {
+            if (!string.Equals(cursorName, EnhancedScrollName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            ArgumentOutOfRangeException.ThrowIfNegative(directionIndex.Value);
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(directionIndex.Value, ScrollDirectionCount);
+            canonicalName = EnhancedScrollName + directionIndex.Value.ToString(CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            canonicalName = cursorName;
+        }
+
+        // Only names with a built-in .ani are canonical. Legacy INI names (Arrow, Target) take the MouseCursor path.
+        if (EnhancedCursorFileSystem.Instance.GetFile(canonicalName + ".ani") == null)
+        {
+            canonicalName = null;
+            return false;
+        }
+
+        entry = FindEnhancedEntry(canonicalName);
+        return entry != null;
     }
 
     /// <summary>

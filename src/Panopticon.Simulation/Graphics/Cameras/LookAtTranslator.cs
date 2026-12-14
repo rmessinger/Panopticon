@@ -527,7 +527,11 @@ public sealed class LookAtTranslator(TacticalView tacticalView, CursorManager cu
 
                         if (offset.X != 0f || offset.Y != 0f)
                         {
-                            _cursorManager?.SetCursor("Scroll", GetScrollDirectionIndex(offset.X, offset.Y), gameTime);
+                            _cursorManager?.SetCursor(
+                                Panopticon.Logic.OrderGenerators.Cursors.ScrollForPolicy(
+                                    _cursorManager?.CursorPolicy ?? CursorMappingPolicy.Legacy),
+                                GetScrollDirectionIndex(offset.X, offset.Y),
+                                gameTime);
                         }
 
                         offset *= speedFactor * ScrollAmount * keyboardScrollSpeedFactor;

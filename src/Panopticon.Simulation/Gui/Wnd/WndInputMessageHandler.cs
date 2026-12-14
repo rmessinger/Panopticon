@@ -44,14 +44,14 @@ internal sealed class WndInputMessageHandler : InputMessageHandler
             case InputMessageType.MouseMove:
                 {
                     var mouseOverControls = _windowManager.GetControlsAtPoint(message.Value.MousePosition).ToList();
+
+                    // Unlocked during dispatch so a control (the minimap under Enhanced) can set its own cursor.
+                    _game.Cursors.IsCursorLocked = false;
                     if (mouseOverControls.Count > 0)
                     {
-                        _game.Cursors.SetCursor("Arrow", _game.CurrentGameTime);
-                        _game.Cursors.IsCursorLocked = true;
-                    }
-                    else
-                    {
-                        _game.Cursors.IsCursorLocked = false;
+                        var pointer = Panopticon.Logic.OrderGenerators.Cursors.PointerForPolicy(
+                            _game.GraphicsSettings?.CursorPolicy ?? Panopticon.Graphics.CursorMappingPolicy.Legacy);
+                        _game.Cursors.SetCursor(pointer, _game.CurrentGameTime);
                     }
 
                     foreach (var control in _lastMouseOverControls)
@@ -87,6 +87,8 @@ internal sealed class WndInputMessageHandler : InputMessageHandler
                             new WndWindowMessage(WndWindowMessageType.MouseMove, control, mousePosition),
                             context);
                     }
+
+                    _game.Cursors.IsCursorLocked = mouseOverControls.Count > 0;
 
                     return mouseOverControls.Count > 0
                         ? InputMessageResult.Handled
