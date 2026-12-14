@@ -660,7 +660,7 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
     {
         get
         {
-            if (!IsStructure)
+            if (!IsStructure || Definition.ExcludedFromAreaPassability)
             {
                 return false;
             }
@@ -750,6 +750,19 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
         {
             _gameEngine.Navigation.UpdateAreaPassability(this, false);
         }
+    }
+
+    /// <summary>Rebuilds colliders from the current geometry. Used when a shape changes after creation.</summary>
+    internal void RebuildColliders()
+    {
+        Colliders.Clear();
+        foreach (var shape in Geometry.Shapes)
+        {
+            Colliders.Add(Collider.Create(shape, Transform));
+        }
+
+        RoughCollider = Collider.Create(Colliders);
+        _gameEngine.Quadtree.Update(this);
     }
 
     public void UpdateColliders()

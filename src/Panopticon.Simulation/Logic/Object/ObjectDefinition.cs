@@ -521,6 +521,9 @@ public class ObjectDefinition : BaseAsset
     public bool IsForbidden { get; private set; }
     public bool IsBridge { get; private set; }
     public bool IsPrerequisite { get; private set; }
+
+    /// <summary>Structure objects that leave the navigation graph unchanged. Set by code-built definitions only.</summary>
+    public bool ExcludedFromAreaPassability { get; internal set; }
     public Dictionary<BitArray<WeaponSetConditions>, WeaponTemplateSet> WeaponSets { get; internal set; } = new Dictionary<BitArray<WeaponSetConditions>, WeaponTemplateSet>();
     public List<ArmorTemplateSet> ArmorSets { get; internal set; } = [];
     public LazyAssetReference<CommandSet> CommandSet { get; set; }
