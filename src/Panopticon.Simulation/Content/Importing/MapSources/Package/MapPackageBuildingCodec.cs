@@ -14,7 +14,11 @@ namespace Panopticon.Content.Importing.MapSources.Package;
 /// <summary>Strict-JSON building metadata codec and PBM1 binary mesh codec for the buildings package layer.</summary>
 public static class MapPackageBuildingCodec
 {
+    /// <summary>Version 1 carries no mesh ranges; parts serialize without a meshRanges member.</summary>
     public const int DocumentVersion = 1;
+
+    /// <summary>Version 2 adds per-part meshRanges. Layers without ranges still serialize as version 1.</summary>
+    public const int RangedDocumentVersion = 2;
 
     /// <summary>Version 1 stores position and normal in 24-byte vertices.</summary>
     public const int LegacyMeshFormatVersion = 1;
@@ -53,8 +57,9 @@ public static class MapPackageBuildingCodec
     public static byte[] SerializeMetadata(IReadOnlyList<GeneratedBuilding> buildings)
     {
         ArgumentNullException.ThrowIfNull(buildings);
+        var hasRanges = buildings.Any(building => building.Parts.Any(part => part.MeshRanges is not null));
         var document = new MapPackageBuildingDocument(
-            DocumentVersion,
+            hasRanges ? RangedDocumentVersion : DocumentVersion,
             buildings.Select(MapPackageGeneratedBuilding.FromModel).ToArray());
         var json = JsonSerializer.Serialize(document, SerializerOptions).Replace("\r\n", "\n") + "\n";
         return Encoding.UTF8.GetBytes(json);
@@ -78,14 +83,20 @@ public static class MapPackageBuildingCodec
             throw new FormatException("Building metadata JSON is empty.");
         }
 
-        if (document.Version != DocumentVersion)
+        if (document.Version is not (DocumentVersion or RangedDocumentVersion))
         {
-            throw new FormatException($"Building metadata document version {document.Version} is unsupported; expected {DocumentVersion}.");
+            throw new FormatException($"Building metadata document version {document.Version} is unsupported; expected {DocumentVersion} or {RangedDocumentVersion}.");
         }
 
         if (document.Buildings is null)
         {
             throw new FormatException("Building metadata JSON has no buildings list.");
+        }
+
+        if (document.Version == DocumentVersion
+            && document.Buildings.Any(building => building?.Parts?.Any(part => part?.MeshRanges is not null) == true))
+        {
+            throw new FormatException($"Building metadata version {DocumentVersion} carries mesh ranges; ranges require version {RangedDocumentVersion}.");
         }
 
         try

@@ -37,6 +37,84 @@ public sealed class MapInterchangeBuildingValidationTests
         Assert.Contains(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), WithTextures(valid, [binding], [file with { Bytes = [1] }]))), diagnostic => diagnostic.Code == MapInterchangeDiagnostic.BuildingLayer);
     }
 
+    [Fact]
+    public void MeshRanges_CoveringEveryTriangleOnce_Pass()
+    {
+        var layer = BuildRangedLayer([new BuildingMeshRange(0, 0, 3)], [new BuildingMeshRange(0, 3, 3)]);
+
+        Assert.Empty(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), layer)));
+    }
+
+    [Fact]
+    public void MeshRanges_OverlappingTwoParts_Fail()
+    {
+        var layer = BuildRangedLayer([new BuildingMeshRange(0, 0, 3), new BuildingMeshRange(0, 3, 3)], [new BuildingMeshRange(0, 3, 3)]);
+
+        AssertOnlyCode(WithLayer(BuildValidModel(), layer), MapInterchangeDiagnostic.BuildingLayer);
+    }
+
+    [Fact]
+    public void MeshRanges_OverlapWithinOnePart_Fail()
+    {
+        var layer = BuildRangedLayer([new BuildingMeshRange(0, 0, 3), new BuildingMeshRange(0, 0, 3)], [new BuildingMeshRange(0, 3, 3)]);
+
+        AssertOnlyCode(WithLayer(BuildValidModel(), layer), MapInterchangeDiagnostic.BuildingLayer);
+    }
+
+    [Fact]
+    public void MeshRanges_LeavingTriangleUncovered_Fails()
+    {
+        var layer = BuildRangedLayer([new BuildingMeshRange(0, 0, 3)], []);
+
+        AssertOnlyCode(WithLayer(BuildValidModel(), layer), MapInterchangeDiagnostic.BuildingLayer);
+    }
+
+    [Fact]
+    public void MeshRanges_OutsideSegmentBounds_Fail()
+    {
+        AssertOnlyCode(WithLayer(BuildValidModel(), BuildRangedLayer([new BuildingMeshRange(0, 0, 3)], [new BuildingMeshRange(1, 0, 3)])), MapInterchangeDiagnostic.BuildingLayer);
+        AssertOnlyCode(WithLayer(BuildValidModel(), BuildRangedLayer([new BuildingMeshRange(0, 0, 3)], [new BuildingMeshRange(0, 3, 6)])), MapInterchangeDiagnostic.BuildingLayer);
+        AssertOnlyCode(WithLayer(BuildValidModel(), BuildRangedLayer([new BuildingMeshRange(0, -3, 3)], [new BuildingMeshRange(0, 3, 3)])), MapInterchangeDiagnostic.BuildingLayer);
+    }
+
+    [Fact]
+    public void MeshRanges_NotTriangleAligned_Fail()
+    {
+        AssertOnlyCode(WithLayer(BuildValidModel(), BuildRangedLayer([new BuildingMeshRange(0, 1, 3)], [new BuildingMeshRange(0, 3, 3)])), MapInterchangeDiagnostic.BuildingLayer);
+        AssertOnlyCode(WithLayer(BuildValidModel(), BuildRangedLayer([new BuildingMeshRange(0, 0, 2)], [new BuildingMeshRange(0, 3, 3)])), MapInterchangeDiagnostic.BuildingLayer);
+    }
+
+    [Fact]
+    public void MeshRanges_PartWithoutRangesBesideRangedPart_Fails()
+    {
+        var layer = BuildRangedLayer([new BuildingMeshRange(0, 0, 3)], null);
+
+        AssertOnlyCode(WithLayer(BuildValidModel(), layer), MapInterchangeDiagnostic.BuildingLayer);
+    }
+
+    [Fact]
+    public void MeshRanges_AbsentOnEveryPart_SkipCoverage()
+    {
+        Assert.Empty(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), BuildRangedLayer(null, null))));
+    }
+
+    // Segment 0 holds two triangles (indices 0-2 and 3-5). Both parts sit in one building on chunk (0, 0).
+    private static BuildingLayerSet BuildRangedLayer(IReadOnlyList<BuildingMeshRange>? rangesA, IReadOnlyList<BuildingMeshRange>? rangesB)
+    {
+        var segment = BuildSegment(
+            vertices: [Vertex(0, 0, 0), Vertex(10, 0, 0), Vertex(10, 8, 0), Vertex(0, 8, 0)],
+            indices: [0u, 1, 2, 0, 2, 3],
+            maxY: 8,
+            maxZ: 0);
+        var parts = new List<BuildingPart>
+        {
+            new("part-a", BuildFootprint(), 0, 0, rangesA),
+            new("part-b", BuildFootprint(), 0, 0, rangesB),
+        };
+
+        return new BuildingLayerSet([BuildBuilding(parts: parts)], [BuildMeshChunk(segments: [segment])]);
+    }
+
     private static BuildingLayerSet WithTextures(BuildingLayerSet layer, IReadOnlyList<BuildingTextureBinding> bindings, IReadOnlyList<BuildingTextureFile> files) =>
         new(layer.Buildings, layer.MeshChunks, new BuildingTextureSet(files, bindings));
 
