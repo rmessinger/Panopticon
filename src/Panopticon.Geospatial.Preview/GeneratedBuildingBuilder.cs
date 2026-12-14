@@ -87,7 +87,7 @@ public static class GeneratedBuildingBuilder
         var latticeHeight = (grid.ChunksY * IntervalsPerChunk) + 1;
         var chunkLookup = chunks.ToDictionary(chunk => (chunk.Key.Cx, chunk.Key.Cy));
 
-        var layerBuildings = new List<GeneratedBuilding>(buildings.Count);
+        var pendingBuildings = new List<PendingBuilding>(buildings.Count);
         var chunkTriangles = new Dictionary<(int ChunkX, int ChunkY), Dictionary<int, List<MeshTriangle>>>();
         var gabledCount = 0;
         var flatCount = 0;
@@ -152,7 +152,7 @@ public static class GeneratedBuildingBuilder
                 }
             }
 
-            var buildingParts = new List<BuildingPart>(localParts.Length);
+            var pendingParts = new List<PendingPart>(localParts.Length);
 
             for (var partIndex = 0; partIndex < localParts.Length; partIndex++)
             {
@@ -169,7 +169,7 @@ public static class GeneratedBuildingBuilder
                 var (centroidX, centroidY) = FirstPolygonCentroid(localPart.Polygons);
                 var chunkX = ClampIndex(Math.Floor(centroidX / ChunkSpanGameUnits), grid.ChunksX - 1);
                 var chunkY = ClampIndex(Math.Floor(centroidY / ChunkSpanGameUnits), grid.ChunksY - 1);
-                buildingParts.Add(new BuildingPart(localPart.StableId, footprint, chunkX, chunkY));
+                var countsBefore = BucketCounts(chunkTriangles, chunkX, chunkY);
 
                 try
                 {
@@ -188,37 +188,26 @@ public static class GeneratedBuildingBuilder
                 {
                     AppendPartKitTriangles(chunkTriangles, chunkX, chunkY, partIndex, kit);
                 }
+
+                pendingParts.Add(new PendingPart(localPart.StableId, footprint, chunkX, chunkY, TriangleRunsSince(chunkTriangles, chunkX, chunkY, countsBefore)));
             }
 
-            layerBuildings.Add(new GeneratedBuilding(
-                building.SourceId,
-                building.FeatureId,
-                building.Attributes,
-                building.HeightMeters,
-                building.HeightSource,
-                building.HeightGameUnits,
-                building.RoofRule,
-                building.RoofFallbackReason,
-                building.MaterialVariant,
-                SeatMethod,
-                building.SupportMinZ,
-                building.SupportMaxZ,
-                SinkGameUnits,
-                baseZ,
-                eaveZ,
-                buildingParts));
+            pendingBuildings.Add(new PendingBuilding(building, baseZ, eaveZ, pendingParts));
         }
 
         var meshChunks = new List<BuildingMeshChunk>(chunkTriangles.Count);
+        var segmentBases = new Dictionary<(int ChunkX, int ChunkY), Dictionary<int, int>>(chunkTriangles.Count);
         var triangleCount = 0;
 
         foreach (var chunkKey in chunkTriangles.Keys.OrderBy(key => key.ChunkX).ThenBy(key => key.ChunkY))
         {
             var buckets = chunkTriangles[chunkKey];
             var segments = new List<BuildingMeshSegment>(buckets.Count);
+            var bases = new Dictionary<int, int>(buckets.Count);
 
             foreach (var variant in buckets.Keys.OrderBy(variant => variant))
             {
+                bases.Add(variant, segments.Count);
                 var triangles = buckets[variant];
                 triangleCount += triangles.Count;
 
@@ -228,14 +217,113 @@ public static class GeneratedBuildingBuilder
                 }
             }
 
+            segmentBases.Add(chunkKey, bases);
             meshChunks.Add(new BuildingMeshChunk(chunkKey.ChunkX, chunkKey.ChunkY, segments));
         }
 
+        var layerBuildings = pendingBuildings.Select(pending => ToGeneratedBuilding(pending, segmentBases)).ToArray();
+
         var summary = string.Create(
             CultureInfo.InvariantCulture,
-            $"Generated {layerBuildings.Count} buildings from {parts.Count} source parts ({sourceHeights} source heights, {usageFallbacks} usage-median fallbacks, {globalFallbacks} global-median fallbacks; roofs: {gabledCount} gabled, {flatCount} flat; triangles: {triangleCount}; mesh chunks: {meshChunks.Count}).");
+            $"Generated {layerBuildings.Length} buildings from {parts.Count} source parts ({sourceHeights} source heights, {usageFallbacks} usage-median fallbacks, {globalFallbacks} global-median fallbacks; roofs: {gabledCount} gabled, {flatCount} flat; triangles: {triangleCount}; mesh chunks: {meshChunks.Count}).");
 
         return (new BuildingLayerSet(layerBuildings, meshChunks), [new GeneratedMapPackageNotice(GeneratedMapPackageDiagnosticCodes.BuildingGenerated, summary)], conflicts, kitTotals?.Summary());
+    }
+
+    private static Dictionary<int, int> BucketCounts(Dictionary<(int ChunkX, int ChunkY), Dictionary<int, List<MeshTriangle>>> chunkTriangles, int chunkX, int chunkY)
+    {
+        var counts = new Dictionary<int, int>();
+
+        if (chunkTriangles.TryGetValue((chunkX, chunkY), out var buckets))
+        {
+            foreach (var (variant, triangles) in buckets)
+            {
+                counts.Add(variant, triangles.Count);
+            }
+        }
+
+        return counts;
+    }
+
+    // A part appends to its chunk's buckets without interleaving, so its triangles form one run per variant.
+    private static List<TriangleRun> TriangleRunsSince(
+        Dictionary<(int ChunkX, int ChunkY), Dictionary<int, List<MeshTriangle>>> chunkTriangles,
+        int chunkX,
+        int chunkY,
+        Dictionary<int, int> countsBefore)
+    {
+        var runs = new List<TriangleRun>();
+
+        if (!chunkTriangles.TryGetValue((chunkX, chunkY), out var buckets))
+        {
+            return runs;
+        }
+
+        foreach (var variant in buckets.Keys.OrderBy(variant => variant))
+        {
+            var start = countsBefore.GetValueOrDefault(variant);
+            var count = buckets[variant].Count - start;
+
+            if (count > 0)
+            {
+                runs.Add(new TriangleRun(variant, start, count));
+            }
+        }
+
+        return runs;
+    }
+
+    private static GeneratedBuilding ToGeneratedBuilding(PendingBuilding pending, Dictionary<(int ChunkX, int ChunkY), Dictionary<int, int>> segmentBases)
+    {
+        var building = pending.Building;
+        var parts = pending.Parts
+            .Select(part => new BuildingPart(
+                part.StableId,
+                part.Footprint,
+                part.ChunkX,
+                part.ChunkY,
+                MeshRangesOf(part, segmentBases)))
+            .ToArray();
+
+        return new GeneratedBuilding(
+            building.SourceId,
+            building.FeatureId,
+            building.Attributes,
+            building.HeightMeters,
+            building.HeightSource,
+            building.HeightGameUnits,
+            building.RoofRule,
+            building.RoofFallbackReason,
+            building.MaterialVariant,
+            SeatMethod,
+            building.SupportMinZ,
+            building.SupportMaxZ,
+            SinkGameUnits,
+            pending.BaseZ,
+            pending.EaveZ,
+            parts);
+    }
+
+    // Triangle t of a variant lives in segment (segment base + t / TrianglesPerSegmentLimit) at index 3 * (t % limit).
+    private static IReadOnlyList<BuildingMeshRange> MeshRangesOf(PendingPart part, Dictionary<(int ChunkX, int ChunkY), Dictionary<int, int>> segmentBases)
+    {
+        var ranges = new List<BuildingMeshRange>();
+
+        foreach (var run in part.Runs)
+        {
+            var segmentBase = segmentBases[(part.ChunkX, part.ChunkY)][run.Variant];
+            var end = run.Start + run.Count;
+
+            for (var triangle = run.Start; triangle < end;)
+            {
+                var local = triangle % TrianglesPerSegmentLimit;
+                var count = Math.Min(TrianglesPerSegmentLimit - local, end - triangle);
+                ranges.Add(new BuildingMeshRange(segmentBase + (triangle / TrianglesPerSegmentLimit), local * 3, count * 3));
+                triangle += count;
+            }
+        }
+
+        return ranges.OrderBy(range => range.SegmentIndex).ThenBy(range => range.FirstIndex).ToArray();
     }
 
     private static BuildingMeshSegment BuildSegment(int variant, List<MeshTriangle> triangles, int offset, int count)
@@ -1615,6 +1703,12 @@ public static class GeneratedBuildingBuilder
     private sealed record LocalPart(string StableId, GeoGeometry Geometry, IReadOnlyList<LocalPolygon> Polygons);
 
     private sealed record MeshTriangle(BuildingVertex A, BuildingVertex B, BuildingVertex C);
+
+    private readonly record struct TriangleRun(int Variant, int Start, int Count);
+
+    private sealed record PendingPart(string StableId, VectorGeometry Footprint, int ChunkX, int ChunkY, IReadOnlyList<TriangleRun> Runs);
+
+    private sealed record PendingBuilding(BuildingSource Building, double BaseZ, double EaveZ, IReadOnlyList<PendingPart> Parts);
 
     private sealed class BuildingKitDetails
     {

@@ -25,7 +25,7 @@ public sealed class GeneratedBuildingGableRoofTests
     private const double Tolerance = 1e-9;
     private const double PlanTolerance = 1e-6;
     private const int MaxExamples = 10;
-    private const string PinnedBuildingsJsonDigest = "buildings.json f0ee87c2f04d3eab773e82cd0946348b2860257331bf7de1c26057ca382b3e1c";
+    private const string PinnedBuildingsJsonDigest = "buildings.json c8de274304a294a67f474fcecaa57bcb5d4e04b0ccc24697310ca9b640c088af";
     private const string PinnedMeshChunkDigest = "chunk-0-0.bin 2fa4187827ef17f094e53b1002bd2397b8ea197745991e516c5f2197e22c9429";
 
     [Fact]

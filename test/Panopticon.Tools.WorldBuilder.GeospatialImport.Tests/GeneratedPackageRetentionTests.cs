@@ -102,6 +102,31 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
     }
 
     [Fact]
+    public void CapturedGeneratedContent_RetainsBuildingMeshRangesByteIdentical()
+    {
+        var document = GeneratedPackageParity.ImportDocument(_fixture, Path.Combine(_scratchRoot, "mesh-range-retention")).Document!;
+        var reference = GeneratedPackageParity.ReferencePackage(_fixture, _scratchRoot);
+        var map = new PackageReader(reference).Read();
+        var buildingLayer = map.Buildings!;
+        var parts = buildingLayer.Buildings.SelectMany(building => building.Parts).ToArray();
+        Assert.NotEmpty(parts);
+        Assert.All(parts, part => Assert.NotNull(part.MeshRanges));
+
+        var captured = GeneratedPackageContent.Capture(map, document.MapFile)!;
+        var applied = captured.ApplyTo(map with { Buildings = null }).Buildings!;
+
+        Assert.True(MapPackageBuildingCodec.SerializeMetadata(buildingLayer.Buildings).AsSpan()
+            .SequenceEqual(MapPackageBuildingCodec.SerializeMetadata(applied.Buildings)));
+        Assert.Equal(buildingLayer.MeshChunks.Count, applied.MeshChunks.Count);
+
+        for (var chunk = 0; chunk < buildingLayer.MeshChunks.Count; chunk++)
+        {
+            Assert.True(MapPackageBuildingCodec.EncodeMesh(buildingLayer.MeshChunks[chunk]).AsSpan()
+                .SequenceEqual(MapPackageBuildingCodec.EncodeMesh(applied.MeshChunks[chunk])));
+        }
+    }
+
+    [Fact]
     public void InterchangeWithoutPackageOnlyData_CapturesNull()
     {
         var plainPackage = Path.Combine(_scratchRoot, "plain-capture");
