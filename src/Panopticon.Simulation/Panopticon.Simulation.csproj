@@ -46,6 +46,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Content\Fonts\*.ttf" />
+    <EmbeddedResource Include="Content\Cursors\Enhanced\*.ani" />
   </ItemGroup>
 
   <ItemGroup>

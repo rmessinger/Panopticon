@@ -48,7 +48,7 @@ public sealed class CursorManager : DisposableBase
     }
 
     public CursorManager(AssetStore assetStore, ContentManager contentManager, GameWindow window, GraphicsSettings graphicsSettings)
-        : this(assetStore, contentManager.FileSystem, window, graphicsSettings)
+        : this(assetStore, contentManager.FileSystem, window, graphicsSettings, enhancedDefaultFileSystem: EnhancedCursorFileSystem.Instance)
     {
     }
 
