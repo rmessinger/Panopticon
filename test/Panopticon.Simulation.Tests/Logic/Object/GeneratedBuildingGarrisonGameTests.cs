@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using Panopticon.Client;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Sav;
@@ -136,6 +137,38 @@ public sealed class GeneratedBuildingGarrisonGameTests : IDisposable
         Assert.Equal(0, restored.FindBehavior<GeneratedBuildingGarrisonContain>()!.TotalSlots);
         Step(2);
         Assert.False(restored.IsDestroyed);
+    }
+
+    // An occupant that leaves is uncontained, revealed, placed at the exit on terrain height, and has a visible drawable.
+    [GameFact(SageGame.CncGenerals)]
+    public void Garrison_OccupantAfterExit_IsUncontained_OnTerrain_WithVisibleDrawable()
+    {
+        using var game = _game = CreateGame();
+        GeneratedBuildingObjects.Materialize(game, GarrisonLayer());
+        var building = GarrisonedObjects(game).Single();
+        var garrison = building.FindBehavior<GeneratedBuildingGarrisonContain>()!;
+        var unit = Spawn(InfantryTemplate, Center, game.Scene3D.Players[0]);
+        garrison.Add(unit, initial: true);
+        Step(1);
+
+        garrison.Evacuate();
+        Step(3);
+
+        Assert.Null(unit.ContainedBy);
+        Assert.False(unit.ContainerId.IsValid);
+        Assert.False(unit.Hidden);
+        Assert.True(unit.IsSelectable);
+        Assert.False(unit.TestStatus(ObjectStatus.Masked));
+        Assert.False(unit.TestStatus(ObjectStatus.InsideGarrison));
+        Assert.False(unit.IsDisabledByType(DisabledType.Held));
+        Assert.True(IsOutsideFootprint(building, unit.Translation), $"exit at {unit.Translation} is inside the footprint");
+
+        var terrain = game.GameEngine.Terrain.HeightMap.GetHeight(unit.Translation.X, unit.Translation.Y);
+        Assert.True(Math.Abs(terrain - building.Translation.Z) > 0.5f, "The exit must sit at a different height from the building base for this test to discriminate.");
+        Assert.Equal(terrain, unit.Translation.Z, 2);
+
+        var drawable = Assert.IsType<Drawable>(unit.Client);
+        Assert.True(drawable.IsVisible);
     }
 
     [GameFact(SageGame.CncGenerals)]

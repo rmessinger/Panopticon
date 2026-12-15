@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text.Json;
+using Panopticon.Client;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
@@ -64,6 +65,9 @@ public sealed class GeneratedBuildingObjectSedanProbe
 
     // Capture camera offset from the building's look point (runtime meters).
     private static readonly Vector3 CaptureOffset = new(-45f, -60f, 40f);
+
+    // WP1162 captures view the building from its +X exit side, so an exit on that side is not hidden by the building.
+    private static readonly Vector3 ExitSideCaptureOffset = new(45f, -60f, 40f);
 
     [Trait("Category", "Interactive")]
     [GameFact(SageGame.CncGenerals)]
@@ -583,7 +587,7 @@ public sealed class GeneratedBuildingObjectSedanProbe
     // Largest footprint first. A candidate passes when its projected box lies inside the frame, is at least
     // 150 px wide, and no other live object is nearer the camera while overlapping it on screen: other buildings
     // by projected box, other objects (trees, props) by their base point, within 10 px.
-    private static GameObject ChooseVisibleBuilding(Game game, IReadOnlyList<GameObject> buildings, Vector3 offset)
+    private static GameObject ChooseVisibleBuilding(Game game, IReadOnlyList<GameObject> buildings, Vector3 offset, Func<Camera, GameObject, bool>? extraCheck = null)
     {
         const float FrameWidth = 960f;
         const float FrameHeight = 720f;
@@ -603,6 +607,11 @@ public sealed class GeneratedBuildingObjectSedanProbe
             camera.SetLookAt(view.Eye, view.Look, Vector3.UnitZ);
             var rect = ScreenBounds(camera, BoxCorners(candidate));
             if (rect.MinX < Margin || rect.MinY < Margin || rect.MaxX > FrameWidth - Margin || rect.MaxY > FrameHeight - Margin || rect.MaxX - rect.MinX < MinWidth)
+            {
+                continue;
+            }
+
+            if (extraCheck is not null && !extraCheck(camera, candidate))
             {
                 continue;
             }
@@ -681,6 +690,9 @@ public sealed class GeneratedBuildingObjectSedanProbe
         return vertices;
     }
 
+    private static bool IsInsideBounds(Vector3 screen, (float MinX, float MinY, float MaxX, float MaxY) bounds) =>
+        screen.X >= bounds.MinX && screen.X <= bounds.MaxX && screen.Y >= bounds.MinY && screen.Y <= bounds.MaxY;
+
     private static (float MinX, float MinY, float MaxX, float MaxY) ScreenBounds(Camera camera, IEnumerable<Vector3> points)
     {
         var minX = float.MaxValue;
@@ -702,7 +714,8 @@ public sealed class GeneratedBuildingObjectSedanProbe
     // WP1162: one generated building on the Sedan package, garrisonable, timed by GameLogic.Update (one logic frame per call)
     // before and after an infantry occupant enters. Captures the building before entry (a), after entry (b), and after exit (c).
     // Runs only when WP1162_PROBE_PACKAGE and WP1162_PROBE_OUT are set; WP1162_PROBE_PNG_PREFIX names the captures
-    // ("a.png", "b.png", "c.png" are appended) and is optional.
+    // ("a.png", "b.png", "c.png" are appended) and is optional. WP1162_PROBE_LABEL=1 enables the debug overlay and draws
+    // the building owner under it in each capture; the overlay is off otherwise.
     [Trait("Category", "Interactive")]
     [GameFact(SageGame.CncGenerals)]
     public void Wp1162GarrisonProbe()
@@ -731,7 +744,27 @@ public sealed class GeneratedBuildingObjectSedanProbe
 
         var buildings = game.Scene3D.GameObjects.Objects.Where(o => o.BodyModule is GeneratedBuildingBody).ToList();
         var garrisonable = buildings.Where(b => b.FindBehavior<GeneratedBuildingGarrisonContain>()?.TotalSlots > 0).ToList();
-        var target = ChooseVisibleBuilding(game, buildings, CaptureOffset);
+        var labelFrames = Environment.GetEnvironmentVariable("WP1162_PROBE_LABEL")?.Trim() == "1";
+        if (labelFrames)
+        {
+            game.Scene3D.DebugOverlay.Enabled = true;
+        }
+
+        // The occupant's spawn and exit points must project outside every other building, or the building in front hides them.
+        bool ClearOfOtherBuildings(Camera view, GameObject candidate, Vector3 point)
+        {
+            var screen = view.WorldToScreenPoint(point);
+            return !buildings.Any(other => other != candidate && IsInsideBounds(screen, ScreenBounds(view, BoxCorners(other))));
+        }
+
+        var target = ChooseVisibleBuilding(game, buildings, ExitSideCaptureOffset, (view, candidate) =>
+        {
+            var shape = candidate.Geometry.Shapes[0];
+            var rotation = candidate.Transform.Rotation;
+            var spawn = candidate.Translation + Vector3.Transform(new Vector3(shape.MajorRadius + 4f, 0f, 0f), rotation);
+            var exit = candidate.Translation + Vector3.Transform(new Vector3(shape.MajorRadius + 1.5f, 0f, 0f), rotation);
+            return ClearOfOtherBuildings(view, candidate, spawn) && ClearOfOtherBuildings(view, candidate, exit);
+        });
         var garrison = target.FindBehavior<GeneratedBuildingGarrisonContain>()!;
         Assert.True(garrison.TotalSlots > 0, "The chosen building is not garrisonable.");
         var neutral = game.PlayerManager.NeutralPlayer;
@@ -744,14 +777,23 @@ public sealed class GeneratedBuildingObjectSedanProbe
             ?? throw new InvalidOperationException("AmericaInfantryRanger not found.");
         var unit = game.Scene3D.GameObjects.CreateObject(definition, owner);
         unit.UpdateTransform(outside, null);
-        var camera = CameraFor(target, CaptureOffset);
+        var camera = CameraFor(target, ExitSideCaptureOffset);
         neutral.SelectUnits(new[] { target });
 
         string PlayerLabel(Player p) => p == owner ? "occupant side" : p == civilian ? "civilian" : p == neutral ? "neutral" : "other";
         var ownerLog = new List<string>();
 
+        string OwnerText() => target.Owner == owner
+            ? $"Building owner: occupant side ({owner.Name ?? "unnamed"})"
+            : target.Owner == civilian ? "Building owner: civilian" : $"Building owner: {target.Owner.Name ?? "other"}";
+
         void Frame(string tag)
         {
+            if (labelFrames)
+            {
+                game.Scene3D.DebugOverlay.Label = OwnerText();
+            }
+
             for (var i = 0; i < 3; i++)
             {
                 game.Scene3D.Camera.SetLookAt(camera.Eye, camera.Look, Vector3.UnitZ);
@@ -766,7 +808,11 @@ public sealed class GeneratedBuildingObjectSedanProbe
                 FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, path);
             }
 
-            ownerLog.Add($"{tag}: frame {game.GameLogic.CurrentFrame.Value}, building owner = {PlayerLabel(target.Owner)}, occupants = {garrison.ContainedObjectIds.Count}, unit inside = {unit.ContainerId.IsValid}, unit hidden = {unit.Hidden}, unit translation = {unit.Translation}, exit translation = {outside}");
+            var ground = game.GameEngine.Terrain.HeightMap.GetHeight(unit.Translation.X, unit.Translation.Y);
+            var client = unit.Client;
+            var screen = game.Scene3D.Camera.WorldToScreenPoint(unit.Translation);
+            ownerLog.Add($"{tag}: unitScreen = ({screen.X:F1},{screen.Y:F1})");
+            ownerLog.Add($"{tag}: frame {game.GameLogic.CurrentFrame.Value}, building owner = {PlayerLabel(target.Owner)}, occupants = {garrison.ContainedObjectIds.Count}, unit inside = {unit.ContainerId.IsValid}, containedBy = {unit.ContainedBy is not null}, hidden = {unit.Hidden}, selectable = {unit.IsSelectable}, masked = {unit.TestStatus(ObjectStatus.Masked)}, insideGarrison = {unit.TestStatus(ObjectStatus.InsideGarrison)}, held = {unit.IsDisabledByType(DisabledType.Held)}, destroyed = {unit.IsDestroyed}, translation = {unit.Translation}, terrainZ = {ground:F3}, client = {client?.GetType().Name ?? "null"}, clientVisible = {(client as Drawable)?.IsVisible}, renderable = {(client as Drawable)?.HasRenderableModelForShadowDecal}");
         }
 
         double[] TimeTicks()

@@ -65,12 +65,15 @@ internal sealed class GeneratedBuildingGarrisonContain : GarrisonContain
         reader.PersistInt32(ref _capacity);
     }
 
-    // Local +X is the box length axis; the exit is the midpoint of that end, just outside the footprint.
+    // Local +X is the box length axis; the exit is the midpoint of that end, just outside the footprint, on the terrain.
+    // The building's base can sit below the ground outside its footprint, so the height is sampled at the exit.
     private Vector3 ExitPoint()
     {
         var shape = GameObject.Geometry.Shapes[0];
         var local = new Vector3(shape.MajorRadius + ExitClearanceMeters, 0f, 0f);
-        return GameObject.Translation + Vector3.Transform(local, GameObject.Transform.Rotation);
+        var point = GameObject.Translation + Vector3.Transform(local, GameObject.Transform.Rotation);
+        point.Z = GameEngine.Scene3D.Terrain.HeightMap.GetHeight(point.X, point.Y);
+        return point;
     }
 }
 
