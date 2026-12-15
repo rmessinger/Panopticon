@@ -188,12 +188,48 @@ public sealed class OrdinaryReopenResaveRetentionTests : IDisposable
         var originalMetadata = File.ReadAllBytes(Path.Combine(originalBuildingsDir, "buildings.json"));
         var originalMeshNames = Directory.GetFiles(originalBuildingsDir, "chunk-*.bin").Select(Path.GetFileName).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
-        Assert.Equal(MapPackageBuildingCodec.RangedDocumentVersion, JsonNode.Parse(originalMetadata)!["version"]!.GetValue<int>());
+        // Generated layers carry structure, so the document is version 3; its parts still carry meshRanges.
+        Assert.Equal(MapPackageBuildingCodec.StructuredDocumentVersion, JsonNode.Parse(originalMetadata)!["version"]!.GetValue<int>());
         Assert.Contains("\"meshRanges\"", Encoding.UTF8.GetString(originalMetadata), StringComparison.Ordinal);
         Assert.NotEmpty(originalMeshNames);
 
         var reopened = EditorMap.OpenPackage(original);
         var resaved = Path.Combine(_scratchRoot, "mesh-range-resave");
+        reopened.SaveAsPackage(resaved);
+
+        var resavedBuildingsDir = Path.Combine(resaved, "buildings");
+        var resavedMeshNames = Directory.GetFiles(resavedBuildingsDir, "chunk-*.bin").Select(Path.GetFileName).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+        Assert.Equal(originalMeshNames, resavedMeshNames);
+        Assert.True(originalMetadata.AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(resavedBuildingsDir, "buildings.json"))), "buildings/buildings.json changed on Save As.");
+
+        foreach (var meshName in originalMeshNames)
+        {
+            Assert.True(
+                File.ReadAllBytes(Path.Combine(originalBuildingsDir, meshName)).AsSpan()
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(resavedBuildingsDir, meshName))),
+                $"buildings/{meshName} changed on Save As.");
+        }
+    }
+
+    [Fact]
+    public void OrdinaryReopen_SaveAsPackageToNewDirectory_RetainsBuildingStructureByteIdentical()
+    {
+        var (original, _, _) = BuildOriginalPackage();
+        var originalBuildingsDir = Path.Combine(original, "buildings");
+        var originalMetadata = File.ReadAllBytes(Path.Combine(originalBuildingsDir, "buildings.json"));
+        var originalMeshNames = Directory.GetFiles(originalBuildingsDir, "chunk-*.bin").Select(Path.GetFileName).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(MapPackageBuildingCodec.StructuredDocumentVersion, JsonNode.Parse(originalMetadata)!["version"]!.GetValue<int>());
+        Assert.Contains("\"structure\"", Encoding.UTF8.GetString(originalMetadata), StringComparison.Ordinal);
+        Assert.NotEmpty(originalMeshNames);
+
+        // Persisted reload by stable id: decoding and re-encoding the metadata reproduces the same bytes.
+        var reloaded = MapPackageBuildingCodec.DeserializeMetadata(originalMetadata);
+        Assert.True(originalMetadata.AsSpan().SequenceEqual(MapPackageBuildingCodec.SerializeMetadata(reloaded)), "buildings.json does not re-encode identically after reload.");
+        Assert.All(reloaded.Where(building => building.Structure is not null), building => Assert.Contains(building.Structure!.Sections, section => section.Kind == BuildingSectionKind.Roof));
+
+        var reopened = EditorMap.OpenPackage(original);
+        var resaved = Path.Combine(_scratchRoot, "structure-resave");
         reopened.SaveAsPackage(resaved);
 
         var resavedBuildingsDir = Path.Combine(resaved, "buildings");

@@ -503,6 +503,7 @@ public sealed class GeneratedBuildingBuilderTests
         var secondTree = PackageFileDigests(secondTarget);
 
         Assert.Contains(firstTree, entry => entry.Contains("buildings/buildings.json", StringComparison.Ordinal));
+        Assert.Contains("\"structure\"", File.ReadAllText(Path.Combine(firstTarget, "buildings", "buildings.json")), StringComparison.Ordinal);
         Assert.Equal(firstTree, secondTree);
     }
 
