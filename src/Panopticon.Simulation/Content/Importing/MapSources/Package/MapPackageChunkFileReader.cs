@@ -124,6 +124,26 @@ public static class MapPackageChunkFileReader
         return new(bytes, []);
     }
 
+    /// <summary>Reads the building structure sidecar named by buildings.json, verified against its reference.</summary>
+    public static MapPackageChunkReadResult<byte[]> ReadBuildingStructure(string packageRoot, MapPackageBuildingStructureReference reference)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+
+        if (!string.Equals(reference.Path, MapPackageFormat.BuildingStructurePath, StringComparison.Ordinal))
+        {
+            return Fail<byte[]>(new MapPackageDiagnostic(
+                MapPackageDiagnostic.BuildingLayer,
+                $"Building structure path '{reference.Path}' must be '{MapPackageFormat.BuildingStructurePath}'."));
+        }
+
+        if (!TryReadVerifiedBytes(packageRoot, reference.Path, reference.ByteLength, reference.Sha256, out var bytes, out var readError))
+        {
+            return Fail<byte[]>(readError);
+        }
+
+        return new(bytes, []);
+    }
+
     public static MapPackageChunkReadResult<byte[]> ReadBuildingMesh(string packageRoot, MapPackageBuildingMeshEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);

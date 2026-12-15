@@ -115,8 +115,8 @@ public sealed class GeneratedPackageRetentionTests : IDisposable
         var captured = GeneratedPackageContent.Capture(map, document.MapFile)!;
         var applied = captured.ApplyTo(map with { Buildings = null }).Buildings!;
 
-        Assert.True(MapPackageBuildingCodec.SerializeMetadata(buildingLayer.Buildings).AsSpan()
-            .SequenceEqual(MapPackageBuildingCodec.SerializeMetadata(applied.Buildings)));
+        Assert.True(MapPackageBuildingCodec.SerializeMetadata(buildingLayer.Buildings, MapPackageBuildingCodec.SerializeStructureSidecar(buildingLayer.Buildings)).AsSpan()
+            .SequenceEqual(MapPackageBuildingCodec.SerializeMetadata(applied.Buildings, MapPackageBuildingCodec.SerializeStructureSidecar(applied.Buildings))));
         Assert.Equal(buildingLayer.MeshChunks.Count, applied.MeshChunks.Count);
 
         for (var chunk = 0; chunk < buildingLayer.MeshChunks.Count; chunk++)

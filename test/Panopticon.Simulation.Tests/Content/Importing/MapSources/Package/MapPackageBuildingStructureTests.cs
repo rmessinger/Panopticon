@@ -14,14 +14,18 @@ namespace Panopticon.Tests.Content.Importing.MapSources.Package;
 public sealed class MapPackageBuildingStructureTests
 {
     [Fact]
-    public void StructureRoundTrips_ByStableId_WithVersionThree()
+    public void StructureRoundTrips_ByStableId_ThroughSidecar()
     {
         var layer = new List<GeneratedBuilding> { BuildStructuredBuilding() };
 
-        var bytes = MapPackageBuildingCodec.SerializeMetadata(layer);
-        var reloaded = MapPackageBuildingCodec.DeserializeMetadata(bytes);
+        var sidecar = MapPackageBuildingCodec.SerializeStructureSidecar(layer)!;
+        var bytes = MapPackageBuildingCodec.SerializeMetadata(layer, sidecar);
+        var reloaded = MapPackageBuildingCodec.DeserializeMetadata(bytes, sidecar);
 
-        Assert.Contains("\"version\": 3", Encoding.UTF8.GetString(bytes), StringComparison.Ordinal);
+        var json = Encoding.UTF8.GetString(bytes);
+        Assert.Contains("\"version\": 3", json, StringComparison.Ordinal);
+        Assert.Contains("\"path\": \"buildings/structure.pbs\"", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"sections\"", json, StringComparison.Ordinal);
         var structure = Assert.Single(reloaded).Structure!;
         Assert.Equal(ExpectedStructure().StoreyCount, structure.StoreyCount);
         Assert.Equal(ExpectedStructure().MaterialRule, structure.MaterialRule);
@@ -33,54 +37,73 @@ public sealed class MapPackageBuildingStructureTests
         Assert.Equal([BuildingElementKind.Foundation, BuildingElementKind.Wall, BuildingElementKind.Slab, BuildingElementKind.Roof, BuildingElementKind.Column], structure.Elements.Select(element => element.Kind));
         Assert.Null(structure.Elements[0].SectionId);
         Assert.Equal([1], structure.Elements[3].SupportedBy);
-        Assert.Equal(bytes, MapPackageBuildingCodec.SerializeMetadata(reloaded));
+        Assert.Equal(sidecar, MapPackageBuildingCodec.SerializeStructureSidecar(reloaded));
+        Assert.Equal(bytes, MapPackageBuildingCodec.SerializeMetadata(reloaded, sidecar));
     }
 
     [Fact]
-    public void LayerWithoutStructure_WritesVersionTwoAndReloadsByteIdentically()
+    public void SidecarEncodesDeterministically()
     {
-        var layer = new List<GeneratedBuilding> { BuildBuildingWithoutStructure() };
+        var layer = new List<GeneratedBuilding> { BuildStructuredBuilding() };
 
-        var bytes = MapPackageBuildingCodec.SerializeMetadata(layer);
-        var reloaded = MapPackageBuildingCodec.DeserializeMetadata(bytes);
-
-        Assert.Contains("\"version\": 2", Encoding.UTF8.GetString(bytes), StringComparison.Ordinal);
-        Assert.Null(Assert.Single(reloaded).Structure);
-        Assert.Equal(bytes, MapPackageBuildingCodec.SerializeMetadata(reloaded));
-        Assert.DoesNotContain("structure", Encoding.UTF8.GetString(bytes), StringComparison.Ordinal);
+        Assert.Equal(MapPackageBuildingCodec.SerializeStructureSidecar(layer), MapPackageBuildingCodec.SerializeStructureSidecar(layer));
+        Assert.Equal(MapPackageBuildingStructureSidecar.Encode(layer), MapPackageBuildingCodec.SerializeStructureSidecar(layer));
     }
 
     [Fact]
-    public void LayerWithoutRanges_WritesVersionOneAndReloadsByteIdentically()
+    public void StructuredDocument_WithoutSidecar_IsRejected()
     {
-        var layer = new List<GeneratedBuilding> { BuildBuilding(meshRanges: null, structure: null) };
+        var layer = new List<GeneratedBuilding> { BuildStructuredBuilding() };
+        var sidecar = MapPackageBuildingCodec.SerializeStructureSidecar(layer)!;
+        var bytes = MapPackageBuildingCodec.SerializeMetadata(layer, sidecar);
 
-        var bytes = MapPackageBuildingCodec.SerializeMetadata(layer);
-        var reloaded = MapPackageBuildingCodec.DeserializeMetadata(bytes);
-
-        Assert.Contains("\"version\": 1", Encoding.UTF8.GetString(bytes), StringComparison.Ordinal);
-        Assert.Null(Assert.Single(reloaded).Structure);
-        Assert.Null(Assert.Single(reloaded).Parts.Single().MeshRanges);
-        Assert.Equal(bytes, MapPackageBuildingCodec.SerializeMetadata(reloaded));
+        var error = Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DeserializeMetadata(bytes));
+        Assert.Contains("sidecar", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void VersionTwoDocumentCarryingStructure_IsRejected()
+    public void SidecarWithWrongDigest_IsRejected()
     {
-        var bytes = MapPackageBuildingCodec.SerializeMetadata([BuildStructuredBuilding()]);
-        var downgraded = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(bytes).Replace("\"version\": 3", "\"version\": 2", StringComparison.Ordinal));
+        var layer = new List<GeneratedBuilding> { BuildStructuredBuilding() };
+        var sidecar = MapPackageBuildingCodec.SerializeStructureSidecar(layer)!;
+        var bytes = MapPackageBuildingCodec.SerializeMetadata(layer, sidecar);
+        var tampered = (byte[])sidecar.Clone();
+        tampered[^1] ^= 0xFF;
 
-        var error = Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DeserializeMetadata(downgraded));
-        Assert.Contains("requires version 3", error.Message, StringComparison.Ordinal);
+        var error = Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DeserializeMetadata(bytes, tampered));
+        Assert.Contains("SHA-256", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void UnknownMaterialClass_IsRejected()
+    public void SidecarWithBadMagic_IsRejectedAfterDigestMatches()
     {
-        var bytes = MapPackageBuildingCodec.SerializeMetadata([BuildStructuredBuilding()]);
-        var corrupted = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(bytes).Replace("\"materialClass\": \"ReinforcedConcrete\"", "\"materialClass\": \"Glass\"", StringComparison.Ordinal));
+        var layer = new List<GeneratedBuilding> { BuildStructuredBuilding() };
+        var corrupted = (byte[])MapPackageBuildingCodec.SerializeStructureSidecar(layer)!.Clone();
+        corrupted[0] = (byte)'X';
+        var bytes = MapPackageBuildingCodec.SerializeMetadata(layer, corrupted);
 
-        Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DeserializeMetadata(corrupted));
+        var error = Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DeserializeMetadata(bytes, corrupted));
+        Assert.Contains("PBS1", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TruncatedSidecar_IsRejectedAfterDigestMatches()
+    {
+        var layer = new List<GeneratedBuilding> { BuildStructuredBuilding() };
+        var sidecar = MapPackageBuildingCodec.SerializeStructureSidecar(layer)!;
+        var truncated = sidecar[..(sidecar.Length - 6)];
+        var bytes = MapPackageBuildingCodec.SerializeMetadata(layer, truncated);
+
+        Assert.Throws<FormatException>(() => MapPackageBuildingCodec.DeserializeMetadata(bytes, truncated));
+    }
+
+    [Fact]
+    public void SectionNamingAForeignPart_IsRefusedByTheEncoder()
+    {
+        var foreign = new List<GeneratedBuilding> { BuildBuilding(meshRanges: [new BuildingMeshRange(0, 0, 3), new BuildingMeshRange(0, 3, 3)], structure: ExpectedStructure(), partId: "other-part") };
+
+        var error = Assert.Throws<FormatException>(() => MapPackageBuildingCodec.SerializeStructureSidecar(foreign));
+        Assert.Contains("is not composed from a part", error.Message, StringComparison.Ordinal);
     }
 
     private static BuildingStructure ExpectedStructure() => new(
@@ -110,7 +133,7 @@ public sealed class MapPackageBuildingStructureTests
         meshRanges: [new BuildingMeshRange(0, 0, 3), new BuildingMeshRange(0, 3, 3)],
         structure: null);
 
-    private static GeneratedBuilding BuildBuilding(IReadOnlyList<BuildingMeshRange>? meshRanges, BuildingStructure? structure) => new(
+    private static GeneratedBuilding BuildBuilding(IReadOnlyList<BuildingMeshRange>? meshRanges, BuildingStructure? structure, string partId = "part-1") => new(
         "osm-way-1",
         "feature-1",
         new Dictionary<string, string> { ["usage_1"] = "Résidentiel" },
@@ -126,7 +149,7 @@ public sealed class MapPackageBuildingStructureTests
         0.5,
         0d,
         12.5,
-        [new BuildingPart("part-1", BuildFootprint(), 0, 0, meshRanges)],
+        [new BuildingPart(partId, BuildFootprint(), 0, 0, meshRanges)],
         structure);
 
     private static VectorPolygonGeometry BuildFootprint() => new(

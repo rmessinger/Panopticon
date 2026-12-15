@@ -36,6 +36,9 @@ public interface IMapPackagePayloadProvider
     /// <summary>PBM1 binary bytes for one building mesh chunk entry.</summary>
     byte[] GetBuildingMesh(MapPackageBuildingMeshEntry entry) => [];
 
+    /// <summary>Binary PBS1 bytes of the building structure sidecar; empty when no building carries structure.</summary>
+    byte[] GetBuildingStructure() => [];
+
     /// <summary>Returns the bytes for a building texture member.</summary>
     byte[] GetBuildingTexture(MapPackageBuildingTextureEntry entry) => [];
 }

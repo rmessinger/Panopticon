@@ -23,8 +23,7 @@ public sealed record MapPackageGeneratedBuilding(
     double SinkGameUnits,
     double BaseZ,
     double EaveZ,
-    IReadOnlyList<MapPackageBuildingPart> Parts,
-    MapPackageBuildingStructure? Structure = null)
+    IReadOnlyList<MapPackageBuildingPart> Parts)
 {
     public static MapPackageGeneratedBuilding FromModel(GeneratedBuilding building)
     {
@@ -50,11 +49,11 @@ public sealed record MapPackageGeneratedBuilding(
             building.SinkGameUnits,
             building.BaseZ,
             building.EaveZ,
-            building.Parts.Select(MapPackageBuildingPart.FromModel).ToArray(),
-            building.Structure is null ? null : MapPackageBuildingStructure.FromModel(building.Structure));
+            building.Parts.Select(MapPackageBuildingPart.FromModel).ToArray());
     }
 
-    public GeneratedBuilding ToModel()
+    /// <summary>Builds the model record; the structure comes from the sidecar and is null for versions 1 and 2.</summary>
+    public GeneratedBuilding ToModel(BuildingStructure? structure = null)
     {
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var pair in Attributes)
@@ -79,6 +78,6 @@ public sealed record MapPackageGeneratedBuilding(
             BaseZ,
             EaveZ,
             Parts.Select(part => part.ToModel()).ToArray(),
-            Structure?.ToModel());
+            structure);
     }
 }

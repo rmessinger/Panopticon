@@ -326,7 +326,22 @@ public sealed class PackageReader : IMapReader
 
         try
         {
-            buildings = MapPackageBuildingCodec.DeserializeMetadata(metadataResult.Payload!);
+            var reference = MapPackageBuildingCodec.ReadStructureReference(metadataResult.Payload!);
+            byte[]? sidecar = null;
+
+            if (reference is not null)
+            {
+                var sidecarResult = MapPackageChunkFileReader.ReadBuildingStructure(_packageRoot, reference);
+
+                if (!sidecarResult.Success)
+                {
+                    throw new FormatException(string.Join("; ", sidecarResult.Diagnostics.Select(d => d.Message)));
+                }
+
+                sidecar = sidecarResult.Payload;
+            }
+
+            buildings = MapPackageBuildingCodec.DeserializeMetadata(metadataResult.Payload!, sidecar);
         }
         catch (FormatException ex)
         {

@@ -357,6 +357,29 @@ public static class MapPackageDirectoryWriter
             return failure;
         }
 
+        byte[] structure;
+
+        try
+        {
+            structure = payloads.GetBuildingStructure();
+        }
+        catch (Exception ex)
+        {
+            return new MapPackageDiagnostic(
+                MapPackageChunkDiagnostic.PayloadProviderFailed,
+                $"Staging payload data for the building structure failed: {ex.Message}");
+        }
+
+        if (structure.Length > 0)
+        {
+            failure = WriteStagedFile(stage, MapPackageFormat.BuildingStructurePath, structure);
+
+            if (failure is not null)
+            {
+                return failure;
+            }
+        }
+
         foreach (var mesh in entry.MeshChunks)
         {
             byte[] encoded;
