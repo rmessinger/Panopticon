@@ -20,6 +20,9 @@ public static class MapPackageBuildingCodec
     /// <summary>Version 2 adds per-part meshRanges. Layers without ranges still serialize as version 1.</summary>
     public const int RangedDocumentVersion = 2;
 
+    /// <summary>Version 3 adds per-building structure objects. Layers without structure still serialize as version 2 or 1.</summary>
+    public const int StructuredDocumentVersion = 3;
+
     /// <summary>Version 1 stores position and normal in 24-byte vertices.</summary>
     public const int LegacyMeshFormatVersion = 1;
 
@@ -58,8 +61,10 @@ public static class MapPackageBuildingCodec
     {
         ArgumentNullException.ThrowIfNull(buildings);
         var hasRanges = buildings.Any(building => building.Parts.Any(part => part.MeshRanges is not null));
+        var hasStructure = buildings.Any(building => building.Structure is not null);
+        var version = hasStructure ? StructuredDocumentVersion : hasRanges ? RangedDocumentVersion : DocumentVersion;
         var document = new MapPackageBuildingDocument(
-            hasRanges ? RangedDocumentVersion : DocumentVersion,
+            version,
             buildings.Select(MapPackageGeneratedBuilding.FromModel).ToArray());
         var json = JsonSerializer.Serialize(document, SerializerOptions).Replace("\r\n", "\n") + "\n";
         return Encoding.UTF8.GetBytes(json);
@@ -83,9 +88,9 @@ public static class MapPackageBuildingCodec
             throw new FormatException("Building metadata JSON is empty.");
         }
 
-        if (document.Version is not (DocumentVersion or RangedDocumentVersion))
+        if (document.Version is not (DocumentVersion or RangedDocumentVersion or StructuredDocumentVersion))
         {
-            throw new FormatException($"Building metadata document version {document.Version} is unsupported; expected {DocumentVersion} or {RangedDocumentVersion}.");
+            throw new FormatException($"Building metadata document version {document.Version} is unsupported; expected {DocumentVersion}, {RangedDocumentVersion} or {StructuredDocumentVersion}.");
         }
 
         if (document.Buildings is null)
@@ -97,6 +102,12 @@ public static class MapPackageBuildingCodec
             && document.Buildings.Any(building => building?.Parts?.Any(part => part?.MeshRanges is not null) == true))
         {
             throw new FormatException($"Building metadata version {DocumentVersion} carries mesh ranges; ranges require version {RangedDocumentVersion}.");
+        }
+
+        if (document.Version is not StructuredDocumentVersion
+            && document.Buildings.Any(building => building?.Structure is not null))
+        {
+            throw new FormatException($"Building metadata version {document.Version} carries structure; structure requires version {StructuredDocumentVersion}.");
         }
 
         try

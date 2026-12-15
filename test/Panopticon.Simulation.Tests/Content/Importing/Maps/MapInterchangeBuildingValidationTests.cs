@@ -441,6 +441,227 @@ public sealed class MapInterchangeBuildingValidationTests
 
     private static MapInterchange WithSegment(BuildingMeshSegment segment) => WithMeshChunks(BuildMeshChunk(segments: [segment]));
 
+    [Fact]
+    public void Structure_ValidStructure_Passes()
+    {
+        Assert.Empty(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), StructuredLayer(ValidStructure()))));
+    }
+
+    [Fact]
+    public void Structure_WithoutMeshRangesOnEveryPart_Fails()
+    {
+        var parts = new List<BuildingPart> { new("part-1", BuildFootprint(), 0, 0, null) };
+
+        AssertStructureFails(StructuredLayer(ValidStructure(), parts: parts), "requires mesh ranges");
+    }
+
+    [Fact]
+    public void Structure_SectionWithoutElement_Fails()
+    {
+        var valid = ValidSections();
+        var sections = new[] { valid[0], new BuildingSection("part-1/1,0/0", BuildingSectionKind.Storey, 1, 0, 0, [], [new BuildingLatticeCell(2, 0)]), valid[1] };
+
+        AssertStructureFails(StructuredLayer(ValidStructure(sections: sections)), "carries no element");
+    }
+
+    [Fact]
+    public void Structure_ElementNamingMissingSection_Fails()
+    {
+        var elements = ValidElements().Select(element => element.Id == 1 ? new BuildingStructureElement(1, BuildingElementKind.Wall, "part-1/9,9/0", 400, [0]) : element).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "missing section");
+    }
+
+    [Fact]
+    public void Structure_RepeatedElementId_Fails()
+    {
+        var elements = ValidElements().Append(new BuildingStructureElement(1, BuildingElementKind.Column, "part-1/0,0/0", 150, [0])).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "repeats element id 1");
+    }
+
+    [Fact]
+    public void Structure_TwoFoundations_Fails()
+    {
+        var elements = ValidElements().Append(new BuildingStructureElement(4, BuildingElementKind.Foundation, null, 0, [])).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "exactly one is required");
+    }
+
+    [Fact]
+    public void Structure_MissingFoundation_Fails()
+    {
+        var elements = ValidElements().Where(element => element.Kind != BuildingElementKind.Foundation).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "exactly one is required");
+    }
+
+    [Fact]
+    public void Structure_SupporterMissing_Fails()
+    {
+        var elements = ValidElements().Select(element => element.Id == 1 ? new BuildingStructureElement(1, BuildingElementKind.Wall, "part-1/0,0/0", 400, [99]) : element).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "missing element 99");
+    }
+
+    [Fact]
+    public void Structure_SelfSupport_Fails()
+    {
+        var elements = ValidElements().Select(element => element.Id == 1 ? new BuildingStructureElement(1, BuildingElementKind.Wall, "part-1/0,0/0", 400, [1]) : element).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "supports itself");
+    }
+
+    [Fact]
+    public void Structure_SupportCycle_Fails()
+    {
+        // Wall 1 rests on roof 3 and roof 3 rests on wall 1: a cycle with no path from the foundation.
+        var elements = ValidElements().Select(element => element.Id == 1 ? new BuildingStructureElement(1, BuildingElementKind.Wall, "part-1/0,0/0", 400, [3]) : element).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "contains a cycle");
+    }
+
+    [Fact]
+    public void Structure_OrphanElement_Fails()
+    {
+        var elements = ValidElements().Select(element => element.Id == 2 ? new BuildingStructureElement(2, BuildingElementKind.Slab, "part-1/0,0/0", 250, []) : element).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "is not reachable from the Foundation");
+    }
+
+    [Fact]
+    public void Structure_SectionRangesOverlap_Fails()
+    {
+        var sections = ValidSections().Select(section => section.Id == "part-1/0,0/1" ? new BuildingSection(section.Id, section.Kind, 0, 0, 1, [new BuildingMeshRange(0, 0, 3)], section.MaskCells) : section).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(sections: sections)), "overlaps another section");
+    }
+
+    [Fact]
+    public void Structure_SectionRangesLeaveTriangleUncovered_Fails()
+    {
+        var sections = ValidSections().Select(section => section.Id == "part-1/0,0/1" ? new BuildingSection(section.Id, section.Kind, 0, 0, 1, [], section.MaskCells) : section).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(sections: sections)), "exactly once");
+    }
+
+    [Fact]
+    public void Structure_SectionRangesOutsideSegment_Fails()
+    {
+        var sections = ValidSections().Select(section => section.Id == "part-1/0,0/1" ? new BuildingSection(section.Id, section.Kind, 0, 0, 1, [new BuildingMeshRange(0, 3, 6)], section.MaskCells) : section).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(sections: sections)), "outside its chunk");
+    }
+
+    [Fact]
+    public void Structure_MaskCellOutsideSectionCell_Fails()
+    {
+        var sections = ValidSections().Select(section => section.Id == "part-1/0,0/0" ? new BuildingSection(section.Id, section.Kind, 0, 0, 0, section.MeshRanges, [new BuildingLatticeCell(2, 0)]) : section).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(sections: sections)), "mask cell is outside");
+    }
+
+    [Fact]
+    public void Structure_SectionsOutOfOrder_Fails()
+    {
+        var sections = ValidSections().Reverse().ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(sections: sections)), "out of order");
+    }
+
+    [Fact]
+    public void Structure_RepeatedSectionId_Fails()
+    {
+        var sections = ValidSections().Append(ValidSections()[0]).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(sections: sections)), "repeats section id");
+    }
+
+    [Fact]
+    public void Structure_StoreysNotSpanningEave_Fails()
+    {
+        AssertStructureFails(StructuredLayer(ValidStructure(storeyHeight: 10d)), "does not span the eave height");
+    }
+
+    [Fact]
+    public void Structure_ElementKindInWrongSectionKind_Fails()
+    {
+        var elements = ValidElements().Select(element => element.Id == 3 ? new BuildingStructureElement(3, BuildingElementKind.Roof, "part-1/0,0/0", 150, [1]) : element).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "belongs to a Storey section");
+    }
+
+    [Fact]
+    public void Structure_FoundationNamingSection_Fails()
+    {
+        var elements = ValidElements().Select(element => element.Kind == BuildingElementKind.Foundation ? new BuildingStructureElement(0, BuildingElementKind.Foundation, "part-1/0,0/0", 0, []) : element).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "Foundation has no section");
+    }
+
+    [Fact]
+    public void Structure_NegativeStrength_Fails()
+    {
+        var elements = ValidElements().Select(element => element.Id == 1 ? new BuildingStructureElement(1, BuildingElementKind.Wall, "part-1/0,0/0", -1, [0]) : element).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(elements: elements)), "negative strength");
+    }
+
+    [Fact]
+    public void Structure_SectionIdNotNamingItsCell_Fails()
+    {
+        var sections = ValidSections().Select(section => section.Id == "part-1/0,0/0" ? new BuildingSection("part-1/0,0/7", section.Kind, 0, 0, 0, section.MeshRanges, section.MaskCells) : section).ToArray();
+
+        AssertStructureFails(StructuredLayer(ValidStructure(sections: sections)), "does not name a part");
+    }
+
+    // Two storey-0 sections and one roof: section 0 owns triangle 0 and the roof owns triangle 1 of segment 0.
+    private static BuildingSection[] ValidSections() =>
+    [
+        new BuildingSection("part-1/0,0/0", BuildingSectionKind.Storey, 0, 0, 0, [new BuildingMeshRange(0, 0, 3)], [new BuildingLatticeCell(0, 0)]),
+        new BuildingSection("part-1/0,0/1", BuildingSectionKind.Roof, 0, 0, 1, [new BuildingMeshRange(0, 3, 3)], [new BuildingLatticeCell(0, 0)]),
+    ];
+
+    private static BuildingStructureElement[] ValidElements() =>
+    [
+        new BuildingStructureElement(0, BuildingElementKind.Foundation, null, 0, []),
+        new BuildingStructureElement(1, BuildingElementKind.Wall, "part-1/0,0/0", 400, [0]),
+        new BuildingStructureElement(2, BuildingElementKind.Slab, "part-1/0,0/0", 250, [0]),
+        new BuildingStructureElement(3, BuildingElementKind.Roof, "part-1/0,0/1", 150, [1]),
+    ];
+
+    private static BuildingStructure ValidStructure(
+        IReadOnlyList<BuildingSection>? sections = null,
+        IReadOnlyList<BuildingStructureElement>? elements = null,
+        double storeyHeight = 12.5) => new(
+        1,
+        storeyHeight,
+        20d,
+        BuildingMaterialClass.HeavyMasonry,
+        "NatureHeavyMasonry",
+        sections ?? ValidSections(),
+        elements ?? ValidElements());
+
+    // Part ranges match the valid sections: triangle 0 is storey 0 and triangle 1 is the roof of segment 0.
+    private static BuildingLayerSet StructuredLayer(BuildingStructure? structure, IReadOnlyList<BuildingPart>? parts = null)
+    {
+        var segment = BuildSegment(
+            vertices: [Vertex(0, 0, 0), Vertex(10, 0, 0), Vertex(10, 8, 0), Vertex(0, 8, 0)],
+            indices: [0u, 1, 2, 0, 2, 3],
+            maxY: 8,
+            maxZ: 0);
+        var partList = parts ?? [new BuildingPart("part-1", BuildFootprint(), 0, 0, [new BuildingMeshRange(0, 0, 3), new BuildingMeshRange(0, 3, 3)])];
+
+        return new BuildingLayerSet([BuildBuilding(parts: partList, structure: structure)], [BuildMeshChunk(segments: [segment])]);
+    }
+
+    private static void AssertStructureFails(BuildingLayerSet layer, string messageFragment)
+    {
+        var diagnostics = MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), layer));
+
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Code == MapInterchangeDiagnostic.BuildingLayer && diagnostic.Message.Contains(messageFragment, StringComparison.Ordinal));
+    }
+
     private static void AssertOnlyCode(MapInterchange model, string expected)
     {
         Assert.Equal([expected], Codes(model));
@@ -467,7 +688,8 @@ public sealed class MapInterchangeBuildingValidationTests
         double sinkGameUnits = 0.5,
         double baseZ = 0.0,
         double eaveZ = 12.5,
-        IReadOnlyList<BuildingPart>? parts = null) => new(
+        IReadOnlyList<BuildingPart>? parts = null,
+        BuildingStructure? structure = null) => new(
         sourceId,
         featureId,
         new Dictionary<string, string> { ["building"] = "yes" },
@@ -483,7 +705,8 @@ public sealed class MapInterchangeBuildingValidationTests
         sinkGameUnits,
         baseZ,
         eaveZ,
-        parts ?? [BuildPart()]);
+        parts ?? [BuildPart()],
+        structure);
 
     private static BuildingPart BuildPart(string partStableId = "part-1", int chunkX = 0, int chunkY = 0) =>
         new(partStableId, BuildFootprint(), chunkX, chunkY);

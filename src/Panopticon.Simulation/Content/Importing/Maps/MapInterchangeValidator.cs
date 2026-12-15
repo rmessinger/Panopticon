@@ -1133,6 +1133,11 @@ public static class MapInterchangeValidator
             {
                 ValidateBuildingPart(building.Parts[index], $"{subject} part {index}", meshChunkKeys, seenPartStableIds, diagnostics);
             }
+
+            if (meshChunkKeys is not null && building.Structure is not null)
+            {
+                BuildingStructureValidator.Validate(building, subject, layer.MeshChunks, diagnostics);
+            }
         }
 
         if (meshChunkKeys is not null)

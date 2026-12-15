@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace Panopticon.Content.Importing.Maps;
 
-/// <summary>One generated building: source provenance, height and seating metadata, and its renderable parts. Attributes and parts are copied at construction.</summary>
+/// <summary>One generated building: source provenance, height and seating metadata, its renderable parts, and optionally its structure. Attributes and parts are copied at construction.</summary>
 public sealed record GeneratedBuilding
 {
     public GeneratedBuilding(
@@ -25,7 +25,8 @@ public sealed record GeneratedBuilding
         double sinkGameUnits,
         double baseZ,
         double eaveZ,
-        IReadOnlyList<BuildingPart> parts)
+        IReadOnlyList<BuildingPart> parts,
+        BuildingStructure? structure = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(featureId);
@@ -47,6 +48,7 @@ public sealed record GeneratedBuilding
         BaseZ = baseZ;
         EaveZ = eaveZ;
         Parts = parts.ToArray();
+        Structure = structure;
     }
 
     public string SourceId { get; }
@@ -88,4 +90,7 @@ public sealed record GeneratedBuilding
 
     /// <summary>Defensive copy; the source list is not retained.</summary>
     public IReadOnlyList<BuildingPart> Parts { get; }
+
+    /// <summary>Pre-computed load-bearing structure; null when the package carries none (document versions 1 and 2).</summary>
+    public BuildingStructure? Structure { get; }
 }
