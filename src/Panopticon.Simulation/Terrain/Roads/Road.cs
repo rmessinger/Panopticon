@@ -28,6 +28,9 @@ public sealed class Road : RenderObject
 
     public override string DebugName { get; }
 
+    /// <summary>The template this network renders with; a width-scaled template for scaled generated roads.</summary>
+    public RoadTemplate Template { get; }
+
     public override MaterialPass MaterialPass { get; }
 
     public override AxisAlignedBoundingBox BoundingBox { get; }
@@ -37,6 +40,7 @@ public sealed class Road : RenderObject
         HeightMap heightMap,
         RoadNetwork network)
     {
+        Template = network.Template;
         DebugName = $"Road_{network.Template.Name}";
 
         var vertices = new List<RoadShaderResources.RoadVertex>();

@@ -1634,6 +1634,25 @@ public static class GeneratedMapPackageConverter
                 template = named;
             }
 
+            float? widthScale = null;
+
+            if (rule.WidthScaleAttribute is { } scaleAttribute && feature.Attributes.TryGetValue(scaleAttribute, out var scaleText))
+            {
+                if (!double.TryParse(scaleText, NumberStyles.Float, CultureInfo.InvariantCulture, out var scale)
+                    || !double.IsFinite(scale)
+                    || scale < RoadRule.MinimumWidthScale
+                    || scale > RoadRule.MaximumWidthScale)
+                {
+                    diagnostics.Add(new GeneratedMapPackageNotice(
+                        GeneratedMapPackageDiagnosticCodes.RoadWidthScaleInvalid,
+                        $"Road feature '{StableIdOf(feature)}' has width scale '{scaleText}' in attribute '{scaleAttribute}'; expected a number from {RoadRule.MinimumWidthScale.ToString(CultureInfo.InvariantCulture)} to {RoadRule.MaximumWidthScale.ToString(CultureInfo.InvariantCulture)}; no package was written.",
+                        [StableIdOf(feature)]));
+                    return false;
+                }
+
+                widthScale = (float)scale;
+            }
+
             if (feature.Geometry is not GeoLineString line)
             {
                 skipped.Add($"{StableIdOf(feature)} ({feature.Geometry.GetType().Name} geometry)");
@@ -1673,7 +1692,7 @@ public static class GeneratedMapPackageConverter
                     orientation,
                     new AssetReference(LegacyAssetScope, template),
                     (uint)Panopticon.Data.Map.RoadType.Start,
-                    new Dictionary<string, MapPropertyValue>()));
+                    RoadProperties(widthScale)));
                 objects.Add(new PlacedObject(
                     $"{name}_End",
                     GameXy(endX),
@@ -1682,10 +1701,13 @@ public static class GeneratedMapPackageConverter
                     orientation,
                     new AssetReference(LegacyAssetScope, template),
                     (uint)Panopticon.Data.Map.RoadType.End,
-                    new Dictionary<string, MapPropertyValue>()));
+                    RoadProperties(widthScale)));
             }
 
-            segmentsPerTemplate[template] = segmentsPerTemplate.GetValueOrDefault(template) + points.Count - 1;
+            var countKey = widthScale is { } keyScale
+                ? $"{template} x{keyScale.ToString("R", CultureInfo.InvariantCulture)}"
+                : template;
+            segmentsPerTemplate[countKey] = segmentsPerTemplate.GetValueOrDefault(countKey) + points.Count - 1;
         }
 
         if (segmentsPerTemplate.Count > 0)
@@ -1704,6 +1726,19 @@ public static class GeneratedMapPackageConverter
         }
 
         return true;
+    }
+
+    // Absent scale keeps the empty property set, so packages without the opt-in stay byte-identical.
+    private static Dictionary<string, MapPropertyValue> RoadProperties(float? widthScale)
+    {
+        var properties = new Dictionary<string, MapPropertyValue>();
+
+        if (widthScale is { } scale)
+        {
+            properties[Panopticon.Terrain.Roads.RoadTemplate.GeneratedWidthScaleKey] = new MapPropertyValue.RealValue(scale);
+        }
+
+        return properties;
     }
 
     // First matching rule in declaration order wins; a rule matches when the source id is

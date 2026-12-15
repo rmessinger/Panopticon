@@ -118,4 +118,7 @@ public static class GeneratedMapPackageDiagnosticCodes
 
     /// <summary>Informational: terrain-overlay-matched features skipped (non-polygon geometry or no part inside the playable area).</summary>
     public const string TerrainOverlayFeaturesSkipped = "GEO-PKG-044";
+
+    /// <summary>Fatal: a road feature's width-scale attribute is not a finite number inside the allowed range; no package is written.</summary>
+    public const string RoadWidthScaleInvalid = "GEO-PKG-045";
 }
