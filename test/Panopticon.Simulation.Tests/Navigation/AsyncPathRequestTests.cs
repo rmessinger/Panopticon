@@ -141,6 +141,29 @@ public class AsyncPathRequestTests : MockedGameTest
     }
 
     [Fact, Trait("Category", "Roadmap")]
+    public void CancelledWhileQueuedIsCountedOnce()
+    {
+        // Drain usually cancels a queued request before the worker dequeues it. The worker must
+        // not recompute it, or Outstanding goes negative. A sentinel behind each cancelled request
+        // proves the worker has passed it (FIFO) before the count is checked.
+        var (navigation, _, start, end) = CreateNavigation();
+
+        for (var round = 0; round < 20; round++)
+        {
+            var cancelled = navigation.SubmitPathRequest(start, end);
+            cancelled.Cancel();
+            var sentinel = navigation.SubmitPathRequest(end, start);
+
+            navigation.DrainPathCompletions();
+            WaitForCompletion([sentinel]);
+            navigation.DrainPathCompletions();
+
+            Assert.True(cancelled.IsCancelled);
+            Assert.Equal(0, navigation.AsyncPathOutstanding);
+        }
+    }
+
+    [Fact, Trait("Category", "Roadmap")]
     public void SameSeedBatchReproducesCompletionsExactly()
     {
         // The queue-level seeded-equality bar (card AC3): two identical submissions produce

@@ -311,6 +311,14 @@ public sealed class PathRequestQueue
                 }
 
                 request = _work.Dequeue();
+
+                // Drain may have cancelled this request while it was still queued. Resolving it
+                // again here would overwrite the terminal state and count the cancel twice.
+                if (request.State == PathRequestState.Cancelled)
+                {
+                    continue;
+                }
+
                 request.State = PathRequestState.Computing;
             }
 
