@@ -32,7 +32,8 @@ internal sealed class TerrainShaderResources : ShaderSetBase
         Texture textureArray,
         Texture macroTexture,
         Texture casuticsTextures,
-        Sampler worldSampler)
+        Sampler worldSampler,
+        Texture exposureMask)
     {
         return GraphicsDevice.ResourceFactory.CreateResourceSet(
             new ResourceSetDescription(
@@ -44,10 +45,11 @@ internal sealed class TerrainShaderResources : ShaderSetBase
                 textureArray,
                 macroTexture,
                 casuticsTextures,
-                worldSampler));
+                worldSampler,
+                exposureMask));
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    [StructLayout(LayoutKind.Explicit, Size = 48)]
     public struct TerrainMaterialConstants
     {
         [FieldOffset(0)]
@@ -61,6 +63,15 @@ internal sealed class TerrainShaderResources : ShaderSetBase
 
         [FieldOffset(20)]
         public int CausticTextureIndex;
+
+        [FieldOffset(24)]
+        public Vector2 MaskSize;
+
+        [FieldOffset(32)]
+        public uint DirtTextureIndex;
+
+        [FieldOffset(36)]
+        public uint DirtCellSize;
     }
 
     public struct TextureInfo

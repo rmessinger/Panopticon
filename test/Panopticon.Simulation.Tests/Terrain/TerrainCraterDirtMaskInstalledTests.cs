@@ -70,12 +70,14 @@ public sealed class TerrainCraterDirtMaskInstalledTests
 
                 Assert.Equal(1, events);
                 Assert.True(last.Left <= 160 && 160 < last.Right && last.Top <= 160 && 160 < last.Bottom);
+                Assert.Equal(1, terrain.ExposureUploadCount);
 
                 Assert.Equal(0, terrain.Decals.Count);
                 Assert.Equal(version, terrain.Decals.Version);
 
                 game.TerrainLogic.ApplyDeformation(stamp);
                 Assert.Equal(1, events);
+                Assert.Equal(1, terrain.ExposureUploadCount);
                 Assert.Equal(0, terrain.Decals.Count);
                 Assert.Equal(255, layer.GetExposure(160, 160));
 
