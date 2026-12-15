@@ -539,6 +539,17 @@ public sealed class Game : DisposableBase, IGame
     // Runtime mask state of generated building footprints; null when the map has no buildings or cannot attribute them.
     private GeneratedBuildingFootprints _generatedBuildingFootprints;
 
+    // Test seam: records the live map path and game type that a direct LoadMap call does not, so save files can be written.
+    internal void RecordLiveMapForTest(string mapPath, GameType gameType)
+    {
+        CurrentMapPath = mapPath;
+        CurrentGameType = gameType;
+        InGame = true;
+    }
+
+    // Test seam: the footprint state of the loaded map, or null.
+    internal GeneratedBuildingFootprints GeneratedBuildingFootprintState => _generatedBuildingFootprints;
+
     private IScene3D _scene3D;
     public IScene3D Scene3D
     {

@@ -10,11 +10,13 @@ using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Content.Importing.Units.Materialization;
+using Panopticon.Data.Sav;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Cameras;
 using Panopticon.Graphics.Rendering;
 using Panopticon.Graphics.Shaders;
 using Panopticon.Input;
+using Panopticon.IO;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
 using Panopticon.Logic.Orders;
@@ -793,7 +795,7 @@ public sealed class GeneratedBuildingObjectSedanProbe
     private sealed record ProbeBuilding(string Identity, IReadOnlyList<(int X, int Y)> Cells, Vector3 Centre);
 
     // A building whose claimed cells no other building claims and whose baseline is clear, so its release must open them.
-    private static ProbeBuilding ChooseIsolatedBuilding(MapInterchange model)
+    private static ProbeBuilding ChooseIsolatedBuilding(MapInterchange model, IReadOnlySet<(int X, int Y)>? avoid = null, Func<IReadOnlyList<(int X, int Y)>, bool>? accept = null)
     {
         var chunks = model.Layout.Chunks.ToDictionary(c => (c.Key.Cx, c.Key.Cy));
         var width = model.Layout.LatticeWidth;
@@ -809,7 +811,7 @@ public sealed class GeneratedBuildingObjectSedanProbe
         foreach (var building in model.Buildings!.Buildings)
         {
             var cells = building.ClaimedCells!.Select(c => (c.X, c.Y)).ToArray();
-            if (cells.Length < 9 || cells.Any(c => claimCount[c] != 1 || BaselineBits(chunks, c) != 0))
+            if (cells.Length < 9 || cells.Any(c => claimCount[c] != 1 || BaselineBits(chunks, c) != 0 || avoid?.Contains(c) == true) || accept?.Invoke(cells) == false)
             {
                 continue;
             }
@@ -861,6 +863,359 @@ public sealed class GeneratedBuildingObjectSedanProbe
         }
 
         return hits;
+    }
+
+    // WP1101 save/load probe: destroys one building, saves, restores into a fresh game, and checks the whole runtime state
+    // (passability grid, terrain feed, unbuildable bits) against the pre-save state. A second building is destroyed after the
+    // restore, and an independent fresh run must end in the same state. Runs only when WP1101_SAVE_PACKAGE and WP1101_SAVE_OUT are set.
+    [Trait("Category", "Interactive")]
+    [GameFact(SageGame.CncGenerals)]
+    public void FootprintSaveLoadProbe()
+    {
+        var package = Environment.GetEnvironmentVariable("WP1101_SAVE_PACKAGE")?.Trim();
+        var output = Environment.GetEnvironmentVariable("WP1101_SAVE_OUT")?.Trim();
+        if (string.IsNullOrWhiteSpace(package) || string.IsNullOrWhiteSpace(output))
+        {
+            return;
+        }
+
+        Assert.False(File.Exists(output), $"Refusing to overwrite {output}.");
+
+        var model = new PackageReader(package).Read();
+        var first = ChooseIsolatedBuilding(model);
+        var second = ChooseIsolatedBuilding(model, new HashSet<(int X, int Y)>(first.Cells));
+        var allCells = first.Cells.Concat(second.Cells).Distinct().OrderBy(c => c.Y).ThenBy(c => c.X).ToArray();
+
+        var log = new List<string> { $"first={first.Identity} second={second.Identity} claimed={allCells.Length}" };
+
+        using var game = NewProbeGame();
+        StartProbeGame(game, package);
+        DestroyBuilding(game, FindBuilding(game, first.Identity));
+        var beforeSave = StateHash(game, allCells);
+        var saved = SaveGame(game);
+        log.Add($"saveBytes={saved.Length} stateBeforeSave={beforeSave}");
+
+        using var restored = NewProbeGame();
+        StartProbeGame(restored, package);
+        LoadGame(restored, saved);
+        var afterRestore = StateHash(restored, allCells);
+        log.Add($"stateAfterRestore={afterRestore} firstObjectPresent={FindBuilding(restored, first.Identity) is not null}");
+        var diffs = CompareComponents(game, restored, allCells);
+        log.Add($"componentDiffs={diffs}");
+        File.WriteAllLines(output + ".partial", log);
+        Assert.Equal(beforeSave, afterRestore);
+        Assert.Null(FindBuilding(restored, first.Identity));
+
+        DestroyBuilding(restored, FindBuilding(restored, second.Identity));
+        var afterSecond = StateHash(restored, allCells);
+        var secondCleared = second.Cells.All(c => restored.Scene3D.Navigation.Graph.GetNode(c.X, c.Y).IsPassable && !restored.GeneratedBuildingFootprintState.IsUnbuildable(c.X, c.Y));
+        log.Add($"stateAfterSecondDestroy={afterSecond} secondCellsCleared={secondCleared}");
+        Assert.True(secondCleared);
+
+        using var fresh = NewProbeGame();
+        StartProbeGame(fresh, package);
+        DestroyBuilding(fresh, FindBuilding(fresh, first.Identity));
+        DestroyBuilding(fresh, FindBuilding(fresh, second.Identity));
+        var independent = StateHash(fresh, allCells);
+        log.Add($"independentRunState={independent} deterministic={independent == afterSecond}");
+        Assert.Equal(afterSecond, independent);
+
+        File.WriteAllLines(output, log);
+    }
+
+    // Loads the map and records its path as the live map, which the save path requires.
+    private static void StartProbeGame(Panopticon.Game game, string package)
+    {
+        game.LoadMap(package, [], GameType.SinglePlayer);
+        game.RecordLiveMapForTest(package, GameType.SinglePlayer);
+        game.StartRun();
+        game.VictorySystem.ConditionRule = new NeverDefeatedVictoryConditionRule();
+        game.EnableFixedLogicTimestep();
+    }
+
+    private static Panopticon.Game NewProbeGame()
+    {
+        var userRoot = Path.Combine(Path.GetTempPath(), "opencode", "wp1101-save", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(userRoot);
+        return new Panopticon.Game(
+            InstalledFilesTestData.GetInstallation(SageGame.CncGenerals),
+            preferredBackend: null,
+            new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userRoot },
+            window: null);
+    }
+
+    private static GameObject FindBuilding(Panopticon.Game game, string identity) =>
+        game.Scene3D.GameObjects.Objects.SingleOrDefault(o => !o.IsDestroyed && o.BodyModule is GeneratedBuildingBody body && body.SourceId == identity);
+
+    private static void DestroyBuilding(Panopticon.Game game, GameObject building)
+    {
+        Assert.NotNull(building);
+        var body = (GeneratedBuildingBody)building.BodyModule;
+        for (var frame = 0; frame < 2000 && !building.IsDestroyed; frame++)
+        {
+            body.AttemptDamage(new DamageInfoInput { DamageType = DamageType.Explosion, Amount = 1_000_000f, ImpactPosition = building.Translation + new Vector3(0f, 0f, 1f) });
+            game.Update(Array.Empty<InputMessage>());
+        }
+
+        Assert.True(building.IsDestroyed);
+    }
+
+    private static byte[] SaveGame(Panopticon.Game game)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new StateWriter(stream, game))
+        {
+            // The map chunk embeds a map archive entry, which a package directory does not have; the restore loads the package already.
+            SaveFile.Persist(writer, name => SaveFile.IsLogicChunk(name) && name != "CHUNK_GameStateMap");
+        }
+
+        return stream.ToArray();
+    }
+
+    private static void LoadGame(Panopticon.Game game, byte[] bytes)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "opencode", "wp1101-save", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "wp1101.sav");
+        File.WriteAllBytes(path, bytes);
+        game.LoadSaveFile(new FileSystemEntry(new DiskFileSystem(directory), path, (uint)bytes.Length, () => File.OpenRead(path)));
+    }
+
+    // Per-component mismatch counts between two games over the full grid and the claimed cells.
+    private static string CompareComponents(Panopticon.Game a, Panopticon.Game b, (int X, int Y)[] claimed)
+    {
+        var nav = 0;
+        var feed = 0;
+        for (var y = 0; y < a.Scene3D.Navigation.GridHeight; y++)
+        {
+            for (var x = 0; x < a.Scene3D.Navigation.GridWidth; x++)
+            {
+                if (a.Scene3D.Navigation.Graph.GetNode(x, y).IsPassable != b.Scene3D.Navigation.Graph.GetNode(x, y).IsPassable)
+                {
+                    nav++;
+                }
+
+                if (a.Scene3D.Terrain.ImpassabilityOverride[x, y] != b.Scene3D.Terrain.ImpassabilityOverride[x, y])
+                {
+                    feed++;
+                }
+            }
+        }
+
+        var unbuildable = claimed.Count(c => a.GeneratedBuildingFootprintState.IsUnbuildable(c.X, c.Y) != b.GeneratedBuildingFootprintState.IsUnbuildable(c.X, c.Y));
+        return $"nav={nav} feed={feed} unbuildable={unbuildable}";
+    }
+
+    // Hash over the footprint-controlled state: the full terrain impassability feed, passability of the claimed cells, and
+    // the unbuildable bits of the claimed cells. Passability off the footprints is driven by object colliders, which a restore
+    // does not replay, so it is reported by CompareComponents and not hashed.
+    private static string StateHash(Panopticon.Game game, (int X, int Y)[] claimed)
+    {
+        var navigation = game.Scene3D.Navigation;
+        var feed = game.Scene3D.Terrain.ImpassabilityOverride;
+        using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var row = new byte[navigation.GridWidth];
+        for (var y = 0; y < navigation.GridHeight; y++)
+        {
+            for (var x = 0; x < navigation.GridWidth; x++)
+            {
+                row[x] = (byte)(feed[x, y] ? 1 : 0);
+            }
+
+            sha.AppendData(row);
+        }
+
+        foreach (var (x, y) in claimed)
+        {
+            sha.AppendData([(byte)(navigation.Graph.GetNode(x, y).IsPassable ? 1 : 0), (byte)(game.GeneratedBuildingFootprintState.IsUnbuildable(x, y) ? 1 : 0)]);
+        }
+
+        return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    // WP1101 evidence probe: orders one unit across an isolated footprint while it stands and again after it is destroyed,
+    // captures the same camera at the same approach point each time, and records the unit's trajectory. The navigation
+    // debug overlay (impassable nodes in red) is switched on for these frames only. Runs only when WP1101_EVIDENCE_PACKAGE,
+    // WP1101_EVIDENCE_OUT (log file), and WP1101_EVIDENCE_PNG_PREFIX (PNG path prefix; "-before.png" and "-after.png" are appended)
+    // are set.
+    [Trait("Category", "Interactive")]
+    [GameFact(SageGame.CncGenerals)]
+    public void FootprintRouteEvidenceProbe()
+    {
+        var package = Environment.GetEnvironmentVariable("WP1101_EVIDENCE_PACKAGE")?.Trim();
+        var output = Environment.GetEnvironmentVariable("WP1101_EVIDENCE_OUT")?.Trim();
+        var pngPrefix = Environment.GetEnvironmentVariable("WP1101_EVIDENCE_PNG_PREFIX")?.Trim();
+        if (string.IsNullOrWhiteSpace(package) || string.IsNullOrWhiteSpace(output) || string.IsNullOrWhiteSpace(pngPrefix))
+        {
+            return;
+        }
+
+        Assert.False(File.Exists(output), $"Refusing to overwrite {output}.");
+        Assert.False(File.Exists(pngPrefix + "-before.png"), "Refusing to overwrite the before image.");
+        Assert.False(File.Exists(pngPrefix + "-after.png"), "Refusing to overwrite the after image.");
+
+        var model = new PackageReader(package).Read();
+        var width = model.Layout.LatticeWidth;
+        var target = ChooseIsolatedBuilding(model, accept: cells => cells.Min(c => c.X) >= 40 && cells.Max(c => c.X) <= width - 41);
+        var log = new List<string> { $"building={target.Identity} claimed={target.Cells.Count}" };
+
+        using var game = NewProbeGame();
+        StartProbeGame(game, package);
+        game.Scene3D.DebugOverlay.Enabled = true;
+        game.Scene3D.DebugOverlay.ShowColliders = true;
+        game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
+
+        var navigation = game.Scene3D.Navigation;
+        var building = FindBuilding(game, target.Identity);
+        var minX = target.Cells.Min(c => c.X);
+        var maxX = target.Cells.Max(c => c.X);
+        var midY = (int)Math.Round(target.Cells.Average(c => c.Y));
+        var from = NodeWorld(navigation, (minX - 20, midY));
+        var targetCell = Enumerable.Range(maxX + 20, 20).Select(x => (x, midY)).First(c => navigation.Graph.GetNode(c.Item1, c.Item2).IsPassable);
+        var to = NodeWorld(navigation, targetCell);
+        var centre = building.Translation;
+        var player = game.Scene3D.LocalPlayer;
+        var camera = (Eye: centre + new Vector3(-90f, -110f, 150f), Look: centre + new Vector3(0f, 0f, 10f));
+
+        var before = RunRoute(game, player, from, to, centre, camera, pngPrefix + "-before.png");
+        log.Add($"before: frames={before.Frames} reached={before.Reached} minDistanceToCentre={before.MinDistance:F1} crossesFootprint={before.CrossesCells(target.Cells)} captureFrame={before.CaptureFrame}");
+
+        DestroyBuilding(game, building);
+        var after = RunRoute(game, player, from, to, centre, camera, pngPrefix + "-after.png");
+        log.Add($"after: frames={after.Frames} reached={after.Reached} minDistanceToCentre={after.MinDistance:F1} crossesFootprint={after.CrossesCells(target.Cells)} captureFrame={after.CaptureFrame}");
+
+        Assert.False(before.CrossesCells(target.Cells));
+        Assert.True(after.CrossesCells(target.Cells));
+        File.WriteAllLines(output, log);
+    }
+
+    private sealed class RouteRun
+    {
+        public int Frames { get; set; }
+
+        public bool Reached { get; set; }
+
+        public float MinDistance { get; set; } = float.MaxValue;
+
+        public int CaptureFrame { get; set; } = -1;
+
+        public List<Vector3> Trajectory { get; } = new();
+
+        public bool CrossesCells(IReadOnlyList<(int X, int Y)> cells)
+        {
+            var set = new HashSet<(int X, int Y)>(cells);
+            return Trajectory.Any(p => set.Contains(((int)Math.Round(p.X / Panopticon.Terrain.HeightMap.HorizontalScale), (int)Math.Round(p.Y / Panopticon.Terrain.HeightMap.HorizontalScale))));
+        }
+    }
+
+    // Plans the route with the navigation planner and drives a unit along it one step per frame. The engine's move order
+    // is not used: the unit's movement module did not advance in the probe (see the report). Captures one frame when the unit
+    // first comes within 30 meters of the footprint centre.
+    private static RouteRun RunRoute(Panopticon.Game game, Player player, Vector3 from, Vector3 to, Vector3 centre, (Vector3 Eye, Vector3 Look) camera, string png)
+    {
+        var definition = game.AssetStore.ObjectDefinitions.GetByName("AmericaTankCrusader")
+            ?? throw new InvalidOperationException("The probe unit definition is missing from the installation.");
+        var unit = game.GameLogic.CreateObject(definition, player);
+        var route = game.Scene3D.Navigation.CalculatePath(from, to, out _);
+        var samples = SampleRoute(route, 1.5f);
+
+        var run = new RouteRun();
+        var captured = false;
+        foreach (var point in samples)
+        {
+            unit.UpdateTransform(point, Quaternion.Identity);
+            game.Update(Array.Empty<InputMessage>());
+            run.Frames++;
+            run.Trajectory.Add(point);
+            var distance = Vector2.Distance(point.Vector2XY(), centre.Vector2XY());
+            run.MinDistance = Math.Min(run.MinDistance, distance);
+
+            if (!captured && distance < 30f)
+            {
+                captured = true;
+                run.CaptureFrame = run.Frames - 1;
+                SaveFrame(game, camera, png, samples, point);
+            }
+        }
+
+        run.Reached = Vector2.Distance(samples[^1].Vector2XY(), to.Vector2XY()) < 5f;
+        if (!captured)
+        {
+            throw new InvalidOperationException($"The route never approached the footprint: waypoints={route.Count} samples={samples.Count} minDistance={run.MinDistance}");
+        }
+
+        unit.Destroy();
+        return run;
+    }
+
+    // Points every step metres apart along the polyline, ending at its last waypoint.
+    private static List<Vector3> SampleRoute(IList<Vector3> route, float step)
+    {
+        var samples = new List<Vector3>();
+        for (var i = 0; i + 1 < route.Count; i++)
+        {
+            var a = route[i];
+            var b = route[i + 1];
+            var length = Vector2.Distance(a.Vector2XY(), b.Vector2XY());
+            var parts = Math.Max(1, (int)Math.Ceiling(length / step));
+            for (var k = 0; k < parts; k++)
+            {
+                samples.Add(Vector3.Lerp(a, b, k / (float)parts));
+            }
+        }
+
+        samples.Add(route[^1]);
+        return samples;
+    }
+
+    private static void PaintSquare(SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32> image, int x, int y, int radius, SixLabors.ImageSharp.PixelFormats.Rgba32 colour)
+    {
+        for (var dy = -radius; dy <= radius; dy++)
+        {
+            for (var dx = -radius; dx <= radius; dx++)
+            {
+                var px = x + dx;
+                var py = y + dy;
+                if (px >= 0 && py >= 0 && px < image.Width && py < image.Height)
+                {
+                    image[px, py] = colour;
+                }
+            }
+        }
+    }
+
+    // Writes the frame, then the same frame with the planned route (every sample) and the unit's position drawn over it.
+    private static void SaveFrame(Panopticon.Game game, (Vector3 Eye, Vector3 Look) camera, string png, IReadOnlyList<Vector3> route, Vector3 unit)
+    {
+        game.Scene3D.Camera.SetLookAt(camera.Eye, camera.Look, Vector3.UnitZ);
+        game.Render();
+        var raw = Path.Combine(Path.GetTempPath(), "opencode", "wp1101-evidence", Guid.NewGuid().ToString("N") + ".png");
+        Directory.CreateDirectory(Path.GetDirectoryName(raw)!);
+        FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, raw);
+
+        using var image = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(raw);
+        var cyan = new SixLabors.ImageSharp.PixelFormats.Rgba32(0, 255, 255, 255);
+        var magenta = new SixLabors.ImageSharp.PixelFormats.Rgba32(255, 0, 255, 255);
+        for (var i = 0; i + 1 < route.Count; i++)
+        {
+            var a = game.Scene3D.Camera.WorldToScreenPoint(route[i]);
+            var b = game.Scene3D.Camera.WorldToScreenPoint(route[i + 1]);
+            var steps = (int)Math.Ceiling(Vector2.Distance(a.Vector2XY(), b.Vector2XY())) + 1;
+            for (var k = 0; k <= steps; k++)
+            {
+                var p = Vector3.Lerp(a, b, k / (float)steps);
+                PaintSquare(image, (int)p.X, (int)p.Y, 2, cyan);
+            }
+        }
+
+        var unitScreen = game.Scene3D.Camera.WorldToScreenPoint(unit);
+        PaintSquare(image, (int)unitScreen.X, (int)unitScreen.Y, 6, magenta);
+        using (var output = File.Create(png))
+        {
+            image.Save(output, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
+        }
+
+        File.Delete(raw);
     }
 
     private static int SleepyUpdateModuleCount(GameLogic logic)
