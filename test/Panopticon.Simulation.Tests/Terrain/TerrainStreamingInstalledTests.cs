@@ -292,7 +292,7 @@ public sealed class TerrainStreamingInstalledTests
         }
     }
 
-    private static string CreatePlayable4096DirectoryPackage(string tempDir)
+    internal static string CreatePlayable4096DirectoryPackage(string tempDir)
     {
         var packagePath = Path.Combine(tempDir, "streaming-4096-package");
         var heights = new ushort[LatticeSize, LatticeSize];

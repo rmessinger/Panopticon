@@ -566,7 +566,7 @@ public sealed class Terrain : DisposableBase
     {
         if (_streaming)
         {
-            _streamer.ForgetIntersecting(_dirtyRegions.LatticeBounds(coordinate), HeightMap.Width, HeightMap.Height);
+            _streamer.MarkStaleIntersecting(_dirtyRegions.LatticeBounds(coordinate), HeightMap.Width, HeightMap.Height);
             return;
         }
 
