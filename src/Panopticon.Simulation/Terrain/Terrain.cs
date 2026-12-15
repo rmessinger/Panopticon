@@ -81,8 +81,10 @@ public sealed class Terrain : DisposableBase
 
     public HeightMap HeightMap { get; }
 
+    private const int MaxPendingRoadBounds = 64;
+
     private readonly TerrainDirtyRegionQueue _dirtyRegions;
-    private readonly TerrainDirtyRegionQueue _roadDirtyRegions;
+    private readonly List<RectangleF> _pendingRoadBounds = new();
 
     internal int DirtyRegionCount => _dirtyRegions.Count;
 
@@ -129,7 +131,6 @@ public sealed class Terrain : DisposableBase
 
         HeightMap = terrainLogic.HeightMap;
         _dirtyRegions = CreateDirtyRegionQueue(HeightMap);
-        _roadDirtyRegions = CreateDirtyRegionQueue(HeightMap);
         terrainLogic.HeightsChanged += OnHeightsChanged;
         AddDisposeAction(() => terrainLogic.HeightsChanged -= OnHeightsChanged);
 
@@ -425,14 +426,47 @@ public sealed class Terrain : DisposableBase
 
     internal void OnHeightsChanged(Rectangle latticeBounds)
     {
-        InvalidateAndEnqueue(ToWorldBounds(latticeBounds), latticeBounds);
-        _roadDirtyRegions.Enqueue(latticeBounds);
+        var worldBounds = ToWorldBounds(latticeBounds);
+        InvalidateAndEnqueue(worldBounds, latticeBounds);
+        AddPendingRoadBounds(worldBounds);
+    }
+
+    /// <summary>
+    /// Keeps the exact changed bounds for road refresh. Past <see cref="MaxPendingRoadBounds"/> entries the
+    /// list collapses to one union, so headless hosts that never drain stay bounded.
+    /// </summary>
+    private void AddPendingRoadBounds(RectangleF worldBounds)
+    {
+        if (_pendingRoadBounds.Count >= MaxPendingRoadBounds)
+        {
+            var union = _pendingRoadBounds[0];
+            foreach (var pending in _pendingRoadBounds)
+            {
+                union = Union(union, pending);
+            }
+
+            _pendingRoadBounds.Clear();
+            _pendingRoadBounds.Add(union);
+        }
+
+        _pendingRoadBounds.Add(worldBounds);
+    }
+
+    private static RectangleF Union(RectangleF a, RectangleF b)
+    {
+        var left = MathF.Min(a.Left, b.Left);
+        var top = MathF.Min(a.Top, b.Top);
+        var right = MathF.Max(a.Right, b.Right);
+        var bottom = MathF.Max(a.Bottom, b.Bottom);
+
+        return new RectangleF(left, top, right - left, bottom - top);
     }
 
     private void InvalidateAndEnqueue(in RectangleF worldBounds, Rectangle latticeBounds)
     {
         _decalRenderer.Invalidate(worldBounds);
         _overlayRenderer?.Invalidate(worldBounds);
+        _shadowDecalRenderer.Invalidate(worldBounds);
         if (_streaming)
         {
             _heightRangeProvider.Invalidate(latticeBounds);
@@ -455,8 +489,9 @@ public sealed class Terrain : DisposableBase
     {
         _decalRenderer?.Invalidate();
         _overlayRenderer?.Invalidate();
+        _shadowDecalRenderer.Invalidate();
         _dirtyRegions.Clear();
-        _roadDirtyRegions.Clear();
+        _pendingRoadBounds.Clear();
         if (_streaming)
         {
             _heightRangeProvider.Clear();
@@ -592,16 +627,14 @@ public sealed class Terrain : DisposableBase
 
     private void RefreshRoadBounds()
     {
-        var changed = new List<RectangleF>();
-        foreach (var coordinate in _roadDirtyRegions.Drain(Vector3.Zero, int.MaxValue))
+        if (_pendingRoadBounds.Count == 0)
         {
-            changed.Add(ToWorldBounds(_roadDirtyRegions.LatticeBounds(coordinate)));
+            return;
         }
 
-        if (changed.Count > 0)
-        {
-            RoadBoundsRefresh?.Invoke(changed);
-        }
+        var changed = _pendingRoadBounds.ToArray();
+        _pendingRoadBounds.Clear();
+        RoadBoundsRefresh?.Invoke(changed);
     }
 
     private void UpdateStreamedPatches(Camera camera)

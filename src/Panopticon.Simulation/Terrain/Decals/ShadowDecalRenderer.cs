@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Panopticon.Content.Loaders;
 using Panopticon.Graphics;
+using Panopticon.Mathematics;
 using Panopticon.Rendering;
 
 namespace Panopticon.Terrain.Decals;
@@ -14,6 +15,7 @@ internal sealed class ShadowDecalRenderer : DisposableBase
     private readonly RenderBucket _bucket;
     private readonly List<ShadowDecalRenderObject> _objects = new();
     private int _version = -1;
+    private bool _dirty;
 
     internal int MeshBuildCount { get; private set; }
 
@@ -25,10 +27,37 @@ internal sealed class ShadowDecalRenderer : DisposableBase
         _bucket = scene.CreateRenderBucket("ShadowDecals", 4);
     }
 
+    /// <summary>
+    /// Rebuilds the shadow meshes on the next <see cref="Update"/> when any decal footprint intersects the changed world bounds.
+    /// </summary>
+    internal void Invalidate(RectangleF bounds)
+    {
+        var margin = HeightMap.HorizontalScale;
+        foreach (var decal in _store.Entries)
+        {
+            var footprint = new RectangleF(
+                decal.Center.X - decal.HalfExtents.X - margin,
+                decal.Center.Y - decal.HalfExtents.Y - margin,
+                (decal.HalfExtents.X * 2f) + (margin * 2f),
+                (decal.HalfExtents.Y * 2f) + (margin * 2f));
+
+            if (bounds.Intersects(footprint))
+            {
+                _dirty = true;
+                return;
+            }
+        }
+    }
+
+    internal void Invalidate()
+    {
+        _dirty = true;
+    }
+
     internal void Update(GraphicsSettings settings, bool gameDataEnabled)
     {
         _bucket.Visible = IsEnabled(settings, gameDataEnabled);
-        if (!_bucket.Visible || _version == _store.Version)
+        if (!_bucket.Visible || (_version == _store.Version && !_dirty))
         {
             return;
         }
@@ -57,6 +86,7 @@ internal sealed class ShadowDecalRenderer : DisposableBase
         }
 
         _version = _store.Version;
+        _dirty = false;
         MeshBuildCount++;
     }
 

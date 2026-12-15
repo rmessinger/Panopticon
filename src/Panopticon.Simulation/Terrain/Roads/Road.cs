@@ -15,15 +15,22 @@ namespace Panopticon.Terrain.Roads;
 
 public sealed class Road : RenderObject
 {
-    private readonly DeviceBuffer _vertexBuffer;
+    private readonly GraphicsDevice _graphicsDevice;
+    private readonly HeightMap _heightMap;
+    private readonly RoadNetwork _network;
 
-    private readonly DeviceBuffer _indexBuffer;
-    private readonly uint _numIndices;
+    private DeviceBuffer _vertexBuffer;
+
+    private DeviceBuffer _indexBuffer;
+    private uint _numIndices;
 
     private readonly Material _material;
 
+    private Vector3[] _positions;
+    private AxisAlignedBoundingBox _boundingBox;
+
 #if DEBUG
-    private readonly List<(Vector3 start, Vector3 end)> _debugLines;
+    private List<(Vector3 start, Vector3 end)> _debugLines;
 #endif
 
     public override string DebugName { get; }
@@ -33,7 +40,11 @@ public sealed class Road : RenderObject
 
     public override MaterialPass MaterialPass { get; }
 
-    public override AxisAlignedBoundingBox BoundingBox { get; }
+    public override AxisAlignedBoundingBox BoundingBox => _boundingBox;
+
+    internal int MeshBuildCount { get; private set; }
+
+    internal IReadOnlyList<Vector3> Positions => _positions;
 
     internal Road(
         AssetLoadContext loadContext,
@@ -43,30 +54,65 @@ public sealed class Road : RenderObject
         Template = network.Template;
         DebugName = $"Road_{network.Template.Name}";
 
+        _graphicsDevice = loadContext.GraphicsDevice;
+        _heightMap = heightMap;
+        _network = network;
+
+        _material = loadContext.ShaderResources.Road.GetMaterial(network.Template.Texture.Value);
+
+        MaterialPass = new MaterialPass(_material, null);
+
+        Build();
+    }
+
+    /// <summary>
+    /// Regenerates the mesh from the current heights and replaces the GPU buffers. The old buffers are
+    /// retired once the device is idle.
+    /// </summary>
+    internal void Rebuild()
+    {
+        RemoveToDispose(_vertexBuffer);
+        _graphicsDevice.DisposeWhenIdle(_vertexBuffer);
+
+        RemoveToDispose(_indexBuffer);
+        _graphicsDevice.DisposeWhenIdle(_indexBuffer);
+
+        Build();
+    }
+
+    /// <summary>True when the road's world-XY footprint overlaps any of the bounds.</summary>
+    internal bool Intersects(IReadOnlyList<RectangleF> bounds)
+    {
+        var min = BoundingBox.Min;
+        var max = BoundingBox.Max;
+
+        return bounds.Any(rect =>
+            rect.Left < max.X && min.X < rect.Right && rect.Top < max.Y && min.Y < rect.Bottom);
+    }
+
+    private void Build()
+    {
         var vertices = new List<RoadShaderResources.RoadVertex>();
         var indices = new List<ushort>();
 
-        foreach (var segment in network.Segments.OrderBy(s => s.Type))
+        foreach (var segment in _network.Segments.OrderBy(s => s.Type))
         {
-            var mesher = segment.CreateMesher(network.Template);
-            mesher.GenerateMesh(heightMap, vertices, indices);
+            var mesher = segment.CreateMesher(_network.Template);
+            mesher.GenerateMesh(_heightMap, vertices, indices);
         }
 
-        BoundingBox = AxisAlignedBoundingBox.CreateFromPoints(vertices.Select(x => x.Position));
+        _positions = vertices.Select(x => x.Position).ToArray();
+        _boundingBox = AxisAlignedBoundingBox.CreateFromPoints(_positions);
 
-        _vertexBuffer = AddDisposable(loadContext.GraphicsDevice.CreateStaticBuffer(
+        _vertexBuffer = AddDisposable(_graphicsDevice.CreateStaticBuffer(
             vertices.ToArray(),
             BufferUsage.VertexBuffer));
 
         _numIndices = (uint)indices.Count;
 
-        _indexBuffer = AddDisposable(loadContext.GraphicsDevice.CreateStaticBuffer(
+        _indexBuffer = AddDisposable(_graphicsDevice.CreateStaticBuffer(
             indices.ToArray(),
             BufferUsage.IndexBuffer));
-
-        _material = loadContext.ShaderResources.Road.GetMaterial(network.Template.Texture.Value);
-
-        MaterialPass = new MaterialPass(_material, null);
 
 #if DEBUG
         _debugLines = new List<(Vector3 start, Vector3 end)>();
@@ -82,6 +128,8 @@ public sealed class Road : RenderObject
         }
 
 #endif
+
+        MeshBuildCount++;
     }
 
     public override void Render(CommandList commandList)
