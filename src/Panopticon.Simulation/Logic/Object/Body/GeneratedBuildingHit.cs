@@ -13,7 +13,7 @@ public readonly record struct GeneratedBuildingHit(Vector3? ImpactPosition, floa
         persister.PersistBoolean(ref hasImpact, "HasImpactPosition");
 
         var impact = hit.ImpactPosition ?? Vector3.Zero;
-        persister.PersistVector3(ref impact, "ImpactPosition");
+        persister.PersistLengthVector3(ref impact, "ImpactPosition");
 
         var amount = hit.Amount;
         persister.PersistSingle(ref amount, "Amount");
