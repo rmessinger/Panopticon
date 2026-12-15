@@ -16,4 +16,10 @@ public enum TerrainMaskFlags : byte
 
     /// <summary>Slope, region rules, or the playable-area exterior marked the sample unbuildable.</summary>
     Unbuildable = 2,
+
+    /// <summary>Non-building baseline: the Impassable bit before building footprints were stamped. Payload masks only.</summary>
+    BaselineImpassable = 4,
+
+    /// <summary>Non-building baseline: the Unbuildable bit before building footprints were stamped. Payload masks only.</summary>
+    BaselineUnbuildable = 8,
 }

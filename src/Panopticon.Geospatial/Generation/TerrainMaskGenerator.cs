@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Threading;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
@@ -156,6 +158,74 @@ public static class TerrainMaskGenerator
 
             return null;
         }
+    }
+
+    /// <summary>
+    /// Combines a final mask with the non-building baseline: final bits in 0 and 1, baseline bits in 2 and 3.
+    /// Both chunks must describe the same chunk.
+    /// </summary>
+    internal static TerrainMaskChunk WithBaseline(TerrainMaskChunk final, TerrainMaskChunk baseline)
+    {
+        ArgumentNullException.ThrowIfNull(final);
+        ArgumentNullException.ThrowIfNull(baseline);
+        if (final.ChunkX != baseline.ChunkX || final.ChunkY != baseline.ChunkY)
+        {
+            throw new ArgumentException("The baseline chunk must describe the same chunk as the final mask.", nameof(baseline));
+        }
+
+        var finalFlags = final.Flags.Span;
+        var baselineFlags = baseline.Flags.Span;
+        var combined = new byte[finalFlags.Length];
+        for (var i = 0; i < combined.Length; i++)
+        {
+            var baselineBits = (baselineFlags[i] & BothBits) << 2;
+            combined[i] = (byte)((finalFlags[i] & BothBits) | baselineBits);
+        }
+
+        return new TerrainMaskChunk(final.ChunkX, final.ChunkY, combined);
+    }
+
+    /// <summary>
+    /// Global lattice nodes whose sample point lies inside the footprint, by the same containment rule as
+    /// <see cref="Generate"/>. Used to attribute a building's sample-coverage mask cells; nodes are clipped to
+    /// [0, latticeWidth) by [0, latticeHeight).
+    /// </summary>
+    public static IReadOnlyList<(int X, int Y)> FootprintSampleCells(GeoPolygon footprint, int latticeWidth, int latticeHeight)
+    {
+        ArgumentNullException.ThrowIfNull(footprint);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(latticeWidth);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(latticeHeight);
+
+        var diagnostics = new GeoDiagnosticBag();
+        var context = new MaskContext(0, 0, diagnostics, new GeospatialImportLimits(), CancellationToken.None);
+        const string description = "a building footprint";
+        if (!TryPreparePolygon(footprint, context, TerrainMaskDiagnosticCodes.TerrainMaskRegionInvalid, description, out var rings, out var originX, out var originY, out var worldMinX, out var worldMinY, out var worldMaxX, out var worldMaxY))
+        {
+            throw new InvalidDataException($"Building footprint cannot be rasterized: {string.Join("; ", diagnostics.Items.Select(d => d.Message))}");
+        }
+
+        var cells = new List<(int X, int Y)>();
+        if (!TryGetLatticeRange(worldMinX, worldMinY, worldMaxX, worldMaxY, 0, 0, latticeWidth - 1, latticeHeight - 1, out var gxMin, out var gyMin, out var gxMax, out var gyMax))
+        {
+            return cells;
+        }
+
+        var spacing = (double)ChunkLayout.SampleSpacingGameUnits;
+        var probe = new Coordinate();
+        for (var gy = gyMin; gy <= gyMax; gy++)
+        {
+            for (var gx = gxMin; gx <= gxMax; gx++)
+            {
+                probe.X = (gx * spacing) - originX;
+                probe.Y = (gy * spacing) - originY;
+                if (Contains(rings, probe, context, TerrainMaskDiagnosticCodes.TerrainMaskRegionInvalid, description))
+                {
+                    cells.Add((gx, gy));
+                }
+            }
+        }
+
+        return cells;
     }
 
     private static bool IsValidThreshold(double degrees) => degrees >= 0d && degrees <= 90d;

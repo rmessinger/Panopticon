@@ -31,7 +31,7 @@ internal static class PayloadChunkCodec
     /// <summary>Shared terrain overlap samples per seam: previous stored 128..130 vs next 0..2.</summary>
     private const int TerrainSeamSamples = (2 * ChunkLayout.ApronSamplesPerSide) + 1;
 
-    private const byte DefinedMaskBits = (byte)(TerrainMaskFlags.Impassable | TerrainMaskFlags.Unbuildable);
+    private const byte DefinedMaskBits = (byte)(TerrainMaskFlags.Impassable | TerrainMaskFlags.Unbuildable | TerrainMaskFlags.BaselineImpassable | TerrainMaskFlags.BaselineUnbuildable);
 
     private const int PngSignatureBytes = 8;
 

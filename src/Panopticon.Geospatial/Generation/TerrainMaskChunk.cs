@@ -13,7 +13,7 @@ namespace Panopticon.Geospatial.Generation;
 /// </summary>
 public sealed class TerrainMaskChunk
 {
-    private static readonly byte DefinedBits = (byte)(TerrainMaskFlags.Impassable | TerrainMaskFlags.Unbuildable);
+    private static readonly byte DefinedBits = (byte)(TerrainMaskFlags.Impassable | TerrainMaskFlags.Unbuildable | TerrainMaskFlags.BaselineImpassable | TerrainMaskFlags.BaselineUnbuildable);
 
     private readonly byte[] _flags;
 
