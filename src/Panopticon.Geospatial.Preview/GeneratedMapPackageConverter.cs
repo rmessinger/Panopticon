@@ -71,7 +71,8 @@ public static class GeneratedMapPackageConverter
         IReadOnlyList<RoadRule>? roadRules = null,
         string? buildingTexturesDirectory = null,
         bool buildingKit = false,
-        IReadOnlyList<TerrainOverlayRule>? terrainOverlayRules = null)
+        IReadOnlyList<TerrainOverlayRule>? terrainOverlayRules = null,
+        bool buildingStructures = true)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
@@ -197,7 +198,7 @@ public static class GeneratedMapPackageConverter
         // Buildings consume the same original emissions as BuildVectorLayers, before
         // provenance dedupe, so one source part mapped into several mask features still
         // yields one building part.
-        var (buildings, buildingDiagnostics, buildingConflicts, kitSummary) = GeneratedBuildingBuilder.Build(sourceFeatures, grid, chunks, buildingKit);
+        var (buildings, buildingDiagnostics, buildingConflicts, kitSummary) = GeneratedBuildingBuilder.Build(sourceFeatures, grid, chunks, buildingKit, buildingStructures);
 
         if (buildingConflicts.Count > 0)
         {

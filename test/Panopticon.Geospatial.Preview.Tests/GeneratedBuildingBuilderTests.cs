@@ -34,7 +34,7 @@ public sealed class GeneratedBuildingBuilderTests
         using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
         var target = Path.Combine(scratch.Root, "package");
 
-        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap(), buildingStructures: false);
 
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         var building = Assert.Single(result.Model!.Buildings!.Buildings);
@@ -179,7 +179,7 @@ public sealed class GeneratedBuildingBuilderTests
         using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
         var target = Path.Combine(scratch.Root, "package");
 
-        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap(), buildingStructures: false);
 
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         var byFeature = result.Model!.Buildings!.Buildings.ToDictionary(building => building.FeatureId);
@@ -373,7 +373,7 @@ public sealed class GeneratedBuildingBuilderTests
         using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
         var target = Path.Combine(scratch.Root, "package");
 
-        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap(), buildingStructures: false);
 
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         var building = Assert.Single(result.Model!.Buildings!.Buildings);
@@ -429,7 +429,7 @@ public sealed class GeneratedBuildingBuilderTests
         using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
         var target = Path.Combine(scratch.Root, "package");
 
-        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap(), buildingStructures: false);
 
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         var building = Assert.Single(result.Model!.Buildings!.Buildings);
