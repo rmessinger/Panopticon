@@ -631,6 +631,8 @@ Propagation: `GeneratedBuildingIntegrityService` ticks from `GameLogic.Update`. 
 
 Events: `SectionCollapsed` is raised per collapse. `BuildingDestroyed` is raised once, before the object leaves the scene through `GameObject.Destroy`.
 
+Visibility: `GeneratedBuildingRenderer` indexes each building's triangle ranges at construction: the part ranges and the range of each section, resolved through the section id to its part and chunk. A collapsed section or a destroyed building zeroes its ranges in the segment index buffer. Zero-index triangles are degenerate and rasterize nothing in the opaque and shadow passes. Each segment keeps one draw item per pass, and an update writes only the affected range. `Game` subscribes to `SectionCollapsed`, `BuildingDestroyed`, and object destruction, so buildings without a structure hide when their object is removed. After a save or checkpoint restore, `GeneratedBuildingVisibility.Synchronize` rebuilds visibility from the live objects and their section states; events are not replayed. On the Sedan package, one section update measured a median of 0.004 ms (Release probe, five runs), and the render median stayed within run-to-run noise of the base.
+
 Persistence: body version 2 stores element strengths, support flags, section states, and pending sections. Version 1 saves read the hit list and discard it, so their structures start at full strength.
 
 Model: `BuildingIntegrityModel` has no engine dependency. Headless callers construct it from a `BuildingStructure` (see `GeneratedBuildingCollapseScenario` in ReplaySketch.Core).

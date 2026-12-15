@@ -11,6 +11,7 @@ using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Cameras;
+using Panopticon.Graphics.Rendering;
 using Panopticon.Input;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
@@ -31,6 +32,15 @@ public sealed class GeneratedBuildingObjectSedanProbe
     private const int WarmTicks = 30;
     private const int MeasuredTicks = 120;
     private const int PackageReads = 5;
+
+    // WP1100: section hides timed in turn on standing buildings, and renders after destruction.
+    private const int SegmentUpdateSamples = 200;
+    private const int PostDestructionRenders = 60;
+
+    // WP1100 GIF capture: one load per wave, frames after every collapse change and after destruction.
+    private const float GifLoadAmount = 40f;
+    private const int GifPostDestructionFrames = 6;
+    private const int GifTickLimit = 5000;
 
     // WP1166: loads applied to distinct buildings and repeated on one, and the cascade budget.
     private const int FirstLoadSamples = 50;
@@ -110,6 +120,8 @@ public sealed class GeneratedBuildingObjectSedanProbe
             }
         }
 
+        var segmentUpdateMs = MeasureSegmentUpdates(game, buildingObjects);
+
         var target = ChooseVisibleBuilding(game, buildingObjects, CaptureOffset);
         var attacker = game.PlayerManager.NeutralPlayer;
         attacker.SelectUnits(new[] { target });
@@ -167,6 +179,15 @@ public sealed class GeneratedBuildingObjectSedanProbe
             }
         }
 
+        var postDestructionMs = new double[PostDestructionRenders];
+        for (var i = 0; i < PostDestructionRenders; i++)
+        {
+            game.Scene3D.Camera.SetLookAt(camera.Eye, camera.Look, Vector3.UnitZ);
+            var start = Stopwatch.GetTimestamp();
+            game.Render();
+            postDestructionMs[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
         var captureCamera = CameraFor(target, CaptureOffset);
         game.Scene3D.Camera.SetLookAt(captureCamera.Eye, captureCamera.Look, Vector3.UnitZ);
         var camera3D = game.Scene3D.Camera;
@@ -213,6 +234,11 @@ public sealed class GeneratedBuildingObjectSedanProbe
             renderMeanMs = Mean(renderMs),
             renderMedianMs = Median(renderMs),
             renderP95Ms = Percentile(renderMs, 0.95),
+            segmentUpdateSamples = segmentUpdateMs.Length,
+            segmentUpdateMeanMs = segmentUpdateMs.Length > 0 ? Mean(segmentUpdateMs) : 0d,
+            segmentUpdateMedianMs = segmentUpdateMs.Length > 0 ? Median(segmentUpdateMs) : 0d,
+            renderAfterDestructionMeanMs = Mean(postDestructionMs),
+            renderAfterDestructionMedianMs = Median(postDestructionMs),
             structuredBuildings = buildingObjects.Count(b => ((GeneratedBuildingBody)b.BodyModule).IntegritySectionCount > 0),
             loadFirstPerBuildingMeanMs = loadFirstMs.Count > 0 ? Mean(loadFirstMs.ToArray()) : 0d,
             loadFirstSamples = loadFirstMs.Count,
@@ -238,6 +264,112 @@ public sealed class GeneratedBuildingObjectSedanProbe
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
         File.WriteAllText(output, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
     }
+
+    // WP1100 evidence: frames of one Sedan building losing sections and then disappearing. Runs only when WP1100_GIF_FRAMES
+    // names a directory that does not exist yet and WP1098_PROBE_PACKAGE names the package. Frames are PNGs named by index;
+    // the state file lists each captured frame with its collapsed count.
+    [Trait("Category", "Interactive")]
+    [GameFact(SageGame.CncGenerals)]
+    public void DestructionFrames()
+    {
+        var package = Environment.GetEnvironmentVariable("WP1098_PROBE_PACKAGE")?.Trim();
+        var frames = Environment.GetEnvironmentVariable("WP1100_GIF_FRAMES")?.Trim();
+        if (string.IsNullOrWhiteSpace(package) || string.IsNullOrWhiteSpace(frames))
+        {
+            return;
+        }
+
+        Assert.False(Directory.Exists(frames), $"Refusing to overwrite {frames}.");
+        Directory.CreateDirectory(frames);
+
+        var userRoot = Path.Combine(Path.GetTempPath(), "opencode", "wp1100-gif", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(userRoot);
+        using var game = new Panopticon.Game(
+            InstalledFilesTestData.GetInstallation(SageGame.CncGenerals),
+            preferredBackend: null,
+            new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userRoot },
+            window: null);
+
+        game.LoadMap(package, [], GameType.SinglePlayer);
+        game.EnableFixedLogicTimestep();
+        game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
+
+        var buildingObjects = game.Scene3D.GameObjects.Objects.Where(o => o.BodyModule is GeneratedBuildingBody).ToList();
+        for (var i = 0; i < WarmTicks; i++)
+        {
+            game.Update(Array.Empty<InputMessage>());
+        }
+
+        var target = ChooseVisibleBuilding(game, buildingObjects, CaptureOffset);
+        var body = (GeneratedBuildingBody)target.BodyModule;
+        var camera = CameraFor(target, CaptureOffset);
+        var log = new List<string>();
+        var collapsed = CollapsedCount(body);
+
+        void Capture(string label)
+        {
+            game.Scene3D.Camera.SetLookAt(camera.Eye, camera.Look, Vector3.UnitZ);
+            game.Render();
+            var index = log.Count;
+            FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, Path.Combine(frames, $"frame-{index:0000}.png"));
+            log.Add($"{index:0000}|{label}|collapsed={CollapsedCount(body)}|destroyed={target.IsDestroyed}");
+        }
+
+        Capture("intact");
+        Capture("intact");
+
+        for (var tick = 0; tick < GifTickLimit && !target.IsDestroyed; tick++)
+        {
+            if (!body.HasIntegrityWork)
+            {
+                body.AttemptDamage(ProbeLoad(target, GifLoadAmount));
+            }
+
+            game.Update(Array.Empty<InputMessage>());
+            var now = CollapsedCount(body);
+            if (now != collapsed || target.IsDestroyed)
+            {
+                collapsed = now;
+                Capture(target.IsDestroyed ? "destroyed" : "collapsed");
+            }
+        }
+
+        Assert.True(target.IsDestroyed, "The building did not reach destruction within the tick limit.");
+        for (var i = 0; i < GifPostDestructionFrames; i++)
+        {
+            Capture("after-destruction");
+        }
+
+        File.WriteAllLines(Path.Combine(frames, "state.txt"), log);
+    }
+
+    private static int CollapsedCount(GeneratedBuildingBody body) =>
+        Enumerable.Range(0, body.IntegritySectionCount).Count(s => body.GetSectionState(s) == GeneratedSectionState.Collapsed);
+
+    // Hides one section per sampled building, timing each index update, then restores every range.
+    private static double[] MeasureSegmentUpdates(Game game, IReadOnlyList<GameObject> buildings)
+    {
+        var renderer = CurrentRenderer(game);
+        var sections = buildings
+            .SelectMany(b => Enumerable.Range(0, ((GeneratedBuildingBody)b.BodyModule).IntegritySectionCount)
+                .Select(s => (Id: ((GeneratedBuildingBody)b.BodyModule).SourceId, Section: s)))
+            .Take(SegmentUpdateSamples)
+            .ToList();
+
+        var ms = new double[sections.Count];
+        for (var i = 0; i < sections.Count; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            renderer.HideSection(sections[i].Id, sections[i].Section);
+            ms[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        renderer.ShowAll();
+        return ms;
+    }
+
+    private static GeneratedBuildingRenderer CurrentRenderer(Game game) =>
+        (GeneratedBuildingRenderer)typeof(Game).GetField("_generatedBuildingRenderer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(game)!;
 
     private static DamageInfoInput ProbeLoad(GameObject building, float amount) => new()
     {
