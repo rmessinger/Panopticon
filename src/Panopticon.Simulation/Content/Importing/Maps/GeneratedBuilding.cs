@@ -26,7 +26,8 @@ public sealed record GeneratedBuilding
         double baseZ,
         double eaveZ,
         IReadOnlyList<BuildingPart> parts,
-        BuildingStructure? structure = null)
+        BuildingStructure? structure = null,
+        IReadOnlyList<BuildingLatticeCell>? claimedCells = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(featureId);
@@ -49,6 +50,7 @@ public sealed record GeneratedBuilding
         EaveZ = eaveZ;
         Parts = parts.ToArray();
         Structure = structure;
+        ClaimedCells = claimedCells?.ToArray();
     }
 
     public string SourceId { get; }
@@ -93,4 +95,10 @@ public sealed record GeneratedBuilding
 
     /// <summary>Pre-computed load-bearing structure; null when the package carries none (document versions 1 and 2).</summary>
     public BuildingStructure? Structure { get; }
+
+    /// <summary>
+    /// Terrain lattice cells whose mask bits this building's footprints stamp (the mask stage's sample rule). Null when the
+    /// package carries none; a building without claims cannot be attributed, so its cells are never released.
+    /// </summary>
+    public IReadOnlyList<BuildingLatticeCell>? ClaimedCells { get; }
 }
