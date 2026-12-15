@@ -62,6 +62,7 @@ public sealed class GeneratedBuildingObjectSedanProbe
         var loadStart = Stopwatch.GetTimestamp();
         game.LoadMap(package, [], GameType.SinglePlayer);
         var loadMs = Stopwatch.GetElapsedTime(loadStart).TotalMilliseconds;
+        game.EnableFixedLogicTimestep();
 
         var objects = game.Scene3D.GameObjects.Objects.ToList();
         var buildingObjects = objects.Where(o => o.BodyModule is GeneratedBuildingBody).ToList();
@@ -119,8 +120,18 @@ public sealed class GeneratedBuildingObjectSedanProbe
         }
 
         var body = (GeneratedBuildingBody)target.BodyModule;
-        var captureCamera = CameraFor(target, new Vector3(-160f, -160f, 140f));
+        attacker.SelectUnits(new[] { target });
+        Assert.True(target.IsSelected);
+        Assert.False(target.IsKindOf(ObjectKinds.HasHealthBar));
+        var captureCamera = CameraFor(target, new Vector3(-250f, -350f, 260f));
         game.Scene3D.Camera.SetLookAt(captureCamera.Eye, captureCamera.Look, Vector3.UnitZ);
+        var screenCenter = game.Scene3D.Camera.WorldToScreenPoint(target.Translation + new Vector3(0f, 0f, 20f));
+        game.Scene3D.SelectionGui.SelectionRectangle = new Rectangle(
+            (int)screenCenter.X - 55,
+            (int)screenCenter.Y - 45,
+            110,
+            90);
+        game.Scene3D.SelectionGui.SelectionBoxVisible = true;
         game.Render();
         if (!string.IsNullOrWhiteSpace(png))
         {
@@ -133,6 +144,7 @@ public sealed class GeneratedBuildingObjectSedanProbe
         {
             buildingObjects = buildingObjects.Count,
             liveObjectList = objects.Count,
+            sleepyUpdateModules = SleepyUpdateModuleCount(game.GameLogic),
             partitionCells = partition.NumCellsX * partition.NumCellsY,
             packageReadMedianMs = Median(readMs),
             mapLoadMs = loadMs,
@@ -156,6 +168,14 @@ public sealed class GeneratedBuildingObjectSedanProbe
     {
         var look = building.Translation + new Vector3(0f, 0f, 20f);
         return (look + offset, look);
+    }
+
+    private static int SleepyUpdateModuleCount(GameLogic logic)
+    {
+        const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var sleepy = typeof(GameLogic).GetField("_sleepyUpdates", Flags)!.GetValue(logic)!;
+        var inner = (System.Collections.IList)sleepy.GetType().GetField("_inner", Flags)!.GetValue(sleepy)!;
+        return inner.Count;
     }
 
     private static double Mean(double[] values) => values.Average();
