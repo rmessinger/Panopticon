@@ -225,6 +225,13 @@ public sealed class PackageReader : IMapReader
             buildingLayers = ReadBuildingLayer(buildingsEntry);
         }
 
+        TerrainOverlayLayerSet? terrainOverlays = null;
+
+        if (manifest.TerrainOverlays is { Count: > 0 } overlayEntries)
+        {
+            terrainOverlays = new TerrainOverlayLayerSet(overlayEntries.Select(overlay => overlay.ToModel()).ToArray());
+        }
+
         if (!manifest.Layout.SampleSpacing.TryToMapQuantity(out var sampleSpacing))
         {
             throw new MapImportException(
@@ -292,7 +299,8 @@ public sealed class PackageReader : IMapReader
             report,
             retainedSections,
             vectorLayers: vectorLayers,
-            buildings: buildingLayers);
+            buildings: buildingLayers,
+            terrainOverlays: terrainOverlays);
 
         var validationDiagnostics = MapInterchangeValidator.Validate(model);
 

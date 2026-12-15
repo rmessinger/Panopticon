@@ -253,6 +253,33 @@ public static class RuntimeBridge
     }
 
     /// <summary>
+    /// Runtime copy of a terrain overlay layer in meters: ring vertices convert by the legacy scale
+    /// at this boundary; ids, materials, and texture bindings are unchanged. Null passes through.
+    /// </summary>
+    public static TerrainOverlayLayerSet? MaterializeTerrainOverlays(TerrainOverlayLayerSet? overlays)
+    {
+        if (overlays is null)
+        {
+            return null;
+        }
+
+        var metersPerGameUnit = UnitConversionPolicy.GeneralsFeetToMeters;
+
+        TerrainOverlayPosition[] ToMeters(IReadOnlyList<TerrainOverlayPosition> ring) =>
+            ring.Select(p => new TerrainOverlayPosition(p.X * metersPerGameUnit, p.Y * metersPerGameUnit)).ToArray();
+
+        return new TerrainOverlayLayerSet(overlays.Overlays
+            .Select(overlay => new TerrainOverlay(
+                overlay.Id,
+                overlay.SourceId,
+                overlay.Material,
+                ToMeters(overlay.OuterRing),
+                overlay.InnerRings?.Select(ring => (IReadOnlyList<TerrainOverlayPosition>)ToMeters(ring)).ToArray(),
+                overlay.Texture))
+            .ToArray());
+    }
+
+    /// <summary>
     /// Builds the navigation impassability feed from chunk core mask bits. Returns false with a
     /// null feed when any chunk lacks masks (heights-only legacy sources); the caller then falls
     /// back to BlendTileData. The Unbuildable bit is carried in the model but deliberately not
