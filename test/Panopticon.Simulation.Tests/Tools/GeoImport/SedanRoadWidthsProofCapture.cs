@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Logic.Map;
@@ -28,6 +29,9 @@ internal static partial class SedanRoadWidthsProofFlow
 {
     private const int FrameSize = 1600;
     private const int ExpectedWaterTriggers = 9;
+
+    // Proof distances are authored in legacy game units; scale to meters at the runtime call sites.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>Accepted polygon terrain overlays (parking and pedestrian) in each package.</summary>
     private const int ExpectedOverlayCount = 24;
@@ -188,7 +192,8 @@ internal static partial class SedanRoadWidthsProofFlow
         foreach (var group in roads.GroupBy(road => road.Template).OrderBy(group => group.Key.Name, StringComparer.Ordinal))
         {
             var template = group.Key;
-            var renderedMeters = template.RoadWidth * template.RoadWidthInTexture * MetersPerGameUnit;
+            // Runtime templates carry RoadWidth in meters.
+            var renderedMeters = template.RoadWidth * template.RoadWidthInTexture;
             string band;
             if (template.BaseTemplate is { } baseTemplate)
             {
@@ -196,7 +201,8 @@ internal static partial class SedanRoadWidthsProofFlow
                 Assert.Equal(widths.RoadWidthInTexture, template.RoadWidthInTexture);
                 var match = widths.Bands.SingleOrDefault(candidate => Math.Abs(candidate.RenderedWidthMeters - renderedMeters) <= RenderedWidthTolerance);
                 Assert.True(match is not null, $"{template.Name} renders {renderedMeters:F4} m, matching no band.");
-                Assert.Equal(LegacyRoadWidths.Units[PavedTemplate] * match!.Scale, template.RoadWidth);
+                // The installed RoadWidth converts to meters at parse time, exactly as ScaleLength does, then scales like the legacy width did.
+                Assert.Equal((float)UnitConversionPolicy.ScaleLength(LegacyRoadWidths.Units[PavedTemplate]) * match!.Scale, template.RoadWidth);
                 band = match.Name;
             }
             else
@@ -206,7 +212,8 @@ internal static partial class SedanRoadWidthsProofFlow
                 band = "installed";
             }
 
-            rows.Add(new { template = template.Name, band, networks = group.Count(), roadWidth = template.RoadWidth, renderedWidthMeters = renderedMeters });
+            // The receipt records widths in legacy game units.
+            rows.Add(new { template = template.Name, band, networks = group.Count(), roadWidth = (float)UnitConversionPolicy.UnscaleLength(template.RoadWidth), renderedWidthMeters = renderedMeters });
         }
 
         Assert.DoesNotContain(roads, road => road.Template.Name == PavedTemplate);
@@ -261,8 +268,8 @@ internal static partial class SedanRoadWidthsProofFlow
                 view.SetPitch(pitch);
             }
 
-            view.SnapHeightAboveGround(shot.Height);
-            view.LookAt(new Vector3(shot.LookAt, 0f));
+            view.SnapHeightAboveGround(shot.Height * S);
+            view.LookAt(new Vector3(shot.LookAt * S, 0f));
             RenderFrames(game);
         }
     }
@@ -321,10 +328,12 @@ internal static partial class SedanRoadWidthsProofFlow
 
         void Mark(Vector2 point)
         {
-            var screen = camera.WorldToScreenPoint(new Vector3(point, GroundHeight(point)));
+            // Segment geometry is in legacy game units; the camera and the terrain are in meters.
+            var ground = point * S;
+            var screen = camera.WorldToScreenPoint(new Vector3(ground, GroundHeight(ground)));
             if (screen.Z is >= 0 and <= 1 && screen.X is >= -64 and <= FrameSize + 64 && screen.Y is >= -64 and <= FrameSize + 64)
             {
-                var half = SplatHalfSize(game, point, GroundHeight, 1f, StripSplatPixels);
+                var half = SplatHalfSize(game, ground, GroundHeight, 1f * S, StripSplatPixels);
                 Splat(mask, (int)MathF.Round(screen.X), (int)MathF.Round(screen.Y), half);
             }
         }
@@ -372,9 +381,10 @@ internal static partial class SedanRoadWidthsProofFlow
         foreach (var trigger in triggers)
         {
             var z = trigger.Points.Select(point => point.Z).Distinct().Single();
-            for (var x = (float)trigger.Points.Min(point => point.X); x <= trigger.Points.Max(point => point.X); x += 1f)
+            // Trigger points are runtime meters; the sampling step is one legacy game unit.
+            for (var x = (float)trigger.Points.Min(point => point.X); x <= trigger.Points.Max(point => point.X); x += 1f * S)
             {
-                for (var y = (float)trigger.Points.Min(point => point.Y); y <= trigger.Points.Max(point => point.Y); y += 1f)
+                for (var y = (float)trigger.Points.Min(point => point.Y); y <= trigger.Points.Max(point => point.Y); y += 1f * S)
                 {
                     var point = new Vector2(x, y);
                     if (!Contains(trigger, point))
@@ -385,7 +395,7 @@ internal static partial class SedanRoadWidthsProofFlow
                     var screen = camera.WorldToScreenPoint(new Vector3(point, z));
                     if (screen.Z is >= 0 and <= 1)
                     {
-                        var half = SplatHalfSize(game, point, _ => z, 1f, WaterSplatPixels);
+                        var half = SplatHalfSize(game, point, _ => z, 1f * S, WaterSplatPixels);
                         Splat(mask, (int)MathF.Round(screen.X), (int)MathF.Round(screen.Y), half);
                     }
                 }
@@ -413,6 +423,7 @@ internal static partial class SedanRoadWidthsProofFlow
         return inside;
     }
 
+    /// <summary>Splat radius from the projected size of a move of <paramref name="offset"/> meters about a runtime ground point in meters.</summary>
     private static int SplatHalfSize(Game game, Vector2 point, Func<Vector2, float> height, float offset, int minimum)
     {
         var camera = game.Scene3D.Camera;
