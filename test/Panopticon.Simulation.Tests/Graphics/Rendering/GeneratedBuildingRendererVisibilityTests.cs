@@ -177,6 +177,87 @@ public sealed class GeneratedBuildingRendererVisibilityTests
         Assert.Equal(new uint[Triangles], ReadTriangleLevels(graphics, index, texCoords));
     }
 
+    // WP1161 fallback: a split over the vertex limit keeps the segment's shared vertices and skips the tint, one warning per
+    // segment. Hiding still works on the original index positions. The limit is lowered through the test seam.
+    [GraphicsFact]
+    public void OversizedSplit_FallsBackToSharedVertices_WithoutTint_AndStillHides()
+    {
+        using var graphics = new TestGraphicsContext();
+        var warnings = new List<string>();
+        var limit = GeneratedBuildingRenderer.SplitVertexLimit;
+        GeneratedBuildingRenderer.SplitVertexLimit = 10; // SharedLayer needs 17 vertices once split.
+        GeneratedBuildingRenderer.TestWarningRaised = warnings.Add;
+        try
+        {
+            using var renderer = CreateRenderer(graphics, SharedLayer(), out var buffers, out var texCoords);
+            var index = Assert.Single(buffers);
+
+            Assert.Single(warnings);
+            Assert.Contains("not damage-tinted", warnings[0]);
+            var shared = new ushort[] { 0, 1, 2, 3, 4, 5, 3, 4, 6, 6, 7, 8, 9, 10, 11, 8, 13, 14 };
+            Assert.Equal(shared, ReadIndices(graphics, index));
+
+            renderer.SetSectionDamageLevel(BuildingA, 0, GeneratedSectionDamageLevel.NearFailure);
+            Assert.Equal(new uint[Triangles], ReadTriangleLevels(graphics, index, texCoords));
+
+            renderer.HideSection(BuildingA, 0);
+            Assert.Equal(new ushort[6].Concat(shared[6..]).ToArray(), ReadIndices(graphics, index));
+
+            renderer.HideBuilding(BuildingB);
+            Assert.Equal(new ushort[6].Concat(shared[6..12]).Concat(new ushort[6]).ToArray(), ReadIndices(graphics, index));
+
+            renderer.ShowAll();
+            Assert.Equal(shared, ReadIndices(graphics, index));
+        }
+        finally
+        {
+            GeneratedBuildingRenderer.SplitVertexLimit = limit;
+            GeneratedBuildingRenderer.TestWarningRaised = null;
+        }
+    }
+
+    // WP1161 fallback: a section whose id names no part is skipped with a warning. The map still loads, the section changes
+    // nothing, and the building's triangles still hide with its parts.
+    [GraphicsFact]
+    public void MalformedSectionId_IsSkippedWithWarning_AndTheBuildingStillHides()
+    {
+        using var graphics = new TestGraphicsContext();
+        var warnings = new List<string>();
+        GeneratedBuildingRenderer.TestWarningRaised = warnings.Add;
+        try
+        {
+            var malformed = Building("src", "A", [new BuildingPart("A#0", Footprint(), 0, 0, [new BuildingMeshRange(0, 0, 12)])], [
+                Section("X/0,0/0", 0, new BuildingMeshRange(0, 0, 6)),
+                Section("A#0/0,0/1", 1, new BuildingMeshRange(0, 6, 6)),
+            ]);
+            var layer = new BuildingLayerSet([malformed, Layer().Buildings.Single(b => b.FeatureId == "B")], [new BuildingMeshChunk(0, 0, [Segment()])]);
+
+            using var renderer = CreateRenderer(graphics, layer, out var buffers, out var texCoords);
+            var index = Assert.Single(buffers);
+
+            Assert.Single(warnings);
+            Assert.Contains("X/0,0/0", warnings[0]);
+
+            // Copies are ordered by section group, so compare against the readback taken before the calls.
+            var before = ReadIndices(graphics, index);
+            renderer.HideSection(BuildingA, 0);
+            renderer.SetSectionDamageLevel(BuildingA, 0, GeneratedSectionDamageLevel.NearFailure);
+            Assert.Equal(before, ReadIndices(graphics, index));
+
+            renderer.SetSectionDamageLevel(BuildingA, 1, GeneratedSectionDamageLevel.NearFailure);
+            Assert.Equal(new uint[] { 0, 0, 2, 2, 0, 0 }, ReadTriangleLevels(graphics, index, texCoords));
+
+            renderer.HideBuilding(BuildingA);
+            var hidden = ReadIndices(graphics, index);
+            Assert.Equal(new ushort[12], hidden[..12]);
+            Assert.Equal(before[12..], hidden[12..]);
+        }
+        finally
+        {
+            GeneratedBuildingRenderer.TestWarningRaised = null;
+        }
+    }
+
     [GraphicsFact]
     public void SectionHide_OutOfRangeIndex_Throws_AndUnknownIdentityIsIgnored()
     {

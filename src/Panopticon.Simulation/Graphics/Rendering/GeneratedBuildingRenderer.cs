@@ -31,6 +31,15 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
     // Render item flag read by FixedFunction.frag: the vertex UV1.x of each triangle carries its damage level.
     private const uint StructuralDamageOverride = 256u;
 
+    private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
+
+    // Vertex limit for a segment's per-section split. A segment over it keeps its shared vertices and skips the tint.
+    // Test-only seam: lowered by tests to force the fallback; the default is the index format limit.
+    internal static int SplitVertexLimit = MaxVerticesPerSegment;
+
+    // Test-only observation point: receives every warning the renderer logs.
+    internal static Action<string> TestWarningRaised;
+
     private static readonly int TexCoordStride = System.Runtime.InteropServices.Marshal.SizeOf<MeshShaderResources.MeshVertex.TexCoords>();
 
     private readonly List<Segment> _segments = new();
@@ -309,19 +318,24 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
         var sectionGroups = new int[count];
         for (var s = 0; s < count; s++)
         {
+            // Every section gets a group, so level writes address it safely; a skipped section has no spans and changes nothing.
+            var group = _groupBlocks.Count;
+            _groupBlocks.Add(new List<DamageBlock>());
+            sectionGroups[s] = group;
+            sections[s] = Array.Empty<TriangleRange>();
+
             var section = structure.Sections[s];
             var suffix = $"/{section.CellX},{section.CellY}/{section.Storey}";
             if (!section.Id.EndsWith(suffix, StringComparison.Ordinal)
                 || !partsByStableId.TryGetValue(section.Id[..^suffix.Length], out var part)
                 || part.MeshRanges is null)
             {
-                throw new InvalidDataException($"Generated building '{GeneratedBuildingObjects.IdentityOf(building)}' section '{section.Id}' names no part with mesh ranges.");
+                // A malformed section is skipped rather than failing the map load. Its triangles still hide with the building's parts.
+                Warn($"Generated building '{GeneratedBuildingObjects.IdentityOf(building)}' section '{section.Id}' names no part with mesh ranges; the section is not indexed and neither hides nor tints.");
+                continue;
             }
 
             var segmentBase = SegmentBase(part, segmentBases);
-            var group = _groupBlocks.Count;
-            _groupBlocks.Add(new List<DamageBlock>());
-            sectionGroups[s] = group;
             sections[s] = section.MeshRanges.Select(range => ToRange(range, segmentBase, meshChunks, part)).ToArray();
             foreach (var range in sections[s])
             {
@@ -390,10 +404,13 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
         var graphicsDevice = loadContext.GraphicsDevice;
 
         var plan = PlanSegment(chunk, segment, spans);
-        if (plan.Sources.Count > MaxVerticesPerSegment)
+        var split = plan.Sources.Count <= SplitVertexLimit;
+        if (!split)
         {
-            throw new InvalidDataException(
-                $"Generated building segment in chunk {chunk.ChunkX},{chunk.ChunkY} carries {plan.Sources.Count} vertices once split by section; the limit is {MaxVerticesPerSegment}.");
+            // 16-bit indices cap a segment at SplitVertexLimit vertices. The segment falls back to its shared vertices, which
+            // already fit, and its sections are not tinted. Hiding still works on the original index positions.
+            Warn($"Generated building segment in chunk {chunk.ChunkX},{chunk.ChunkY} needs {plan.Sources.Count} vertices once split by section; the limit is {SplitVertexLimit}. The segment keeps its shared vertices and is not damage-tinted.");
+            plan = UnsplitPlan(segment);
         }
 
         var vertices = new MeshShaderResources.MeshVertex.Basic[plan.Sources.Count];
@@ -450,7 +467,7 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
             HouseColor = Vector3.One,
             Opacity = 1f,
             TintColor = Vector3.One,
-            OverrideFlags = StructuralDamageOverride,
+            OverrideFlags = split ? StructuralDamageOverride : 0u,
         };
         renderItemConstantsPS.Update(graphicsDevice);
 
@@ -483,6 +500,23 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
                 commandList.SetVertexBuffer(0, vertexBuffer);
                 commandList.SetVertexBuffer(1, texCoordBuffer);
             });
+    }
+
+    private static PlannedSegment UnsplitPlan(BuildingMeshSegment segment)
+    {
+        var indices = new ushort[segment.Indices.Count];
+        for (var i = 0; i < indices.Length; i++)
+        {
+            indices[i] = (ushort)segment.Indices[i];
+        }
+
+        return new PlannedSegment(indices, Enumerable.Range(0, segment.Vertices.Count).ToList(), new List<PlannedBlock>());
+    }
+
+    private static void Warn(string message)
+    {
+        Logger.Warn(message);
+        TestWarningRaised?.Invoke(message);
     }
 
     // Splits a segment's vertices so that each section group owns its own copies of the vertices its triangles use.
