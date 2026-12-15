@@ -268,6 +268,12 @@ the asphalt road). A crater under the explicit camera `LookAt` moves the camera,
 height is relative to the ground there. Diff the same frame of a run without `Craters`;
 consecutive frames are not pixel-stable.
 
+Weapon craters: `capture-weapon-crater.json` fires a Scud Launcher at a BattleMaster and the
+ground burst leaves the weapon's default crater. Profile `TerrainDeformation` (default `true`)
+sets `Configuration.TerrainDeformation`; copy the profile with `"TerrainDeformation": false` for
+the comparison run. An actor with `"Tracked": false` is left out of the explicit camera's
+on-screen check, so a distant shooter can stay off screen.
+
 Projectile-orientation profiles can use a `ProjectileOrientation` expectation to require a
 minimum local `+X` versus sampled-travel dot product and optional ascent or descent samples.
 Pass `--projectile-orientation` to draw travel in white and local `+X` in cyan. Reference
