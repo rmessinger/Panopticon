@@ -26,13 +26,14 @@ using Panopticon.Gui.Wnd.Controls;
 using Panopticon.Input;
 using Panopticon.Input.Cursors;
 using Panopticon.IO;
-using Panopticon.Simulation.GeneratedBuildings;
 using Panopticon.Logic;
 using Panopticon.Logic.Map;
 using Panopticon.Mathematics;
 using Panopticon.Network;
 using Panopticon.Rendering;
 using Panopticon.Scripting;
+using Panopticon.Simulation.GeneratedBuildings;
+using Panopticon.Simulation.GeneratedBuildings.Integrity;
 using Panopticon.Utilities;
 using Veldrid;
 using Veldrid.ImageSharp;
@@ -208,6 +209,35 @@ public sealed class Game : DisposableBase, IGame
     public void LoadSaveFile(FileSystemEntry entry)
     {
         SaveFile.Load(entry, this);
+        SyncGeneratedBuildingVisibility();
+    }
+
+    // Live events hide ranges as they happen; after a restore, visibility is rebuilt from the objects instead.
+    internal void SyncGeneratedBuildingVisibility()
+    {
+        if (_generatedBuildingRenderer is { } renderer)
+        {
+            GeneratedBuildingVisibility.Synchronize(renderer, GameLogic.Objects);
+        }
+    }
+
+    private void OnGeneratedBuildingSectionCollapsed(object sender, GeneratedBuildingSectionCollapsedEventArgs args)
+    {
+        _generatedBuildingRenderer?.HideSection(args.SourceId, args.SectionIndex);
+    }
+
+    private void OnGeneratedBuildingDestroyed(object sender, GeneratedBuildingDestroyedEventArgs args)
+    {
+        _generatedBuildingRenderer?.HideBuilding(args.SourceId);
+    }
+
+    // Covers buildings without a structure, which never raise BuildingDestroyed.
+    private void OnGeneratedBuildingLifecycleChanged(object sender, GameObjectLifecycleEventArgs args)
+    {
+        if (args.Reason == GameObjectLifecycleEventReason.Destroyed && args.GameObject.BodyModule is Panopticon.Logic.Object.GeneratedBuildingBody body)
+        {
+            _generatedBuildingRenderer?.HideBuilding(body.SourceId);
+        }
     }
 
     public void LoadReplayFile(FileSystemEntry replayFileEntry)
@@ -742,6 +772,9 @@ public sealed class Game : DisposableBase, IGame
             IsLogicRunning = true;
 
             GameLogic = AddDisposable(new GameLogic(this));
+            GameLogic.GeneratedBuildingIntegrity.SectionCollapsed += OnGeneratedBuildingSectionCollapsed;
+            GameLogic.GeneratedBuildingIntegrity.BuildingDestroyed += OnGeneratedBuildingDestroyed;
+            GameLogic.ObjectLifecycleChanged += OnGeneratedBuildingLifecycleChanged;
 
             GameClient = AddDisposable(new GameClient(this));
 

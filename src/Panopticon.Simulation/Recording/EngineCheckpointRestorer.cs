@@ -34,6 +34,10 @@ public static class EngineCheckpointRestorer
     {
         using var stream = new MemoryStream(checkpoint.Sections[EngineCheckpointData.EngineSection], writable: false);
         SaveFile.LoadFromStream(stream, game);
+        if (game is Panopticon.Game concreteGame)
+        {
+            concreteGame.SyncGeneratedBuildingVisibility();
+        }
     }
 
     private static void RestoreRandomSection(EngineCheckpointData checkpoint, IGame game)
