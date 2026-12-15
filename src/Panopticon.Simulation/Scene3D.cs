@@ -352,6 +352,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
         if (changedVertices > 0)
         {
             Terrain.OnHeightMapChanged(clearanceBounds);
+            Terrain.FlushDirtyRegions();
         }
 
         roads = AddDisposable(new RoadCollection(roadTopology, loadContext, heightMap, RenderScene));
@@ -441,6 +442,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
             (maxCorner.X - minCorner.X) + (2f * HeightMap.HorizontalScale),
             (maxCorner.Y - minCorner.Y) + (2f * HeightMap.HorizontalScale));
         Terrain.OnHeightMapChanged(bounds);
+        Terrain.FlushDirtyRegions();
     }
 
     internal Scene3D(
@@ -480,7 +482,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
         if (mapFile != null)
         {
             MapFile = mapFile;
-            Terrain = AddDisposable(new Terrain.Terrain(mapFile, game.TerrainLogic.HeightMap, game.AssetStore.LoadContext, RenderScene));
+            Terrain = AddDisposable(new Terrain.Terrain(mapFile, game.TerrainLogic, game.AssetStore.LoadContext, RenderScene));
             Terrain.ImpassabilityOverride = maskFeed;
             WaterAreas = AddDisposable(new WaterAreaCollection(mapFile.PolygonTriggers, mapFile.StandingWaterAreas, mapFile.StandingWaveAreas, game.AssetStore.LoadContext));
             Navigation = maskFeed != null
