@@ -18,6 +18,7 @@ using Panopticon.Logic.Orders;
 using Panopticon.Mathematics;
 using Panopticon.Network;
 using Panopticon.Physics;
+using Panopticon.Terrain;
 using Panopticon.Tools.ReplaySketch.Model.Capture;
 using Veldrid;
 
@@ -368,6 +369,14 @@ public static class ScenarioCaptureRunner
                 {
                     reporter.Error($"Command failed: {command.Describe()}: {outcome.Record.Detail}");
                     return new CaptureRunResult(commandExitCode, outputDirectory, null, frames.Count, 0, commandResults, [], null);
+                }
+            }
+
+            foreach (var crater in profile.Craters)
+            {
+                if (crater.Frame == frame)
+                {
+                    game.TerrainLogic.ApplyDeformation(new TerrainDeformationStamp(new Vector2(crater.X, crater.Y), crater.Radius, crater.Depth));
                 }
             }
 

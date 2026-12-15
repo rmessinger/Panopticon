@@ -19,6 +19,9 @@ public class CaptureProfile
     public const string MetricSchemaMarker = "metric-v1";
 
     public List<CaptureTerrainScorch> Scorches { get; set; } = [];
+
+    /// <summary>Terrain craters applied during capture, each before its <see cref="CaptureTerrainCrater.Frame"/>.</summary>
+    public List<CaptureTerrainCrater> Craters { get; set; } = [];
     /// <summary>
     /// Unit schema marker of the source JSON, always <see cref="MetricSchemaMarker"/> after a
     /// load; serialization writes it so every saved profile carries the marker explicitly.

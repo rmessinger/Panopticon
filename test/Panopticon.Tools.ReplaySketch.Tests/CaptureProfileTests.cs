@@ -46,6 +46,30 @@ public class CaptureProfileTests
         Assert.Equal(2, CaptureProfileValidator.Validate(profile).Count);
     }
 
+    [Theory]
+    [InlineData(0f, 2f, 10)]
+    [InlineData(10f, 0f, 10)]
+    [InlineData(float.NaN, 2f, 10)]
+    [InlineData(10f, 2f, -1)]
+    [InlineData(10f, 2f, 60)]
+    public void Craters_RejectInvalidSizesAndFrames(float radius, float depth, int frame)
+    {
+        var profile = CaptureProfileLoader.LoadEmbeddedCapture("capture-terrain-crater.json");
+        profile.DurationFrames = 60;
+        profile.Craters[0].Radius = radius;
+        profile.Craters[0].Depth = depth;
+        profile.Craters[0].Frame = frame;
+        Assert.Contains(CaptureProfileValidator.Validate(profile), error => error.StartsWith("Craters need"));
+    }
+
+    [Fact]
+    public void CraterScene_IsValid()
+    {
+        var profile = CaptureProfileLoader.LoadEmbeddedCapture("capture-terrain-crater.json");
+        Assert.NotEmpty(profile.Craters);
+        Assert.Empty(CaptureProfileValidator.Validate(profile));
+    }
+
     private static readonly JsonSerializerOptions RoundTripOptions = new()
     {
         WriteIndented = true,
@@ -201,6 +225,7 @@ public class CaptureProfileTests
                 { "Id": "mover", "Definition": "X", "Owner": "civilian", "X": 470, "Y": 700, "Z": 65 }
               ],
               "Scorches": [ { "X": 550, "Y": 600, "Radius": 40, "Type": "Scorch1" } ],
+              "Craters": [ { "Frame": 0, "X": 500, "Y": 600, "Radius": 30, "Depth": 8 } ],
               "Camera": {
                 "Mode": "Explicit",
                 "LookAt": { "X": 540, "Y": 600 },
@@ -227,6 +252,9 @@ public class CaptureProfileTests
             Assert.Equal(700f * scale, profile.Actors[0].Y);
             Assert.Equal(65f * scale, profile.Actors[0].Z!.Value);
             Assert.Equal(40f * scale, profile.Scorches[0].Radius);
+            Assert.Equal(500f * scale, profile.Craters[0].X);
+            Assert.Equal(30f * scale, profile.Craters[0].Radius);
+            Assert.Equal(8f * scale, profile.Craters[0].Depth);
             Assert.Equal(540f * scale, profile.Camera.LookAt!.X);
             Assert.Equal(350f * scale, profile.Camera.Height);
             Assert.Equal(600f * scale, profile.Camera.FramingPoints[0].Y);

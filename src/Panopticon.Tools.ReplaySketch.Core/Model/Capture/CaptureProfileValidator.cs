@@ -27,6 +27,17 @@ public static class CaptureProfileValidator
             }
         }
 
+        foreach (var crater in profile.Craters)
+        {
+            if (!float.IsFinite(crater.X) || !float.IsFinite(crater.Y)
+                || !float.IsFinite(crater.Radius) || crater.Radius <= 0
+                || !float.IsFinite(crater.Depth) || crater.Depth <= 0
+                || crater.Frame < 0 || crater.Frame >= profile.DurationFrames)
+            {
+                errors.Add("Craters need finite coordinates, a positive finite radius and depth, and a frame inside DurationFrames.");
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(profile.Name))
         {
             errors.Add("Scenario name must not be empty.");
