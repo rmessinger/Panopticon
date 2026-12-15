@@ -32,6 +32,9 @@ public sealed class GeneratedBuildingObjectSedanProbe
     private const int MeasuredTicks = 120;
     private const int PackageReads = 5;
 
+    // Capture camera offset from the building's look point (runtime meters).
+    private static readonly Vector3 CaptureOffset = new(-45f, -60f, 40f);
+
     [Trait("Category", "Interactive")]
     [GameFact(SageGame.CncGenerals)]
     public void Probe()
@@ -99,7 +102,7 @@ public sealed class GeneratedBuildingObjectSedanProbe
             }
         }
 
-        var target = buildingObjects.First();
+        var target = ChooseVisibleBuilding(game, buildingObjects, CaptureOffset);
         var attacker = game.PlayerManager.NeutralPlayer;
         var ranger = game.AssetStore.ObjectDefinitions.GetByName("AmericaInfantryRanger");
         var unit = game.Scene3D.GameObjects.CreateObject(ranger, attacker);
@@ -127,17 +130,31 @@ public sealed class GeneratedBuildingObjectSedanProbe
         attacker.SelectUnits(new[] { target });
         Assert.True(target.IsSelected);
         Assert.False(target.IsKindOf(ObjectKinds.HasHealthBar));
-        var captureCamera = CameraFor(target, new Vector3(-250f, -350f, 260f));
+        var captureCamera = CameraFor(target, CaptureOffset);
         game.Scene3D.Camera.SetLookAt(captureCamera.Eye, captureCamera.Look, Vector3.UnitZ);
         var camera3D = game.Scene3D.Camera;
-        var boxRect = ScreenBounds(camera3D, BoxCorners(target));
-        var meshRect = ScreenBounds(camera3D, RenderedVertices(package, ((GeneratedBuildingBody)target.BodyModule).SourceId));
-        game.Scene3D.SelectionGui.SelectionRectangle = new Rectangle(
-            (int)Math.Floor(boxRect.MinX),
-            (int)Math.Floor(boxRect.MinY),
-            (int)Math.Ceiling(boxRect.MaxX - boxRect.MinX),
-            (int)Math.Ceiling(boxRect.MaxY - boxRect.MinY));
-        game.Scene3D.SelectionGui.SelectionBoxVisible = true;
+        var selectedId = ((GeneratedBuildingBody)target.BodyModule).SourceId;
+        var boxCorners = BoxCorners(target);
+        var boxRect = ScreenBounds(camera3D, boxCorners);
+        var meshRect = ScreenBounds(camera3D, RenderedVertices(package, selectedId));
+
+        // Outline only: the engine's SelectionGui fills its rectangle, so it stays hidden. The fitted box's
+        // twelve edges are drawn through the debug overlay, which projects world lines into the frame.
+        game.Scene3D.SelectionGui.SelectionBoxVisible = false;
+        var overlay = game.Scene3D.DebugOverlay;
+        overlay.Enabled = true;
+        var outlineColor = new ColorRgbaF(1f, 0.85f, 0f, 1f);
+        for (var i = 0; i < boxCorners.Count; i++)
+        {
+            for (var j = i + 1; j < boxCorners.Count; j++)
+            {
+                if (BitCount(i ^ j) == 1)
+                {
+                    overlay.DrawLine(boxCorners[i], boxCorners[j], outlineColor);
+                }
+            }
+        }
+
         game.Render();
         if (!string.IsNullOrWhiteSpace(png))
         {
@@ -161,9 +178,11 @@ public sealed class GeneratedBuildingObjectSedanProbe
             renderP95Ms = Percentile(renderMs, 0.95),
             forceFireHits = body.Hits.Count,
             firstImpact = body.Hits.Count > 0 ? body.Hits[0].ImpactPosition?.ToString() : null,
+            selectedBuildingId = selectedId,
             buildingBase = target.Translation.ToString(),
             buildingBoxHalfExtents = $"{target.Geometry.Shapes[0].MajorRadius:F3} x {target.Geometry.Shapes[0].MinorRadius:F3}",
             buildingBoxHeight = target.Geometry.Shapes[0].Height,
+            outline = "fitted box edges, yellow, DebugOverlay lines; SelectionGui fill disabled",
             selectionBoxScreen = $"{boxRect.MinX:F1},{boxRect.MinY:F1} - {boxRect.MaxX:F1},{boxRect.MaxY:F1}",
             renderedMeshScreen = $"{meshRect.MinX:F1},{meshRect.MinY:F1} - {meshRect.MaxX:F1},{meshRect.MaxY:F1}",
             capture = png,
@@ -173,6 +192,63 @@ public sealed class GeneratedBuildingObjectSedanProbe
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
         File.WriteAllText(output, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
     }
+
+    // Largest footprint first. A candidate passes when its projected box lies inside the frame, is at least
+    // 150 px wide, and no other live object is nearer the camera while overlapping it on screen: other buildings
+    // by projected box, other objects (trees, props) by their base point, within 10 px.
+    private static GameObject ChooseVisibleBuilding(Game game, IReadOnlyList<GameObject> buildings, Vector3 offset)
+    {
+        const float FrameWidth = 960f;
+        const float FrameHeight = 720f;
+        const float Margin = 20f;
+        const float MinWidth = 150f;
+        const float ClearPixels = 10f;
+
+        var camera = game.Scene3D.Camera;
+        var live = game.Scene3D.GameObjects.Objects.Where(o => !o.Hidden).ToList();
+        var candidates = buildings
+            .OrderByDescending(b => b.Geometry.Shapes[0].MajorRadius * b.Geometry.Shapes[0].MinorRadius)
+            .ThenBy(b => ((GeneratedBuildingBody)b.BodyModule).SourceId, StringComparer.Ordinal);
+
+        foreach (var candidate in candidates)
+        {
+            var view = CameraFor(candidate, offset);
+            camera.SetLookAt(view.Eye, view.Look, Vector3.UnitZ);
+            var rect = ScreenBounds(camera, BoxCorners(candidate));
+            if (rect.MinX < Margin || rect.MinY < Margin || rect.MaxX > FrameWidth - Margin || rect.MaxY > FrameHeight - Margin || rect.MaxX - rect.MinX < MinWidth)
+            {
+                continue;
+            }
+
+            var distance = Vector3.Distance(view.Eye, candidate.Translation);
+            var occluded = live.Any(o =>
+            {
+                if (ReferenceEquals(o, candidate) || Vector3.Distance(view.Eye, o.Translation) >= distance)
+                {
+                    return false;
+                }
+
+                if (o.BodyModule is GeneratedBuildingBody)
+                {
+                    var other = ScreenBounds(camera, BoxCorners(o));
+                    return other.MinX <= rect.MaxX + ClearPixels && other.MaxX >= rect.MinX - ClearPixels
+                        && other.MinY <= rect.MaxY + ClearPixels && other.MaxY >= rect.MinY - ClearPixels;
+                }
+
+                var p = camera.WorldToScreenPoint(o.Translation);
+                return p.X >= rect.MinX - ClearPixels && p.X <= rect.MaxX + ClearPixels
+                    && p.Y >= rect.MinY - ClearPixels && p.Y <= rect.MaxY + ClearPixels;
+            });
+            if (!occluded)
+            {
+                return candidate;
+            }
+        }
+
+        throw new InvalidOperationException("No generated building is in frame and unobstructed from the capture camera.");
+    }
+
+    private static int BitCount(int value) => System.Numerics.BitOperations.PopCount((uint)value);
 
     private static List<Vector3> BoxCorners(GameObject building)
     {
