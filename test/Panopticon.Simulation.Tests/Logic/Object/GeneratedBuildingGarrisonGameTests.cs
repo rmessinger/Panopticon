@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Sav;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
+using Panopticon.Logic.Orders;
 using Panopticon.Mathematics;
 using Panopticon.Network;
 using Panopticon.Simulation.GeneratedBuildings;
@@ -74,6 +76,66 @@ public sealed class GeneratedBuildingGarrisonGameTests : IDisposable
 
         Assert.True(IsOutsideFootprint(building, unit.Translation), $"exit at {unit.Translation} is inside the footprint");
         Assert.True(Vector3.Distance(unit.Translation, Center) < 60f, "exit should stay near the building");
+    }
+
+    // Fire from inside: an occupant's weapon, positioned at the building centre, damages an enemy just outside the footprint.
+    [GameFact(SageGame.CncGenerals)]
+    public void Garrison_OccupantFiresAtEnemyInRangeFromInside()
+    {
+        using var game = _game = CreateGame();
+        GeneratedBuildingObjects.Materialize(game, GarrisonLayer());
+        var building = GarrisonedObjects(game).Single();
+        var garrison = building.FindBehavior<GeneratedBuildingGarrisonContain>()!;
+        var usa = game.Scene3D.Players[0];
+        var unit = Spawn(InfantryTemplate, Center, usa);
+        garrison.Add(unit, initial: true);
+        // Rifle range is 30.48 m. The target sits 20 m from the centre, outside the 15 m half-width footprint.
+        var enemy = Spawn("ChinaTankBattleMaster", Center + new Vector3(0f, 20f, 0f), game.Scene3D.Players[1]);
+        Step(2);
+
+        var weapon = unit.CurrentWeapon ?? throw new InvalidOperationException("Occupant has no weapon.");
+        var before = enemy.BodyModule.Health;
+        weapon.SetTarget(new WeaponTarget(game.GameLogic, enemy.Id));
+        Step(300);
+
+        Assert.True(enemy.BodyModule.Health < before, $"enemy health stayed at {enemy.BodyModule.Health}; occupant did not fire from inside");
+        Assert.Equal(unit.Id, garrison.ContainedObjectIds.Single());
+    }
+
+    // A save written before WP1162 has no garrison block for generated buildings. It loads, the object keeps its integrity state,
+    // and the garrison stays at its default zero slots.
+    [GameFact(SageGame.CncGenerals)]
+    public void PreWp1162Save_WithoutGarrisonBlock_LoadsWithZeroSlots()
+    {
+        using var game = _game = CreateGame();
+        GeneratedBuildingObjects.Materialize(game, StructuredGarrisonLayer());
+        var building = GarrisonedObjects(game).Single();
+        var body = (GeneratedBuildingBody)building.BodyModule;
+        body.AttemptDamage(new DamageInfoInput { DamageType = DamageType.Explosion, Amount = 200f, ImpactPosition = ImpactAt(storey: 0), ShockWaveRadius = 0.1f });
+        Step(3);
+        var stateBefore = body.IntegrityState;
+        var garrison = building.FindBehavior<GeneratedBuildingGarrisonContain>()!;
+
+        var modules = (List<ModuleBase>)typeof(GameObject).GetField("_modules", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(building)!;
+        var index = modules.IndexOf(garrison);
+        modules.RemoveAt(index);
+        byte[] bytes;
+        try
+        {
+            bytes = SaveBytes(game);
+        }
+        finally
+        {
+            modules.Insert(index, garrison);
+        }
+
+        LoadBytes(game, bytes);
+
+        var restored = GarrisonedObjects(game).Single();
+        Assert.Equal(stateBefore, ((GeneratedBuildingBody)restored.BodyModule).IntegrityState);
+        Assert.Equal(0, restored.FindBehavior<GeneratedBuildingGarrisonContain>()!.TotalSlots);
+        Step(2);
+        Assert.False(restored.IsDestroyed);
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -284,17 +346,22 @@ public sealed class GeneratedBuildingGarrisonGameTests : IDisposable
 
     private void Checkpoint(Game game)
     {
-        byte[] bytes;
-        using (var stream = new MemoryStream())
-        {
-            using (var writer = new StateWriter(stream, game))
-            {
-                SaveFile.Persist(writer, SaveFile.IsLogicChunk);
-            }
+        LoadBytes(game, SaveBytes(game));
+    }
 
-            bytes = stream.ToArray();
+    private static byte[] SaveBytes(Game game)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new StateWriter(stream, game))
+        {
+            SaveFile.Persist(writer, SaveFile.IsLogicChunk);
         }
 
+        return stream.ToArray();
+    }
+
+    private static void LoadBytes(Game game, byte[] bytes)
+    {
         using var read = new MemoryStream(bytes, writable: false);
         SaveFile.LoadFromStream(read, game);
     }

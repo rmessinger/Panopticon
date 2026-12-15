@@ -699,6 +699,122 @@ public sealed class GeneratedBuildingObjectSedanProbe
         return (minX, minY, maxX, maxY);
     }
 
+    // WP1162: one garrisoned generated building on the Sedan package. Times the logic tick with an infantry occupant inside,
+    // then captures the building before entry (a), after entry (b), and after exit (c). Runs only when WP1162_PROBE_PACKAGE
+    // and WP1162_PROBE_OUT are set; WP1162_PROBE_PNG_PREFIX names the captures ("-a.png", "-b.png", "-c.png" are appended).
+    [Trait("Category", "Interactive")]
+    [GameFact(SageGame.CncGenerals)]
+    public void Wp1162GarrisonProbe()
+    {
+        var package = Environment.GetEnvironmentVariable("WP1162_PROBE_PACKAGE")?.Trim();
+        var output = Environment.GetEnvironmentVariable("WP1162_PROBE_OUT")?.Trim();
+        var pngPrefix = Environment.GetEnvironmentVariable("WP1162_PROBE_PNG_PREFIX")?.Trim();
+        if (string.IsNullOrWhiteSpace(package) || string.IsNullOrWhiteSpace(output))
+        {
+            return;
+        }
+
+        Assert.False(File.Exists(output), $"Refusing to overwrite {output}.");
+
+        var userRoot = Path.Combine(Path.GetTempPath(), "opencode", "wp1162-probe", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(userRoot);
+        using var game = new Panopticon.Game(
+            InstalledFilesTestData.GetInstallation(SageGame.CncGenerals),
+            preferredBackend: null,
+            new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userRoot },
+            window: null);
+        game.LoadMap(package, [], GameType.SinglePlayer);
+        game.EnableFixedLogicTimestep();
+
+        var buildings = game.Scene3D.GameObjects.Objects.Where(o => o.BodyModule is GeneratedBuildingBody).ToList();
+        var garrisonable = buildings.Where(b => b.FindBehavior<GeneratedBuildingGarrisonContain>()?.TotalSlots > 0).ToList();
+        var target = ChooseVisibleBuilding(game, garrisonable, CaptureOffset);
+        var garrison = target.FindBehavior<GeneratedBuildingGarrisonContain>()!;
+        var neutral = game.PlayerManager.NeutralPlayer;
+        var civilian = game.PlayerManager.GetCivilianPlayer();
+        var owner = game.PlayerManager.Players.FirstOrDefault(p => p != neutral && p != civilian)
+            ?? throw new InvalidOperationException("Sedan package has no playable player for the occupant.");
+        var shape = target.Geometry.Shapes[0];
+        var outside = target.Translation + Vector3.Transform(new Vector3(shape.MajorRadius + 4f, 0f, 0f), target.Transform.Rotation);
+        var definition = game.AssetStore.ObjectDefinitions.GetByName("AmericaInfantryRanger")
+            ?? throw new InvalidOperationException("AmericaInfantryRanger not found.");
+        var unit = game.Scene3D.GameObjects.CreateObject(definition, owner);
+        unit.UpdateTransform(outside, null);
+        var camera = CameraFor(target, CaptureOffset);
+        game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
+        neutral.SelectUnits(new[] { target });
+
+        var ownerLog = new List<string>();
+        string Owner() => owner.Name ?? "unnamed";
+
+        void Frame(string tag)
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                game.Scene3D.Camera.SetLookAt(camera.Eye, camera.Look, Vector3.UnitZ);
+                game.Render();
+            }
+
+            if (!string.IsNullOrWhiteSpace(pngPrefix))
+            {
+                var path = pngPrefix + tag + ".png";
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+                Assert.False(File.Exists(path), $"Refusing to overwrite {path}.");
+                FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, path);
+            }
+
+            ownerLog.Add($"{tag}: building owner = {(target.Owner == owner ? Owner() : target.Owner == civilian ? "civilian" : "other")}, occupants = {garrison.ContainedObjectIds.Count}, unit inside = {unit.ContainerId.IsValid}, unit translation = {unit.Translation}");
+        }
+
+        for (var i = 0; i < WarmTicks; i++)
+        {
+            game.Update(Array.Empty<InputMessage>());
+        }
+
+        Frame("a");
+
+        garrison.Add(unit, initial: true);
+        for (var i = 0; i < WarmTicks; i++)
+        {
+            game.Update(Array.Empty<InputMessage>());
+        }
+
+        var tickMs = new double[MeasuredTicks];
+        for (var i = 0; i < MeasuredTicks; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            game.Update(Array.Empty<InputMessage>());
+            tickMs[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        Frame("b");
+
+        garrison.Evacuate();
+        for (var i = 0; i < WarmTicks; i++)
+        {
+            game.Update(Array.Empty<InputMessage>());
+        }
+
+        Frame("c");
+
+        var report = new
+        {
+            buildingObjects = buildings.Count,
+            garrisonableBuildings = garrisonable.Count,
+            targetCapacity = garrison.TotalSlots,
+            targetFootprintMajorMinor = $"{shape.MajorRadius:F3} x {shape.MinorRadius:F3}",
+            occupantSide = Owner(),
+            logicTickWithOccupantMeanMs = Mean(tickMs),
+            logicTickWithOccupantMedianMs = Median(tickMs),
+            ownerLog,
+            captures = pngPrefix is null ? Array.Empty<string>() : new[] { pngPrefix + "a.png", pngPrefix + "b.png", pngPrefix + "c.png" },
+            userRoot,
+        };
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
+        File.WriteAllText(output, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
     private static (Vector3 Eye, Vector3 Look) CameraFor(GameObject building, Vector3 offset)
     {
         var look = building.Translation + new Vector3(0f, 0f, 20f);
