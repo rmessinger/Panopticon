@@ -9,9 +9,11 @@ using System.Text.Json;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Cameras;
 using Panopticon.Graphics.Rendering;
+using Panopticon.Graphics.Shaders;
 using Panopticon.Input;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
@@ -37,10 +39,18 @@ public sealed class GeneratedBuildingObjectSedanProbe
     private const int SegmentUpdateSamples = 200;
     private const int PostDestructionRenders = 60;
 
+    // WP1161: level writes timed on standing buildings, then renders with the damage tint applied.
+    private const int DamageUpdateSamples = 200;
+    private const int DamageRenders = 60;
+
     // WP1100 GIF capture: one load per wave, frames after every collapse change and after destruction.
     private const float GifLoadAmount = 40f;
     private const int GifPostDestructionFrames = 6;
     private const int GifTickLimit = 5000;
+
+    // WP1161 evidence: load per wave on one section, and frames after the section's last change.
+    private const float DamageGifLoadAmount = 10f;
+    private const int DamageProgressStride = 3;
 
     // WP1166: loads applied to distinct buildings and repeated on one, and the cascade budget.
     private const int FirstLoadSamples = 50;
@@ -121,6 +131,8 @@ public sealed class GeneratedBuildingObjectSedanProbe
         }
 
         var segmentUpdateMs = MeasureSegmentUpdates(game, buildingObjects);
+        var damage = MeasureDamage(game, buildingObjects, camera);
+        var meshSizes = MeshSizes(game, package);
 
         var target = ChooseVisibleBuilding(game, buildingObjects, CaptureOffset);
         var attacker = game.PlayerManager.NeutralPlayer;
@@ -234,6 +246,15 @@ public sealed class GeneratedBuildingObjectSedanProbe
             renderMeanMs = Mean(renderMs),
             renderMedianMs = Median(renderMs),
             renderP95Ms = Percentile(renderMs, 0.95),
+            damageUpdateSamples = damage.UpdateMs.Length,
+            damageUpdateMeanMs = damage.UpdateMs.Length > 0 ? Mean(damage.UpdateMs) : 0d,
+            damageUpdateMedianMs = damage.UpdateMs.Length > 0 ? Median(damage.UpdateMs) : 0d,
+            renderWithDamageMedianMs = Median(damage.RenderMs),
+            renderWithDamageMeanMs = Mean(damage.RenderMs),
+            layerVertices = meshSizes.LayerVertices,
+            uploadedVertices = meshSizes.UploadedVertices,
+            uploadedSegments = meshSizes.Segments,
+            uploadedTexCoordBytes = meshSizes.TexCoordBytes,
             segmentUpdateSamples = segmentUpdateMs.Length,
             segmentUpdateMeanMs = segmentUpdateMs.Length > 0 ? Mean(segmentUpdateMs) : 0d,
             segmentUpdateMedianMs = segmentUpdateMs.Length > 0 ? Median(segmentUpdateMs) : 0d,
@@ -343,8 +364,187 @@ public sealed class GeneratedBuildingObjectSedanProbe
         File.WriteAllLines(Path.Combine(frames, "state.txt"), log);
     }
 
+    // WP1161 evidence: the roof section of one Sedan building nearest the camera weakens, reaches near failure, and collapses
+    // while the rest of the building stays standing. A roof has no dependents above it, so its collapse does not cascade. Runs only when WP1161_GIF_FRAMES names a directory that does not
+    // exist yet and WP1098_PROBE_PACKAGE names the package. Loads are aimed at the section's centroid with a 0.1 m reach.
+    [Trait("Category", "Interactive")]
+    [GameFact(SageGame.CncGenerals)]
+    public void DamageFrames()
+    {
+        var package = Environment.GetEnvironmentVariable("WP1098_PROBE_PACKAGE")?.Trim();
+        var frames = Environment.GetEnvironmentVariable("WP1161_GIF_FRAMES")?.Trim();
+        if (string.IsNullOrWhiteSpace(package) || string.IsNullOrWhiteSpace(frames))
+        {
+            return;
+        }
+
+        Assert.False(Directory.Exists(frames), $"Refusing to overwrite {frames}.");
+        Directory.CreateDirectory(frames);
+
+        var userRoot = Path.Combine(Path.GetTempPath(), "opencode", "wp1161-gif", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(userRoot);
+        using var game = new Panopticon.Game(
+            InstalledFilesTestData.GetInstallation(SageGame.CncGenerals),
+            preferredBackend: null,
+            new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userRoot },
+            window: null);
+
+        game.LoadMap(package, [], GameType.SinglePlayer);
+        game.EnableFixedLogicTimestep();
+        game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
+
+        var buildingObjects = game.Scene3D.GameObjects.Objects.Where(o => o.BodyModule is GeneratedBuildingBody).ToList();
+        for (var i = 0; i < WarmTicks; i++)
+        {
+            game.Update(Array.Empty<InputMessage>());
+        }
+
+        var target = ChooseVisibleBuilding(game, buildingObjects, CaptureOffset);
+        var body = (GeneratedBuildingBody)target.BodyModule;
+        var camera = CameraFor(target, CaptureOffset);
+        var layer = new PackageReader(package).Read().Buildings!;
+        var (section, centroid) = RoofNearest(layer, body.SourceId, camera.Eye);
+
+        var log = new List<string>();
+        var lastLevel = body.GetSectionDamageLevel(section);
+        var lastCollapsed = body.GetSectionState(section) == GeneratedSectionState.Collapsed;
+
+        void Capture(string label)
+        {
+            game.Scene3D.Camera.SetLookAt(camera.Eye, camera.Look, Vector3.UnitZ);
+            game.Render();
+            var index = log.Count;
+            FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, Path.Combine(frames, $"frame-{index:0000}.png"));
+            var others = Enumerable.Range(0, body.IntegritySectionCount)
+                .Where(s => s != section && (body.GetSectionDamageLevel(s) != GeneratedSectionDamageLevel.Intact || body.GetSectionState(s) == GeneratedSectionState.Collapsed))
+                .Select(s => $"{s}:{body.GetSectionId(s)}:{body.GetSectionDamageLevel(s)}:{body.GetSectionState(s)}")
+                .ToList();
+            log.Add($"{index:0000}|{label}|section={section}|level={body.GetSectionDamageLevel(section)}|collapsed={body.GetSectionState(section) == GeneratedSectionState.Collapsed}|othersNotIntact={string.Join(";", others)}|buildingDestroyed={target.IsDestroyed}");
+        }
+
+        Capture("intact");
+        Capture("intact");
+
+        for (var tick = 0; tick < GifTickLimit && !lastCollapsed; tick++)
+        {
+            if (!body.HasIntegrityWork)
+            {
+                body.AttemptDamage(new DamageInfoInput { DamageType = DamageType.Explosion, Amount = DamageGifLoadAmount, ImpactPosition = centroid, ShockWaveRadius = 0.1f });
+            }
+
+            game.Update(Array.Empty<InputMessage>());
+            var level = body.GetSectionDamageLevel(section);
+            var collapsed = body.GetSectionState(section) == GeneratedSectionState.Collapsed;
+            if (level != lastLevel || collapsed != lastCollapsed)
+            {
+                lastLevel = level;
+                lastCollapsed = collapsed;
+                Capture(collapsed ? "collapsed" : level.ToString().ToLowerInvariant());
+            }
+            else if (tick % DamageProgressStride == 0 && !collapsed)
+            {
+                Capture("progress");
+            }
+        }
+
+        Assert.True(lastCollapsed, "The section did not collapse within the tick limit.");
+        for (var i = 0; i < GifPostDestructionFrames; i++)
+        {
+            game.Update(Array.Empty<InputMessage>());
+            Capture("after-collapse");
+        }
+
+        File.WriteAllLines(Path.Combine(frames, "state.txt"), log);
+    }
+
+    // Roof section chosen for the damage capture: of the five roof sections nearest the eye, the one with the most triangles.
+    // Returns its index in the package and the centre of its integrity box in meters (the cell and storey cube the model uses
+    // for reach), so a small-reach load there reaches that section alone.
+    private static (int Section, Vector3 Centre) RoofNearest(BuildingLayerSet layer, string identity, Vector3 eye)
+    {
+        var building = layer.Buildings.Single(b => GeneratedBuildingObjects.IdentityOf(b) == identity);
+        var metersPerUnit = UnitConversionPolicy.GeneralsFeetToMeters;
+        var cellMeters = building.Structure!.CellSize * metersPerUnit;
+        var storeyMeters = building.Structure.StoreyHeight * metersPerUnit;
+        var candidates = new List<(int Section, Vector3 Centre, float Distance, int Triangles)>();
+        for (var s = 0; s < building.Structure.Sections.Count; s++)
+        {
+            var section = building.Structure.Sections[s];
+            if (section.Kind != BuildingSectionKind.Roof)
+            {
+                continue;
+            }
+
+            var centre = new Vector3(
+                (float)((section.CellX + 0.5) * cellMeters),
+                (float)((section.CellY + 0.5) * cellMeters),
+                (float)((building.BaseZ * metersPerUnit) + ((section.Storey + 0.5) * storeyMeters)));
+            candidates.Add((s, centre, Vector3.Distance(eye, centre), section.MeshRanges.Sum(range => range.IndexCount / 3)));
+        }
+
+        var chosen = candidates.OrderBy(c => c.Distance).Take(5).OrderByDescending(c => c.Triangles).First();
+        return (chosen.Section, chosen.Centre);
+    }
+
     private static int CollapsedCount(GeneratedBuildingBody body) =>
         Enumerable.Range(0, body.IntegritySectionCount).Count(s => body.GetSectionState(s) == GeneratedSectionState.Collapsed);
+
+    // WP1161: times one level write per sampled section, then renders with those sections at NearFailure, then clears.
+    private static (double[] UpdateMs, double[] RenderMs) MeasureDamage(Game game, IReadOnlyList<GameObject> buildings, (Vector3 Eye, Vector3 Look) view)
+    {
+        var renderer = CurrentRenderer(game);
+        var sections = buildings
+            .SelectMany(b => Enumerable.Range(0, ((GeneratedBuildingBody)b.BodyModule).IntegritySectionCount)
+                .Select(s => (Id: ((GeneratedBuildingBody)b.BodyModule).SourceId, Section: s)))
+            .Take(DamageUpdateSamples)
+            .ToList();
+
+        var updateMs = new double[sections.Count];
+        for (var i = 0; i < sections.Count; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            renderer.SetSectionDamageLevel(sections[i].Id, sections[i].Section, GeneratedSectionDamageLevel.Weakened);
+            updateMs[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        foreach (var (id, section) in sections)
+        {
+            renderer.SetSectionDamageLevel(id, section, GeneratedSectionDamageLevel.NearFailure);
+        }
+
+        var renderMs = new double[DamageRenders];
+        for (var i = 0; i < DamageRenders; i++)
+        {
+            game.Scene3D.Camera.SetLookAt(view.Eye, view.Look, Vector3.UnitZ);
+            var start = Stopwatch.GetTimestamp();
+            game.Render();
+            renderMs[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        renderer.ClearDamage();
+        return (updateMs, renderMs);
+    }
+
+    // Vertices uploaded for generated buildings (after the per-section split) against the layer's vertices.
+    private static (int LayerVertices, int UploadedVertices, int Segments, long TexCoordBytes) MeshSizes(Game game, string package)
+    {
+        var layer = new PackageReader(package).Read().Buildings!;
+        var layerVertices = layer.MeshChunks.Sum(c => c.Segments.Sum(seg => seg.Vertices.Count));
+        var field = typeof(GeneratedBuildingRenderer).GetField("_segments", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var segments = (System.Collections.IEnumerable)field.GetValue(CurrentRenderer(game))!;
+        var count = 0;
+        var uploaded = 0;
+        long bytes = 0;
+        foreach (var segment in segments)
+        {
+            count++;
+            var texCoords = (Array)segment.GetType().GetProperty("TexCoords")!.GetValue(segment)!;
+            uploaded += texCoords.Length;
+            bytes += (long)texCoords.Length * System.Runtime.InteropServices.Marshal.SizeOf<MeshShaderResources.MeshVertex.TexCoords>();
+        }
+
+        return (layerVertices, uploaded, count, bytes);
+    }
 
     // Hides one section per sampled building, timing each index update, then restores every range.
     private static double[] MeasureSegmentUpdates(Game game, IReadOnlyList<GameObject> buildings)
