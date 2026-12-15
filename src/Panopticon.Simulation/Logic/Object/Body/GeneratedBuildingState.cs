@@ -19,3 +19,15 @@ public enum GeneratedSectionState
     Standing,
     Collapsed,
 }
+
+/// <summary>
+/// Damage level of a standing structural section, derived from its load-bearing strength. Intact: at or above the intact
+/// ratio. Weakened: below it, or any load-bearing element failed. NearFailure: below the weakened ratio. A collapsed section
+/// reports NearFailure.
+/// </summary>
+public enum GeneratedSectionDamageLevel
+{
+    Intact,
+    Weakened,
+    NearFailure,
+}

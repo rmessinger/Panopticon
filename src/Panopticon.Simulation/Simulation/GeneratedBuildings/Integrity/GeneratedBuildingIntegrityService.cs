@@ -18,7 +18,7 @@ public sealed class GeneratedBuildingIntegrityService
     /// <summary>Support refreshes and section evaluations per logic frame, across all buildings.</summary>
     public const int StepBudgetPerFrame = 256;
 
-    private static readonly Comparison<GeneratedBuildingBody> s_byObjectId = (a, b) => a.BuildingObject.Id.Index.CompareTo(b.BuildingObject.Id.Index);
+    private static readonly Comparison<GeneratedBuildingBody> ByObjectId = (a, b) => a.BuildingObject.Id.Index.CompareTo(b.BuildingObject.Id.Index);
 
     private readonly Dictionary<string, RegisteredBuildingStructure> _structures = new(StringComparer.Ordinal);
 
@@ -31,6 +31,9 @@ public sealed class GeneratedBuildingIntegrityService
 
     /// <summary>Raised once when a building's last section collapses, before its object is destroyed.</summary>
     public event EventHandler<GeneratedBuildingDestroyedEventArgs>? BuildingDestroyed;
+
+    /// <summary>Raised when a standing section's damage level changes, after the frame's steps. Only changes are reported.</summary>
+    public event EventHandler<GeneratedBuildingSectionDamageChangedEventArgs>? SectionDamageLevelChanged;
 
     /// <summary>Live buildings with pending integrity work.</summary>
     public int ActiveBuildingCount => _active.Count(body => !body.BuildingObject.IsDestroyed && body.HasIntegrityWork);
@@ -76,7 +79,7 @@ public sealed class GeneratedBuildingIntegrityService
         }
 
         _active.RemoveAll(body => body.BuildingObject.IsDestroyed || !body.HasIntegrityWork);
-        _active.Sort(s_byObjectId);
+        _active.Sort(ByObjectId);
 
         var budget = StepBudgetPerFrame;
         foreach (var body in _active.ToArray())
@@ -86,7 +89,7 @@ public sealed class GeneratedBuildingIntegrityService
                 break;
             }
 
-            while (budget > 0 && body.HasIntegrityWork && !body.BuildingObject.IsDestroyed)
+            while (budget > 0 && body.HasStepWork && !body.BuildingObject.IsDestroyed)
             {
                 budget--;
                 var section = body.StepIntegrity();
@@ -103,6 +106,19 @@ public sealed class GeneratedBuildingIntegrityService
                     body.BuildingObject.Destroy();
                     break;
                 }
+            }
+        }
+
+        foreach (var body in _active.ToArray())
+        {
+            if (body.BuildingObject.IsDestroyed)
+            {
+                continue;
+            }
+
+            while (body.TryTakeDamageLevelChange(out var section, out var previous, out var current))
+            {
+                SectionDamageLevelChanged?.Invoke(this, new GeneratedBuildingSectionDamageChangedEventArgs(body.BuildingObject, body.SourceId, section, body.SectionIdOf(section), previous, current, frame));
             }
         }
 

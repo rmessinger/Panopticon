@@ -29,3 +29,28 @@ public sealed class GeneratedBuildingDestroyedEventArgs(GameObject building, str
 
     public LogicFrame Frame { get; } = frame;
 }
+
+/// <summary>Raised when a standing section's damage level changes. Previous and Current differ; collapse is reported separately.</summary>
+public sealed class GeneratedBuildingSectionDamageChangedEventArgs(
+    GameObject building,
+    string sourceId,
+    int sectionIndex,
+    string sectionId,
+    GeneratedSectionDamageLevel previous,
+    GeneratedSectionDamageLevel current,
+    LogicFrame frame) : EventArgs
+{
+    public GameObject Building { get; } = building;
+
+    public string SourceId { get; } = sourceId;
+
+    public int SectionIndex { get; } = sectionIndex;
+
+    public string SectionId { get; } = sectionId;
+
+    public GeneratedSectionDamageLevel Previous { get; } = previous;
+
+    public GeneratedSectionDamageLevel Current { get; } = current;
+
+    public LogicFrame Frame { get; } = frame;
+}
