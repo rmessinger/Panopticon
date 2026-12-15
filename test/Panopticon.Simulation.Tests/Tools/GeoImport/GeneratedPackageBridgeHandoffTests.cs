@@ -56,6 +56,9 @@ public sealed class GeneratedPackageBridgeHandoffTests
 
     private const double GateFootprintMin = -0.50d * S;
 
+    /// <summary>Lateral crossing: highest a tyre's nearest vertex may sit above its support.</summary>
+    private const double GateHover = 0.50d * S;
+
     private const double GateTiltChangeDegrees = 1.0d;
 
     // A fixture-specific regression guard (measured 29.0 on the feathered lattice against 55.0
@@ -147,6 +150,10 @@ public sealed class GeneratedPackageBridgeHandoffTests
         });
     }
 
+    /// <summary>
+    /// The dozer crosses the corridor laterally over both graded shoulders (about 27 degrees); every tyre's
+    /// nearest vertex stays within half a foot of the exact support in both edge windows.
+    /// </summary>
     [GameFact(SageGame.CncGenerals)]
     public void DozerLateralCrossing_AllFourTyresWithinGatesOnBothEdges()
     {
@@ -302,14 +309,20 @@ public sealed class GeneratedPackageBridgeHandoffTests
             $"footprint gate: smallest footprintMin {worstFootprint:F4} on tyre '{worstFootprintTyre}' at frame {worstFootprintFrame} is below {GateFootprintMin}.");
     }
 
+    /// <summary>
+    /// Lateral gates. On the corridor's lateral shoulder (about 27 degrees) the world-vertical contact
+    /// band spans the tyre's whole bottom face, whose far end is far above the ground, so the band centroid
+    /// is not a contact measure there. Each tyre's nearest vertex must stay within half a foot of the exact
+    /// support under it: no vertex deeper than GateFootprintMin, no tyre hovering above GateHover.
+    /// </summary>
     private static void CheckWindowTyres(RunResult run, IReadOnlyList<int> frames, string windowName)
     {
-        var worstAbsGap = 0d;
-        var worstAbsGapTyre = string.Empty;
-        var worstAbsGapFrame = 0;
-        var worstFootprint = double.MaxValue;
-        var worstFootprintTyre = string.Empty;
-        var worstFootprintFrame = 0;
+        var worstHover = double.MinValue;
+        var worstHoverTyre = string.Empty;
+        var worstHoverFrame = 0;
+        var worstSink = double.MaxValue;
+        var worstSinkTyre = string.Empty;
+        var worstSinkFrame = 0;
 
         foreach (var index in frames)
         {
@@ -318,30 +331,28 @@ public sealed class GeneratedPackageBridgeHandoffTests
 
             foreach (var tyre in frame.Tyres)
             {
-                var absGap = Math.Abs(tyre.Gap);
-
-                if (absGap > worstAbsGap)
+                if (tyre.NearestVertexGap > worstHover)
                 {
-                    worstAbsGap = absGap;
-                    worstAbsGapTyre = tyre.Name;
-                    worstAbsGapFrame = index;
+                    worstHover = tyre.NearestVertexGap;
+                    worstHoverTyre = tyre.Name;
+                    worstHoverFrame = index;
                 }
 
-                if (tyre.FootprintMin < worstFootprint)
+                if (tyre.NearestVertexGap < worstSink)
                 {
-                    worstFootprint = tyre.FootprintMin;
-                    worstFootprintTyre = tyre.Name;
-                    worstFootprintFrame = index;
+                    worstSink = tyre.NearestVertexGap;
+                    worstSinkTyre = tyre.Name;
+                    worstSinkFrame = index;
                 }
             }
         }
 
         Assert.True(
-            worstAbsGap <= GateAbsCentroid,
-            $"{windowName} centroid gate: largest |gap| {worstAbsGap:F4} on tyre '{worstAbsGapTyre}' at frame {worstAbsGapFrame} exceeds {GateAbsCentroid}.");
+            worstHover <= GateHover,
+            $"{windowName} hover gate: highest nearest vertex {worstHover:F4} on tyre '{worstHoverTyre}' at frame {worstHoverFrame} exceeds {GateHover}.");
         Assert.True(
-            worstFootprint >= GateFootprintMin,
-            $"{windowName} footprint gate: smallest footprintMin {worstFootprint:F4} on tyre '{worstFootprintTyre}' at frame {worstFootprintFrame} is below {GateFootprintMin}.");
+            worstSink >= GateFootprintMin,
+            $"{windowName} footprint gate: deepest vertex {worstSink:F4} on tyre '{worstSinkTyre}' at frame {worstSinkFrame} is below {GateFootprintMin}.");
     }
 
     private static void CheckNormalContinuity(RunResult run, int firstFrame, int lastFrame)
@@ -457,6 +468,8 @@ public sealed class GeneratedPackageBridgeHandoffTests
     /// The dozer's tyre contact bands in world space: CPU import cached per model, non-skinned
     /// non-hidden sub-objects whose name contains TIRE, every vertex within 0.5 of the tyre's
     /// lowest posed vertex, support and gaps against the exact deck-and-terrain support.
+    /// NearestVertexGap is the smallest height above the exact support over every posed tyre vertex,
+    /// negative when a vertex is below its support, positive when the whole tyre hovers.
     /// </summary>
     private List<TyreSample> DiscoverTyres(Game game, ModelInstance modelInstance, Dictionary<string, ImportedModel?> importCache, Dictionary<int, List<PlaneTri>> terrain)
     {
@@ -525,7 +538,14 @@ public sealed class GeneratedPackageBridgeHandoffTests
             centroidZ /= band.Length;
 
             var gap = centroidZ - SupportAt(game, terrain, centroidX, centroidY);
-            tyres.Add(new TyreSample(subObject.FullName, band, centroidX, centroidY, centroidZ, gap, footprintMin));
+            var nearestVertexGap = double.MaxValue;
+
+            foreach (var vertex in world)
+            {
+                nearestVertexGap = Math.Min(nearestVertexGap, vertex.Z - SupportAt(game, terrain, vertex.X, vertex.Y));
+            }
+
+            tyres.Add(new TyreSample(subObject.FullName, band, centroidX, centroidY, centroidZ, gap, footprintMin, nearestVertexGap));
         }
 
         return tyres;
@@ -836,7 +856,7 @@ public sealed class GeneratedPackageBridgeHandoffTests
         }
     }
 
-    private sealed record TyreSample(string Name, Vector3[] Band, double CentroidX, double CentroidY, double CentroidZ, double Gap, double FootprintMin);
+    private sealed record TyreSample(string Name, Vector3[] Band, double CentroidX, double CentroidY, double CentroidZ, double Gap, double FootprintMin, double NearestVertexGap);
 
     private sealed record FrameSample(int Frame, Vector3 Origin, (double X, double Y, double Z) Normal, TyreSample[] Tyres);
 
