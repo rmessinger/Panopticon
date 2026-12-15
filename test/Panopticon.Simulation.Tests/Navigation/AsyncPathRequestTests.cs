@@ -143,24 +143,30 @@ public class AsyncPathRequestTests : MockedGameTest
     [Fact, Trait("Category", "Roadmap")]
     public void CancelledWhileQueuedIsCountedOnce()
     {
-        // Drain usually cancels a queued request before the worker dequeues it. The worker must
-        // not recompute it, or Outstanding goes negative. A sentinel behind each cancelled request
-        // proves the worker has passed it (FIFO) before the count is checked.
+        // Cancel-and-drain resolves both requests whether or not the worker has dequeued them yet,
+        // because cancellation is a flag Drain honours in submission order. The worker then reaches
+        // the cancelled requests after release and must not count them again (Outstanding < 0).
+        // The sentinel is computed last, so its completion proves the worker passed both.
         var (navigation, _, start, end) = CreateNavigation();
+        navigation.BlockAsyncWorker();
 
-        for (var round = 0; round < 20; round++)
-        {
-            var cancelled = navigation.SubmitPathRequest(start, end);
-            cancelled.Cancel();
-            var sentinel = navigation.SubmitPathRequest(end, start);
+        var first = navigation.SubmitPathRequest(start, end);
+        var second = navigation.SubmitPathRequest(end, start);
+        first.Cancel();
+        second.Cancel();
 
-            navigation.DrainPathCompletions();
-            WaitForCompletion([sentinel]);
-            navigation.DrainPathCompletions();
+        navigation.DrainPathCompletions();
+        Assert.Equal(0, navigation.AsyncPathOutstanding);
 
-            Assert.True(cancelled.IsCancelled);
-            Assert.Equal(0, navigation.AsyncPathOutstanding);
-        }
+        navigation.ReleaseAsyncWorker();
+        var sentinel = navigation.SubmitPathRequest(start, start);
+        WaitForCompletion([sentinel]);
+        navigation.DrainPathCompletions();
+
+        Assert.True(first.IsCancelled);
+        Assert.True(second.IsCancelled);
+        Assert.True(sentinel.IsCompleted);
+        Assert.Equal(0, navigation.AsyncPathOutstanding);
     }
 
     [Fact, Trait("Category", "Roadmap")]
