@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Sav;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
@@ -244,14 +245,18 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
             Array.Empty<BuildingMeshChunk>());
     }
 
+    // Arguments are runtime meters. The package stores footprints and vertical bounds in legacy game units,
+    // so the fixture converts them back, as the package writer would.
     private static GeneratedBuilding Building(string sourceId, string featureId, Vector3 center, double halfLength, double halfWidth)
     {
+        static double ToGameUnits(double meters) => meters / UnitConversionPolicy.GeneralsFeetToMeters;
+
         var positions = new List<VectorPosition>
         {
-            new(center.X - halfLength, center.Y - halfWidth, null),
-            new(center.X + halfLength, center.Y - halfWidth, null),
-            new(center.X + halfLength, center.Y + halfWidth, null),
-            new(center.X - halfLength, center.Y + halfWidth, null),
+            new(ToGameUnits(center.X - halfLength), ToGameUnits(center.Y - halfWidth), null),
+            new(ToGameUnits(center.X + halfLength), ToGameUnits(center.Y - halfWidth), null),
+            new(ToGameUnits(center.X + halfLength), ToGameUnits(center.Y + halfWidth), null),
+            new(ToGameUnits(center.X - halfLength), ToGameUnits(center.Y + halfWidth), null),
         };
         positions.Add(positions[0]);
 
@@ -268,11 +273,11 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
             roofFallbackReason: null,
             materialVariant: 0,
             seatMethod: "Test",
-            supportMinZ: center.Z,
-            supportMaxZ: center.Z,
+            supportMinZ: ToGameUnits(center.Z),
+            supportMaxZ: ToGameUnits(center.Z),
             sinkGameUnits: 1,
-            baseZ: center.Z - 1,
-            eaveZ: center.Z + 30,
+            baseZ: ToGameUnits(center.Z - 1),
+            eaveZ: ToGameUnits(center.Z + 30),
             parts: [part]);
     }
 

@@ -4,6 +4,10 @@ using System;
 
 namespace Panopticon.Content.Importing.Maps;
 
+/// <summary>
+/// Point query over a building layer's footprints. Coordinates are package game units, the space the
+/// footprints are stored in. No runtime consumer exists: runtime selection uses object colliders in meters.
+/// </summary>
 public static class GeneratedBuildingPicker
 {
     public static GeneratedBuilding? Pick(BuildingLayerSet buildings, double x, double y)
