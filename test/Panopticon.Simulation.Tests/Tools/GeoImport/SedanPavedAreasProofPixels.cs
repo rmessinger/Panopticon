@@ -529,10 +529,11 @@ internal static partial class SedanPavedAreasProofFlow
         return (dx + dy) / 2;
     }
 
+    /// <summary>Projects a package ground point, in legacy game units, through the runtime camera in meters.</summary>
     private static Vector3? ProjectGround(Game game, double x, double y)
     {
-        var fx = (float)x;
-        var fy = (float)y;
+        var fx = (float)(x * S);
+        var fy = (float)(y * S);
         var screen = game.Scene3D.Camera.WorldToScreenPoint(new Vector3(fx, fy, game.TerrainLogic.GetGroundHeight(fx, fy)));
         return screen.Z is < 0 or > 1 ? null : screen;
     }
