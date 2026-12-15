@@ -76,7 +76,7 @@ internal sealed class ShaderResourceManager : DisposableBase
             PbrMetallicRoughness = AddDisposable(new PbrMetallicRoughnessShaderResources(shaderSetStore));
             MeshDepth = AddDisposable(new MeshDepthShaderResources(shaderSetStore));
             Particle = AddDisposable(new ParticleShaderResources(shaderSetStore));
-            Road = AddDisposable(new RoadShaderResources(shaderSetStore, standardGraphicsResources.WorldAnisoSampler));
+            Road = AddDisposable(new RoadShaderResources(shaderSetStore, standardGraphicsResources.WorldAnisoSampler, standardGraphicsResources.SolidBlackTexture));
             Sprite = AddDisposable(new SpriteShaderResources(shaderSetStore));
             Terrain = AddDisposable(new TerrainShaderResources(shaderSetStore));
             TerrainDecal = AddDisposable(new TerrainDecalShaderResources(shaderSetStore));

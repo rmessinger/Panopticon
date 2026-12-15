@@ -7,6 +7,13 @@
 layout(set = 2, binding = 0) uniform texture2D Texture;
 layout(set = 2, binding = 1) uniform sampler Sampler;
 
+layout(set = 2, binding = 2) uniform RoadMaterialConstants
+{
+    vec4 ExposureMaskTransform;
+} _RoadMaterialConstants;
+
+layout(set = 2, binding = 3) uniform texture2D ExposureMask;
+
 layout(location = 0) in vec3 in_WorldPosition;
 layout(location = 1) in vec3 in_WorldNormal;
 layout(location = 2) in vec2 in_UV;
@@ -45,11 +52,16 @@ void main()
 
     vec4 textureColor = texture(sampler2D(Texture, Sampler), in_UV);
 
+    // Terrain dirt exposure mask, addressed by world position: xy scales world metres to mask texel UV, zw offsets by the map border.
+    vec2 exposureUV = in_WorldPosition.xy * _RoadMaterialConstants.ExposureMaskTransform.xy + _RoadMaterialConstants.ExposureMaskTransform.zw;
+    float dirtExposure = texture(sampler2D(ExposureMask, Sampler), exposureUV).r;
+    float roadVisibility = 1.0 - smoothstep(0.3, 0.7, dirtExposure);
+
     vec3 cloudColor = GetCloudColor(in_CloudUV);
 
     vec3 decalColor = GetRadiusCursorDecalColor(in_WorldPosition);
 
     out_Color = vec4(
         (diffuseColor * textureColor.xyz * cloudColor) + decalColor,
-        textureColor.w);
+        textureColor.w * roadVisibility);
 }
