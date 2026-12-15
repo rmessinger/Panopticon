@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace Panopticon.Geospatial.Preview;
 
@@ -8,7 +9,8 @@ internal sealed record GeneratedBuildingTextureProvenance(
     string LicenseText,
     GeneratedBuildingTextureConversion Conversion,
     IReadOnlyList<GeneratedBuildingTextureProvenanceTexture> Textures,
-    IReadOnlyList<GeneratedBuildingTextureProvenanceBinding> Bindings);
+    IReadOnlyList<GeneratedBuildingTextureProvenanceBinding> Bindings,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeneratedBuildingTextureProvenanceKit? Kit = null);
 
 internal sealed record GeneratedBuildingTextureConversion(
     string Library,

@@ -400,7 +400,8 @@ public static class GeoImportCli
                     cancellationToken: cancellationToken,
                     selectedWaterSourceIds: selectedWaterSourceIds,
                     roadRules: roadRules,
-                    buildingTexturesDirectory: options.BuildingTexturesDirectory);
+                    buildingTexturesDirectory: options.BuildingTexturesDirectory,
+                    buildingKit: options.BuildingKit);
 
                 if (!result.Success || result.PackageRoot is null)
                 {
@@ -744,7 +745,7 @@ public static class GeoImportCli
                 "usage: geoimport import --manifest <path> --out <dir> [--force]; "
                 + "geoimport report --payload <dir>; "
                 + "geoimport preview --payload <dir> --textures <map.json> [--crop cx0,cy0,cx1,cy1] [--force] --out <maps dir>; "
-                + "geoimport package --payload <dir> --out <package dir> [--textures <map.json>] [--name <map name>] [--skirmish \"faction:x,y[;...]\"] [--building-textures <dir>] [--force]"));
+                + "geoimport package --payload <dir> --out <package dir> [--textures <map.json>] [--name <map name>] [--skirmish \"faction:x,y[;...]\"] [--building-textures <dir> [--building-kit]] [--force]"));
         return UsageExit;
     }
 
@@ -810,6 +811,9 @@ public static class GeoImportCli
 
         [Option("building-textures", HelpText = "Material directory holding materials.json, base-color images, and LICENSES.md; carries building base-colour textures into the package.")]
         public string? BuildingTexturesDirectory { get; set; }
+
+        [Option("building-kit", HelpText = "Adds R3-01 kit doors, windows and chimneys to generated buildings; requires --building-textures.")]
+        public bool BuildingKit { get; set; }
 
         [Option('s', "skirmish", HelpText = "Playable skirmish slots as semicolon-separated faction:x,y pairs in game units, e.g. \"FactionAmerica:100,100;FactionGLA:300,300\"; slot N becomes the player start Player_{N}_Start of the Nth faction.")]
         public string? Skirmish { get; set; }

@@ -31,6 +31,18 @@ public static class GeneratedBuildingTextures
     /// <summary>Loads the material catalog, resamples its base-colour maps, and creates variant bindings.</summary>
     public static bool TryLoad(string directory, [NotNullWhen(true)] out BuildingTextureSet? textures, [NotNullWhen(false)] out string? error)
     {
+        return TryLoadCore(directory, null, out textures, out error);
+    }
+
+    /// <summary>Loads base materials and kit cells, with placement counts included in provenance.</summary>
+    public static bool TryLoadKit(string directory, GeneratedBuildingKitPlacementSummary placement, [NotNullWhen(true)] out BuildingTextureSet? textures, [NotNullWhen(false)] out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(placement);
+        return TryLoadCore(directory, placement, out textures, out error);
+    }
+
+    private static bool TryLoadCore(string directory, GeneratedBuildingKitPlacementSummary? placement, [NotNullWhen(true)] out BuildingTextureSet? textures, [NotNullWhen(false)] out string? error)
+    {
         textures = null;
         error = null;
 
@@ -69,8 +81,28 @@ public static class GeneratedBuildingTextures
         }
 
         var licenseText = File.ReadAllText(licensePath);
-        var files = new List<BuildingTextureFile>(5);
+        var kitLicenseText = string.Empty;
+        if (placement is not null)
+        {
+            if (catalog.Kit?.Files is null || catalog.Kit.CellsPx is null
+                || !catalog.Kit.Files.ContainsKey("door") || !catalog.Kit.Files.ContainsKey("window") || !catalog.Kit.Files.ContainsKey("chimney")
+                || !catalog.Kit.CellsPx.ContainsKey("door") || !catalog.Kit.CellsPx.ContainsKey("window") || !catalog.Kit.CellsPx.ContainsKey("chimney"))
+            {
+                return Fail("materials.json has no kit section with files and cells_px for door, window and chimney, which the building kit needs.", out error);
+            }
+
+            var kitLicensePath = Path.Combine(directory, "KIT-LICENSE.md");
+            if (!File.Exists(kitLicensePath))
+            {
+                return Fail("The material directory is missing KIT-LICENSE.md, which the building kit needs.", out error);
+            }
+
+            kitLicenseText = File.ReadAllText(kitLicensePath);
+        }
+
+        var files = new List<BuildingTextureFile>(placement is null ? 5 : 8);
         var textureRecords = new List<GeneratedBuildingTextureProvenanceTexture>(4);
+        var kitTextureRecords = new List<GeneratedBuildingTextureProvenanceKitTexture>(3);
 
         foreach (var role in Roles)
         {
@@ -154,9 +186,58 @@ public static class GeneratedBuildingTextures
             }
         }
 
-        var bindings = new List<BuildingTextureBinding>(8);
-        var provenanceBindings = new List<GeneratedBuildingTextureProvenanceBinding>(8);
-        for (var variant = 0; variant < GeneratedBuildingMaterialVariants.VariantCount; variant++)
+        if (placement is not null)
+        {
+            foreach (var role in new[] { "door", "window", "chimney" })
+            {
+                var sourceFile = catalog!.Kit!.Files[role];
+                var cell = catalog.Kit.CellsPx[role];
+                if (Path.GetFileName(sourceFile) != sourceFile)
+                {
+                    return Fail($"Kit image for role '{role}' must be a bare file name.", out error);
+                }
+
+                var sourcePath = Path.Combine(directory, sourceFile);
+                if (!File.Exists(sourcePath))
+                {
+                    return Fail($"Kit image '{sourceFile}' for role '{role}' does not exist.", out error);
+                }
+
+                var source = File.ReadAllBytes(sourcePath);
+                Image<Rgba32> image;
+                try
+                {
+                    image = Image.Load<Rgba32>(new DecoderOptions { SkipMetadata = true }, source);
+                }
+                catch (Exception ex) when (ex is ImageFormatException or InvalidImageContentException or InvalidDataException)
+                {
+                    return Fail($"Kit image '{sourceFile}' for role '{role}' could not be decoded: {ex.Message}", out error);
+                }
+
+                using (image)
+                {
+                    if (cell.Count != 4 || cell[0] < 0 || cell[1] < 0 || cell[0] >= cell[2] || cell[1] >= cell[3] || cell[2] > image.Width || cell[3] > image.Height)
+                    {
+                        return Fail($"Kit cell for role '{role}' ({string.Join(", ", cell)}) is outside image size {image.Width}x{image.Height}.", out error);
+                    }
+
+                    var width = cell[2] - cell[0];
+                    var height = cell[3] - cell[1];
+                    using var cropped = image.Clone(context => context.Crop(new Rectangle(cell[0], cell[1], width, height)));
+                    var rgba = new byte[width * height * 4];
+                    cropped.CopyPixelDataTo(rgba);
+                    var name = "kit_" + role + ".rgba8";
+                    files.Add(new BuildingTextureFile(name, MapPackageFormat.BuildingTexturePath(name), MapPackageFormat.EncodingRgba8, width, height, rgba));
+                    kitTextureRecords.Add(new GeneratedBuildingTextureProvenanceKitTexture(name, "kit_" + role, sourceFile,
+                        Convert.ToHexString(SHA256.HashData(source)).ToLowerInvariant(), cell, width, height,
+                        Convert.ToHexString(SHA256.HashData(rgba)).ToLowerInvariant()));
+                }
+            }
+        }
+
+        var bindings = new List<BuildingTextureBinding>(placement is null ? 8 : 11);
+        var provenanceBindings = new List<GeneratedBuildingTextureProvenanceBinding>(placement is null ? 8 : 11);
+        for (var variant = 0; variant < GeneratedBuildingMaterialVariants.SurfaceVariantCount; variant++)
         {
             var textureName = GeneratedBuildingMaterialVariants.RoleOf(variant) + ".rgba8";
             var tileSizeMeters = GeneratedBuildingMaterialVariants.TextureTileMeters(variant);
@@ -165,6 +246,17 @@ public static class GeneratedBuildingTextures
                 variant,
                 textureName,
                 tileSizeMeters));
+        }
+
+        if (placement is not null)
+        {
+            foreach (var variant in new[] { GeneratedBuildingMaterialVariants.KitDoorVariant, GeneratedBuildingMaterialVariants.KitWindowVariant, GeneratedBuildingMaterialVariants.KitChimneyVariant })
+            {
+                var textureName = GeneratedBuildingMaterialVariants.RoleOf(variant) + ".rgba8";
+                var tileSizeMeters = GeneratedBuildingMaterialVariants.TextureTileMeters(variant);
+                bindings.Add(new BuildingTextureBinding(variant, textureName, tileSizeMeters));
+                provenanceBindings.Add(new GeneratedBuildingTextureProvenanceBinding(variant, textureName, tileSizeMeters));
+            }
         }
 
         var imageSharpAssembly = typeof(Image).Assembly;
@@ -182,7 +274,10 @@ public static class GeneratedBuildingTextures
                 "rgba8, row-major, top row first, opaque alpha",
                 TextureSize),
             textureRecords,
-            provenanceBindings);
+            provenanceBindings,
+            placement is null ? null : new GeneratedBuildingTextureProvenanceKit(catalog!.Kit!.Name, catalog.Kit.Slug, catalog.Kit.PageUrl,
+                catalog.Kit.License, catalog.Kit.ZipSha256, kitLicenseText, catalog.Kit.SheetSizePx,
+                "kit sheet cell cropped at native resolution", kitTextureRecords, placement));
         var json = JsonSerializer.Serialize(document, ProvenanceOptions).Replace("\r\n", "\n") + "\n";
         var bytes = System.Text.Encoding.UTF8.GetBytes(json);
         files.Add(new BuildingTextureFile(
@@ -204,7 +299,7 @@ public static class GeneratedBuildingTextures
 
     private static bool HasMatchingMeshTileSize(string role, double materialTileMeters, out double meshTileMeters)
     {
-        var variant = Enumerable.Range(0, GeneratedBuildingMaterialVariants.VariantCount)
+        var variant = Enumerable.Range(0, GeneratedBuildingMaterialVariants.SurfaceVariantCount)
             .First(candidate => GeneratedBuildingMaterialVariants.RoleOf(candidate) == role);
         meshTileMeters = GeneratedBuildingMaterialVariants.TextureTileMeters(variant);
         return double.IsFinite(materialTileMeters) && Math.Abs(materialTileMeters - meshTileMeters) <= 1e-9;

@@ -100,4 +100,10 @@ public static class GeneratedMapPackageDiagnosticCodes
 
     /// <summary>Informational: count of carried texture files and bindings.</summary>
     public const string BuildingTexturesApplied = "GEO-PKG-038";
+
+    /// <summary>Fatal: the building kit opt-in is invalid (it needs the building-texture opt-in and a kit section in the material directory); no package is written.</summary>
+    public const string BuildingKitInvalid = "GEO-PKG-039";
+
+    /// <summary>Informational: counts of placed and skipped kit doors, windows and chimneys.</summary>
+    public const string BuildingKitApplied = "GEO-PKG-040";
 }

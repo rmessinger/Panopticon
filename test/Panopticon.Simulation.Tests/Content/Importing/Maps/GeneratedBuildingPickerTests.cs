@@ -86,17 +86,17 @@ public sealed class GeneratedBuildingPickerTests
     public void PaletteVariantsAreDistinct()
     {
         var colours = new HashSet<Vector3>();
-        for (var variant = 0; variant < 8; variant++)
+        for (var variant = 0; variant < GeneratedBuildingMaterialVariants.VariantCount; variant++)
         {
             colours.Add(GeneratedBuildingPalette.ColorFor(variant));
         }
 
-        Assert.Equal(8, colours.Count);
+        Assert.Equal(GeneratedBuildingMaterialVariants.VariantCount, colours.Count);
     }
 
     [Theory]
     [InlineData(-1)]
-    [InlineData(8)]
+    [InlineData(GeneratedBuildingMaterialVariants.VariantCount)]
     public void PaletteOutOfRangeVariantThrows(int variant)
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => GeneratedBuildingPalette.ColorFor(variant));
