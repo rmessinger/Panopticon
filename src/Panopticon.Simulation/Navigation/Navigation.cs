@@ -368,6 +368,27 @@ public class Navigation
         _passabilityVersion++;
     }
 
+    /// <summary>
+    /// Sets the passability of individual lattice nodes (node index equals terrain lattice cell). Only the given nodes change;
+    /// region labels and the passability version are invalidated once for the batch.
+    /// </summary>
+    public void UpdateNodePassability(IReadOnlyList<(int X, int Y, bool Passable)> nodes)
+    {
+        ArgumentNullException.ThrowIfNull(nodes);
+        if (nodes.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var (x, y, passable) in nodes)
+        {
+            _graph.GetNode(x, y).Passability = passable ? Passability.Passable : Passability.Impassable;
+        }
+
+        _graph.MarkRegionsDirty();
+        _passabilityVersion++;
+    }
+
     // WI-N11-01: nodes sit on a lattice; each owns the square cell around its position.
     // Rectangle overlap closes the gaps point containment left between lattice points, where
     // paths could plan through structure footprints (edge cells are included on purpose).
