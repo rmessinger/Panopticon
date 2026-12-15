@@ -5,6 +5,8 @@ using Panopticon.Content;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Rendering;
+using Panopticon.Graphics.Shaders;
+using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
 using Panopticon.Rendering;
 using Panopticon.Tests.Content.Importing;
@@ -25,6 +27,7 @@ namespace Panopticon.Tests.Graphics.Rendering;
 public sealed class GeneratedBuildingRendererVisibilityTests
 {
     private const int IndexCount = 18;
+    private const int Triangles = IndexCount / 3;
     private const string BuildingA = "src/A";
     private const string BuildingB = "src/B";
 
@@ -94,6 +97,86 @@ public sealed class GeneratedBuildingRendererVisibilityTests
         Assert.Equal(Identity(), ReadIndices(graphics, buffer));
     }
 
+    // WP1161: vertices shared across sections (3 by A0 and A1, 8 by A1 and B0) get one copy per section group, so a damaged
+    // section changes its own triangles and no shared neighbour.
+    [GraphicsFact]
+    public void SectionDamage_ChangesOnlyThatSectionsTriangles_AndSharedVerticesDoNotBleed()
+    {
+        using var graphics = new TestGraphicsContext();
+        using var renderer = CreateRenderer(graphics, SharedLayer(), out var buffers, out var texCoords);
+        var index = Assert.Single(buffers);
+
+        Assert.Equal(new uint[Triangles], ReadTriangleLevels(graphics, index, texCoords));
+
+        renderer.SetSectionDamageLevel(BuildingA, 0, GeneratedSectionDamageLevel.Weakened);
+        Assert.Equal(new uint[] { 1, 1, 0, 0, 0, 0 }, ReadTriangleLevels(graphics, index, texCoords));
+
+        renderer.SetSectionDamageLevel(BuildingA, 1, GeneratedSectionDamageLevel.NearFailure);
+        Assert.Equal(new uint[] { 1, 1, 2, 2, 0, 0 }, ReadTriangleLevels(graphics, index, texCoords));
+
+        renderer.SetSectionDamageLevel(BuildingB, 0, GeneratedSectionDamageLevel.NearFailure);
+        Assert.Equal(new uint[] { 1, 1, 2, 2, 2, 2 }, ReadTriangleLevels(graphics, index, texCoords));
+
+        renderer.SetSectionDamageLevel(BuildingA, 0, GeneratedSectionDamageLevel.Intact);
+        Assert.Equal(new uint[] { 0, 0, 2, 2, 2, 2 }, ReadTriangleLevels(graphics, index, texCoords));
+    }
+
+    // WP1161: damage changes vertex data in place. The draw items and their index buffers stay as they were.
+    [GraphicsFact]
+    public void SectionDamage_KeepsDrawItemsUnchanged()
+    {
+        using var graphics = new TestGraphicsContext();
+        var game = new TestGraphicsGame(graphics);
+        game.Panel.EnsureFrame(new Rectangle(0, 0, 160, 120));
+        using var pipeline = new RenderPipeline(game);
+        using var renderer = CreateRenderer(graphics, out var buffers);
+        renderer.Attach(pipeline);
+        var index = Assert.Single(buffers);
+
+        renderer.SetSectionDamageLevel(BuildingA, 1, GeneratedSectionDamageLevel.NearFailure);
+        var frame = RenderRealFrame(pipeline, game);
+
+        Assert.Single(frame.Opaque);
+        Assert.Single(frame.Shadow);
+        Assert.Same(index, frame.Opaque[0].IndexBuffer);
+        Assert.Same(index, frame.Shadow[0].IndexBuffer);
+        Assert.Equal(IndexCount, (int)frame.Opaque[0].IndexCount);
+        Assert.Equal(IndexCount, (int)frame.Shadow[0].IndexCount);
+    }
+
+    [GraphicsFact]
+    public void ClearDamage_ResetsEveryLevel_AndKeepsHiddenRanges()
+    {
+        using var graphics = new TestGraphicsContext();
+        using var renderer = CreateRenderer(graphics, SharedLayer(), out var buffers, out var texCoords);
+        var index = Assert.Single(buffers);
+
+        renderer.SetSectionDamageLevel(BuildingA, 0, GeneratedSectionDamageLevel.Weakened);
+        renderer.SetSectionDamageLevel(BuildingB, 0, GeneratedSectionDamageLevel.NearFailure);
+        renderer.HideBuilding(BuildingB);
+        var hiddenBefore = ReadIndices(graphics, index);
+
+        renderer.ClearDamage();
+
+        Assert.Equal(new uint[Triangles], ReadTriangleLevels(graphics, index, texCoords));
+        var indices = ReadIndices(graphics, index);
+        Assert.Equal(hiddenBefore, indices);
+        Assert.Equal(new ushort[6], indices[12..]);
+    }
+
+    [GraphicsFact]
+    public void SectionDamage_OutOfRangeSection_Throws_AndUnknownIdentityIsIgnored()
+    {
+        using var graphics = new TestGraphicsContext();
+        using var renderer = CreateRenderer(graphics, SharedLayer(), out var buffers, out var texCoords);
+        var index = Assert.Single(buffers);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => renderer.SetSectionDamageLevel(BuildingA, 2, GeneratedSectionDamageLevel.Weakened));
+        renderer.SetSectionDamageLevel("src/missing", 0, GeneratedSectionDamageLevel.Weakened);
+
+        Assert.Equal(new uint[Triangles], ReadTriangleLevels(graphics, index, texCoords));
+    }
+
     [GraphicsFact]
     public void SectionHide_OutOfRangeIndex_Throws_AndUnknownIdentityIsIgnored()
     {
@@ -136,20 +219,59 @@ public sealed class GeneratedBuildingRendererVisibilityTests
     }
 
     // Creates the renderer over the layer and reports its index buffers in segment order.
-    private static GeneratedBuildingRenderer CreateRenderer(TestGraphicsContext graphics, out List<DeviceBuffer> buffers)
+    private static GeneratedBuildingRenderer CreateRenderer(TestGraphicsContext graphics, out List<DeviceBuffer> buffers) =>
+        CreateRenderer(graphics, Layer(), out buffers, out _);
+
+    // Also reports the segment's texture coordinate buffer. Creation order per segment: vertex, texture coordinates, index.
+    private static GeneratedBuildingRenderer CreateRenderer(
+        TestGraphicsContext graphics,
+        BuildingLayerSet layer,
+        out List<DeviceBuffer> buffers,
+        out DeviceBuffer texCoords)
     {
         var created = new List<IDisposable>();
         GeneratedBuildingRenderer.TestSegmentHandlesCreated = handles => created.AddRange(handles);
         try
         {
-            var renderer = new GeneratedBuildingRenderer(LoadContext(graphics), Layer());
-            buffers = created.OfType<DeviceBuffer>().Where(buffer => buffer.Usage.HasFlag(BufferUsage.IndexBuffer)).ToList();
+            var renderer = new GeneratedBuildingRenderer(LoadContext(graphics), layer);
+            var devices = created.OfType<DeviceBuffer>().ToList();
+            buffers = devices.Where(buffer => buffer.Usage.HasFlag(BufferUsage.IndexBuffer)).ToList();
+            texCoords = devices[1];
             return renderer;
         }
         finally
         {
             GeneratedBuildingRenderer.TestSegmentHandlesCreated = null;
         }
+    }
+
+    // Per-triangle level read back from the GPU: every vertex of a triangle must carry the same level.
+    private static uint[] ReadTriangleLevels(TestGraphicsContext graphics, DeviceBuffer index, DeviceBuffer texCoords)
+    {
+        var indices = ReadBack<ushort>(graphics, index, IndexCount);
+        var vertices = ReadBack<MeshShaderResources.MeshVertex.TexCoords>(graphics, texCoords, (int)(texCoords.SizeInBytes / System.Runtime.InteropServices.Marshal.SizeOf<MeshShaderResources.MeshVertex.TexCoords>()));
+        var levels = new uint[Triangles];
+        for (var t = 0; t < Triangles; t++)
+        {
+            var first = (uint)Math.Round(vertices[indices[3 * t]].UV1.X);
+            for (var k = 1; k < 3; k++)
+            {
+                Assert.Equal(first, (uint)Math.Round(vertices[indices[(3 * t) + k]].UV1.X));
+            }
+
+            levels[t] = first;
+        }
+
+        return levels;
+    }
+
+    // Two sections of A and one of B. Vertex 3 is shared by A0 and A1, and vertex 8 by A1 and B0.
+    private static BuildingLayerSet SharedLayer()
+    {
+        var indices = new uint[] { 0, 1, 2, 3, 4, 5, 3, 4, 6, 6, 7, 8, 9, 10, 11, 8, 13, 14 };
+        var vertices = Enumerable.Range(0, 15).Select(i => new BuildingVertex(i, i * 0.5, 0, 0, 0, -1)).ToArray();
+        var segment = new BuildingMeshSegment(0, vertices, indices, 0, 0, 0, 20, 20, 10);
+        return new BuildingLayerSet(Layer().Buildings, [new BuildingMeshChunk(0, 0, [segment])]);
     }
 
     private static BuildingLayerSet Layer()
@@ -224,10 +346,14 @@ public sealed class GeneratedBuildingRendererVisibilityTests
 
     private static ushort[] Zeroed(int count) => new ushort[count];
 
-    private static ushort[] ReadIndices(TestGraphicsContext graphics, DeviceBuffer buffer)
+    private static ushort[] ReadIndices(TestGraphicsContext graphics, DeviceBuffer buffer) =>
+        ReadBack<ushort>(graphics, buffer, IndexCount);
+
+    private static T[] ReadBack<T>(TestGraphicsContext graphics, DeviceBuffer buffer, int count)
+        where T : unmanaged
     {
         var device = graphics.Device;
-        var sizeInBytes = (uint)(IndexCount * sizeof(ushort));
+        var sizeInBytes = (uint)(count * System.Runtime.InteropServices.Marshal.SizeOf<T>());
         using var readback = device.ResourceFactory.CreateBuffer(new BufferDescription(sizeInBytes, BufferUsage.Staging));
         using var commands = device.ResourceFactory.CreateCommandList();
         commands.Begin();
@@ -236,8 +362,8 @@ public sealed class GeneratedBuildingRendererVisibilityTests
         device.SubmitCommands(commands);
         device.WaitForIdle();
 
-        var view = device.Map<ushort>(readback, MapMode.Read);
-        var result = new ushort[view.Count];
+        var view = device.Map<T>(readback, MapMode.Read);
+        var result = new T[view.Count];
         for (var i = 0; i < view.Count; i++)
         {
             result[i] = view[i];

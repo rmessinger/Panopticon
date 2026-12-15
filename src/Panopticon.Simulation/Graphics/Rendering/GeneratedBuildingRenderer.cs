@@ -7,6 +7,7 @@ using Panopticon.Content;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Graphics.Shaders;
+using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
 using Panopticon.Rendering;
 using Panopticon.Simulation.GeneratedBuildings;
@@ -24,6 +25,14 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
 {
     private const int MaxVerticesPerSegment = ushort.MaxValue;
 
+    // Group id of triangles outside every structural section. Their vertices are never damaged.
+    private const int Ungrouped = -1;
+
+    // Render item flag read by FixedFunction.frag: the vertex UV1.x of each triangle carries its damage level.
+    private const uint StructuralDamageOverride = 256u;
+
+    private static readonly int TexCoordStride = System.Runtime.InteropServices.Marshal.SizeOf<MeshShaderResources.MeshVertex.TexCoords>();
+
     private readonly List<Segment> _segments = new();
 
     // Index lookup by building identity ("SourceId/FeatureId"). Buildings are indexed at construction, so
@@ -32,6 +41,13 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
 
     // Ranges currently zeroed in their segment's index buffer; restored by ShowAll.
     private readonly List<TriangleRange> _hiddenRanges = new();
+
+    // Vertex blocks per section group: the vertices a section's triangles use in one segment. Each block holds the
+    // section's damage level in UV1.x. Blocks of different sections never share a vertex.
+    private readonly List<List<DamageBlock>> _groupBlocks = new();
+
+    // Blocks whose level is above zero; reset by ClearDamage.
+    private readonly List<DamageBlock> _damagedBlocks = new();
 
     private GraphicsDevice _graphicsDevice;
     private GeneratedBuildingTextureLibrary _textures;
@@ -72,18 +88,33 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
             _graphicsDevice = loadContext.GraphicsDevice;
             _textures = AddDisposable(new GeneratedBuildingTextureLibrary(loadContext, textures));
             var segmentBases = new Dictionary<(int ChunkX, int ChunkY), int>();
+            var segmentCount = 0;
             foreach (var chunk in meshChunks)
             {
-                segmentBases.Add((chunk.ChunkX, chunk.ChunkY), _segments.Count);
-                foreach (var segment in chunk.Segments)
-                {
-                    _segments.Add(CreateSegment(loadContext, chunk, segment));
-                }
+                segmentBases.Add((chunk.ChunkX, chunk.ChunkY), segmentCount);
+                segmentCount += chunk.Segments.Count;
+            }
+
+            // Sections are indexed before segments are built, because each segment's vertices are split by section.
+            var spans = new List<GroupSpan>[segmentCount];
+            for (var i = 0; i < spans.Length; i++)
+            {
+                spans[i] = new List<GroupSpan>();
             }
 
             foreach (var building in buildings)
             {
-                _buildings.Add(GeneratedBuildingObjects.IdentityOf(building), IndexBuilding(building, meshChunks, segmentBases));
+                _buildings.Add(GeneratedBuildingObjects.IdentityOf(building), IndexBuilding(building, meshChunks, segmentBases, spans));
+            }
+
+            var slot = 0;
+            foreach (var chunk in meshChunks)
+            {
+                foreach (var segment in chunk.Segments)
+                {
+                    _segments.Add(CreateSegment(loadContext, chunk, segment, slot, spans[slot]));
+                    slot++;
+                }
             }
         }
         catch
@@ -133,6 +164,41 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
         }
     }
 
+    /// <summary>
+    /// Writes a section's damage level into the UV1.x of its vertex blocks. Only that section's vertices change; the index
+    /// buffers and the draw items stay as they are. Unknown identities are ignored.
+    /// </summary>
+    internal void SetSectionDamageLevel(string identity, int sectionIndex, GeneratedSectionDamageLevel level)
+    {
+        if (IsDisposed || !_buildings.TryGetValue(identity, out var building))
+        {
+            return;
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(sectionIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(sectionIndex, building.SectionGroups.Length);
+        foreach (var block in _groupBlocks[building.SectionGroups[sectionIndex]])
+        {
+            WriteLevel(block, (uint)level);
+        }
+    }
+
+    /// <summary>Resets every damage level to Intact. Hidden ranges stay hidden.</summary>
+    internal void ClearDamage()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        foreach (var block in _damagedBlocks)
+        {
+            WriteLevel(block, 0u);
+        }
+
+        _damagedBlocks.Clear();
+    }
+
     /// <summary>Restores every zeroed range from the segment's source indices, so all buildings render again.</summary>
     internal void ShowAll()
     {
@@ -163,8 +229,41 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
         }
 
         _hiddenRanges.Clear();
+        _damagedBlocks.Clear();
+        _groupBlocks.Clear();
         _buildings.Clear();
         base.Dispose(disposeManagedResources);
+    }
+
+    // Writes one block's level into the CPU copy and uploads only that block's vertices.
+    private void WriteLevel(DamageBlock block, uint level)
+    {
+        if (block.Level == level)
+        {
+            return;
+        }
+
+        if (!block.Listed && level != 0u)
+        {
+            block.Listed = true;
+            _damagedBlocks.Add(block);
+        }
+
+        block.Level = level;
+        var segment = _segments[block.Segment];
+        for (var i = block.Start; i < block.Start + block.Count; i++)
+        {
+            segment.TexCoords[i] = new MeshShaderResources.MeshVertex.TexCoords
+            {
+                UV0 = segment.TexCoords[i].UV0,
+                UV1 = new Vector2(level, 0f),
+            };
+        }
+
+        _graphicsDevice.UpdateBuffer(
+            segment.TexCoordBuffer,
+            (uint)(block.Start * TexCoordStride),
+            segment.TexCoords.AsSpan(block.Start, block.Count));
     }
 
     private void Hide(TriangleRange range)
@@ -184,10 +283,11 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
 
     // Sections name their part by id ("<partStableId>/<cellX>,<cellY>/<storey>"), so the part and chunk that hold a
     // section's triangles follow from its id. A section whose id names no part is rejected rather than left visible.
-    private static BuildingTriangles IndexBuilding(
+    private BuildingTriangles IndexBuilding(
         GeneratedBuilding building,
         IReadOnlyList<BuildingMeshChunk> meshChunks,
-        Dictionary<(int ChunkX, int ChunkY), int> segmentBases)
+        Dictionary<(int ChunkX, int ChunkY), int> segmentBases,
+        List<GroupSpan>[] spans)
     {
         var partsByStableId = new Dictionary<string, BuildingPart>(StringComparer.Ordinal);
         var parts = new List<TriangleRange>();
@@ -204,8 +304,10 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
         }
 
         var structure = building.Structure;
-        var sections = new TriangleRange[structure?.Sections.Count ?? 0][];
-        for (var s = 0; s < sections.Length; s++)
+        var count = structure?.Sections.Count ?? 0;
+        var sections = new TriangleRange[count][];
+        var sectionGroups = new int[count];
+        for (var s = 0; s < count; s++)
         {
             var section = structure.Sections[s];
             var suffix = $"/{section.CellX},{section.CellY}/{section.Storey}";
@@ -217,10 +319,17 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
             }
 
             var segmentBase = SegmentBase(part, segmentBases);
+            var group = _groupBlocks.Count;
+            _groupBlocks.Add(new List<DamageBlock>());
+            sectionGroups[s] = group;
             sections[s] = section.MeshRanges.Select(range => ToRange(range, segmentBase, meshChunks, part)).ToArray();
+            foreach (var range in sections[s])
+            {
+                spans[range.Segment].Add(new GroupSpan(group, range.FirstIndex, range.IndexCount));
+            }
         }
 
-        return new BuildingTriangles(parts.ToArray(), sections);
+        return new BuildingTriangles(parts.ToArray(), sections, sectionGroups);
     }
 
     private static int SegmentBase(BuildingPart part, Dictionary<(int ChunkX, int ChunkY), int> segmentBases) =>
@@ -268,7 +377,9 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
     private Segment CreateSegment(
         GraphicsLoadContext loadContext,
         BuildingMeshChunk chunk,
-        BuildingMeshSegment segment)
+        BuildingMeshSegment segment,
+        int slot,
+        List<GroupSpan> spans)
     {
         if (segment.Vertices.Count > MaxVerticesPerSegment)
         {
@@ -278,11 +389,18 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
 
         var graphicsDevice = loadContext.GraphicsDevice;
 
-        var vertices = new MeshShaderResources.MeshVertex.Basic[segment.Vertices.Count];
+        var plan = PlanSegment(chunk, segment, spans);
+        if (plan.Sources.Count > MaxVerticesPerSegment)
+        {
+            throw new InvalidDataException(
+                $"Generated building segment in chunk {chunk.ChunkX},{chunk.ChunkY} carries {plan.Sources.Count} vertices once split by section; the limit is {MaxVerticesPerSegment}.");
+        }
+
+        var vertices = new MeshShaderResources.MeshVertex.Basic[plan.Sources.Count];
         var texCoords = new MeshShaderResources.MeshVertex.TexCoords[vertices.Length];
         for (var i = 0; i < vertices.Length; i++)
         {
-            var vertex = segment.Vertices[i];
+            var vertex = segment.Vertices[plan.Sources[i]];
             var position = new Vector3((float)vertex.X, (float)vertex.Y, (float)vertex.Z);
             var normal = new Vector3((float)vertex.NormalX, (float)vertex.NormalY, (float)vertex.NormalZ);
 
@@ -301,17 +419,13 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
             };
         }
 
-        var indices = new ushort[segment.Indices.Count];
-        for (var i = 0; i < indices.Length; i++)
+        var indices = plan.Indices;
+        foreach (var block in plan.Blocks)
         {
-            var index = segment.Indices[i];
-            if (index >= vertices.Length)
+            if (block.Group != Ungrouped)
             {
-                throw new InvalidDataException(
-                    $"Generated building segment in chunk {chunk.ChunkX},{chunk.ChunkY} index {i} references vertex {index} outside its {vertices.Length} vertices.");
+                _groupBlocks[block.Group].Add(new DamageBlock(slot, block.Start, block.Count));
             }
-
-            indices[i] = (ushort)index;
         }
 
         var vertexBuffer = AddDisposable(graphicsDevice.CreateStaticBuffer(vertices, BufferUsage.VertexBuffer));
@@ -336,6 +450,7 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
             HouseColor = Vector3.One,
             Opacity = 1f,
             TintColor = Vector3.One,
+            OverrideFlags = StructuralDamageOverride,
         };
         renderItemConstantsPS.Update(graphicsDevice);
 
@@ -360,12 +475,75 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
             indexBuffer,
             (uint)indices.Length,
             indices,
+            texCoordBuffer,
+            texCoords,
             (CommandList commandList, in RenderItem renderItem) =>
             {
                 commandList.SetGraphicsResourceSet(3, resourceSet);
                 commandList.SetVertexBuffer(0, vertexBuffer);
                 commandList.SetVertexBuffer(1, texCoordBuffer);
             });
+    }
+
+    // Splits a segment's vertices so that each section group owns its own copies of the vertices its triangles use.
+    // Index positions keep their meaning, so hide ranges stay valid. Ungrouped triangles share copies only among themselves.
+    private static PlannedSegment PlanSegment(BuildingMeshChunk chunk, BuildingMeshSegment segment, List<GroupSpan> spans)
+    {
+        var count = segment.Indices.Count;
+        var group = new int[count];
+        Array.Fill(group, Ungrouped);
+        foreach (var span in spans)
+        {
+            for (var i = span.FirstIndex; i < span.FirstIndex + span.IndexCount; i++)
+            {
+                group[i] = span.Group;
+            }
+        }
+
+        var order = Enumerable.Range(0, count).OrderBy(i => group[i] == Ungrouped ? int.MaxValue : group[i]).ToArray();
+        var indices = new ushort[count];
+        var sources = new List<int>();
+        var blocks = new List<PlannedBlock>();
+        var copyOf = new Dictionary<uint, int>();
+        var currentGroup = int.MinValue;
+        var blockStart = 0;
+        foreach (var i in order)
+        {
+            if (group[i] != currentGroup)
+            {
+                if (currentGroup != int.MinValue)
+                {
+                    blocks.Add(new PlannedBlock(currentGroup, blockStart, sources.Count - blockStart));
+                }
+
+                currentGroup = group[i];
+                blockStart = sources.Count;
+                copyOf.Clear();
+            }
+
+            var vertex = segment.Indices[i];
+            if (vertex >= segment.Vertices.Count)
+            {
+                throw new InvalidDataException(
+                    $"Generated building segment in chunk {chunk.ChunkX},{chunk.ChunkY} index {i} references vertex {vertex} outside its {segment.Vertices.Count} vertices.");
+            }
+
+            if (!copyOf.TryGetValue(vertex, out var copy))
+            {
+                copy = sources.Count;
+                copyOf.Add(vertex, copy);
+                sources.Add((int)vertex);
+            }
+
+            indices[i] = (ushort)copy;
+        }
+
+        if (currentGroup != int.MinValue)
+        {
+            blocks.Add(new PlannedBlock(currentGroup, blockStart, sources.Count - blockStart));
+        }
+
+        return new PlannedSegment(indices, sources, blocks);
     }
 
     internal static Material CreateForwardMaterial(GraphicsLoadContext loadContext, int materialVariant)
@@ -444,6 +622,8 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
         DeviceBuffer IndexBuffer,
         uint IndexCount,
         ushort[] Indices,
+        DeviceBuffer TexCoordBuffer,
+        MeshShaderResources.MeshVertex.TexCoords[] TexCoords,
         BeforeRenderDelegate BeforeRender);
 
     // Triangle run of one segment: index positions [FirstIndex, FirstIndex + IndexCount) of segment Segment.
@@ -458,11 +638,34 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
         public bool Hidden { get; set; }
     }
 
-    // Ranges of one building: every part range (whole-building hide) and the ranges of each structural section.
-    private sealed class BuildingTriangles(TriangleRange[] parts, TriangleRange[][] sections)
+    // Vertices of one section group in one segment: [Start, Start + Count) of the segment's vertex arrays.
+    private sealed class DamageBlock(int segment, int start, int count)
+    {
+        public int Segment { get; } = segment;
+
+        public int Start { get; } = start;
+
+        public int Count { get; } = count;
+
+        public uint Level { get; set; }
+
+        public bool Listed { get; set; }
+    }
+
+    private readonly record struct GroupSpan(int Group, int FirstIndex, int IndexCount);
+
+    private readonly record struct PlannedBlock(int Group, int Start, int Count);
+
+    private sealed record PlannedSegment(ushort[] Indices, List<int> Sources, List<PlannedBlock> Blocks);
+
+    // Ranges of one building: every part range (whole-building hide), the ranges of each structural section, and the
+    // damage group of each section.
+    private sealed class BuildingTriangles(TriangleRange[] parts, TriangleRange[][] sections, int[] sectionGroups)
     {
         public TriangleRange[] Parts { get; } = parts;
 
         public TriangleRange[][] Sections { get; } = sections;
+
+        public int[] SectionGroups { get; } = sectionGroups;
     }
 }
