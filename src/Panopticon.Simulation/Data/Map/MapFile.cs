@@ -317,7 +317,7 @@ public class MapFile
             StandingWaveAreas = standingWaveAreas,
             GlobalWaterSettings = globalWaterSettings,
             PolygonTriggers = polygonTriggers,
-            TerrainOverlays = interchange.TerrainOverlays,
+            TerrainOverlays = RuntimeBridge.MaterializeTerrainOverlays(interchange.TerrainOverlays),
             WaypointsList = waypointsList,
             AssetList = assetList,
             GlobalVersion = globalVersion,

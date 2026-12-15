@@ -15,6 +15,10 @@ public sealed class TerrainOverlayMesherTests
 {
     private const double BoundaryTolerance = 1e-3;
 
+    // Test rings are written in legacy game units (10 per lattice cell) and converted to runtime
+    // meters at construction; areas are compared back in legacy units.
+    private const double MetersPerLegacyUnit = HeightMap.HorizontalScale / HeightMap.LegacyHorizontalScale;
+
     [Fact]
     public void FlatSquare_AreaMatchesPolygonAndSitsOnFlatTerrainHeight()
     {
@@ -69,15 +73,15 @@ public sealed class TerrainOverlayMesherTests
         Assert.NotEmpty(mesh.Vertices);
         foreach (var vertex in mesh.Vertices)
         {
-            var u = vertex.Position.X / 10.0;
-            var v = vertex.Position.Y / 10.0;
+            var u = vertex.Position.X / HeightMap.HorizontalScale;
+            var v = vertex.Position.Y / HeightMap.HorizontalScale;
             var planeHeight = u + v <= 1 ? 0.0 : 40.0 * scale * (u + v - 1);
             AssertNear(planeHeight, vertex.Position.Z, 1e-4, "sloped cell Z");
         }
 
-        var sampled = SampleZ(mesh, 5, 5);
+        var sampled = SampleZ(mesh, Meters(5), Meters(5));
         Assert.NotNull(sampled);
-        Assert.True(Math.Abs(sampled.Value - heights.GetHeight(5f, 5f)) > 1.0,
+        Assert.True(Math.Abs(sampled.Value - heights.GetHeight(Meters(5), Meters(5))) > 1.0,
             "mesh Z at the cell centre matches the bilinear height");
     }
 
@@ -93,7 +97,7 @@ public sealed class TerrainOverlayMesherTests
         var scale = heights.VerticalScale;
         foreach (var vertex in mesh.Vertices)
         {
-            var lattice = (vertex.Position.X / 10.0) + (2 * vertex.Position.Y / 10.0) + 5;
+            var lattice = (vertex.Position.X / HeightMap.HorizontalScale) + (2 * vertex.Position.Y / HeightMap.HorizontalScale) + 5;
             AssertNear(lattice * scale, vertex.Position.Z, 1e-3, "planar Z");
         }
     }
@@ -183,19 +187,39 @@ public sealed class TerrainOverlayMesherTests
         var left = CreateOverlay("left", [(5, 5), (35, 5), (35, 45), (5, 45)]);
         var right = CreateOverlay("right", [(35, 5), (65, 5), (65, 45), (35, 45)]);
 
-        var leftY = AlongLine(TerrainOverlayMesher.Build(heights, left), 35f);
-        var rightY = AlongLine(TerrainOverlayMesher.Build(heights, right), 35f);
+        var leftY = AlongLine(TerrainOverlayMesher.Build(heights, left), Meters(35));
+        var rightY = AlongLine(TerrainOverlayMesher.Build(heights, right), Meters(35));
 
         Assert.NotEmpty(leftY);
-        Assert.Equal(leftY, rightY);
+        Assert.Equal(leftY.Length, rightY.Length);
+        for (var index = 0; index < leftY.Length; index++)
+        {
+            AssertNear(leftY[index], rightY[index], SharedEdgeTolerance, "shared edge Y");
+        }
     }
 
-    private static float[] AlongLine(TerrainOverlayMesh mesh, float x) =>
-        mesh.Vertices
-            .Where(vertex => vertex.Position.X == x)
+    // Metric lattice coordinates (world / 3.048) are inexact, so points on a shared edge agree to
+    // float rounding rather than bit for bit, and one mesh can carry near-coincident duplicates.
+    private const float SharedEdgeTolerance = 1e-5f;
+
+    private static float[] AlongLine(TerrainOverlayMesh mesh, float x)
+    {
+        var ys = mesh.Vertices
+            .Where(vertex => Math.Abs(vertex.Position.X - x) <= SharedEdgeTolerance)
             .Select(vertex => vertex.Position.Y)
             .OrderBy(y => y)
-            .ToArray();
+            .ToList();
+        var distinct = new List<float>();
+        foreach (var y in ys)
+        {
+            if (distinct.Count == 0 || y - distinct[^1] > SharedEdgeTolerance)
+            {
+                distinct.Add(y);
+            }
+        }
+
+        return distinct.ToArray();
+    }
 
     private static HeightMap HeightsFrom(uint playableSize, Func<int, int, int> elevation)
     {
@@ -223,10 +247,12 @@ public sealed class TerrainOverlayMesherTests
     }
 
     private static IReadOnlyList<TerrainOverlayPosition> ToPositions((double X, double Y)[] points) =>
-        points.Select(point => new TerrainOverlayPosition(point.X, point.Y)).ToArray();
+        points.Select(point => new TerrainOverlayPosition(point.X * MetersPerLegacyUnit, point.Y * MetersPerLegacyUnit)).ToArray();
+
+    private static float Meters(double legacy) => (float)(legacy * MetersPerLegacyUnit);
 
     private static Vector2[] ToPoints((double X, double Y)[] points) =>
-        points.Select(point => new Vector2((float)point.X, (float)point.Y)).ToArray();
+        points.Select(point => new Vector2(Meters(point.X), Meters(point.Y))).ToArray();
 
     private static IEnumerable<(Vector2 A, Vector2 B, Vector2 C)> Triangles(TerrainOverlayMesh mesh)
     {
@@ -249,7 +275,7 @@ public sealed class TerrainOverlayMesherTests
             area += Math.Abs((double)(b.X - a.X) * (c.Y - a.Y) - (double)(b.Y - a.Y) * (c.X - a.X)) / 2.0;
         }
 
-        return area;
+        return area / (MetersPerLegacyUnit * MetersPerLegacyUnit);
     }
 
     private static double Area((double X, double Y)[] ring)
@@ -299,8 +325,8 @@ public sealed class TerrainOverlayMesherTests
 
     private static Vector3 ExpectedWeightedNormal(HeightMap heights, float worldX, float worldY)
     {
-        var fx = worldX / 10.0 + heights.BorderWidth;
-        var fy = worldY / 10.0 + heights.BorderWidth;
+        var fx = worldX / HeightMap.HorizontalScale + heights.BorderWidth;
+        var fy = worldY / HeightMap.HorizontalScale + heights.BorderWidth;
         var i = Math.Clamp((int)Math.Floor(fx), 0, heights.Width - 2);
         var j = Math.Clamp((int)Math.Floor(fy), 0, heights.Height - 2);
         var u = fx - i;
