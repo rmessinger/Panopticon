@@ -234,7 +234,7 @@ public static class GeneratedBuildingBuilder
 
                 for (var offset = 0; offset < triangles.Count; offset += TrianglesPerSegmentLimit)
                 {
-                    segments.Add(BuildSegment(variant, triangles, offset, Math.Min(TrianglesPerSegmentLimit, triangles.Count - offset)));
+                    segments.Add(BuildSegment(variant, triangles, offset, Math.Min(TrianglesPerSegmentLimit, triangles.Count - offset), shareVertices: structures));
                 }
             }
 
@@ -412,10 +412,12 @@ public static class GeneratedBuildingBuilder
         return shapes.Length == 1 ? shapes[0] : factory.CreateMultiPolygon(shapes);
     }
 
-    private static BuildingMeshSegment BuildSegment(int variant, List<MeshTriangle> triangles, int offset, int count)
+    // With shareVertices, identical vertices within one segment reuse one entry; positions, normals, and UVs are unchanged.
+    private static BuildingMeshSegment BuildSegment(int variant, List<MeshTriangle> triangles, int offset, int count, bool shareVertices)
     {
         var vertices = new List<BuildingVertex>(count * 3);
         var indices = new List<uint>(count * 3);
+        var shared = shareVertices ? new Dictionary<BuildingVertex, uint>() : null;
         double minX = double.PositiveInfinity;
         double minY = double.PositiveInfinity;
         double minZ = double.PositiveInfinity;
@@ -425,9 +427,9 @@ public static class GeneratedBuildingBuilder
 
         for (var triangle = offset; triangle < offset + count; triangle++)
         {
-            AppendVertex(vertices, indices, triangles[triangle].A, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
-            AppendVertex(vertices, indices, triangles[triangle].B, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
-            AppendVertex(vertices, indices, triangles[triangle].C, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+            AppendVertex(vertices, indices, shared, triangles[triangle].A, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+            AppendVertex(vertices, indices, shared, triangles[triangle].B, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+            AppendVertex(vertices, indices, shared, triangles[triangle].C, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
         }
 
         return new BuildingMeshSegment(variant, vertices, indices, minX, minY, minZ, maxX, maxY, maxZ);
@@ -436,6 +438,7 @@ public static class GeneratedBuildingBuilder
     private static void AppendVertex(
         List<BuildingVertex> vertices,
         List<uint> indices,
+        Dictionary<BuildingVertex, uint>? shared,
         BuildingVertex vertex,
         ref double minX,
         ref double minY,
@@ -450,8 +453,16 @@ public static class GeneratedBuildingBuilder
         maxX = Math.Max(maxX, vertex.X);
         maxY = Math.Max(maxY, vertex.Y);
         maxZ = Math.Max(maxZ, vertex.Z);
-        indices.Add((uint)vertices.Count);
+        if (shared is not null && shared.TryGetValue(vertex, out var existing))
+        {
+            indices.Add(existing);
+            return;
+        }
+
+        var index = (uint)vertices.Count;
+        indices.Add(index);
         vertices.Add(vertex);
+        shared?.Add(vertex, index);
     }
 
     private static List<BuildingPartSource> CollectParts(IReadOnlyList<GeneratedFeature> features, List<GeneratedMapPackageNotice> conflicts)

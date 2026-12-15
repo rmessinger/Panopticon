@@ -189,6 +189,18 @@ public sealed class GeneratedBuildingStructureTests
         Assert.True(TriangleCount(partitioned) > TriangleCount(unpartitioned), "Partitioning must subdivide the mesh.");
     }
 
+    [Fact]
+    public void Mesh_SegmentsShareIdenticalVertices()
+    {
+        var layers = ConvertBuilding(WideRectangle, BuildingAttributes(hauteur: 12d), buildingStructures: true, out _);
+
+        foreach (var segment in layers.MeshChunks.SelectMany(chunk => chunk.Segments))
+        {
+            Assert.Equal(segment.Vertices.Count, segment.Vertices.Distinct().Count());
+            Assert.True(segment.Vertices.Count < segment.Indices.Count, "Shared vertices must reduce the vertex count below three per triangle.");
+        }
+    }
+
     [Theory]
     [InlineData("residential", null, 12d, "Masonry", "FallbackMasonry")]
     [InlineData("residential", null, 18d, "ReinforcedConcrete", "HeightReinforcedConcrete")]
