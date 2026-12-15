@@ -357,7 +357,15 @@ public sealed class LuaScriptEngine : GameSystem
 
     public int ObjectGetHealthFraction(string gameObject)
     {
-        return (int)(Game.Scene3D.GameObjects.GetObjectById(GetLuaObjectID(gameObject)).BodyModule.Health);
+        var target = Game.Scene3D.GameObjects.GetObjectById(GetLuaObjectID(gameObject));
+
+        // Generated buildings have no health pool. Scripts get 0 only once the building is destroyed, never a partial value.
+        if (target.BodyModule is GeneratedBuildingBody building)
+        {
+            return building.IntegrityState == GeneratedBuildingState.Destroyed ? 0 : 1;
+        }
+
+        return (int)(target.BodyModule.Health);
     }
 
     public string ObjectDescription(string gameObject)  //EXAMPLE C&C3: "Object 1187 (_jIWv4) [NODAvatar, owned by player 3 (MetaIdea)]"

@@ -7,6 +7,7 @@ using Panopticon.Content;
 using Panopticon.Logic.Map;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
+using Panopticon.Simulation.GeneratedBuildings.Integrity;
 
 namespace Panopticon.Logic;
 
@@ -83,6 +84,9 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
             random.RestoreState(words);
         }
     }
+
+    /// <summary>Structure registration and integrity work queue of generated buildings. Not persisted: restored from the map.</summary>
+    internal GeneratedBuildingIntegrityService GeneratedBuildingIntegrity { get; } = new();
 
     public GameLogic(IGame game)
     {
@@ -342,6 +346,9 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
         }
 
         _sleepyUpdates.Validate();
+
+        // Generated building integrity is driven here, not by sleepy updates: buildings are excluded from the idle tick list.
+        GeneratedBuildingIntegrity.Tick(_currentFrame);
 
         _currentFrame++;
         _game.VictorySystem.Tick(_currentFrame);
