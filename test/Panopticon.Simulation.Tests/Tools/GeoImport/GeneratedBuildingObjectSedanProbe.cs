@@ -1033,11 +1033,17 @@ public sealed class GeneratedBuildingObjectSedanProbe
         return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
     }
 
-    // WP1101 evidence probe: orders one unit across an isolated footprint while it stands and again after it is destroyed,
-    // captures the same camera at the same approach point each time, and records the unit's trajectory. The navigation
-    // debug overlay (impassable nodes in red) is switched on for these frames only. Runs only when WP1101_EVIDENCE_PACKAGE,
-    // WP1101_EVIDENCE_OUT (log file), and WP1101_EVIDENCE_PNG_PREFIX (PNG path prefix; "-before.png" and "-after.png" are appended)
-    // are set.
+    private const float OverheadHeightMetres = 170f;
+
+    private const int MaxRouteFrames = 3000;
+
+    private const int StalledFrames = 300;
+
+    // WP1101 evidence probe: orders one unit to the far side of an isolated footprint while it stands and again after it is destroyed.
+    // The unit is selected and MoveTo goes through OrderProcessor, so the engine plans and drives the movement. The probe records the
+    // unit's own trajectory and renders, from above, the planned route, the trajectory, the claimed cells, and the visible outline.
+    // Runs only when WP1101_EVIDENCE_PACKAGE, WP1101_EVIDENCE_OUT (log file), and WP1101_EVIDENCE_PNG_PREFIX (PNG path prefix;
+    // "-before.png" and "-after.png" are appended) are set.
     [Trait("Category", "Interactive")]
     [GameFact(SageGame.CncGenerals)]
     public void FootprintRouteEvidenceProbe()
@@ -1057,37 +1063,239 @@ public sealed class GeneratedBuildingObjectSedanProbe
         var model = new PackageReader(package).Read();
         var width = model.Layout.LatticeWidth;
         var target = ChooseIsolatedBuilding(model, accept: cells => cells.Min(c => c.X) >= 40 && cells.Max(c => c.X) <= width - 41);
-        var log = new List<string> { $"building={target.Identity} claimed={target.Cells.Count}" };
 
         using var game = NewProbeGame();
         StartProbeGame(game, package);
-        game.Scene3D.DebugOverlay.Enabled = true;
-        game.Scene3D.DebugOverlay.ShowColliders = true;
         game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
 
         var navigation = game.Scene3D.Navigation;
         var building = FindBuilding(game, target.Identity);
+        var (from, to) = RouteEndpoints(navigation, target);
+        var centre = building.Translation;
+        var scene = new EvidenceScene(target, FootprintOutlinesMetres(model, target.Identity), from, to, centre + new Vector3(0f, 0f, OverheadHeightMetres), centre);
+
+        var before = RunOrder(game, scene, pngPrefix + "-before.png");
+        DestroyBuilding(game, building);
+        var after = RunOrder(game, scene, pngPrefix + "-after.png");
+
+        File.WriteAllLines(output, new[]
+        {
+            $"building={target.Identity} claimed={target.Cells.Count}",
+            $"before: {before.Summary()}",
+            $"after: {after.Summary()}",
+        });
+        Assert.True(before.Reached && after.Reached, "The engine move order must reach the destination in both runs.");
+        Assert.False(before.CrossesFootprint);
+        Assert.True(after.CrossesFootprint);
+    }
+
+    // WP1101 route diagnostic: for one isolated building, logs each claimed cell's nav and footprint state, then the raw A* route,
+    // the smoothed route with each segment's line check, and a continuous sample every 0.25 m against the claimed cells and the
+    // visible outline, before and after destruction. Runs only when WP1101_DIAG_PACKAGE and WP1101_DIAG_OUT are set.
+    [Trait("Category", "Interactive")]
+    [GameFact(SageGame.CncGenerals)]
+    public void FootprintRouteDiagnosticProbe()
+    {
+        var package = Environment.GetEnvironmentVariable("WP1101_DIAG_PACKAGE")?.Trim();
+        var output = Environment.GetEnvironmentVariable("WP1101_DIAG_OUT")?.Trim();
+        if (string.IsNullOrWhiteSpace(package) || string.IsNullOrWhiteSpace(output))
+        {
+            return;
+        }
+
+        Assert.False(File.Exists(output), $"Refusing to overwrite {output}.");
+
+        var model = new PackageReader(package).Read();
+        var width = model.Layout.LatticeWidth;
+        var target = ChooseIsolatedBuilding(model, accept: cells => cells.Min(c => c.X) >= 40 && cells.Max(c => c.X) <= width - 41);
+        var outlines = FootprintOutlinesMetres(model, target.Identity);
+
+        using var game = NewProbeGame();
+        StartProbeGame(game, package);
+        var navigation = game.Scene3D.Navigation;
+        var (from, to) = RouteEndpoints(navigation, target);
+        var log = new List<string>
+        {
+            $"building={target.Identity} claimed={target.Cells.Count} from=({from.X:F2},{from.Y:F2}) to=({to.X:F2},{to.Y:F2}) metresPerCell={Panopticon.Terrain.HeightMap.HorizontalScale:F4}",
+        };
+
+        LogClaims(log, game, target);
+        LogOverlap(log, "before", game, outlines);
+        LogRoutes(log, "before", game, from, to, target, outlines);
+        DestroyBuilding(game, FindBuilding(game, target.Identity));
+        LogClaims(log, game, target);
+        LogOverlap(log, "after", game, outlines);
+        LogRoutes(log, "after", game, from, to, target, outlines);
+        File.WriteAllLines(output, log);
+    }
+
+    // The evidence route: from 20 cells west of the footprint to the first passable cell 20 to 39 cells east, on its middle row.
+    private static (Vector3 From, Vector3 To) RouteEndpoints(Panopticon.Navigation.Navigation navigation, ProbeBuilding target)
+    {
         var minX = target.Cells.Min(c => c.X);
         var maxX = target.Cells.Max(c => c.X);
         var midY = (int)Math.Round(target.Cells.Average(c => c.Y));
         var from = NodeWorld(navigation, (minX - 20, midY));
         var targetCell = Enumerable.Range(maxX + 20, 20).Select(x => (x, midY)).First(c => navigation.Graph.GetNode(c.Item1, c.Item2).IsPassable);
-        var to = NodeWorld(navigation, targetCell);
-        var centre = building.Translation;
-        var player = game.Scene3D.LocalPlayer;
-        var camera = (Eye: centre + new Vector3(-90f, -110f, 150f), Look: centre + new Vector3(0f, 0f, 10f));
-
-        var before = RunRoute(game, player, from, to, centre, camera, pngPrefix + "-before.png");
-        log.Add($"before: frames={before.Frames} reached={before.Reached} minDistanceToCentre={before.MinDistance:F1} crossesFootprint={before.CrossesCells(target.Cells)} captureFrame={before.CaptureFrame}");
-
-        DestroyBuilding(game, building);
-        var after = RunRoute(game, player, from, to, centre, camera, pngPrefix + "-after.png");
-        log.Add($"after: frames={after.Frames} reached={after.Reached} minDistanceToCentre={after.MinDistance:F1} crossesFootprint={after.CrossesCells(target.Cells)} captureFrame={after.CaptureFrame}");
-
-        Assert.False(before.CrossesCells(target.Cells));
-        Assert.True(after.CrossesCells(target.Cells));
-        File.WriteAllLines(output, log);
+        return (from, NodeWorld(navigation, targetCell));
     }
+
+    // Visible outline of the building's outer rings in world metres. Package footprints are in game units, one lattice cell per 10.
+    private static List<Vector2[]> FootprintOutlinesMetres(MapInterchange model, string identity)
+    {
+        var metresPerGameUnit = Panopticon.Terrain.HeightMap.HorizontalScale / 10f;
+        var building = model.Buildings!.Buildings.Single(b => $"{b.SourceId}/{b.FeatureId}" == identity);
+        return building.Parts
+            .Select(part => part.Footprint is VectorPolygonGeometry polygon
+                ? polygon
+                : throw new InvalidDataException($"Building '{identity}' has a non-polygon footprint."))
+            .Select(polygon => polygon.OuterRing.Positions
+                .Select(p => new Vector2((float)p.X * metresPerGameUnit, (float)p.Y * metresPerGameUnit))
+                .ToArray())
+            .ToList();
+    }
+
+    private static void LogClaims(List<string> log, Panopticon.Game game, ProbeBuilding target)
+    {
+        var navigation = game.Scene3D.Navigation;
+        var feed = game.Scene3D.Terrain.ImpassabilityOverride;
+        var footprint = game.GeneratedBuildingFootprintState;
+        log.Add($"claims buildingLive={footprint.IsLive(target.Identity)}");
+        foreach (var (x, y) in target.Cells.OrderBy(c => c.Y).ThenBy(c => c.X))
+        {
+            var world = NodeWorld(navigation, (x, y));
+            log.Add($"claim ({x},{y}) world=({world.X:F2},{world.Y:F2}) navPassable={navigation.Graph.GetNode(x, y).IsPassable} feedImpassable={feed[x, y]} footprintImpassable={footprint.IsImpassable(x, y)} footprintUnbuildable={footprint.IsUnbuildable(x, y)}");
+        }
+    }
+
+    // Lattice cells [x, x + 1) x [y, y + 1) in node units, the cells the navigation lookup maps a point to, that overlap the
+    // visible outline. Inside is the number of 0.25 m sub-samples of the cell that fall inside the outline, out of 144.
+    private static List<(int X, int Y, int Inside)> FootprintOverlapCells(Panopticon.Game game, IReadOnlyList<Vector2[]> outlines)
+    {
+        var navigation = game.Scene3D.Navigation;
+        var step = Panopticon.Terrain.HeightMap.HorizontalScale;
+        var points = outlines.SelectMany(o => o).ToArray();
+        var cells = new List<(int X, int Y, int Inside)>();
+        for (var y = (int)Math.Floor(points.Min(p => p.Y) / step); y <= (int)Math.Floor(points.Max(p => p.Y) / step); y++)
+        {
+            for (var x = (int)Math.Floor(points.Min(p => p.X) / step); x <= (int)Math.Floor(points.Max(p => p.X) / step); x++)
+            {
+                if (x < 0 || y < 0 || x >= navigation.GridWidth || y >= navigation.GridHeight)
+                {
+                    continue;
+                }
+
+                var inside = 0;
+                for (var i = 0; i < 12; i++)
+                {
+                    for (var j = 0; j < 12; j++)
+                    {
+                        var point = new Vector2((x + ((i + 0.5f) / 12f)) * step, (y + ((j + 0.5f) / 12f)) * step);
+                        if (outlines.Any(o => InsideRing(o, point)))
+                        {
+                            inside++;
+                        }
+                    }
+                }
+
+                if (inside > 0)
+                {
+                    cells.Add((x, y, inside));
+                }
+            }
+        }
+
+        return cells;
+    }
+
+    private static void LogOverlap(List<string> log, string label, Panopticon.Game game, IReadOnlyList<Vector2[]> outlines)
+    {
+        var navigation = game.Scene3D.Navigation;
+        var overlapping = FootprintOverlapCells(game, outlines);
+        var passable = overlapping
+            .Where(c => navigation.Graph.GetNode(c.X, c.Y).IsPassable)
+            .Select(c => $"({c.X},{c.Y})overlap={c.Inside / 144f:F2}");
+        log.Add($"{label} footprintCells overlapping={overlapping.Count} passable={overlapping.Count(c => navigation.Graph.GetNode(c.X, c.Y).IsPassable)}: {string.Join(" ", passable)}");
+    }
+
+    private static void LogRoutes(List<string> log, string label, Panopticon.Game game, Vector3 from, Vector3 to, ProbeBuilding target, IReadOnlyList<Vector2[]> outlines)
+    {
+        var navigation = game.Scene3D.Navigation;
+        var graph = navigation.Graph;
+        var claimed = new HashSet<(int X, int Y)>(target.Cells);
+
+        string Describe((int X, int Y) c)
+        {
+            var tag = claimed.Contains(c) ? "claimed" : graph.GetNode(c.X, c.Y).IsPassable ? "free" : "blocked";
+            return $"({c.X},{c.Y}){tag}";
+        }
+
+        var rawNodes = navigation.Graph.Search(navigation.GetNodeAt(from), navigation.GetNodeAt(to));
+        if (rawNodes is null)
+        {
+            log.Add($"{label} raw search found no route");
+            return;
+        }
+
+        var raw = rawNodes.Select(n => (n.X, n.Y)).ToList();
+        log.Add($"{label} raw cells={raw.Count} claimed={raw.Count(claimed.Contains)} blocked={raw.Count(c => !graph.GetNode(c.X, c.Y).IsPassable)}");
+        log.Add($"{label} raw route: {string.Join(" ", raw.Select(Describe))}");
+
+        var smooth = navigation.CalculatePath(from, to, out _);
+        var waypoints = smooth.Select(p => navigation.GetNodeAt(p)).Select(n => (n.X, n.Y)).ToList();
+        log.Add($"{label} smoothed waypoints={waypoints.Count}: {string.Join(" ", waypoints.Select(Describe))}");
+        for (var i = 0; i + 1 < waypoints.Count; i++)
+        {
+            var clear = Panopticon.Navigation.PathOptimizer.IsDirectLinePassable(graph.GetNode(waypoints[i].X, waypoints[i].Y), graph.GetNode(waypoints[i + 1].X, waypoints[i + 1].Y), graph);
+            log.Add($"{label} segment {Describe(waypoints[i])}->{Describe(waypoints[i + 1])} bresenhamClear={clear}");
+        }
+
+        var samples = SampleRoute(smooth, 0.25f);
+        var sampleCells = samples.Select(p => navigation.GetNodeAt(p)).Select(n => (n.X, n.Y)).ToList();
+        var distinct = sampleCells.Where((c, i) => i == 0 || sampleCells[i - 1] != c).ToList();
+        log.Add($"{label} continuous distinct cells={distinct.Count}: {string.Join(" ", distinct.Select(Describe))}");
+
+        var onClaimed = sampleCells.Count(claimed.Contains);
+        var onBlocked = sampleCells.Count(c => !graph.GetNode(c.X, c.Y).IsPassable);
+        var insideOutline = samples.Count(p => outlines.Any(o => InsideRing(o, p.Vector2XY())));
+        var outlineClearance = samples.Min(p => outlines.Min(o => DistanceToRing(o, p.Vector2XY())));
+        var claimClearance = samples.Min(p => target.Cells.Min(c => Vector2.Distance(p.Vector2XY(), NodeWorld(navigation, c).Vector2XY())));
+        log.Add($"{label} continuous samples={samples.Count} onClaimedCells={onClaimed} onBlockedCells={onBlocked} insideOutline={insideOutline} minDistanceToOutlineM={outlineClearance:F3} minDistanceToClaimCentreM={claimClearance:F3}");
+    }
+
+    // Even-odd rule on the ring's edges.
+    private static bool InsideRing(IReadOnlyList<Vector2> ring, Vector2 p)
+    {
+        var inside = false;
+        for (int i = 0, j = ring.Count - 1; i < ring.Count; j = i++)
+        {
+            var a = ring[i];
+            var b = ring[j];
+            if ((a.Y > p.Y) != (b.Y > p.Y) && p.X < ((b.X - a.X) * (p.Y - a.Y) / (b.Y - a.Y)) + a.X)
+            {
+                inside = !inside;
+            }
+        }
+
+        return inside;
+    }
+
+    private static float DistanceToRing(IReadOnlyList<Vector2> ring, Vector2 p)
+    {
+        var best = float.MaxValue;
+        for (var i = 0; i < ring.Count; i++)
+        {
+            var a = ring[i];
+            var ab = ring[(i + 1) % ring.Count] - a;
+            var lengthSquared = ab.LengthSquared();
+            var t = lengthSquared == 0f ? 0f : Math.Clamp(Vector2.Dot(p - a, ab) / lengthSquared, 0f, 1f);
+            best = MathF.Min(best, Vector2.Distance(p, a + (ab * t)));
+        }
+
+        return best;
+    }
+
+    private sealed record EvidenceScene(ProbeBuilding Target, IReadOnlyList<Vector2[]> Outlines, Vector3 From, Vector3 To, Vector3 CameraEye, Vector3 Centre);
 
     private sealed class RouteRun
     {
@@ -1095,57 +1303,115 @@ public sealed class GeneratedBuildingObjectSedanProbe
 
         public bool Reached { get; set; }
 
+        public bool Moved { get; set; }
+
+        public bool CrossesFootprint { get; set; }
+
+        public int BlockedVisits { get; set; }
+
+        public List<(int X, int Y)> BlockedCells { get; } = new();
+
         public float MinDistance { get; set; } = float.MaxValue;
 
-        public int CaptureFrame { get; set; } = -1;
+        public Vector3 NearestPoint { get; set; }
+
+        public float PlannedDeviationMax { get; set; }
 
         public List<Vector3> Trajectory { get; } = new();
 
-        public bool CrossesCells(IReadOnlyList<(int X, int Y)> cells)
-        {
-            var set = new HashSet<(int X, int Y)>(cells);
-            return Trajectory.Any(p => set.Contains(((int)Math.Round(p.X / Panopticon.Terrain.HeightMap.HorizontalScale), (int)Math.Round(p.Y / Panopticon.Terrain.HeightMap.HorizontalScale))));
-        }
+        public List<(int X, int Y)> Cells { get; } = new();
+
+        public string Summary() =>
+            $"frames={Frames} reached={Reached} moved={Moved} crossesFootprint={CrossesFootprint} blockedCellVisits={BlockedVisits} blockedCells=[{string.Join(" ", BlockedCells.Distinct().Select(c => $"({c.X},{c.Y})"))}] minDistanceToCentreM={MinDistance:F1} maxDeviationFromPlannedM={PlannedDeviationMax:F3} distinctCells={Cells.Distinct().Count()}";
     }
 
-    // Plans the route with the navigation planner and drives a unit along it one step per frame. The engine's move order
-    // is not used: the unit's movement module did not advance in the probe (see the report). Captures one frame when the unit
-    // first comes within 30 meters of the footprint centre.
-    private static RouteRun RunRoute(Panopticon.Game game, Player player, Vector3 from, Vector3 to, Vector3 centre, (Vector3 Eye, Vector3 Look) camera, string png)
+    // Selects the probe unit, issues MoveTo through OrderProcessor, and steps the logic until the unit reaches the destination or
+    // stops progressing. The planned route from the same start is kept for comparison with the unit's trajectory.
+    private static RouteRun RunOrder(Panopticon.Game game, EvidenceScene scene, string png)
     {
+        var navigation = game.Scene3D.Navigation;
+        var player = game.Scene3D.LocalPlayer;
         var definition = game.AssetStore.ObjectDefinitions.GetByName("AmericaTankCrusader")
             ?? throw new InvalidOperationException("The probe unit definition is missing from the installation.");
         var unit = game.GameLogic.CreateObject(definition, player);
-        var route = game.Scene3D.Navigation.CalculatePath(from, to, out _);
-        var samples = SampleRoute(route, 1.5f);
+        var start = navigation.GetNodeWorldPosition(navigation.GetNodeAt(scene.From));
+        unit.UpdateTransform(start, Quaternion.Identity);
+        var planned = navigation.CalculatePath(start, scene.To, out _).ToArray();
+        var claimed = new HashSet<(int X, int Y)>(scene.Target.Cells);
 
-        var run = new RouteRun();
-        var captured = false;
-        foreach (var point in samples)
+        // OrderProcessor applies MoveTo to the player's selection, so the probe unit must be selected first.
+        player.SelectUnits(new[] { unit });
+        new OrderProcessor(game).Process(new[] { Order.CreateMoveOrder(game.Scene3D.GetPlayerIndex(player), scene.To) });
+
+        var run = new RouteRun { NearestPoint = start };
+        var previous = start;
+        var lastProgressFrame = 0;
+        for (var frame = 0; frame < MaxRouteFrames; frame++)
         {
-            unit.UpdateTransform(point, Quaternion.Identity);
             game.Update(Array.Empty<InputMessage>());
+            var position = unit.Translation;
             run.Frames++;
-            run.Trajectory.Add(point);
-            var distance = Vector2.Distance(point.Vector2XY(), centre.Vector2XY());
-            run.MinDistance = Math.Min(run.MinDistance, distance);
-
-            if (!captured && distance < 30f)
+            run.Trajectory.Add(position);
+            if (navigation.GetNodeAt(position) is { } node)
             {
-                captured = true;
-                run.CaptureFrame = run.Frames - 1;
-                SaveFrame(game, camera, png, samples, point);
+                run.Cells.Add((node.X, node.Y));
+            }
+
+            var distanceToCentre = Vector2.Distance(position.Vector2XY(), scene.Centre.Vector2XY());
+            if (distanceToCentre < run.MinDistance)
+            {
+                run.MinDistance = distanceToCentre;
+                run.NearestPoint = position;
+            }
+
+            if (Vector2.Distance(position.Vector2XY(), previous.Vector2XY()) > 0.01f)
+            {
+                lastProgressFrame = frame;
+            }
+
+            previous = position;
+            if (Vector2.Distance(position.Vector2XY(), scene.To.Vector2XY()) < 5f)
+            {
+                run.Reached = true;
+                break;
+            }
+
+            if (frame - lastProgressFrame > StalledFrames)
+            {
+                break;
             }
         }
 
-        run.Reached = Vector2.Distance(samples[^1].Vector2XY(), to.Vector2XY()) < 5f;
-        if (!captured)
-        {
-            throw new InvalidOperationException($"The route never approached the footprint: waypoints={route.Count} samples={samples.Count} minDistance={run.MinDistance}");
-        }
+        run.Moved = run.Trajectory.Any(p => Vector2.Distance(p.Vector2XY(), start.Vector2XY()) > 5f);
+        run.PlannedDeviationMax = run.Trajectory.Max(p => DistanceToPolyline(planned, p));
+        run.CrossesFootprint = run.Cells.Any(claimed.Contains);
+        run.BlockedCells.AddRange(run.Cells.Where(c => !navigation.Graph.GetNode(c.X, c.Y).IsPassable));
+        run.BlockedVisits = run.BlockedCells.Count;
 
+        unit.UpdateTransform(run.NearestPoint, Quaternion.Identity);
+        SaveFrame(game, scene, planned, run, png);
+        player.DeselectUnits();
         unit.Destroy();
         return run;
+    }
+
+    private static float DistanceToPolyline(IReadOnlyList<Vector3> line, Vector3 p)
+    {
+        var best = float.MaxValue;
+        for (var i = 0; i + 1 < line.Count; i++)
+        {
+            best = MathF.Min(best, DistanceToSegment(p.Vector2XY(), line[i].Vector2XY(), line[i + 1].Vector2XY()));
+        }
+
+        return best;
+    }
+
+    private static float DistanceToSegment(Vector2 p, Vector2 a, Vector2 b)
+    {
+        var ab = b - a;
+        var lengthSquared = ab.LengthSquared();
+        var t = lengthSquared == 0f ? 0f : Math.Clamp(Vector2.Dot(p - a, ab) / lengthSquared, 0f, 1f);
+        return Vector2.Distance(p, a + (ab * t));
     }
 
     // Points every step metres apart along the polyline, ending at its last waypoint.
@@ -1184,31 +1450,58 @@ public sealed class GeneratedBuildingObjectSedanProbe
         }
     }
 
-    // Writes the frame, then the same frame with the planned route (every sample) and the unit's position drawn over it.
-    private static void SaveFrame(Panopticon.Game game, (Vector3 Eye, Vector3 Look) camera, string png, IReadOnlyList<Vector3> route, Vector3 unit)
+    // Renders from above, then draws the visible outline (yellow), the unclaimed passable cells that overlap the outline (red),
+    // the claimed cells (orange), the planned route (cyan), the unit's trajectory (green), and the unit (magenta) at its trajectory
+    // point nearest the footprint centre.
+    private static void SaveFrame(Panopticon.Game game, EvidenceScene scene, IReadOnlyList<Vector3> planned, RouteRun run, string png)
     {
-        game.Scene3D.Camera.SetLookAt(camera.Eye, camera.Look, Vector3.UnitZ);
+        var navigation = game.Scene3D.Navigation;
+        game.Scene3D.Camera.SetLookAt(scene.CameraEye, scene.Centre, Vector3.UnitY);
         game.Render();
         var raw = Path.Combine(Path.GetTempPath(), "opencode", "wp1101-evidence", Guid.NewGuid().ToString("N") + ".png");
         Directory.CreateDirectory(Path.GetDirectoryName(raw)!);
         FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, raw);
 
         using var image = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(raw);
+        var camera = game.Scene3D.Camera;
+        var yellow = new SixLabors.ImageSharp.PixelFormats.Rgba32(255, 255, 0, 255);
+        var orange = new SixLabors.ImageSharp.PixelFormats.Rgba32(255, 128, 0, 255);
+        var red = new SixLabors.ImageSharp.PixelFormats.Rgba32(255, 40, 40, 255);
         var cyan = new SixLabors.ImageSharp.PixelFormats.Rgba32(0, 255, 255, 255);
+        var green = new SixLabors.ImageSharp.PixelFormats.Rgba32(64, 255, 64, 255);
         var magenta = new SixLabors.ImageSharp.PixelFormats.Rgba32(255, 0, 255, 255);
-        for (var i = 0; i + 1 < route.Count; i++)
+
+        foreach (var ring in scene.Outlines)
         {
-            var a = game.Scene3D.Camera.WorldToScreenPoint(route[i]);
-            var b = game.Scene3D.Camera.WorldToScreenPoint(route[i + 1]);
-            var steps = (int)Math.Ceiling(Vector2.Distance(a.Vector2XY(), b.Vector2XY())) + 1;
-            for (var k = 0; k <= steps; k++)
+            for (var i = 0; i < ring.Length; i++)
             {
-                var p = Vector3.Lerp(a, b, k / (float)steps);
-                PaintSquare(image, (int)p.X, (int)p.Y, 2, cyan);
+                var a = ring[i];
+                var b = ring[(i + 1) % ring.Length];
+                var steps = Math.Max(1, (int)Math.Ceiling(Vector2.Distance(a, b) / 0.5f));
+                for (var k = 0; k <= steps; k++)
+                {
+                    var screen = camera.WorldToScreenPoint(Lift(game, Vector2.Lerp(a, b, k / (float)steps)));
+                    PaintSquare(image, (int)screen.X, (int)screen.Y, 1, yellow);
+                }
             }
         }
 
-        var unitScreen = game.Scene3D.Camera.WorldToScreenPoint(unit);
+        var claimed = new HashSet<(int X, int Y)>(scene.Target.Cells);
+        foreach (var gap in FootprintOverlapCells(game, scene.Outlines).Where(c => !claimed.Contains((c.X, c.Y)) && navigation.Graph.GetNode(c.X, c.Y).IsPassable))
+        {
+            var screen = camera.WorldToScreenPoint(navigation.GetNodeWorldPosition(navigation.Graph.GetNode(gap.X, gap.Y)));
+            PaintSquare(image, (int)screen.X, (int)screen.Y, 2, red);
+        }
+
+        foreach (var cell in scene.Target.Cells)
+        {
+            var screen = camera.WorldToScreenPoint(navigation.GetNodeWorldPosition(navigation.Graph.GetNode(cell.X, cell.Y)));
+            PaintSquare(image, (int)screen.X, (int)screen.Y, 3, orange);
+        }
+
+        DrawPolyline(image, camera, planned, cyan, 2);
+        DrawPolyline(image, camera, run.Trajectory, green, 1);
+        var unitScreen = camera.WorldToScreenPoint(run.NearestPoint);
         PaintSquare(image, (int)unitScreen.X, (int)unitScreen.Y, 6, magenta);
         using (var output = File.Create(png))
         {
@@ -1216,6 +1509,29 @@ public sealed class GeneratedBuildingObjectSedanProbe
         }
 
         File.Delete(raw);
+    }
+
+    private static void DrawPolyline(SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32> image, Panopticon.Graphics.Cameras.Camera camera, IReadOnlyList<Vector3> points, SixLabors.ImageSharp.PixelFormats.Rgba32 colour, int radius)
+    {
+        for (var i = 0; i + 1 < points.Count; i++)
+        {
+            var a = camera.WorldToScreenPoint(points[i]);
+            var b = camera.WorldToScreenPoint(points[i + 1]);
+            var steps = (int)Math.Ceiling(Vector2.Distance(a.Vector2XY(), b.Vector2XY())) + 1;
+            for (var k = 0; k <= steps; k++)
+            {
+                var p = Vector3.Lerp(a, b, k / (float)steps);
+                PaintSquare(image, (int)p.X, (int)p.Y, radius, colour);
+            }
+        }
+    }
+
+    // The navigation node under a 2D point, lifted to the node's terrain height.
+    private static Vector3 Lift(Panopticon.Game game, Vector2 point)
+    {
+        var navigation = game.Scene3D.Navigation;
+        var node = navigation.GetNodeAt(new Vector3(point, 0f));
+        return node is null ? new Vector3(point, 0f) : navigation.GetNodeWorldPosition(node);
     }
 
     private static int SleepyUpdateModuleCount(GameLogic logic)
