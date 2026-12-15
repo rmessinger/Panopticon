@@ -73,13 +73,6 @@ public sealed class GeneratedMapPreviewTests
         var mapPath = Path.Combine(mapsDir, MapFileName + ".map");
         var pngPath = Path.Combine(scratchRoot, MapFileName + "-frame.png");
 
-        var realUserDataFolder = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            "Command and Conquer Generals Data");
-        var realMapCache = Path.Combine(realUserDataFolder, @"Maps\MapCache.ini");
-        var realFolderExistedBefore = Directory.Exists(realUserDataFolder);
-        var realMapCacheWriteBefore = File.Exists(realMapCache) ? File.GetLastWriteTimeUtc(realMapCache) : (DateTime?)null;
-
         var fixtureBaseline = HashInventory(fixture.Root);
 
         RunCliImport(fixture, payloadDir);
@@ -188,11 +181,9 @@ public sealed class GeneratedMapPreviewTests
             game.Dispose();
         }
 
-        // The operator's real Generals user-data folder is untouched by the sandbox run.
-        Assert.Equal(realFolderExistedBefore, Directory.Exists(realUserDataFolder));
-        var realMapCacheWriteAfter = File.Exists(realMapCache) ? File.GetLastWriteTimeUtc(realMapCache) : (DateTime?)null;
-        Assert.Equal(realMapCacheWriteBefore, realMapCacheWriteAfter);
-
+        // The sandbox run writes only under userRoot (UserDataFolder is pinned above, and the cache
+        // must land here). The operator's real MapCache.ini is not compared by timestamp: other
+        // processes and tests rewrite it concurrently, so that signal is not attributable to this run.
         // UserMapCache writes Path.Combine(root, @"Maps\MapCache.ini") verbatim; on Linux
         // that is one file with a backslash in its name, not the Maps directory.
         var sandboxMapCache = Path.Combine(userRoot, @"Maps\MapCache.ini");

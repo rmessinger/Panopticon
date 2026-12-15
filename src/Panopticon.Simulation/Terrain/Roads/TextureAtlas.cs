@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Numerics;
 using Panopticon.Mathematics;
@@ -9,7 +10,8 @@ internal class TextureAtlas
 {
     // The actual texture coordinates depend on the RoadTemplate's RoadWidthInTexture,
     // so we create and cache one instance per width.
-    private static readonly IDictionary<float, TextureAtlas> TextureAtlasCache = new Dictionary<float, TextureAtlas>();
+    // Atlases are immutable, so a duplicate construction under a race is harmless; GetOrAdd keeps one winner.
+    private static readonly ConcurrentDictionary<float, TextureAtlas> TextureAtlasCache = new();
 
     // The default road width in texture space.
     private const float UnscaledRoadWidth = 0.25f;
@@ -102,13 +104,7 @@ internal class TextureAtlas
 
     public static TextureAtlas ForRoadWidth(float roadWidthInTexture)
     {
-        if (!TextureAtlasCache.TryGetValue(roadWidthInTexture, out var atlas))
-        {
-            atlas = new TextureAtlas(roadWidthInTexture);
-            TextureAtlasCache.Add(roadWidthInTexture, atlas);
-        }
-
-        return atlas;
+        return TextureAtlasCache.GetOrAdd(roadWidthInTexture, static width => new TextureAtlas(width));
     }
 }
 

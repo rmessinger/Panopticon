@@ -141,6 +141,35 @@ public class AsyncPathRequestTests : MockedGameTest
     }
 
     [Fact, Trait("Category", "Roadmap")]
+    public void CancelledWhileQueuedIsCountedOnce()
+    {
+        // Cancel-and-drain resolves both requests whether or not the worker has dequeued them yet,
+        // because cancellation is a flag Drain honours in submission order. The worker then reaches
+        // the cancelled requests after release and must not count them again (Outstanding < 0).
+        // The sentinel is computed last, so its completion proves the worker passed both.
+        var (navigation, _, start, end) = CreateNavigation();
+        navigation.BlockAsyncWorker();
+
+        var first = navigation.SubmitPathRequest(start, end);
+        var second = navigation.SubmitPathRequest(end, start);
+        first.Cancel();
+        second.Cancel();
+
+        navigation.DrainPathCompletions();
+        Assert.Equal(0, navigation.AsyncPathOutstanding);
+
+        navigation.ReleaseAsyncWorker();
+        var sentinel = navigation.SubmitPathRequest(start, start);
+        WaitForCompletion([sentinel]);
+        navigation.DrainPathCompletions();
+
+        Assert.True(first.IsCancelled);
+        Assert.True(second.IsCancelled);
+        Assert.True(sentinel.IsCompleted);
+        Assert.Equal(0, navigation.AsyncPathOutstanding);
+    }
+
+    [Fact, Trait("Category", "Roadmap")]
     public void SameSeedBatchReproducesCompletionsExactly()
     {
         // The queue-level seeded-equality bar (card AC3): two identical submissions produce
