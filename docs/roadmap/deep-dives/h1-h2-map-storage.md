@@ -640,6 +640,26 @@ Persistence: body version 2 stores element strengths, support flags, section sta
 
 Model: `BuildingIntegrityModel` has no engine dependency. Headless callers construct it from a `BuildingStructure` (see `GeneratedBuildingCollapseScenario` in ReplaySketch.Core).
 
+### Generated building garrison
+
+Every generated building object carries a `GeneratedBuildingGarrisonContain`, a subclass of `GarrisonContain`. The module is on the shared definition, so every building has one; sheds get zero slots.
+
+Capacity: `GeneratedBuildingGarrisonPolicy.Capacity`. Storeys are `floor(height / 3.5 m)`, at least 1. Slots are `floor(footprint area m2 * storeys / 25)`, clamped to 3 through 20. Footprints under 40 m2 get 0 slots and are not garrisonable. These constants are local choices, not values taken from the engine INI.
+
+Occupants: infantry only, through the `GarrisonContain` default `AllowInsideKindOf`.
+
+Exit: the midpoint of the box's +X end, 1.5 m outside the footprint, at base height. Fire points: not derived. The engine reads garrison fire points from client bones (`FIREPOINT`) and has no consumer that takes points from the simulation, so generated buildings have none.
+
+Ownership: the existing `GarrisonContain` path. While garrisoned, the building takes the first occupant's owner. When emptied, it reverts to civilian. Partial section collapse does not affect occupants; only destruction does.
+
+Destruction: `BuildingDestroyed` is raised, then each occupant leaves through the parent-death removal path (`DamagePercentToUnits`, zero here) at the exit point, then the object is destroyed.
+
+Sleep: the module returns `Forever` while empty and civilian-owned. It wakes when an occupant is added or queued to leave, so unoccupied buildings cost no update per frame.
+
+Persistence: slot count is stored in the module stream. Every generated building now has this module, so the object layout changes. Saves containing generated buildings written before this change are not tested for compatibility.
+
+Line of sight: no path exists. `AttackUsesLineOfSight` is parsed but never read, `ObjectKinds.NonOccluding` is defined but never tested, `FogOfWarOn` is parsed but unused, and `ShroudReveal` persists a radius only. Structures, INI or generated, neither block vision nor direct fire, so generated buildings do not either.
+
 ### Terrain overlay layer
 
 The optional terrain overlay layer is the manifest `terrainOverlays` member, written after `buildings`. Each entry holds an `id`, a `sourceId`, a `material` naming a palette entry, an `outer` ring, optional `holes`, and a `texture` naming the canonical terrain texture in `BlendTileData.Textures`. Rings are in map-local game units. The member is omitted when no overlays exist. A package with this layer is version 4.
