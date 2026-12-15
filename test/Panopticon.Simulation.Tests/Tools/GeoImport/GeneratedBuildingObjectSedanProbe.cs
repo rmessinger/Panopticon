@@ -6,8 +6,11 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text.Json;
+using Panopticon.Content.Importing.Maps;
+using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Graphics;
+using Panopticon.Graphics.Cameras;
 using Panopticon.Input;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
@@ -100,7 +103,8 @@ public sealed class GeneratedBuildingObjectSedanProbe
         var attacker = game.PlayerManager.NeutralPlayer;
         var ranger = game.AssetStore.ObjectDefinitions.GetByName("AmericaInfantryRanger");
         var unit = game.Scene3D.GameObjects.CreateObject(ranger, attacker);
-        var spot = target.Translation + new Vector3(90f, 0f, 0f);
+        // Runtime meters: the ranger's rifle reaches about 30.5 m, so 40 m keeps the attacker in range.
+        var spot = target.Translation + new Vector3(40f, 0f, 0f);
         spot.Z = game.TerrainLogic.HeightMap.GetHeight(spot.X, spot.Y);
         unit.UpdateTransform(spot, null);
         for (var i = 0; i < 30; i++)
@@ -125,12 +129,14 @@ public sealed class GeneratedBuildingObjectSedanProbe
         Assert.False(target.IsKindOf(ObjectKinds.HasHealthBar));
         var captureCamera = CameraFor(target, new Vector3(-250f, -350f, 260f));
         game.Scene3D.Camera.SetLookAt(captureCamera.Eye, captureCamera.Look, Vector3.UnitZ);
-        var screenCenter = game.Scene3D.Camera.WorldToScreenPoint(target.Translation + new Vector3(0f, 0f, 20f));
+        var camera3D = game.Scene3D.Camera;
+        var boxRect = ScreenBounds(camera3D, BoxCorners(target));
+        var meshRect = ScreenBounds(camera3D, RenderedVertices(package, ((GeneratedBuildingBody)target.BodyModule).SourceId));
         game.Scene3D.SelectionGui.SelectionRectangle = new Rectangle(
-            (int)screenCenter.X - 55,
-            (int)screenCenter.Y - 45,
-            110,
-            90);
+            (int)Math.Floor(boxRect.MinX),
+            (int)Math.Floor(boxRect.MinY),
+            (int)Math.Ceiling(boxRect.MaxX - boxRect.MinX),
+            (int)Math.Ceiling(boxRect.MaxY - boxRect.MinY));
         game.Scene3D.SelectionGui.SelectionBoxVisible = true;
         game.Render();
         if (!string.IsNullOrWhiteSpace(png))
@@ -156,12 +162,78 @@ public sealed class GeneratedBuildingObjectSedanProbe
             forceFireHits = body.Hits.Count,
             firstImpact = body.Hits.Count > 0 ? body.Hits[0].ImpactPosition?.ToString() : null,
             buildingBase = target.Translation.ToString(),
+            buildingBoxHalfExtents = $"{target.Geometry.Shapes[0].MajorRadius:F3} x {target.Geometry.Shapes[0].MinorRadius:F3}",
+            buildingBoxHeight = target.Geometry.Shapes[0].Height,
+            selectionBoxScreen = $"{boxRect.MinX:F1},{boxRect.MinY:F1} - {boxRect.MaxX:F1},{boxRect.MaxY:F1}",
+            renderedMeshScreen = $"{meshRect.MinX:F1},{meshRect.MinY:F1} - {meshRect.MaxX:F1},{meshRect.MaxY:F1}",
             capture = png,
             userRoot,
         };
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
         File.WriteAllText(output, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static List<Vector3> BoxCorners(GameObject building)
+    {
+        var shape = building.Geometry.Shapes[0];
+        var rotation = building.Transform.Rotation;
+        var corners = new List<Vector3>();
+        foreach (var sx in new[] { -1f, 1f })
+        {
+            foreach (var sy in new[] { -1f, 1f })
+            {
+                foreach (var sz in new[] { 0f, 1f })
+                {
+                    var local = new Vector3(sx * shape.MajorRadius, sy * shape.MinorRadius, sz * shape.Height);
+                    corners.Add(building.Translation + Vector3.Transform(local, rotation));
+                }
+            }
+        }
+
+        return corners;
+    }
+
+    // Mesh vertices of the building's parts, read from the package in runtime meters.
+    private static List<Vector3> RenderedVertices(string package, string identity)
+    {
+        var layer = new PackageReader(package).Read().Buildings!;
+        var chunks = RuntimeBridge.MaterializeBuildingMeshes(layer);
+        var match = layer.Buildings.Single(b => GeneratedBuildingObjects.IdentityOf(b) == identity);
+        var vertices = new List<Vector3>();
+        foreach (var part in match.Parts)
+        {
+            var chunk = chunks.Single(c => c.ChunkX == part.ChunkX && c.ChunkY == part.ChunkY);
+            foreach (var range in part.MeshRanges ?? [])
+            {
+                var segment = chunk.Segments[range.SegmentIndex];
+                for (var i = range.FirstIndex; i < range.FirstIndex + range.IndexCount; i++)
+                {
+                    var v = segment.Vertices[(int)segment.Indices[i]];
+                    vertices.Add(new Vector3((float)v.X, (float)v.Y, (float)v.Z));
+                }
+            }
+        }
+
+        return vertices;
+    }
+
+    private static (float MinX, float MinY, float MaxX, float MaxY) ScreenBounds(Camera camera, IEnumerable<Vector3> points)
+    {
+        var minX = float.MaxValue;
+        var minY = float.MaxValue;
+        var maxX = float.MinValue;
+        var maxY = float.MinValue;
+        foreach (var point in points)
+        {
+            var screen = camera.WorldToScreenPoint(point);
+            minX = Math.Min(minX, screen.X);
+            minY = Math.Min(minY, screen.Y);
+            maxX = Math.Max(maxX, screen.X);
+            maxY = Math.Max(maxY, screen.Y);
+        }
+
+        return (minX, minY, maxX, maxY);
     }
 
     private static (Vector3 Eye, Vector3 Look) CameraFor(GameObject building, Vector3 offset)
