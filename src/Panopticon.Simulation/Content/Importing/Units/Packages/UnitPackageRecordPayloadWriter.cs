@@ -135,6 +135,8 @@ public static class UnitPackageRecordPayloadWriter
     {
         WriteAuthoredQuantity(writer, "primaryDamage", weapon.PrimaryDamage, source);
         WriteAuthoredQuantity(writer, "primaryDamageRadius", weapon.PrimaryDamageRadius, source);
+        WriteAuthoredQuantity(writer, "craterRadius", weapon.CraterRadius, source);
+        WriteAuthoredQuantity(writer, "craterDepth", weapon.CraterDepth, source);
         WriteAuthoredString(writer, "damageType", weapon.DamageType, source);
         WriteAuthoredQuantity(writer, "attackRange", weapon.AttackRange, source);
         WriteAuthoredQuantity(writer, "minimumAttackRange", weapon.MinimumAttackRange, source);
