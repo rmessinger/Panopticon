@@ -171,6 +171,80 @@ public sealed class GeneratedBuildingGarrisonGameTests : IDisposable
         Assert.True(drawable.IsVisible);
     }
 
+    // The +X exit is blocked: the occupant leaves on another side, and that point is passable.
+    [GameFact(SageGame.CncGenerals)]
+    public void Garrison_OccupantExits_OnAnotherSide_WhenPlusXIsBlocked()
+    {
+        using var game = _game = CreateGame();
+        GeneratedBuildingObjects.Materialize(game, GarrisonLayerAt(MapInteriorCenter));
+        var building = GarrisonedObjects(game).Single();
+        var garrison = building.FindBehavior<GeneratedBuildingGarrisonContain>()!;
+        var unit = Spawn(InfantryTemplate, MapInteriorCenter, game.Scene3D.Players[0]);
+        garrison.Add(unit, initial: true);
+        Step(1);
+
+        SetPassable(game, LocalPoint(building, 1f, 0f, ExitClearance), false);
+        SetPassable(game, LocalPoint(building, -1f, 0f, ExitClearance), true);
+        SetPassable(game, LocalPoint(building, 0f, 1f, ExitClearance), true);
+        SetPassable(game, LocalPoint(building, 0f, -1f, ExitClearance), true);
+        garrison.Evacuate();
+        Step(3);
+
+        var local = ToLocal(building, unit.Translation);
+        var shape = building.Geometry.Shapes[0];
+        Assert.True(local.X < shape.MajorRadius, $"exit at local {local} is on the blocked +X side");
+        Assert.True(IsOutsideFootprint(building, unit.Translation), $"exit at {unit.Translation} is inside the footprint");
+        Assert.True(game.Scene3D.Navigation.IsPassable(unit.Translation), "exit must be passable");
+    }
+
+    // Every edge midpoint is impassable: the exit falls back to the +X point.
+    [GameFact(SageGame.CncGenerals)]
+    public void Garrison_OccupantExits_OnPlusX_WhenNoSideIsPassable()
+    {
+        using var game = _game = CreateGame();
+        GeneratedBuildingObjects.Materialize(game, GarrisonLayerAt(MapInteriorCenter));
+        var building = GarrisonedObjects(game).Single();
+        var garrison = building.FindBehavior<GeneratedBuildingGarrisonContain>()!;
+        var unit = Spawn(InfantryTemplate, MapInteriorCenter, game.Scene3D.Players[0]);
+        garrison.Add(unit, initial: true);
+        Step(1);
+
+        SetPassable(game, LocalPoint(building, 1f, 0f, ExitClearance), false);
+        SetPassable(game, LocalPoint(building, -1f, 0f, ExitClearance), false);
+        SetPassable(game, LocalPoint(building, 0f, 1f, ExitClearance), false);
+        SetPassable(game, LocalPoint(building, 0f, -1f, ExitClearance), false);
+        garrison.Evacuate();
+        Step(3);
+
+        var local = ToLocal(building, unit.Translation);
+        Assert.True(local.X > building.Geometry.Shapes[0].MajorRadius, $"fallback exit at local {local} is not on the +X side");
+    }
+
+    private const float ExitClearance = 1.5f;
+
+    // Inside the alpine test map's navigation graph; the default centre is outside it.
+    private static readonly Vector3 MapInteriorCenter = new(100f, 100f, 0f);
+
+    private static BuildingLayerSet GarrisonLayerAt(Vector3 center) =>
+        new([Building("sedan-test", "G1", center, 30d, 15d, SyntheticBuildingStructure.StoreyHeightMeters * StoreysPerBuilding, structure: null)], Array.Empty<BuildingMeshChunk>());
+
+    // Edge midpoint at the given side (sideX, sideY in {-1, 0, 1}) of the box's local frame, outside the footprint by clearance.
+    private static Vector3 LocalPoint(GameObject building, float sideX, float sideY, float clearance)
+    {
+        var shape = building.Geometry.Shapes[0];
+        var local = new Vector3(sideX * (sideX != 0f ? shape.MajorRadius + clearance : 0f), sideY * (sideY != 0f ? shape.MinorRadius + clearance : 0f), 0f);
+        return building.Translation + Vector3.Transform(local, building.Transform.Rotation);
+    }
+
+    private static Vector3 ToLocal(GameObject building, Vector3 point) =>
+        Vector3.Transform(point - building.Translation, Quaternion.Inverse(building.Transform.Rotation));
+
+    private static void SetPassable(Game game, Vector3 point, bool passable)
+    {
+        var node = game.Scene3D.Navigation.GetNodeAt(point) ?? throw new InvalidOperationException($"No navigation node at {point}.");
+        node.Passability = passable ? Panopticon.Navigation.Passability.Passable : Panopticon.Navigation.Passability.Impassable;
+    }
+
     [GameFact(SageGame.CncGenerals)]
     public void Shed_BelowThreshold_RefusesOccupants()
     {

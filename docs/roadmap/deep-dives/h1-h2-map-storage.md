@@ -648,7 +648,7 @@ Capacity: `GeneratedBuildingGarrisonPolicy.Capacity`. Storeys are `floor(height 
 
 Occupants: infantry only, through the `GarrisonContain` default `AllowInsideKindOf`.
 
-Exit: the midpoint of the box's +X end, 1.5 m outside the footprint, at the terrain height under that point. The building base is not used: outside the footprint it can sit about 0.7 m below the ground on the Sedan package. `Garrison_OccupantAfterExit_IsUncontained_OnTerrain_WithVisibleDrawable` covers this. Fire points: not derived. The engine reads garrison fire points from client bones (`FIREPOINT`) and has no consumer that takes points from the simulation, so generated buildings have none.
+Exit: the first of the four edge midpoints (+X, -X, +Y, -Y in the box's local frame), 1.5 m outside the footprint, that is on the map and passable. If none is, the +X midpoint is used. The height is the terrain height under the point. The building base is not used: outside the footprint it can sit about 0.7 m below the ground on the Sedan package. `Garrison_OccupantAfterExit_IsUncontained_OnTerrain_WithVisibleDrawable` covers this. Fire points: not derived. The engine reads garrison fire points from client bones (`FIREPOINT`) and has no consumer that takes points from the simulation, so generated buildings have none.
 
 Ownership: the existing `GarrisonContain` path. While garrisoned, the building takes the first occupant's owner. When emptied, it reverts to civilian. Partial section collapse does not affect occupants; only destruction does.
 
