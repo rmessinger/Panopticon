@@ -6,7 +6,9 @@ using System.Numerics;
 using System.Text.Json.Serialization;
 using System.Threading;
 using Panopticon.Content.Importing.Maps;
+using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial.Interchange;
 using Panopticon.Graphics;
@@ -43,6 +45,9 @@ internal static partial class SedanPavedAreasProofFlow
     private const double GroundGridStep = 10;
     private const double GroundGridPad = 100;
     private const int NoiseWaitMilliseconds = 30_000;
+
+    // Proof distances and rings are authored in legacy game units; the runtime takes meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     private static readonly CameraShot AerialShot = new("aerial", 4500f, -0.6283f, new Vector2(1804.462f, 1804.4622f));
     private static readonly CameraShot ParkingCloseupShot = new("parking-closeup", 700f, null, new Vector2(1580f, 600f));
@@ -131,6 +136,7 @@ internal static partial class SedanPavedAreasProofFlow
 
     internal sealed record ShotCaptures(Capture OffNormal, Capture OffBare, Capture OnNormal, Capture OnBare);
 
+    /// <summary>Position, target and up are runtime meters; height is in legacy game units; look-at and ground control points are in legacy game units.</summary>
     internal sealed record TopDownFit(Vector3 Position, Vector3 Target, Vector3 Up, float Height, Vector2 LookAt, IReadOnlyList<GroundPoint> GroundControlPoints);
 
     /// <summary>World point and its frame pixel; the JSON names match the compose script's control keys.</summary>
@@ -203,9 +209,12 @@ internal static partial class SedanPavedAreasProofFlow
             failures.Add("paved-on: no overlay mesh was built.");
         }
 
+        // The mesher takes runtime overlays in meters, as the runtime bridge materializes them; the proof keeps package rings in game units.
+        var runtimeOverlays = RuntimeBridge.MaterializeTerrainOverlays(new TerrainOverlayLayerSet(input.Overlays))!.Overlays
+            .ToDictionary(overlay => overlay.Id, StringComparer.Ordinal);
         var meshes = input.Overlays.ToDictionary(
             overlay => overlay.Id,
-            overlay => TerrainOverlayMesher.Build(game.Scene3D.Terrain.HeightMap, overlay),
+            overlay => TerrainOverlayMesher.Build(game.Scene3D.Terrain.HeightMap, runtimeOverlays[overlay.Id]),
             StringComparer.Ordinal);
         long onBuildingDiff = 0;
         var analyses = new Dictionary<string, ShotAnalysis>(StringComparer.Ordinal);
@@ -823,13 +832,13 @@ internal static partial class SedanPavedAreasProofFlow
                 var view = game.Scene3D.TacticalView;
                 view.InitHeightForMap();
                 view.SetAngleAndPitchToDefault();
-                view.SnapHeightAboveGround(shot.Height);
+                view.SnapHeightAboveGround(shot.Height * S);
                 if (shot.Pitch is { } pitch)
                 {
                     view.SetPitch(pitch);
                 }
 
-                view.LookAt(new Vector3(look, 0f));
+                view.LookAt(new Vector3(look * S, 0f));
                 for (var frame = 0; frame < SettleFrames; frame++)
                 {
                     Frame(game);
@@ -882,14 +891,15 @@ internal static partial class SedanPavedAreasProofFlow
     {
         var points = RingPoints(ids, overlays);
         var camera = game.Scene3D.Camera;
-        var target = new Vector3(look.X, look.Y, game.TerrainLogic.GetGroundHeight(look.X, look.Y));
+        // The target is runtime meters while the fitted height stays in legacy game units.
+        var target = new Vector3(look.X * S, look.Y * S, game.TerrainLogic.GetGroundHeight(look.X * S, look.Y * S));
         var up = shot.MinorAxisUp ? MinorAxis(points) : new Vector3(0, 1, 0);
         var low = FrameSize * FitMargin;
         var high = FrameSize * (1 - FitMargin);
 
         bool Fits(float height)
         {
-            camera.SetLookAt(target + new Vector3(0, 0, height), target, up);
+            camera.SetLookAt(target + new Vector3(0, 0, height * S), target, up);
             foreach (var point in points)
             {
                 var screen = ProjectGround(game, point.X, point.Y);
@@ -932,7 +942,7 @@ internal static partial class SedanPavedAreasProofFlow
             throw new InvalidOperationException($"{shot.Name}: the fitted height no longer frames the ring.");
         }
 
-        var position = target + new Vector3(0, 0, fitHigh);
+        var position = target + new Vector3(0, 0, fitHigh * S);
         return new TopDownFit(position, target, up, fitHigh, look, GroundGrid(game, look, fitHigh));
     }
 
