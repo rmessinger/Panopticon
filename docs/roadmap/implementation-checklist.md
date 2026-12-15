@@ -1201,7 +1201,7 @@ non-physical objects do not receive bodies.
     bursts, and bridge or water impacts change no height; with the flag off no height changes. See
     the [deep dive](deep-dives/f1-f3-terrain-deformation.md#5-f3-weapon-driven-deformation).
   - AC: each crater that changes a height adds one engine-generated `CraterDirt` decal at the
-    crater centre with radius 1.3 times the stamp radius, through the G11 decal store; a repeated
+    crater centre with radius 1.5 times the stamp radius, through the G11 decal store; a repeated
     stamp that changes no height adds none. See the
     [deep dive](deep-dives/f1-f3-terrain-deformation.md#53-crater-dirt-decal).
 - [ ] F4 Physics engine integration (pluggable rigid-body seam, headless-capable).

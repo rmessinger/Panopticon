@@ -118,7 +118,7 @@ public sealed class Terrain : DisposableBase
     private float _causticsIndex;
 
     private const uint NumOfCausticsAnimation = 32;
-    private const float CraterDirtRadiusScale = 1.3f;
+    private const float CraterDirtRadiusScale = 1.5f;
 
     internal readonly Texture CloudTexture;
 

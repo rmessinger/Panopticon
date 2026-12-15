@@ -12,23 +12,24 @@ internal static class CraterDirtTexture
 {
     internal const int Size = 384;
 
-    private const float OuterRadius = 0.95f;
-    private const float InteriorRadius = 0.75f;
-    private const float RimStart = 0.6f;
+    // Stop at 48 px (16 px cells) so coarse mips never blend neighbouring variants into a visible square.
+    private const int MipCount = 4;
+    private const float OuterRadius = 0.85f;
+    private const float InteriorRadius = 0.65f;
+    private const float RimStart = 0.5f;
     private const float FreshAlpha = 0.9f;
     private static readonly Vector3 FreshColour = new(70, 55, 40);
     private static readonly Vector3 RimColour = new(120, 100, 75);
 
     internal static Texture Create(GraphicsDevice graphicsDevice)
     {
-        var mipCount = (int)TextureMipMapData.CalculateMipMapCount(Size, Size);
-        var mips = new TextureMipMapData[mipCount];
+        var mips = new TextureMipMapData[MipCount];
         var data = BuildPixels(Size);
         var size = Size;
-        for (var level = 0; level < mipCount; level++)
+        for (var level = 0; level < MipCount; level++)
         {
             mips[level] = new TextureMipMapData(data, (uint)(size * 4), (uint)(size * size * 4), (uint)size, (uint)size);
-            if (level + 1 < mipCount)
+            if (level + 1 < MipCount)
             {
                 data = Downsample(data, size, size / 2);
                 size /= 2;
@@ -73,7 +74,7 @@ internal static class CraterDirtTexture
                 var v = (local + 0.5f) / cell * 2f - 1f;
                 var r = MathF.Sqrt(u * u + v * v);
                 var mottle = ValueNoise(localX / 10f, local / 10f, seed);
-                var edge = 0.78f + 0.12f * (ValueNoise(localX / 6f, local / 6f, seed + 3) - 0.5f);
+                var edge = 0.68f + 0.12f * (ValueNoise(localX / 6f, local / 6f, seed + 3) - 0.5f);
                 var rim = Smoothstep(RimStart, InteriorRadius, r);
                 var tone = (0.85f + 0.3f * mottle) * (1f - 0.25f * MathF.Max(0f, 1f - r / InteriorRadius));
                 var colour = Vector3.Lerp(FreshColour, RimColour, rim) * tone;
@@ -83,7 +84,7 @@ internal static class CraterDirtTexture
                 }
 
                 var alpha = FreshAlpha * (1f - Smoothstep(edge, OuterRadius, r));
-                if (r > 0.8f && r < OuterRadius && Hash(localX, local, seed + 11) > 0.998f)
+                if (r > 0.7f && r < OuterRadius && Hash(localX, local, seed + 11) > 0.998f)
                 {
                     alpha = MathF.Max(alpha, 0.55f);
                     colour = RimColour;

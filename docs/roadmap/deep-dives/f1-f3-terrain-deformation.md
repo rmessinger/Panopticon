@@ -210,14 +210,15 @@ one-way presentation command.
 
 `TerrainLogic` raises `CraterApplied(TerrainDeformationStamp)` after `HeightsChanged` when
 `ApplyDeformation` changes a height. `Terrain` handles it with
-`Decals.Add(TerrainDecalTemplate.CraterDirt, centre, 1.3 * stamp.Radius, variant)`. The factor is
+`Decals.Add(TerrainDecalTemplate.CraterDirt, centre, 1.5 * stamp.Radius, variant)`. The factor is
 `CraterDirtRadiusScale`. `variant` is the lattice cell of the centre hashed modulo 4, so one crater
 always shows the same mark.
 
 The stock archives have no crater texture. `CraterDirtTexture` generates one on the CPU: a 384 by
-384 RGBA atlas of four variants in a 2 by 2 grid of cells, with a full mip chain. The template name
-`engine:crater-dirt` marks generated textures (`TerrainDecalTemplate.IsGenerated`). The renderer
-resolves generated names itself and every other name through the asset store.
+384 RGBA atlas of four variants in a 2 by 2 grid of cells, with mips down to 48 pixels so coarse
+levels never blend neighbouring cells. The template name `engine:crater-dirt` marks generated
+textures (`TerrainDecalTemplate.IsGenerated`). The renderer resolves generated names itself and
+every other name through the asset store.
 
 The dirt mark is client state under the G11 rule: presentation only, held in memory, and not part
 of the deformation layer. It shares the G11 decal limit (`GraphicsSettings.TerrainDecalLimit`).
@@ -560,7 +561,7 @@ sequenceDiagram
     alt crater resolved and guards pass
         CN->>TL: ApplyDeformation(stamp at blast centre)
         TL-->>T: CraterApplied(stamp)
-        T->>T: Decals.Add(CraterDirt, centre, 1.3 x radius, variant)
+        T->>T: Decals.Add(CraterDirt, centre, 1.5 x radius, variant)
     else no crater
         Note over CN: non-explosive type, radius below one cell, air burst, bridge, water, or flag off
     end

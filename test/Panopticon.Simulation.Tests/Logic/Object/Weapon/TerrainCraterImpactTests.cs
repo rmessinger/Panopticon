@@ -134,7 +134,7 @@ public class TerrainCraterImpactTests : IDisposable
         Assert.Equal(1, heightsChanged);
 
         var dirt = Assert.Single(game.Scene3D.Terrain.Decals.Decals, decal => decal.Template == TerrainDecalTemplate.CraterDirt);
-        Assert.Equal(TerrainDeformationSettings.Default.Resolve(template)!.Value.Radius * 1.3f, dirt.Radius, 4);
+        Assert.Equal(TerrainDeformationSettings.Default.Resolve(template)!.Value.Radius * 1.5f, dirt.Radius, 4);
 
         var after = SampleHeights(game, TargetXy);
         var deepestDrop = Enumerable.Range(0, before.Length).Max(i => before[i] - after[i]);

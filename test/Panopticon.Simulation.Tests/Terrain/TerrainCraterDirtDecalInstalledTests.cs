@@ -32,7 +32,7 @@ public sealed class TerrainCraterDirtDecalInstalledTests
             Assert.Equal(stamp.Center.X, dirt.Position.X, 4);
             Assert.Equal(stamp.Center.Y, dirt.Position.Y, 4);
             Assert.Equal(heightMap.GetHeight(stamp.Center.X, stamp.Center.Y), dirt.Position.Z, 4);
-            Assert.Equal(stamp.Radius * 1.3f, dirt.Radius, 4);
+            Assert.Equal(stamp.Radius * 1.5f, dirt.Radius, 4);
             Assert.InRange(dirt.Cell, 0, 3);
 
             var built = terrain.DecalMeshBuildCount;
