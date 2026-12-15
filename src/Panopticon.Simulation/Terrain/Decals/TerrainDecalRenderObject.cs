@@ -21,7 +21,7 @@ internal sealed class TerrainDecalRenderObject : RenderObject
     public override MaterialPass MaterialPass { get; }
     public override AxisAlignedBoundingBox BoundingBox { get; }
 
-    internal TerrainDecalRenderObject(AssetLoadContext context, TerrainDecalMesh mesh, TerrainDecalTemplate template, DeviceBuffer constants)
+    internal TerrainDecalRenderObject(AssetLoadContext context, TerrainDecalMesh mesh, Texture texture, DeviceBuffer constants)
     {
         _context = context;
         _constants = constants;
@@ -30,7 +30,7 @@ internal sealed class TerrainDecalRenderObject : RenderObject
         _indices = AddDisposable(context.GraphicsDevice.CreateStaticBuffer(mesh.Indices, BufferUsage.IndexBuffer));
         _indexCount = (uint)mesh.Indices.Length;
         var shaders = context.ShaderResources.TerrainDecal;
-        _texture = context.AssetStore.Textures.GetByName(template.TextureName);
+        _texture = texture;
         var set = AddDisposable(shaders.CreateMaterialResourceSet(_texture, context.StandardGraphicsResources.WorldAnisoSampler, constants));
         _material = AddDisposable(new Material(shaders, shaders.Pipeline, set, SurfaceType.Transparent));
         MaterialPass = new MaterialPass(_material, null);

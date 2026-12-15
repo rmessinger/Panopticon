@@ -118,6 +118,7 @@ public sealed class Terrain : DisposableBase
     private float _causticsIndex;
 
     private const uint NumOfCausticsAnimation = 32;
+    private const float CraterDirtRadiusScale = 1.3f;
 
     internal readonly Texture CloudTexture;
 
@@ -133,6 +134,8 @@ public sealed class Terrain : DisposableBase
         _dirtyRegions = CreateDirtyRegionQueue(HeightMap);
         terrainLogic.HeightsChanged += OnHeightsChanged;
         AddDisposeAction(() => terrainLogic.HeightsChanged -= OnHeightsChanged);
+        terrainLogic.CraterApplied += OnCraterApplied;
+        AddDisposeAction(() => terrainLogic.CraterApplied -= OnCraterApplied);
 
         _renderBucket = scene.CreateRenderBucket("Terrain", 0);
 
@@ -429,6 +432,27 @@ public sealed class Terrain : DisposableBase
         var worldBounds = ToWorldBounds(latticeBounds);
         InvalidateAndEnqueue(worldBounds, latticeBounds);
         AddPendingRoadBounds(worldBounds);
+    }
+
+    private void OnCraterApplied(TerrainDeformationStamp stamp)
+    {
+        var centre = stamp.Center;
+        Decals.Add(TerrainDecalTemplate.CraterDirt, new Vector3(centre.X, centre.Y, HeightMap.GetHeight(centre.X, centre.Y)),
+            stamp.Radius * CraterDirtRadiusScale, CraterDirtVariant(centre));
+    }
+
+    // Picks one of the four CraterDirt variants from the lattice cell at the crater centre, so a given crater always
+    // shows the same mark.
+    private int CraterDirtVariant(Vector2 centre)
+    {
+        var lattice = HeightMap.GetHeightMapPosition(new Vector3(centre, 0));
+        var x = unchecked((uint)(int)MathF.Round(lattice.X));
+        var y = unchecked((uint)(int)MathF.Round(lattice.Y));
+        var hash = unchecked((x * 73856093u) ^ (y * 19349663u));
+        hash ^= hash >> 13;
+        hash *= 0x5bd1e995u;
+        hash ^= hash >> 15;
+        return (int)(hash & 3);
     }
 
     /// <summary>

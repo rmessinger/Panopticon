@@ -166,6 +166,9 @@ public sealed class TerrainLogic : IPersistableObject
     /// </summary>
     public event Action<Rectangle> HeightsChanged;
 
+    /// <summary>Raised with the stamp after <see cref="HeightsChanged"/> when <see cref="ApplyDeformation"/> changes a height.</summary>
+    public event Action<TerrainDeformationStamp> CraterApplied;
+
     /// <summary>
     /// Applies a crater stamp to the heightmap, refreshes normals once over the changed area, and raises
     /// <see cref="HeightsChanged"/> only when at least one vertex changed.
@@ -182,6 +185,7 @@ public sealed class TerrainLogic : IPersistableObject
         var bounds = result.LatticeBounds;
         HeightMap.RefreshNormalsInBoundedArea(bounds.Left, bounds.Top, bounds.Right - 1, bounds.Bottom - 1);
         HeightsChanged?.Invoke(bounds);
+        CraterApplied?.Invoke(stamp);
     }
 
     // TODO(Port): Implement this.

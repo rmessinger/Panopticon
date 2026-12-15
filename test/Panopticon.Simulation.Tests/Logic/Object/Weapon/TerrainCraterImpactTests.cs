@@ -8,6 +8,7 @@ using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
 using Panopticon.Network;
 using Panopticon.Terrain;
+using Panopticon.Terrain.Decals;
 using Panopticon.Tests;
 using Panopticon.Tests.Data;
 using Xunit;
@@ -131,6 +132,9 @@ public class TerrainCraterImpactTests : IDisposable
 
         Assert.True(impactFrame >= 0, "Tomahawk never detonated.");
         Assert.Equal(1, heightsChanged);
+
+        var dirt = Assert.Single(game.Scene3D.Terrain.Decals.Decals, decal => decal.Template == TerrainDecalTemplate.CraterDirt);
+        Assert.Equal(TerrainDeformationSettings.Default.Resolve(template)!.Value.Radius * 1.3f, dirt.Radius, 4);
 
         var after = SampleHeights(game, TargetXy);
         var deepestDrop = Enumerable.Range(0, before.Length).Max(i => before[i] - after[i]);

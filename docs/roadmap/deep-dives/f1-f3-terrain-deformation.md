@@ -206,6 +206,23 @@ they route through `Weapon.Fire`.
 The crater is simulation state and must not be applied from an `FXList` nugget, which is a
 one-way presentation command.
 
+### 5.3 Crater dirt decal
+
+`TerrainLogic` raises `CraterApplied(TerrainDeformationStamp)` after `HeightsChanged` when
+`ApplyDeformation` changes a height. `Terrain` handles it with
+`Decals.Add(TerrainDecalTemplate.CraterDirt, centre, 1.3 * stamp.Radius, variant)`. The factor is
+`CraterDirtRadiusScale`. `variant` is the lattice cell of the centre hashed modulo 4, so one crater
+always shows the same mark.
+
+The stock archives have no crater texture. `CraterDirtTexture` generates one on the CPU: a 384 by
+384 RGBA atlas of four variants in a 2 by 2 grid of cells, with a full mip chain. The template name
+`engine:crater-dirt` marks generated textures (`TerrainDecalTemplate.IsGenerated`). The renderer
+resolves generated names itself and every other name through the asset store.
+
+The dirt mark is client state under the G11 rule: presentation only, held in memory, and not part
+of the deformation layer. It shares the G11 decal limit (`GraphicsSettings.TerrainDecalLimit`).
+Newer marks evict the oldest, so crater dirt can disappear while the crater geometry stays.
+
 ### 5.2 Which weapons and how large
 
 Engine defaults, in `TerrainDeformationSettings`, apply to unmodified content:
@@ -495,6 +512,14 @@ classDiagram
     }
     class TerrainLogic {
         +ApplyDeformation(TerrainDeformationStamp)
+        +CraterApplied event +new
+    }
+    class Terrain {
+        ~OnCraterApplied(TerrainDeformationStamp) +new
+    }
+    class TerrainDecalTemplate {
+        +CraterDirt +new
+        +IsGenerated bool +new
     }
 
     WeaponEffectNugget <|-- DamageNugget
@@ -508,6 +533,8 @@ classDiagram
     CraterNugget ..> TerrainDeformationSettings : Resolve
     CraterNugget ..> Configuration
     CraterNugget ..> TerrainLogic : ApplyDeformation
+    TerrainLogic ..> Terrain : CraterApplied
+    Terrain ..> TerrainDecalTemplate : Decals.Add CraterDirt
 ```
 
 ### F3 sequence: projectile impact to crater
@@ -521,6 +548,7 @@ sequenceDiagram
     participant CN as CraterNugget
     participant S as TerrainDeformationSettings
     participant TL as TerrainLogic
+    participant T as Terrain
 
     B->>B: CheckForHit, Detonate
     B->>W: FireWarhead: SetTarget, Fire
@@ -531,6 +559,8 @@ sequenceDiagram
     CN->>S: Resolve(template)
     alt crater resolved and guards pass
         CN->>TL: ApplyDeformation(stamp at blast centre)
+        TL-->>T: CraterApplied(stamp)
+        T->>T: Decals.Add(CraterDirt, centre, 1.3 x radius, variant)
     else no crater
         Note over CN: non-explosive type, radius below one cell, air burst, bridge, water, or flag off
     end
@@ -563,6 +593,7 @@ Paths are under `src/Panopticon.Simulation` unless stated. Line numbers are from
 | Physics terrain chunk API | `src/Panopticon.Physics/IPhysicsWorld.cs:6`; [terrain colliders](../plans/physics-seam.md#terrain-colliders) |
 | Nugget base and firing loop skip rule | `Logic/Object/Weapon/WeaponEffects/WeaponEffectNugget.cs:5`; `Logic/Object/Weapon/WeaponStates/FiringWeaponState.cs:43` |
 | Blast centre rule | `Logic/Object/Weapon/WeaponEffects/DamageNugget.cs:126`, `:168` |
+| Crater event, dirt decal handler, generated atlas | `Terrain/TerrainLogic.cs` (`CraterApplied`), `Terrain/Terrain.cs` (`OnCraterApplied`), `Terrain/Decals/CraterDirtTexture.cs` |
 | Ground hit, warhead fire | `Logic/Object/Behaviors/BezierProjectileBehavior.cs:146` (`CheckForHit`), `:297` (`FireWarhead`) |
 | Weapon template, engine-only field precedent | `Logic/Object/Weapon/WeaponTemplate.cs:13`, `:294` (`MeasuresRangeOnGround`) |
 | Weapon record | `Content/Importing/Units/WeaponRecord.cs:9` |
