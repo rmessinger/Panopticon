@@ -153,6 +153,12 @@ public class OrderGeneratorInputHandler : InputMessageHandler
                     return InputMessageResult.Handled;
                 }
 
+                // Shift and Alt are tracked but not consumed, so other handlers still see them.
+                if (TryGetTrackedModifier(message.Value.Key, out var downModifier))
+                {
+                    _keyModifiers |= downModifier;
+                }
+
                 break;
 
             case InputMessageType.KeyUp:
@@ -163,9 +169,34 @@ public class OrderGeneratorInputHandler : InputMessageHandler
                     return InputMessageResult.Handled;
                 }
 
+                if (TryGetTrackedModifier(message.Value.Key, out var upModifier))
+                {
+                    _keyModifiers &= ~upModifier;
+                }
+
                 break;
         }
 
         return InputMessageResult.NotHandled;
+    }
+
+    private static bool TryGetTrackedModifier(Veldrid.Key key, out KeyModifiers modifier)
+    {
+        switch (key)
+        {
+            case Veldrid.Key.ShiftLeft:
+            case Veldrid.Key.ShiftRight:
+                modifier = KeyModifiers.Shift;
+                return true;
+
+            case Veldrid.Key.AltLeft:
+            case Veldrid.Key.AltRight:
+                modifier = KeyModifiers.Alt;
+                return true;
+
+            default:
+                modifier = KeyModifiers.None;
+                return false;
+        }
     }
 }

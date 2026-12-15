@@ -67,9 +67,9 @@ public sealed class SpecialPowerOrderGenerator : OrderGenerator, IDisposable
         _gameEngine = gameEngine;
 
         // TODO: Improve this check.
-        var radiusCursors = _scene.GameEngine.AssetLoadContext.AssetStore.InGameUI.Current.RadiusCursors;
+        var radiusCursors = scene.GameEngine?.AssetLoadContext?.AssetStore?.InGameUI?.Current?.RadiusCursors;
         var radiusCursorName = _specialPower.Type.ToString();
-        if (radiusCursors.TryGetValue(radiusCursorName, out var radiusCursor))
+        if (radiusCursors != null && radiusCursors.TryGetValue(radiusCursorName, out var radiusCursor))
         {
             _decalHandle = scene.Terrain.RadiusCursorDecals.AddDecal(
                 radiusCursor.DecalTemplate,
@@ -148,10 +148,14 @@ public sealed class SpecialPowerOrderGenerator : OrderGenerator, IDisposable
         return SpecialPowerTarget.NeutralObject;
     }
 
-    public override string GetCursor(KeyModifiers keyModifiers)
+    public override string? GetCursor(KeyModifiers keyModifiers)
     {
         // todo: this should ultimately probably be decided by the individual special power, as some are specific to specific target types but don't mention it in the inis
-        return _cursorInformation.AllowedTargets.Get(Target) ? _cursorInformation.CursorName : _cursorInformation.InvalidCursorName;
+        return Cursors.CursorForSpecialPower(
+            _cursorInformation.CursorName,
+            _cursorInformation.InvalidCursorName,
+            _cursorInformation.AllowedTargets.Get(Target),
+            CursorPolicy);
     }
 
     public void Dispose()

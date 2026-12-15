@@ -1,8 +1,10 @@
 using System.IO;
 using System.Linq;
+using Panopticon.Graphics;
 using Panopticon.Gui;
 using Panopticon.Gui.Wnd;
 using Panopticon.Gui.Wnd.Controls;
+using Panopticon.Logic.OrderGenerators;
 using Panopticon.Logic.Orders;
 
 namespace Panopticon.Mods.Generals.Gui;
@@ -52,6 +54,21 @@ public static class ControlBarCallbacks
 
     public static void LeftHUDInput(Control control, WndWindowMessage message, ControlCallbackContext context)
     {
+        if (message.MessageType == WndWindowMessageType.MouseMove)
+        {
+            if (context.Game.GraphicsSettings?.CursorPolicy == CursorMappingPolicy.Enhanced)
+            {
+                var hasSelectedUnits = context.Game.Scene3D?.LocalPlayer?.SelectedUnits?.Count > 0;
+                var minimapCursor = Cursors.CursorForMinimap(
+                    hasSelectedUnits,
+                    CursorMappingPolicy.Enhanced,
+                    context.Game.OrderGenerator?.ActiveGenerator);
+                context.Game.Cursors?.SetCursor(minimapCursor, context.Game.CurrentGameTime);
+            }
+
+            return;
+        }
+
         if (message.MessageType != WndWindowMessageType.MouseDown
             && message.MessageType != WndWindowMessageType.MouseRightDown)
         {

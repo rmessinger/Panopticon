@@ -1,10 +1,42 @@
+#nullable enable
+
+using System;
+using Panopticon.Graphics;
+using Panopticon.Gui.ControlBar;
 using Panopticon.Logic.Orders;
 
 namespace Panopticon.Logic.OrderGenerators;
 
+// Single policy-aware source for hover-context cursor names. Legacy returns the original Generals
+// names; Enhanced returns canonical names resolved from the built-in embedded art set.
 // these are all of the cursors listed in the Mouse.ini files
-internal static class Cursors
+public static class Cursors
 {
+    // enhanced canonical names (EnhancedCursorFileSystem resolves these as <name>.ani)
+    public const string EnhancedPointer = "pointer";
+    public const string EnhancedSelect = "select";
+    public const string EnhancedMove = "move";
+    public const string EnhancedNoAction = "no-action";
+    public const string EnhancedAttack = "attack";
+    public const string EnhancedAttackMove = "attack-move";
+    public const string EnhancedForceAttack = "force-attack";
+    public const string EnhancedGuard = "guard";
+    public const string EnhancedEnter = "enter";
+    public const string EnhancedRepair = "repair";
+    public const string EnhancedCapture = "capture";
+    public const string EnhancedGather = "gather";
+    public const string EnhancedSell = "sell";
+    public const string EnhancedRally = "rally";
+    public const string EnhancedWaypoint = "waypoint";
+    public const string EnhancedPlaceValid = "place-valid";
+    public const string EnhancedPlaceInvalid = "place-invalid";
+    public const string EnhancedAbilityValid = "ability-valid";
+    public const string EnhancedAbilityInvalid = "ability-invalid";
+    public const string EnhancedMinimap = "minimap";
+
+    /// <summary>Directional prefix; the direction index is appended as <c>scroll0</c> through <c>scroll7</c>.</summary>
+    public const string EnhancedScroll = "scroll";
+
     // generals
     private const string Normal = "Normal"; // standard cursor // bfme ini comment: ; "Normal" is not quite correct, as it shouldn't ever be used.  Just seems to be a spare entry. :P - MDC
     private const string Arrow = "Arrow"; // also standard cursor
@@ -61,10 +93,139 @@ internal static class Cursors
     private const string DeliverRing = "DeliverRing";
     private const string Patrol = "Patrol";
 
+    /// <summary>The pointer used when nothing is selected or hovered.</summary>
+    public static string PointerForPolicy(CursorMappingPolicy policy)
+    {
+        return policy == CursorMappingPolicy.Enhanced ? EnhancedPointer : Arrow;
+    }
+
+    /// <summary>The directional prefix for edge and right-click scrolling; append the direction index.</summary>
+    public static string ScrollForPolicy(CursorMappingPolicy policy)
+    {
+        return policy == CursorMappingPolicy.Enhanced ? EnhancedScroll : Scroll;
+    }
+
     /// <summary>
     /// Gets the cursor that should be used for a given order. This does not work for special powers, which have their own cursors.
+    /// <paramref name="forceFire"/> (Ctrl held) selects the force-attack cursor for <see cref="OrderType.AttackObject"/> under Enhanced.
     /// </summary>
-    public static string CursorForOrder(OrderType? orderType)
+    public static string CursorForOrder(OrderType? orderType, CursorMappingPolicy policy = CursorMappingPolicy.Legacy, bool forceFire = false)
+    {
+        return policy == CursorMappingPolicy.Enhanced
+            ? EnhancedCursorForOrder(orderType, forceFire)
+            : LegacyCursorForOrder(orderType);
+    }
+
+    /// <summary>
+    /// Cursor for a command-button mode or command. Returns null when the command has no cursor hook.
+    /// </summary>
+    public static string? CursorForCommand(CommandType commandType, CursorMappingPolicy policy, bool isValid = true)
+    {
+        if (policy != CursorMappingPolicy.Enhanced)
+        {
+            return null;
+        }
+
+        return commandType switch
+        {
+            CommandType.Guard or CommandType.GuardWithoutPursuit or CommandType.GuardFlyingUnitsOnly => isValid ? EnhancedGuard : EnhancedNoAction,
+            CommandType.Sell => isValid ? EnhancedSell : EnhancedNoAction,
+            CommandType.AttackMove => isValid ? EnhancedAttackMove : EnhancedNoAction,
+            CommandType.SetRallyPoint => isValid ? EnhancedRally : EnhancedNoAction,
+            _ => null,
+        };
+    }
+
+    /// <summary>Cursor for structure placement. Legacy has no placement cursor and returns null.</summary>
+    public static string? CursorForPlacement(bool isValid, CursorMappingPolicy policy)
+    {
+        if (policy != CursorMappingPolicy.Enhanced)
+        {
+            return null;
+        }
+
+        return isValid ? EnhancedPlaceValid : EnhancedPlaceInvalid;
+    }
+
+    /// <summary>
+    /// Cursor for special-power targeting. Legacy returns the raw INI names. Enhanced maps capture, enter,
+    /// move, and guard names to their own cursors, and every other power to the ability cursors.
+    /// </summary>
+    public static string? CursorForSpecialPower(string? cursorName, string? invalidCursorName, bool isValid, CursorMappingPolicy policy)
+    {
+        if (policy != CursorMappingPolicy.Enhanced)
+        {
+            return isValid ? cursorName : invalidCursorName;
+        }
+
+        if (string.Equals(cursorName, CaptureBuilding, StringComparison.OrdinalIgnoreCase))
+        {
+            return isValid ? EnhancedCapture : EnhancedNoAction;
+        }
+
+        if (!isValid)
+        {
+            return EnhancedAbilityInvalid;
+        }
+
+        return (cursorName ?? string.Empty).ToLowerInvariant() switch
+        {
+            "enterfriendly" or "enteraggressive" => EnhancedEnter,
+            "move" => EnhancedMove,
+            "guard" => EnhancedGuard,
+            _ => EnhancedAbilityValid,
+        };
+    }
+
+    /// <summary>
+    /// Cursor over the minimap or radar. Under Enhanced an active attack-move or special-power generator
+    /// takes precedence, then selected units show the move cursor, and otherwise the minimap cursor is used.
+    /// </summary>
+    public static string CursorForMinimap(bool hasSelectedUnits, CursorMappingPolicy policy, IOrderGenerator? activeGenerator = null)
+    {
+        if (policy != CursorMappingPolicy.Enhanced)
+        {
+            return Arrow;
+        }
+
+        if (activeGenerator is AttackMoveOrderGenerator)
+        {
+            return EnhancedAttackMove;
+        }
+
+        if (activeGenerator is SpecialPowerOrderGenerator)
+        {
+            return EnhancedAbilityValid;
+        }
+
+        return hasSelectedUnits ? EnhancedMove : EnhancedMinimap;
+    }
+
+    private static string EnhancedCursorForOrder(OrderType? orderType, bool forceFire)
+    {
+        return orderType switch
+        {
+            OrderType.Zero => EnhancedPointer,
+            OrderType.SetSelection => EnhancedSelect,
+            OrderType.MoveTo => EnhancedMove,
+            OrderType.AttackObject when forceFire => EnhancedForceAttack,
+            OrderType.AttackObject => EnhancedAttack,
+            OrderType.AttackMove => EnhancedAttackMove,
+            OrderType.ForceAttackObject => EnhancedForceAttack,
+            OrderType.ForceAttackGround => EnhancedForceAttack,
+            OrderType.Enter => EnhancedEnter,
+            OrderType.RepairStructure => EnhancedRepair,
+            OrderType.ResumeBuild => EnhancedRepair,
+            OrderType.RepairVehicle => EnhancedRepair,
+            OrderType.GatherDumpSupplies => EnhancedGather,
+            OrderType.SetRallyPoint => EnhancedRally,
+            OrderType.AddWaypoint => EnhancedWaypoint,
+            OrderType.DirectParticleCannon => EnhancedAbilityValid,
+            _ => EnhancedNoAction,
+        };
+    }
+
+    private static string LegacyCursorForOrder(OrderType? orderType)
     {
         return orderType switch
         {

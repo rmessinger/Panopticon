@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Linq;
+using Panopticon.Graphics;
 using Panopticon.Input;
 using Panopticon.Logic.Orders;
 
@@ -30,6 +31,17 @@ public sealed class AttackMoveOrderGenerator : OrderGenerator
 
     public override string? GetCursor(KeyModifiers keyModifiers)
     {
-        return Cursors.CursorForOrder(OrderType.AttackMove);
+        if (CursorPolicy != CursorMappingPolicy.Enhanced)
+        {
+            return Cursors.CursorForOrder(OrderType.AttackMove, CursorMappingPolicy.Legacy);
+        }
+
+        // Attack-move cannot path onto impassable ground unless a selected unit can traverse cliffs.
+        if (WorldObject == null && IsTerrainImpassable(WorldPosition) && !AnySelectedUnitCanTraverseCliffs())
+        {
+            return Cursors.CursorForOrder(null, CursorMappingPolicy.Enhanced);
+        }
+
+        return Cursors.CursorForOrder(OrderType.AttackMove, CursorMappingPolicy.Enhanced);
     }
 }

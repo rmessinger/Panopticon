@@ -4,6 +4,7 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using FixedMath.NET;
+using Panopticon.Graphics;
 using Panopticon.Input;
 using Panopticon.Logic.Object;
 using Panopticon.Logic.Orders;
@@ -20,7 +21,16 @@ internal sealed class UnitOrderGenerator(IGame game) : OrderGenerator(game)
     public override string? GetCursor(KeyModifiers keyModifiers)
     {
         _currentOrder = GetOrderTypeForState(keyModifiers);
-        return Cursors.CursorForOrder(_currentOrder);
+
+        // Shift is a display-only waypoint hint under Enhanced. Execution keeps the underlying order.
+        if (CursorPolicy == CursorMappingPolicy.Enhanced
+            && keyModifiers.HasFlag(KeyModifiers.Shift)
+            && SelectedUnits is { Count: > 0 } && SelectedUnits.Any(u => u.Owner == LocalPlayer))
+        {
+            return Cursors.CursorForOrder(OrderType.AddWaypoint, CursorMappingPolicy.Enhanced);
+        }
+
+        return Cursors.CursorForOrder(_currentOrder, CursorPolicy, forceFire: keyModifiers.HasFlag(KeyModifiers.Ctrl));
     }
 
     public override OrderGeneratorResult TryActivate(IScene3D scene, KeyModifiers keyModifiers)
@@ -186,7 +196,7 @@ internal sealed class UnitOrderGenerator(IGame game) : OrderGenerator(game)
     {
         orderType = null;
         var allKinds = SelectedUnits?
-            .Where(u => u.BodyModule.Health < 1)
+            .Where(u => u.BodyModule != null && u.BodyModule.Health < u.BodyModule.MaxHealth)
             .Select(u => u.Definition.KindOf)
             .Aggregate(new BitArray<ObjectKinds>(), (s, t) => s | t);
 
@@ -338,16 +348,7 @@ internal sealed class UnitOrderGenerator(IGame game) : OrderGenerator(game)
 
     private bool TerrainUnderTargetIsImpassable()
     {
-        return Game.Scene3D.Terrain.ImpassableAt(WorldPosition);
-    }
-
-    private bool AnySelectedUnitCanTraverseCliffs()
-    {
-        return SelectedUnits?.Any(u =>
-            u.Definition.LocomotorSets.Values
-                .SelectMany(t => t.Locomotors)
-                .Select(l => l.Value)
-                .Any(l => l.Surfaces.HasFlag(Surfaces.Cliff))) == true;
+        return IsTerrainImpassable(WorldPosition);
     }
 
     private static bool StructureHasSupplies(GameObject structure)

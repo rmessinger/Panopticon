@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Panopticon.Client;
 using Panopticon.Content;
 using Panopticon.Content.Translation;
+using Panopticon.Graphics;
 using Panopticon.Graphics.Cameras;
 using Panopticon.Gui;
 using Panopticon.Logic;
@@ -138,11 +139,17 @@ public class Scene25D(IScene3D scene3D, AssetStore assetStore)
 
     /// <summary>
     /// Draws a small screen-space outline centred on the mouse pointer whenever it is hovering
-    /// a selectable object, as a lightweight visual cue that doesn't require swapping the OS
-    /// cursor shape (the cursor stays the plain arrow — see <c>Cursors.CursorForOrder</c>).
+    /// a selectable object under <see cref="CursorMappingPolicy.Legacy"/>, where the cursor stays the
+    /// plain arrow (see <c>Cursors.CursorForOrder</c>). Enhanced skips it.
     /// </summary>
     private void DrawHoverCursorOutline(DrawingContext2D drawingContext)
     {
+        // Under Enhanced the select cursor replaces this outline.
+        if (GameEngine.Game.GraphicsSettings?.CursorPolicy == CursorMappingPolicy.Enhanced)
+        {
+            return;
+        }
+
         if (LocalPlayer.HoveredUnit is not { IsSelectable: true })
         {
             return;
