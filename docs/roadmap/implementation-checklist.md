@@ -1200,10 +1200,13 @@ non-physical objects do not receive bodies.
     `CraterDepth` overrides; non-explosive damage types, craters under one lattice cell, air
     bursts, and bridge or water impacts change no height; with the flag off no height changes. See
     the [deep dive](deep-dives/f1-f3-terrain-deformation.md#5-f3-weapon-driven-deformation).
-  - AC: each crater that changes a height adds one engine-generated `CraterDirt` decal at the
-    crater centre with radius 1.5 times the stamp radius, through the G11 decal store; a repeated
-    stamp that changes no height adds none. See the
-    [deep dive](deep-dives/f1-f3-terrain-deformation.md#53-crater-dirt-decal).
+  - AC: each crater that changes a height writes a dirt exposure disc into the deformation layer
+    (radius 1.2 times the stamp radius, stable noisy edge, per-texel max, order independent,
+    idempotent; only intersecting tiles allocate a mask) and uploads the changed texel rectangle
+    to the whole-map exposure texture; terrain inside craters shows the map's dirt texture and
+    roads fade out over the mask; craters add no decal, and a repeated stamp that changes no
+    height changes nothing. See the
+    [deep dive](deep-dives/f1-f3-terrain-deformation.md#53-crater-dirt-exposure-mask).
 - [ ] F4 Physics engine integration (pluggable rigid-body seam, headless-capable).
   - AC: a falling/stacking scene runs windowed and headless within the same authored bounds, and
     the B1 harness reports `Timestep` cost at 100/1k/10k bodies.

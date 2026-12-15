@@ -818,9 +818,9 @@
   Terrain comes first, terrain PBR second, model textures after an investigation. See the
   [deep dive](deep-dives/g12-open-material-packs.md#2-constraints).
 - Terrain impact decals. Decision (2026-10-26): persistent scorch marks are Track G phase G11, not
-  Track F; F keeps crater geometry and heightmap deformation and reuses G11's decal store for
-  crater textures. Decals are a terrain overlay mesh following the original height-map grid, not
-  per-pixel projected decals like `RadiusCursorDecals`, so hundreds of marks cost one draw.
+  Track F; F keeps crater geometry and heightmap deformation, and crater dirt is the 2026-12-15
+  exposure mask decision below. Decals are a terrain overlay mesh following the original height-map
+  grid, not per-pixel projected decals like `RadiusCursorDecals`, so hundreds of marks cost one draw.
   Runtime decals are not saved, matching the original. See the
   [deep dive](deep-dives/g11-terrain-impact-decals.md#3-design).
 - Navigation deadlocks. Decision (2026-10-26): deadlock work extends Track N as N6 to N10 rather
@@ -898,3 +898,12 @@
   `Configuration.TerrainDeformation` gates craters and defaults on (2026-12-15); navigation and the
   physics collider ignore crater slopes until F6 and F4a. Scorch marks remain G11.
   See the [deep dive](deep-dives/f1-f3-terrain-deformation.md#5-f3-weapon-driven-deformation).
+- Crater dirt. Decision (2026-12-15): crater dirt is a per-texel exposure mask in the F1
+  deformation layer (4 texels per lattice cell, per-texel max, order independent, idempotent),
+  drawn by the terrain and road shaders from a whole-map R8 texture with partial uploads, not a
+  decal. This supersedes the 2026-10-26 plan to reuse G11's decal store for crater textures.
+  Craters add no decals and do not count against the decal limit; scorch stays a G11 decal.
+  Terrain lerps toward the map's own dirt texture with the stock `DirtType1` fallback, and roads
+  fade out over the mask. Overlapping craters keep deepest-wins heights. A per-map dirt texture
+  override is deferred. Saving the mask is F7. See the
+  [deep dive](deep-dives/f1-f3-terrain-deformation.md#53-crater-dirt-exposure-mask).
