@@ -808,7 +808,7 @@ public class TerrainMaskGeneratorTests
         Assert.Equal(expected, chunk.ContentSha256Hex);
 
         Assert.Throws<ArgumentException>(() => new TerrainMaskChunk(0, 0, new byte[100]));
-        Assert.Throws<ArgumentException>(() => new TerrainMaskChunk(0, 0, WithFlag(buffer, 0, 4)));
+        Assert.Throws<ArgumentException>(() => new TerrainMaskChunk(0, 0, WithFlag(buffer, 0, 16)));
         Assert.Throws<ArgumentException>(() => new TerrainMaskChunk(0, 0, WithFlag(buffer, 0, 255)));
         Assert.Throws<ArgumentOutOfRangeException>(() => new TerrainMaskChunk(-1, 0, buffer));
         Assert.Throws<ArgumentOutOfRangeException>(() => new TerrainMaskChunk(0, -1, buffer));

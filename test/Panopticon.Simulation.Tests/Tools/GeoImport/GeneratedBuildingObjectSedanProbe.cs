@@ -7,7 +7,6 @@ using System.Linq;
 using System.Numerics;
 using System.Text.Json;
 using Panopticon.Content.Importing.Maps;
-using NavigationClass = Panopticon.Navigation.Navigation;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Content.Importing.Units.Materialization;
@@ -831,14 +830,14 @@ public sealed class GeneratedBuildingObjectSedanProbe
         return chunk.BaselineMasks!.Flags[(j * MapChunkGeometry.CorePointsPerAxis) + i];
     }
 
-    private static Vector3 NodeWorld(NavigationClass navigation, (int X, int Y) cell)
+    private static Vector3 NodeWorld(Panopticon.Navigation.Navigation navigation, (int X, int Y) cell)
     {
         var position = navigation.GetNodePosition(navigation.Graph.GetNode(cell.X, cell.Y));
         return new Vector3(position.X, position.Y, 0f);
     }
 
     // Plans across the footprint's middle row and counts sampled path points that fall on its claimed cells.
-    private static int PathThroughCells(NavigationClass navigation, ProbeBuilding target)
+    private static int PathThroughCells(Panopticon.Navigation.Navigation navigation, ProbeBuilding target)
     {
         var minX = target.Cells.Min(c => c.X);
         var maxX = target.Cells.Max(c => c.X);

@@ -259,9 +259,9 @@ public class ImportChunkGenerationTests
         var mask = PayloadChunkCodec.DecodeMask(0, 0, ReadStaged(stage.Stage, "masks/0_0.bin"), diagnostics);
         Assert.NotNull(mask);
         var both = TerrainMaskFlags.Impassable | TerrainMaskFlags.Unbuildable;
-        Assert.Equal(both, mask!.GetFlags(15, 15));
-        Assert.Equal(both, mask.GetFlags(128, 0));
-        Assert.Equal(TerrainMaskFlags.None, mask.GetFlags(64, 64));
+        Assert.Equal(both, mask!.GetFlags(15, 15) & both);
+        Assert.Equal(both, mask.GetFlags(128, 0) & both);
+        Assert.Equal(TerrainMaskFlags.None, mask.GetFlags(64, 64) & both);
     }
 
     [Fact]
