@@ -16,6 +16,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
     private readonly ObjectDefinitionLookupTable _objectDefinitionLookupTable;
 
     private readonly List<GameObject> _objects = new();
+    private readonly List<GameObject> _objectsForLogicTick = new();
 
     private readonly Dictionary<string, GameObject> _nameLookup = new();
 
@@ -63,6 +64,8 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
         }
     }
 
+    internal IReadOnlyList<GameObject> ObjectsForLogicTick => _objectsForLogicTick;
+
     public readonly IRandom Random;
 
     internal uint[] PendingRandomStateWords { get; set; }
@@ -100,6 +103,10 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
         }
 
         var gameObject = AddDisposable(new GameObject(objectDefinition, _game.GameEngine, player));
+        if (!gameObject.Definition.SkipIdleObjectLogicTicks)
+        {
+            _objectsForLogicTick.Add(gameObject);
+        }
 
         gameObject.Id = new ObjectId(NextObjectId++);
 
@@ -250,8 +257,11 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
 
     public void DeleteDestroyed()
     {
+        var removedFromLogicTick = false;
         foreach (var gameObject in _destroyList)
         {
+            removedFromLogicTick |= !gameObject.Definition.SkipIdleObjectLogicTicks;
+
             if (gameObject.Name != null)
             {
                 _nameLookup.Remove(gameObject.Name);
@@ -272,6 +282,12 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
         }
 
         _destroyList.Clear();
+
+        if (removedFromLogicTick)
+        {
+            // One pass per batch keeps the remaining creation order.
+            _objectsForLogicTick.RemoveAll(static gameObject => gameObject.IsDestroyed);
+        }
     }
 
     public void Reset()

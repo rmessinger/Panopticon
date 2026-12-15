@@ -37,6 +37,11 @@ public class Scene25D(IScene3D scene3D, AssetStore assetStore)
 
             foreach (var obj in GameObjects.Objects)
             {
+                if (obj.Definition.SkipIdleObjectLogicTicks)
+                {
+                    continue;
+                }
+
                 if (obj.FindBehavior<PropagandaTowerBehavior>() is { } behavior)
                 {
                     foreach (var unitId in behavior.ObjectsInRange)
@@ -48,7 +53,7 @@ public class Scene25D(IScene3D scene3D, AssetStore assetStore)
 
             foreach (var obj in GameObjects.Objects)
             {
-                if (obj.Hidden)
+                if (obj.Hidden || obj.Definition.SkipIdleObjectLogicTicks)
                 {
                     continue;
                 }

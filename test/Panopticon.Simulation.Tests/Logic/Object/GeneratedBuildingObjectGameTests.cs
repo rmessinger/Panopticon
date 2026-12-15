@@ -49,6 +49,8 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
 
         var bodies = BuildingBodies(game);
         Assert.Equal(layer.Buildings.Count, bodies.Count);
+        Assert.Empty(BuildingObjects(game).Intersect(game.GameLogic.ObjectsForLogicTick));
+        AssertLogicTickListMatchesCreationOrder(game);
         Assert.Equal(
             layer.Buildings.Select(GeneratedBuildingObjects.IdentityOf).OrderBy(s => s, StringComparer.Ordinal),
             bodies.Select(b => b.SourceId).OrderBy(s => s, StringComparer.Ordinal));
@@ -72,6 +74,9 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
             Assert.False(gameObject.IsEffectivelyDead);
             Assert.Equal(0f, gameObject.BodyModule.MaxHealth);
             Assert.Equal(0f, gameObject.BodyModule.Health);
+            Assert.False(gameObject.IsKindOf(ObjectKinds.HasHealthBar));
+            Assert.Null(gameObject.Client);
+            Assert.Empty(gameObject.BehaviorModules.OfType<UpdateModule>());
             Assert.False(gameObject.AffectsAreaPassability);
             Assert.Equal(GeometryType.Box, gameObject.Geometry.Shapes[0].Type);
         }
@@ -178,6 +183,8 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
         var after = BuildingBodies(game).Select(b => (b.SourceId, b.Hits.Count, b.Hits.Select(h => h.ImpactPosition).ToArray())).OrderBy(x => x.SourceId, StringComparer.Ordinal).ToArray();
         _output.WriteLine($"checkpoint bytes: {checkpoint.Length}");
         Assert.Equal(before.Length, after.Length);
+        Assert.Empty(BuildingObjects(game).Intersect(game.GameLogic.ObjectsForLogicTick));
+        AssertLogicTickListMatchesCreationOrder(game);
         for (var i = 0; i < before.Length; i++)
         {
             Assert.Equal(before[i].SourceId, after[i].SourceId);
@@ -265,6 +272,18 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
             baseZ: center.Z - 1,
             eaveZ: center.Z + 30,
             parts: [part]);
+    }
+
+    // The tick list must hold every non-idle object in object-id order, which is the order the
+    // full object list used before idle objects were excluded.
+    private static void AssertLogicTickListMatchesCreationOrder(Game game)
+    {
+        var expected = game.GameLogic.Objects
+            .Where(o => !o.Definition.SkipIdleObjectLogicTicks)
+            .Select(o => o.Id.Index)
+            .ToArray();
+        var actual = game.GameLogic.ObjectsForLogicTick.Select(o => o.Id.Index).ToArray();
+        Assert.Equal(expected, actual);
     }
 
     private static List<GeneratedBuildingBody> BuildingBodies(Game game)

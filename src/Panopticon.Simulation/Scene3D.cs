@@ -544,9 +544,11 @@ public sealed class Scene3D : DisposableBase, IScene3D
     {
         Game.PlayerManager.LogicTick();
 
-        foreach (var gameObject in GameObjects.Objects)
+        var logicTickObjects = GameEngine.GameLogic.ObjectsForLogicTick;
+        var logicTickObjectCount = logicTickObjects.Count;
+        for (var i = 0; i < logicTickObjectCount; i++)
         {
-            gameObject.LogicTick(time);
+            logicTickObjects[i].LogicTick(time);
         }
 
         GameObjects.DeleteDestroyed();
@@ -560,9 +562,11 @@ public sealed class Scene3D : DisposableBase, IScene3D
     {
         _orderGeneratorInputHandler?.Update();
 
-        foreach (var gameObject in GameObjects.Objects)
+        var logicTickObjects = GameEngine.GameLogic.ObjectsForLogicTick;
+        var logicTickObjectCount = logicTickObjects.Count;
+        for (var i = 0; i < logicTickObjectCount; i++)
         {
-            gameObject.LocalLogicTick(gameTime, tickT, Terrain?.HeightMap);
+            logicTickObjects[i].LocalLogicTick(gameTime, tickT, Terrain?.HeightMap);
         }
 
         // TODO: Remove or refactor these
@@ -626,6 +630,11 @@ public sealed class Scene3D : DisposableBase, IScene3D
         {
             foreach (var gameObject in GameObjects.Objects)
             {
+                if (gameObject.Client is not Drawable drawable)
+                {
+                    continue;
+                }
+
                 if (FrustumCulling
                     && !gameObject.Definition.KindOf.Get(ObjectKinds.NoCollide)
                     && !gameObject.RoughCollider.Intersects(Camera.BoundingFrustum))
@@ -633,10 +642,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
                     continue;
                 }
 
-                if (gameObject.Client is Drawable drawable)
-                {
-                    drawable.BuildObjectRenderList(renderList, camera, gameTime);
-                }
+                drawable.BuildObjectRenderList(renderList, camera, gameTime);
             }
         }
 

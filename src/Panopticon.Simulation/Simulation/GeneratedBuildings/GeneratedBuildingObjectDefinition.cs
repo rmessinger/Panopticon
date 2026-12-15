@@ -25,6 +25,7 @@ internal static class GeneratedBuildingObjectDefinition
         var definition = new ObjectDefinition(Name)
         {
             ExcludedFromAreaPassability = true,
+            SkipIdleObjectLogicTicks = true,
         };
 
         // Selectable and force-attackable, not auto-acquired: the owner is civilian, which no
