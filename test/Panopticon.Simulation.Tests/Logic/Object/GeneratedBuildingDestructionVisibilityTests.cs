@@ -9,6 +9,7 @@ using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Sav;
 using Panopticon.Graphics.Rendering;
+using Panopticon.Graphics.Shaders;
 using Panopticon.IO;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
@@ -36,6 +37,7 @@ public sealed class GeneratedBuildingDestructionVisibilityTests : IDisposable
     private const int StructuredIndexCount = 36;
     private const int IndexCount = 48;
     private const int DestructionFrameBudget = 2000;
+    private const int Triangles = IndexCount / 3;
 
     private static readonly Vector3 Center = new(1200f, 1200f, 0f);
 
@@ -46,7 +48,7 @@ public sealed class GeneratedBuildingDestructionVisibilityTests : IDisposable
     {
         using var graphics = new TestGraphicsContext();
         var layer = Layer();
-        using var renderer = CreateRenderer(graphics, layer, out var buffer);
+        using var renderer = CreateRenderer(graphics, layer, out var buffer, out _);
         using var game = _game = CreateGame();
         AttachRenderer(game, renderer);
         GeneratedBuildingObjects.Materialize(game, layer);
@@ -95,7 +97,7 @@ public sealed class GeneratedBuildingDestructionVisibilityTests : IDisposable
         });
 
         using var graphics = new TestGraphicsContext();
-        using var renderer = CreateRenderer(graphics, layer, out var buffer);
+        using var renderer = CreateRenderer(graphics, layer, out var buffer, out _);
         using var game = _game = CreateGame();
         AttachRenderer(game, renderer);
         GeneratedBuildingObjects.Materialize(game, layer);
@@ -120,7 +122,7 @@ public sealed class GeneratedBuildingDestructionVisibilityTests : IDisposable
         });
 
         using var graphics = new TestGraphicsContext();
-        using var renderer = CreateRenderer(graphics, layer, out var buffer);
+        using var renderer = CreateRenderer(graphics, layer, out var buffer, out _);
         using var game = _game = CreateGame();
         AttachRenderer(game, renderer);
         GeneratedBuildingObjects.Materialize(game, layer);
@@ -181,6 +183,95 @@ public sealed class GeneratedBuildingDestructionVisibilityTests : IDisposable
         throw new InvalidOperationException("The scenario did not reach its damage state within the frame budget.");
     }
 
+    // WP1161: loads that damage one section (without collapsing any) show on that section's triangles through the Game wiring.
+    [GameFact(SageGame.CncGenerals)]
+    public void LiveDamage_ShowsOnlyOnTheDamagedSectionsTriangles()
+    {
+        using var graphics = new TestGraphicsContext();
+        var layer = Layer();
+        using var renderer = CreateRenderer(graphics, layer, out var index, out var texCoords);
+        using var game = _game = CreateGame();
+        AttachRenderer(game, renderer);
+        GeneratedBuildingObjects.Materialize(game, layer);
+        var body = (GeneratedBuildingBody)Find(game, StructuredId).BodyModule;
+
+        DamageUntil(game, body, () => AnySectionDamaged(body));
+
+        Assert.False(AnySectionCollapsed(body));
+        var levels = ReadTriangleLevels(graphics, index, texCoords);
+        Assert.Equal(ExpectedTriangleLevels(game), levels);
+        Assert.Contains(levels, level => level > 0);
+    }
+
+    // WP1161: the damage look survives a save. The restored body's levels are rebuilt, and the renderer shows them.
+    [GameFact(SageGame.CncGenerals)]
+    public void SaveWithDamagedSection_RestoresWithItsDamageLook()
+    {
+        var layer = Layer();
+        var bytes = SaveAfter(layer, game => DamageUntil(game, (GeneratedBuildingBody)Find(game, StructuredId).BodyModule, () => AnySectionDamaged((GeneratedBuildingBody)Find(game, StructuredId).BodyModule)));
+
+        using var graphics = new TestGraphicsContext();
+        using var renderer = CreateRenderer(graphics, layer, out var index, out var texCoords);
+        using var game = _game = CreateGame();
+        AttachRenderer(game, renderer);
+        GeneratedBuildingObjects.Materialize(game, layer);
+
+        LoadSave(game, bytes);
+
+        var body = (GeneratedBuildingBody)Find(game, StructuredId).BodyModule;
+        Assert.True(AnySectionDamaged(body));
+        Assert.False(AnySectionCollapsed(body));
+        Assert.Equal(ExpectedTriangleLevels(game), ReadTriangleLevels(graphics, index, texCoords));
+    }
+
+    // Expected per-triangle levels from the logic state: structured triangles take their section's level, the rest are Intact.
+    private static uint[] ExpectedTriangleLevels(Game game)
+    {
+        var body = (GeneratedBuildingBody)Find(game, StructuredId).BodyModule;
+        var levels = new uint[Triangles];
+        for (var section = 0; section < SectionCount; section++)
+        {
+            levels[section * 2] = (uint)body.GetSectionDamageLevel(section);
+            levels[(section * 2) + 1] = (uint)body.GetSectionDamageLevel(section);
+        }
+
+        return levels;
+    }
+
+    // Per-triangle level read back from the GPU; all three vertices of a triangle must agree.
+    private static uint[] ReadTriangleLevels(TestGraphicsContext graphics, DeviceBuffer index, DeviceBuffer texCoords)
+    {
+        var indices = ReadBack<ushort>(graphics, index, IndexCount);
+        var vertices = ReadBack<MeshShaderResources.MeshVertex.TexCoords>(graphics, texCoords, (int)(texCoords.SizeInBytes / System.Runtime.InteropServices.Marshal.SizeOf<MeshShaderResources.MeshVertex.TexCoords>()));
+        var levels = new uint[Triangles];
+        for (var t = 0; t < Triangles; t++)
+        {
+            var first = (uint)Math.Round(vertices[indices[3 * t]].UV1.X);
+            for (var k = 1; k < 3; k++)
+            {
+                Assert.Equal(first, (uint)Math.Round(vertices[indices[(3 * t) + k]].UV1.X));
+            }
+
+            levels[t] = first;
+        }
+
+        return levels;
+    }
+
+    private static void DamageUntil(Game game, GeneratedBuildingBody body, Func<bool> done)
+    {
+        for (var frame = 0; frame < DestructionFrameBudget && !done(); frame++)
+        {
+            body.AttemptDamage(new DamageInfoInput { DamageType = DamageType.Explosion, Amount = 20f, ImpactPosition = ImpactAt(0), ShockWaveRadius = 0.1f });
+            Step(game, 1);
+        }
+
+        Assert.True(done(), "The scenario did not reach its damage state within the frame budget.");
+    }
+
+    private static bool AnySectionDamaged(GeneratedBuildingBody body) =>
+        Enumerable.Range(0, body.IntegritySectionCount).Any(s => body.GetSectionDamageLevel(s) != GeneratedSectionDamageLevel.Intact);
+
     // Expected index buffer from the logic state: a collapsed section or a destroyed object zeroes its triangles.
     private static ushort[] Expected(Game game)
     {
@@ -230,7 +321,8 @@ public sealed class GeneratedBuildingDestructionVisibilityTests : IDisposable
     }
 
     // Renderer over the layer; the index buffer of its single segment is the third device buffer the renderer creates.
-    private static GeneratedBuildingRenderer CreateRenderer(TestGraphicsContext graphics, BuildingLayerSet layer, out DeviceBuffer buffer)
+    // Creation order per segment: vertex, texture coordinates, index. The texture coordinates carry each vertex's damage level.
+    private static GeneratedBuildingRenderer CreateRenderer(TestGraphicsContext graphics, BuildingLayerSet layer, out DeviceBuffer buffer, out DeviceBuffer texCoords)
     {
         var created = new List<IDisposable>();
         GeneratedBuildingRenderer.TestSegmentHandlesCreated = handles => created.AddRange(handles);
@@ -239,7 +331,9 @@ public sealed class GeneratedBuildingDestructionVisibilityTests : IDisposable
             var renderer = new GeneratedBuildingRenderer(
                 new GraphicsLoadContext(graphics.Device, graphics.StandardResources, graphics.ShaderResources, graphics.ShaderSetStore),
                 layer);
-            buffer = created.OfType<DeviceBuffer>().ElementAt(2);
+            var devices = created.OfType<DeviceBuffer>().ToList();
+            buffer = devices[2];
+            texCoords = devices[1];
             return renderer;
         }
         finally
@@ -313,10 +407,14 @@ public sealed class GeneratedBuildingDestructionVisibilityTests : IDisposable
         return new BuildingMeshSegment(0, vertices, indices, 0, 0, 0, 200, 200, 100);
     }
 
-    private static ushort[] ReadIndices(TestGraphicsContext graphics, DeviceBuffer buffer)
+    private static ushort[] ReadIndices(TestGraphicsContext graphics, DeviceBuffer buffer) =>
+        ReadBack<ushort>(graphics, buffer, IndexCount);
+
+    private static T[] ReadBack<T>(TestGraphicsContext graphics, DeviceBuffer buffer, int count)
+        where T : unmanaged
     {
         var device = graphics.Device;
-        var sizeInBytes = (uint)(IndexCount * sizeof(ushort));
+        var sizeInBytes = (uint)(count * System.Runtime.InteropServices.Marshal.SizeOf<T>());
         using var readback = device.ResourceFactory.CreateBuffer(new BufferDescription(sizeInBytes, BufferUsage.Staging));
         using var commands = device.ResourceFactory.CreateCommandList();
         commands.Begin();
@@ -325,8 +423,8 @@ public sealed class GeneratedBuildingDestructionVisibilityTests : IDisposable
         device.SubmitCommands(commands);
         device.WaitForIdle();
 
-        var view = device.Map<ushort>(readback, MapMode.Read);
-        var result = new ushort[view.Count];
+        var view = device.Map<T>(readback, MapMode.Read);
+        var result = new T[view.Count];
         for (var i = 0; i < view.Count; i++)
         {
             result[i] = view[i];

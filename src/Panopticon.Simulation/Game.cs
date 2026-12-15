@@ -226,6 +226,11 @@ public sealed class Game : DisposableBase, IGame
         _generatedBuildingRenderer?.HideSection(args.SourceId, args.SectionIndex);
     }
 
+    private void OnGeneratedBuildingSectionDamageLevelChanged(object sender, GeneratedBuildingSectionDamageChangedEventArgs args)
+    {
+        _generatedBuildingRenderer?.SetSectionDamageLevel(args.SourceId, args.SectionIndex, args.Current);
+    }
+
     private void OnGeneratedBuildingDestroyed(object sender, GeneratedBuildingDestroyedEventArgs args)
     {
         _generatedBuildingRenderer?.HideBuilding(args.SourceId);
@@ -774,6 +779,7 @@ public sealed class Game : DisposableBase, IGame
             GameLogic = AddDisposable(new GameLogic(this));
             GameLogic.GeneratedBuildingIntegrity.SectionCollapsed += OnGeneratedBuildingSectionCollapsed;
             GameLogic.GeneratedBuildingIntegrity.BuildingDestroyed += OnGeneratedBuildingDestroyed;
+            GameLogic.GeneratedBuildingIntegrity.SectionDamageLevelChanged += OnGeneratedBuildingSectionDamageLevelChanged;
             GameLogic.ObjectLifecycleChanged += OnGeneratedBuildingLifecycleChanged;
 
             GameClient = AddDisposable(new GameClient(this));

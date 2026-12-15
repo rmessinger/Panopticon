@@ -19,6 +19,7 @@ internal static class GeneratedBuildingVisibility
         ArgumentNullException.ThrowIfNull(objects);
 
         renderer.ShowAll();
+        renderer.ClearDamage();
 
         var live = new HashSet<string>(StringComparer.Ordinal);
         foreach (var gameObject in objects)
@@ -34,6 +35,13 @@ internal static class GeneratedBuildingVisibility
                 if (body.GetSectionState(section) == GeneratedSectionState.Collapsed)
                 {
                     renderer.HideSection(body.SourceId, section);
+                    continue;
+                }
+
+                var level = body.GetSectionDamageLevel(section);
+                if (level != GeneratedSectionDamageLevel.Intact)
+                {
+                    renderer.SetSectionDamageLevel(body.SourceId, section, level);
                 }
             }
         }
