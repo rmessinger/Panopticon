@@ -7,7 +7,7 @@ using Panopticon.Mathematics;
 
 namespace Panopticon.Logic.Object;
 
-public sealed class GarrisonContain : OpenContainModule
+public class GarrisonContain : OpenContainModule
 {
     private uint _originalTeamId;
     private readonly Vector3[] _positions = new Vector3[120];

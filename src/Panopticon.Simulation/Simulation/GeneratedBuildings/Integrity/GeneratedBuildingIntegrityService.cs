@@ -103,6 +103,7 @@ public sealed class GeneratedBuildingIntegrityService
                 if (body.IsIntegrityDestroyed)
                 {
                     BuildingDestroyed?.Invoke(this, new GeneratedBuildingDestroyedEventArgs(body.BuildingObject, sourceId, frame));
+                    body.BuildingObject.FindBehavior<GeneratedBuildingGarrisonContain>()?.EjectForDestruction();
                     body.BuildingObject.Destroy();
                     break;
                 }

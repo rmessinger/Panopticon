@@ -13,6 +13,8 @@ internal static class GeneratedBuildingObjectDefinition
 
     public const string BodyTag = "ModuleTag_GeneratedBuildingBody";
 
+    public const string GarrisonTag = "ModuleTag_GeneratedBuildingGarrison";
+
     /// <summary>Registers the definition in the current asset scope and returns the registered instance.</summary>
     public static ObjectDefinition Register(ScopedAssetCollection<ObjectDefinition> definitions)
     {
@@ -38,6 +40,13 @@ internal static class GeneratedBuildingObjectDefinition
         definition.Behaviors[BodyTag] = new ModuleDataContainer(
             BodyTag,
             new GeneratedBuildingBodyModuleData(),
+            ModuleInheritanceMode.Default,
+            false);
+
+        // Every building carries the garrison; buildings below the threshold get zero slots in Materialize.
+        definition.Behaviors[GarrisonTag] = new ModuleDataContainer(
+            GarrisonTag,
+            new GeneratedBuildingGarrisonModuleData(),
             ModuleInheritanceMode.Default,
             false);
 
