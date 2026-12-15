@@ -15,10 +15,9 @@ using Xunit;
 namespace Panopticon.Tests.Logic.Object.Weapon;
 
 // Crater path: CraterNugget lowers the terrain only from the weapon effect path, only when the
-// flag is on, and only at explosive, above-ground, non-bridge, non-water impacts.
-// The stock Tomahawk resolves no crater under the default rule (primary radius 3.048 m gives a
-// 1.524 m crater radius, below the 3.048 m minimum), so the impact tests set an explicit
-// CraterRadius override on the launcher template.
+// flag is on, and only at explosive, above-ground, non-bridge, non-water impacts. The stock
+// Tomahawk uses the default rule: largest damage ring 7.62 m gives a 3.81 m crater radius and
+// 0.9525 m depth.
 
 [Collection("SerialGameTests")]
 public class TerrainCraterImpactTests : IDisposable
@@ -68,12 +67,6 @@ public class TerrainCraterImpactTests : IDisposable
 
     private static Vector3 GroundAt(Game game, Vector2 xy) => new(xy.X, xy.Y, game.TerrainLogic.GetGroundHeight(xy.X, xy.Y));
 
-    private static void SetCraterOverride(WeaponTemplate template, float radius)
-    {
-        template.CraterRadius = radius;
-        template.EnsureCraterNugget();
-    }
-
     private static int CountNuggets<T>(WeaponTemplate template) => template.Nuggets.OfType<T>().Count();
 
     // Advances until a projectile from the launcher has been seen and is gone. Returns the frame, or -1.
@@ -116,9 +109,9 @@ public class TerrainCraterImpactTests : IDisposable
         var launcher = Spawn("AmericaVehicleTomahawk", new Vector3(600f * Scale, 600f * Scale, 0), scene.Players[2]);
         var template = launcher.CurrentWeapon!.Template;
         Assert.Equal(2, CountNuggets<DamageNugget>(template));
-        SetCraterOverride(template, 4f);
         Assert.Equal(1, CountNuggets<CraterNugget>(template));
         var depth = TerrainDeformationSettings.Default.Resolve(template)!.Value.Depth;
+        Assert.Equal(0.9525f, depth, 4);
 
         for (var frame = 0; frame < 30; frame++)
         {
@@ -145,13 +138,19 @@ public class TerrainCraterImpactTests : IDisposable
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void TomahawkDefaults_ResolveNoCrater()
+    public void TomahawkDefaults_ResolveCraterFromLargestRing()
     {
         using var game = _game = CreateGame(terrainDeformation: true);
         var launcher = Spawn("AmericaVehicleTomahawk", new Vector3(600f * Scale, 600f * Scale, 0), game.Scene3D.Players[2]);
+        var template = launcher.CurrentWeapon!.Template;
 
-        Assert.Null(TerrainDeformationSettings.Default.Resolve(launcher.CurrentWeapon!.Template));
-        Assert.Equal(0, CountNuggets<CraterNugget>(launcher.CurrentWeapon.Template));
+        Assert.Null(template.CraterRadius);
+        Assert.Null(template.CraterDepth);
+        var crater = TerrainDeformationSettings.Default.Resolve(template);
+        Assert.NotNull(crater);
+        Assert.Equal(3.81f, crater.Value.Radius, 3);
+        Assert.Equal(0.9525f, crater.Value.Depth, 4);
+        Assert.Equal(1, CountNuggets<CraterNugget>(template));
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -160,7 +159,6 @@ public class TerrainCraterImpactTests : IDisposable
         using var game = _game = CreateGame(terrainDeformation: false);
         var scene = game.Scene3D;
         var launcher = Spawn("AmericaVehicleTomahawk", new Vector3(600f * Scale, 600f * Scale, 0), scene.Players[2]);
-        SetCraterOverride(launcher.CurrentWeapon!.Template, 4f);
         for (var frame = 0; frame < 30; frame++)
         {
             game.Update([]);
@@ -213,7 +211,6 @@ public class TerrainCraterImpactTests : IDisposable
         var scene = game.Scene3D;
         var launcher = Spawn("AmericaVehicleTomahawk", new Vector3(600f * Scale, 600f * Scale, 0), scene.Players[2]);
         var weapon = launcher.CurrentWeapon!;
-        SetCraterOverride(weapon.Template, 4f);
         for (var frame = 0; frame < 30; frame++)
         {
             game.Update([]);
@@ -243,7 +240,6 @@ public class TerrainCraterImpactTests : IDisposable
         var scene = game.Scene3D;
         var launcher = Spawn("AmericaVehicleTomahawk", new Vector3(600f * Scale, 600f * Scale, 0), scene.Players[2]);
         var weapon = launcher.CurrentWeapon!;
-        SetCraterOverride(weapon.Template, 4f);
         var crater = Assert.Single(weapon.Template.Nuggets.OfType<CraterNugget>());
         var context = new WeaponEffectExecutionContext(weapon, game.GameEngine);
         for (var frame = 0; frame < 30; frame++)

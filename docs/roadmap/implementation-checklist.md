@@ -1194,7 +1194,8 @@ non-physical objects do not receive bodies.
     [deep dive](deep-dives/f1-f3-terrain-deformation.md#4-f2-runtime-mesh-and-rendering-update).
 - [ ] F3 Weapon/combat-driven terrain deformation (explosive weapons via a weapon effect nugget).
   - AC: with `Configuration.TerrainDeformation` on, a ground burst from an explosive-type weapon
-    lowers the terrain once per impact to radius `0.5 * PrimaryDamageRadius` (at most 15 m) and
+    lowers the terrain once per impact to radius `0.5 * LargestRingRadius` (the largest damage ring
+    on the weapon, at most 15 m) and
     depth a quarter of that radius (at most 3 m), or to the weapon's `CraterRadius` and
     `CraterDepth` overrides; non-explosive damage types, craters under one lattice cell, air
     bursts, and bridge or water impacts change no height; with the flag off no height changes. See

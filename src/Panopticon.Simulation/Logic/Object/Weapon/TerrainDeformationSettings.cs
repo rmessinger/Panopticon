@@ -59,13 +59,20 @@ public sealed class TerrainDeformationSettings
 
     private float? DefaultRadius(WeaponTemplate template)
     {
-        var primary = template.Nuggets.OfType<DamageNugget>().FirstOrDefault();
-        if (primary is null || primary.Radius <= 0f || !ExplosiveDamageTypes.Contains(primary.DamageType))
+        var damageNuggets = template.Nuggets.OfType<DamageNugget>().ToList();
+        var primary = damageNuggets.FirstOrDefault();
+        if (primary is null || !ExplosiveDamageTypes.Contains(primary.DamageType))
         {
             return null;
         }
 
-        var radius = MathF.Min(RadiusFactor * primary.Radius, MaxRadius);
+        var largestRingRadius = damageNuggets.Max(nugget => nugget.Radius);
+        if (largestRingRadius <= 0f)
+        {
+            return null;
+        }
+
+        var radius = MathF.Min(RadiusFactor * largestRingRadius, MaxRadius);
         return radius < MinRadius ? null : radius;
     }
 }

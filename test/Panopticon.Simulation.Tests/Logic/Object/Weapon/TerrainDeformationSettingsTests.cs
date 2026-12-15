@@ -33,6 +33,24 @@ public class TerrainDeformationSettingsTests
     }
 
     [Fact]
+    public void TwoRingWeaponSizesCraterFromLargestRing()
+    {
+        var template = Template(DamageType.Explosion, 4f);
+        template.Nuggets.Add(new DamageNugget { DamageType = DamageType.Explosion, Radius = 20f });
+
+        Assert.Equal(new CraterSize(10f, 2.5f), TerrainDeformationSettings.Default.Resolve(template));
+    }
+
+    [Fact]
+    public void TwoRingWeaponWithSmallSecondaryRingUsesPrimary()
+    {
+        var template = Template(DamageType.Explosion, 20f);
+        template.Nuggets.Add(new DamageNugget { DamageType = DamageType.Explosion, Radius = 5f });
+
+        Assert.Equal(new CraterSize(10f, 2.5f), TerrainDeformationSettings.Default.Resolve(template));
+    }
+
+    [Fact]
     public void ExplosionFiveMetreRadiusMakesNoCrater()
     {
         Assert.Null(TerrainDeformationSettings.Default.Resolve(Template(DamageType.Explosion, 5f)));
