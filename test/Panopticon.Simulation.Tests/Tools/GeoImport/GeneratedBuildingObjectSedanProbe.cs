@@ -38,6 +38,7 @@ public sealed class GeneratedBuildingObjectSedanProbe
     private const float ProbeLoadAmount = 40f;
     private const float ProbeCascadeAmount = 10_000_000f;
     private const int CascadeTickLimit = 100_000;
+    private const int CascadeLoadLimit = 1_000;
 
     // Capture camera offset from the building's look point (runtime meters).
     private static readonly Vector3 CaptureOffset = new(-45f, -60f, 40f);
@@ -145,18 +146,24 @@ public sealed class GeneratedBuildingObjectSedanProbe
 
         var cascadeTicksMs = new List<double>();
         var collapses = 0;
+        var cascadeLoads = 0;
         var cascadeDestroyed = false;
         if (cascadeTarget is not null)
         {
             var cascadeBody = (GeneratedBuildingBody)cascadeTarget.BodyModule;
             integrity.SectionCollapsed += (_, _) => collapses++;
             integrity.BuildingDestroyed += (_, args) => cascadeDestroyed = ReferenceEquals(args.Building, cascadeTarget);
-            cascadeBody.AttemptDamage(ProbeLoad(cascadeTarget, ProbeCascadeAmount));
-            for (var tick = 0; tick < CascadeTickLimit && integrity.ActiveBuildingCount > 0; tick++)
+            // Each load reaches the standing sections nearest the impact, so loads repeat until the building is destroyed.
+            while (!cascadeDestroyed && cascadeLoads < CascadeLoadLimit)
             {
-                var start = Stopwatch.GetTimestamp();
-                integrity.Tick(game.GameLogic.CurrentFrame);
-                cascadeTicksMs.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                cascadeBody.AttemptDamage(ProbeLoad(cascadeTarget, ProbeCascadeAmount));
+                cascadeLoads++;
+                for (var tick = 0; tick < CascadeTickLimit && integrity.ActiveBuildingCount > 0; tick++)
+                {
+                    var start = Stopwatch.GetTimestamp();
+                    integrity.Tick(game.GameLogic.CurrentFrame);
+                    cascadeTicksMs.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                }
             }
         }
 
@@ -212,6 +219,7 @@ public sealed class GeneratedBuildingObjectSedanProbe
             loadRepeatMeanMs = Mean(loadRepeatMs),
             loadRepeatSamples = RepeatLoadSamples,
             cascadeCollapseEvents = collapses,
+            cascadeLoads,
             cascadeDestroyed,
             cascadeTicks = cascadeTicksMs.Count,
             cascadeTotalMs = cascadeTicksMs.Sum(),
