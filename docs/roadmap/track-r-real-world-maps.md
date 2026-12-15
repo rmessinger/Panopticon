@@ -47,7 +47,7 @@ bathymetry, or scanned historical maps) take the next phase number.
 |---|---|---|---|
 | R1 | [Geospatial map generation](deep-dives/r-real-world-maps.md) | [§10](deep-dives/r-real-world-maps.md#10-architecture-diagrams) | `WI-B4b-01..17` ([plan](implementation/track-b-b4b-geospatial.md)) |
 | R2 | [§6.1](deep-dives/r-real-world-maps.md#61-standalone-payload-and-dev-preview); [Sedan ground-truth protocol](deep-dives/r2-sedan-ground-truth.md) | [§10.3, §10.4](deep-dives/r-real-world-maps.md#10-architecture-diagrams) | `WI-B4b-18..24` ([plan](implementation/track-b-b4b-geospatial.md)); Sedan real-data proof [`WI-R2-01`](https://projects.reid-corp.com/work_packages/839); provider source profiles [`WI-R2-02`](https://projects.reid-corp.com/work_packages/840); building footprint masks [`WI-R2-03`](https://projects.reid-corp.com/work_packages/841) |
-| R3 | [§6](deep-dives/r-real-world-maps.md#6-h2h3-and-worldbuilder-boundary) | [§10.1](deep-dives/r-real-world-maps.md#10-architecture-diagrams) | procedural building investigation [`WI-R3-01`](https://projects.reid-corp.com/work_packages/842); other cards wait for H2/H3 and B4a-5 |
+| R3 | [§6](deep-dives/r-real-world-maps.md#6-h2h3-and-worldbuilder-boundary) | [§10.1](deep-dives/r-real-world-maps.md#10-architecture-diagrams) | procedural building investigation [`WI-R3-01`](https://projects.reid-corp.com/work_packages/842); other cards wait for H2/H3 and B4a-5; [generated buildings](#generated-buildings) |
 | R4 | [§6](deep-dives/r-real-world-maps.md#6-h2h3-and-worldbuilder-boundary) | [§10.2](deep-dives/r-real-world-maps.md#10-architecture-diagrams) | none until H6 |
 | R5 | [§8](deep-dives/r-real-world-maps.md#8-determinism-and-validation) | none | none until R4 |
 | R6 | Track phase definition | none yet | R5 |
@@ -58,6 +58,27 @@ bathymetry, or scanned historical maps) take the next phase number.
 R6 was split from R5 on 2026-12-09. Groups merged before the split carry “R5 group 6” to “R5 group 15” PR titles; new R6 groups number from group 1.
 
 R6 OpenProject tickets: #1072, #1073, #1074, #1075, #1076, #1080, #1081, #1082, #1096, #1097, #1143, #1146, #1147, #1149, #1150, #1151. R6 is phase #1152; R7 is phase #1153.
+
+## Generated buildings
+
+R3 owns generated buildings as game objects: the per-building object, its mesh ranges, internal
+structure, death visuals, damage tint, footprint clearing, and occupancy. Track F owns their
+structural failure model and the physics follow-ups. Each area is listed below with its ticket.
+
+| Owner | Area | Ticket |
+|---|---|---|
+| R3 | Game objects: one neutral civilian structure object per building, with stable identity, oriented box geometry, force-fire targeting, and no health pool | [WP1098](https://projects.reid-corp.com/work_packages/1098) |
+| R3 | Per-building mesh ranges: each part's triangle runs in `buildings.json` document version 2 ([layer](deep-dives/h1-h2-map-storage.md#generated-building-layer)) | [WP1099](https://projects.reid-corp.com/work_packages/1099) |
+| R3 | Internal structure: sections per part cell and storey, plus roofs; elements Foundation, Wall, Column, Slab, and Roof with a support graph and material classes; stored in the PBS1 sidecar `buildings/structure.pbs`, referenced by `buildings.json` version 3 ([decision](open-questions.md)) | [WP1165](https://projects.reid-corp.com/work_packages/1165) |
+| R3 | Death visuals: collapsed sections are hidden, and destroyed buildings leave the renderer | [WP1100](https://projects.reid-corp.com/work_packages/1100) |
+| R3 | Damage tint per section: Intact, Weakened, NearFailure ([integrity](deep-dives/h1-h2-map-storage.md#generated-building-integrity)) | [WP1161](https://projects.reid-corp.com/work_packages/1161) |
+| R3 | Footprint clearing: destroyed footprints leave the passability and buildability masks through the `baselineMasks` layer (package version 5) and `claimedCells` ([baseline masks](deep-dives/h1-h2-map-storage.md#baseline-masks-and-building-claims-version-5)) | [WP1101](https://projects.reid-corp.com/work_packages/1101) |
+| R3 | Occupancy: garrison, capture, and ownership of generated buildings; the line-of-sight audit found no occlusion path in the engine ([garrison](deep-dives/h1-h2-map-storage.md#generated-building-garrison)) | [WP1162](https://projects.reid-corp.com/work_packages/1162) |
+| Track F (F5) | Structural integrity replaces hit points: sections collapse when unsupported, and a building is destroyed when no section stands; `SectionCollapsed` and `BuildingDestroyed` events | [WP1166](https://projects.reid-corp.com/work_packages/1166) |
+| Track F (F5, F6) | Deformation and debris, a follow-up to WP1139 | [WP1163](https://projects.reid-corp.com/work_packages/1163) |
+| Track F (F5, F6) | F5/F6 deep dive | [WP1139](https://projects.reid-corp.com/work_packages/1139) |
+
+Track F's phase definitions are in [Track F](track-f-terrain-destruction.md).
 
 ## Cross-track dependencies
 
