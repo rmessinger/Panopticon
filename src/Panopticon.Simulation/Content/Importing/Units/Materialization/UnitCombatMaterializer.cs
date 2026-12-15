@@ -76,6 +76,16 @@ internal static class UnitCombatMaterializer
 
         weapon.Nuggets.Add(nugget);
 
+        if (record.CraterRadius.IsPresent)
+        {
+            weapon.CraterRadius = (float)UnitBodyMovementMaterializer.ConvertDistance(record, nameof(record.CraterRadius), record.CraterRadius.Value, context);
+        }
+
+        if (record.CraterDepth.IsPresent)
+        {
+            weapon.CraterDepth = (float)UnitBodyMovementMaterializer.ConvertDistance(record, nameof(record.CraterDepth), record.CraterDepth.Value, context);
+        }
+
         var projectile = record.Projectile.IsPresent
             ? resolution.Closure.OfType<ProjectileRecord>().FirstOrDefault(r => r.Id.Equals(record.Projectile.Value))
             : null;

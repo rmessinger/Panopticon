@@ -158,6 +158,8 @@ public sealed class UnitImportValidator
     {
         context.Required(weapon.PrimaryDamage, nameof(weapon.PrimaryDamage), DamageUnits, minimum: 0);
         context.Optional(weapon.PrimaryDamageRadius, nameof(weapon.PrimaryDamageRadius), DistanceUnits, minimum: 0);
+        context.Optional(weapon.CraterRadius, nameof(weapon.CraterRadius), DistanceUnits, minimum: 0);
+        context.Optional(weapon.CraterDepth, nameof(weapon.CraterDepth), DistanceUnits, minimum: 0);
         context.Required(weapon.AttackRange, nameof(weapon.AttackRange), DistanceUnits, minimum: 0, exclusive: true);
         context.Optional(weapon.MinimumAttackRange, nameof(weapon.MinimumAttackRange), DistanceUnits, minimum: 0);
         context.Required(weapon.ReloadTime, nameof(weapon.ReloadTime), TimeUnits, minimum: 0, exclusive: true);
