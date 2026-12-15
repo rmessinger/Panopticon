@@ -2244,6 +2244,8 @@ Dependency: none. [Plan and cards](implementation/track-x-x3-cursor-modernizatio
   - AC: `.cur` and `.ani` parsing accepts multi-image entries and PNG sub-images, selects the best size per `targetPixelSize`, synthesizes frames when `seq ` is absent, and is covered by synthetic `CursorFileTests`.
 - [x] X3-3 Cursor seam: DPI-aware native-size selection, `Enhanced`/`Legacy` cursor source policy, optional `CursorPackPath`, and `Directions = 8` scroll lookup (OP #1158).
   - AC: cursors target 32 px scaled by the window scale and rounded, and resample only when the native width differs; 1x `Legacy` output is byte-identical to the previous path; `Enhanced` selects exact native multi-size `.cur` and `.ani` frames at 1.0, 1.5, and 2.0 scale; `Legacy` never opens `CursorPackPath` or the built-in enhanced source; `Enhanced` probes the pack as `.ani` then `.cur` before falling back per cursor; `Scroll` resolves all 8 directions; `CursorSeamTests` and `GraphicsSettingsTests` cover these, including a 37-name `Legacy` regression against the Generals `Mouse.ini` definitions.
+- [x] X3-4 In-repo `Enhanced` RTS cursor SVG art set and deterministic multi-size `.ani` builder (OP #1159).
+  - AC: 21 SVG sources carry the GPL-3.0 header and total under 50,000 bytes; 28 generated `.ani` files are byte-identical on rebuild; they are embedded and resolve under `Enhanced` at 32, 48, and 64 px without resampling; `Legacy` resolves only the original Generals art; `EnhancedCursorArtTests` covers these; visually approved evidence is in the shared directory.
 
 ### X4: ReplaySketch TabControl shell
 

@@ -1,0 +1,6 @@
+<!-- Copyright (c) Panopticon contributors. Licensed under GPL-3.0 (see LICENSE.md). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <polygon points="8,6 8,50 19,40 26,56 33,53 26,38 41,38" fill="#0B0F17" stroke="#0B0F17" stroke-width="5.5" stroke-linejoin="round"/>
+  <polygon points="8,6 8,50 19,40 26,56 33,53 26,38 41,38" fill="#F4F7FB"/>
+  <polygon points="8,6 8,50 19,40 26,56 33,53 26,38" fill="#CBD5E1"/>
+</svg>

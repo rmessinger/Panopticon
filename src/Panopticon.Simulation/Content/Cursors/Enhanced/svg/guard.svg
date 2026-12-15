@@ -1,0 +1,12 @@
+<!-- Copyright (c) Panopticon contributors. Licensed under GPL-3.0 (see LICENSE.md). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <g id="anim">
+    <path d="M16 12H48V30Q48 46 32 54Q16 46 16 30Z" fill="#0B0F17" stroke="#0B0F17" stroke-width="5.5" stroke-linejoin="round"/>
+    <path d="M10 16V10H16M54 16V10H48M10 48V54H16M54 48V54H48" fill="none" stroke="#0B0F17" stroke-width="8.5"/>
+    <path d="M16 12H48V30Q48 46 32 54Q16 46 16 30Z" fill="#38BDF8"/>
+    <path d="M10 16V10H16M54 16V10H48M10 48V54H16M54 48V54H48" fill="none" stroke="#38BDF8" stroke-width="3"/>
+    <path d="M20 16H44V30Q44 42 32 49Q20 42 20 30Z" fill="none" stroke="#E0F2FE" stroke-width="2"/>
+    <rect x="30" y="22" width="4" height="22" fill="#0B0F17" stroke="#0B0F17" stroke-width="5.5"/>
+    <rect x="30" y="22" width="4" height="22" fill="#F8FAFC"/>
+  </g>
+</svg>
