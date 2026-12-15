@@ -53,6 +53,9 @@ public sealed class ProjectileNugget : WeaponEffectNugget
             warheadTemplate.ProjectileCollidesWith = ParentWeaponTemplate.ProjectileCollidesWith;
             warheadTemplate.RadiusDamageAffects = ParentWeaponTemplate.RadiusDamageAffects;
             warheadTemplate.Nuggets.AddRange(ParentWeaponTemplate.Nuggets.OfType<DamageNugget>());
+            warheadTemplate.CraterRadius = ParentWeaponTemplate.CraterRadius;
+            warheadTemplate.CraterDepth = ParentWeaponTemplate.CraterDepth;
+            warheadTemplate.EnsureCraterNugget();
         }
         else
         {

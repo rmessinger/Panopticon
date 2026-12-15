@@ -14,9 +14,11 @@ public sealed class WeaponTemplate : BaseAsset
 {
     internal static WeaponTemplate Parse(IniParser parser)
     {
-        return parser.ParseNamedBlock(
+        var template = parser.ParseNamedBlock(
             (x, name) => x.SetNameAndInstanceId("Weapon", name),
             FieldParseTable);
+        template.EnsureCraterNugget();
+        return template;
     }
 
     private static readonly IniParseTable<WeaponTemplate> FieldParseTable = new IniParseTable<WeaponTemplate>
@@ -216,6 +218,20 @@ public sealed class WeaponTemplate : BaseAsset
         { "StealMoneyNugget", (parser, x) => x.Nuggets.Add(StealMoneyNugget.Parse(parser)) },
         { "ClearNuggets", (parser, x) => x.Nuggets.Clear() },
     };
+
+    /// <summary>
+    /// Appends a <see cref="CraterNugget"/> once when the crater resolves. Call after the template's
+    /// nuggets and crater overrides are final.
+    /// </summary>
+    internal void EnsureCraterNugget()
+    {
+        if (Nuggets.OfType<CraterNugget>().Any() || TerrainDeformationSettings.Default.Resolve(this) is null)
+        {
+            return;
+        }
+
+        Nuggets.Add(new CraterNugget());
+    }
 
     private static string ParseVeterancyAssetReference(IniParser parser)
     {

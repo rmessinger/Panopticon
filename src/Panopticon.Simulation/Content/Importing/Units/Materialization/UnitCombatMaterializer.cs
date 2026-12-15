@@ -113,6 +113,7 @@ internal static class UnitCombatMaterializer
             weapon.AntiMask = mask;
         }
 
+        weapon.EnsureCraterNugget();
         return weapon;
     }
 

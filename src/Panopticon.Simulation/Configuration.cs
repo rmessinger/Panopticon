@@ -74,4 +74,10 @@ public sealed class Configuration
     /// hidden. Default <c>true</c> restores the full HUD.
     /// </summary>
     public bool FullHud { get; set; } = false;
+
+    /// <summary>
+    /// When <c>true</c>, explosive weapon impacts lower the terrain (<see cref="CraterNugget"/>).
+    /// Default <c>false</c> until the crater path is enabled for gameplay.
+    /// </summary>
+    public bool TerrainDeformation { get; set; } = false;
 }
