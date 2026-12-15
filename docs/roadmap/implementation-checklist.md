@@ -2240,6 +2240,8 @@ Dependency: none. [Plan and cards](implementation/track-x-x3-cursor-modernizatio
 
 - [x] X3-1 Evaluate open-source cursor replacements and produce comparison examples (`WI-X3-01`).
   - AC: full inventory of the 52 originals; pinned sources with license verdicts; contact sheet and animated GIF in the shared directory; `CursorFile` load-check per candidate; loader assessment naming the smallest high-DPI change; follow-up cards `Draft` with the original set as default.
+- [x] X3-2 Multi-size, PNG-frame, and sequential-frame support in the Data/Ani cursor parser (OP #1157).
+  - AC: `.cur` and `.ani` parsing accepts multi-image entries and PNG sub-images, selects the best size per `targetPixelSize`, synthesizes frames when `seq ` is absent, and is covered by synthetic `CursorFileTests`.
 
 ### X4: ReplaySketch TabControl shell
 

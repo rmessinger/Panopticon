@@ -1,17 +1,63 @@
 using System;
 using System.IO;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace Panopticon.Data.Ani;
 
 public sealed class IconImage
 {
+    private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+
+    /// <summary>
+    /// Pixels decoded from a PNG sub-image, in [R, G, B, A] byte order. Null for DIB sub-images.
+    /// </summary>
+    private byte[] _decodedPixels;
+
     public BmpInfoHeader Header { get; private set; }
     public BmpColorTable ColorTable { get; private set; }
     public BmpRasterData XorMask { get; private set; }
     public BmpRasterData AndMask { get; private set; }
 
+    /// <summary>
+    /// Pixel width of the decoded image. For DIB sub-images this is the header width.
+    /// </summary>
+    public int Width { get; private set; }
+
+    /// <summary>
+    /// Pixel height of the decoded image. For DIB sub-images this is half of the header height, which includes the AND mask.
+    /// </summary>
+    public int Height { get; private set; }
+
+    public bool IsPng { get; private set; }
+
     internal static IconImage Parse(BinaryReader reader)
     {
+        var startPosition = reader.BaseStream.Position;
+
+        var signature = reader.ReadBytes(PngSignature.Length);
+        if (PngSignature.AsSpan().SequenceEqual(signature))
+        {
+            // The PNG sub-image spans the rest of the entry, so consume it all.
+            reader.BaseStream.Position = startPosition;
+            var pngBytes = reader.ReadBytes((int)(reader.BaseStream.Length - startPosition));
+
+            using var image = Image.Load<Rgba32>(pngBytes);
+
+            var decodedPixels = new byte[image.Width * image.Height * 4];
+            image.CopyPixelDataTo(decodedPixels);
+
+            return new IconImage
+            {
+                Width = image.Width,
+                Height = image.Height,
+                IsPng = true,
+                _decodedPixels = decodedPixels
+            };
+        }
+
+        reader.BaseStream.Position = startPosition;
+
         var infoHeader = BmpInfoHeader.Parse(reader);
 
         if (infoHeader.Compression != 0)
@@ -46,12 +92,19 @@ public sealed class IconImage
             Header = infoHeader,
             ColorTable = colorTable,
             XorMask = xorMask,
-            AndMask = andMask
+            AndMask = andMask,
+            Width = infoHeader.Width,
+            Height = infoHeader.Height / 2
         };
     }
 
     public byte[] GetBgraPixels()
     {
+        if (IsPng)
+        {
+            return (byte[])_decodedPixels.Clone();
+        }
+
         var width = Header.Width;
         var height = Header.Height / 2;
 
