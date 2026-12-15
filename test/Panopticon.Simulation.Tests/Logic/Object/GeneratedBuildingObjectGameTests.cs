@@ -79,7 +79,8 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
             Assert.Equal(0f, gameObject.BodyModule.Health);
             Assert.False(gameObject.IsKindOf(ObjectKinds.HasHealthBar));
             Assert.Null(gameObject.Client);
-            Assert.Empty(gameObject.BehaviorModules.OfType<UpdateModule>());
+            // The garrison is the only update module; it sleeps while empty (WP1162), so the object adds no per-frame work.
+            Assert.All(gameObject.BehaviorModules.OfType<UpdateModule>(), module => Assert.IsType<GeneratedBuildingGarrisonContain>(module));
             Assert.False(gameObject.AffectsAreaPassability);
             Assert.Equal(GeometryType.Box, gameObject.Geometry.Shapes[0].Type);
         }
