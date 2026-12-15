@@ -272,7 +272,10 @@ Weapon craters: `capture-weapon-crater.json` fires a Scud Launcher at a BattleMa
 ground burst leaves the weapon's default crater. Profile `TerrainDeformation` (default `true`)
 sets `Configuration.TerrainDeformation`; copy the profile with `"TerrainDeformation": false` for
 the comparison run. An actor with `"Tracked": false` is left out of the explicit camera's
-on-screen check, so a distant shooter can stay off screen.
+on-screen check, so a distant shooter can stay off screen. Crater dirt extends to 1.2 times the
+crater radius, wider than the actors, so `scripts/annotate_capture_gif.py` needs `--padding 320`
+on this profile for the crop to keep the whole dirt disc and the road corner; the default padding
+crops to the actors and projectile and cuts the disc at about x = 620.
 
 Projectile-orientation profiles can use a `ProjectileOrientation` expectation to require a
 minimum local `+X` versus sampled-travel dot product and optional ascent or descent samples.

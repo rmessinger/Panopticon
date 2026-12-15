@@ -88,6 +88,8 @@ public sealed class Terrain : DisposableBase
 
     private const int MaxPendingRoadBounds = 64;
 
+    private const string FallbackDirtTextureName = "DirtType1";
+
     private readonly TerrainDirtyRegionQueue _dirtyRegions;
     private readonly List<RectangleF> _pendingRoadBounds = new();
 
@@ -862,8 +864,6 @@ public sealed class Terrain : DisposableBase
             4f / (HeightMap.HorizontalScale * deformation.ExposureHeight),
             (heightMap.BorderWidth * TerrainDeltaTile.ExposureTexelsPerCell) / (float)deformation.ExposureWidth,
             (heightMap.BorderWidth * TerrainDeltaTile.ExposureTexelsPerCell) / (float)deformation.ExposureHeight);
-
-    private const string FallbackDirtTextureName = "DirtType1";
 
     private void CreateTextures(
         AssetLoadContext loadContext,
