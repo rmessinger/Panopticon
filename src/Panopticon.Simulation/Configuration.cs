@@ -77,7 +77,7 @@ public sealed class Configuration
 
     /// <summary>
     /// When <c>true</c>, explosive weapon impacts lower the terrain (<see cref="CraterNugget"/>).
-    /// Default <c>false</c> until the crater path is enabled for gameplay.
+    /// Default <c>true</c>.
     /// </summary>
-    public bool TerrainDeformation { get; set; } = false;
+    public bool TerrainDeformation { get; set; } = true;
 }

@@ -193,8 +193,8 @@ The blast centre follows the `DamageNugget` rule: the direct target position, el
 position, else the target position. The nugget calls `TerrainLogic.ApplyDeformation` when all
 guards pass:
 
-- `Configuration.TerrainDeformation` is true. The default is false until F6 lands, which keeps the
-  `UnitValidationGround` baselines and same-seed tests unchanged.
+- `Configuration.TerrainDeformation` is true (the default). Navigation and the physics terrain
+  collider ignore crater slopes until F6 and F4a.
 - The centre is within half the crater radius above the terrain height. Air bursts and hits on
   aircraft leave no crater.
 - The centre is not on a bridge layer and not under water.
