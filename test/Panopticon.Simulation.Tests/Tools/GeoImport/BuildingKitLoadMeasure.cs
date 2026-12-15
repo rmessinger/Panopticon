@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Text.Json;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Rendering;
 using Panopticon.Tests.Data;
@@ -27,6 +28,10 @@ namespace Panopticon.Tests.Tools.GeoImport;
 internal static class BuildingKitLoadMeasure
 {
     private const int FrameSize = 1600;
+
+    // Camera shots are authored in legacy game units; the tactical view takes meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const int AimPasses = 2;
     private const int AimFramesPerPass = 3;
     private const int WarmFrames = 30;
@@ -298,13 +303,13 @@ internal static class BuildingKitLoadMeasure
             var view = game.Scene3D.TacticalView;
             view.InitHeightForMap();
             view.SetAngleAndPitchToDefault();
-            view.SnapHeightAboveGround((float)camera.Height);
+            view.SnapHeightAboveGround((float)camera.Height * S);
             if (camera.Pitch is { } pitch)
             {
                 view.SetPitch((float)pitch);
             }
 
-            view.LookAt(new Vector3(camera.LookAt, 0f));
+            view.LookAt(new Vector3(camera.LookAt * S, 0f));
             for (var frame = 0; frame < AimFramesPerPass; frame++)
             {
                 game.Panel.EnsureFrame(new Panopticon.Mathematics.Rectangle(0, 0, FrameSize, FrameSize));
@@ -414,13 +419,13 @@ internal static class BuildingKitLoadMeasure
             var view = game.Scene3D.TacticalView;
             view.InitHeightForMap();
             view.SetAngleAndPitchToDefault();
-            view.SnapHeightAboveGround((float)camera.Height);
+            view.SnapHeightAboveGround((float)camera.Height * S);
             if (camera.Pitch is { } pitch)
             {
                 view.SetPitch((float)pitch);
             }
 
-            view.LookAt(new Vector3(camera.LookAt, 0f));
+            view.LookAt(new Vector3(camera.LookAt * S, 0f));
             for (var frame = 0; frame < AimFramesPerPass; frame++)
             {
                 game.Panel.EnsureFrame(new Panopticon.Mathematics.Rectangle(0, 0, FrameSize, FrameSize));
