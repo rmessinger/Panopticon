@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Logic.Map;
@@ -27,6 +28,10 @@ namespace Panopticon.Tests.Tools.GeoImport;
 internal static partial class SedanSidewalksProofFlow
 {
     private const int FrameSize = 1600;
+
+    // Proof distances are authored in legacy game units; scale to meters at the runtime call sites.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
     private const string SidewalkNetwork = "Road_Sidewalk";
     private const int ExpectedWaterTriggers = 9;
 
@@ -245,8 +250,8 @@ internal static partial class SedanSidewalksProofFlow
                 view.SetPitch(pitch);
             }
 
-            view.SnapHeightAboveGround(shot.Height);
-            view.LookAt(new Vector3(shot.LookAt, 0f));
+            view.SnapHeightAboveGround(shot.Height * S);
+            view.LookAt(new Vector3(shot.LookAt * S, 0f));
             RenderFrames(game);
         }
     }
@@ -308,10 +313,12 @@ internal static partial class SedanSidewalksProofFlow
 
         void Mark(Vector2 point)
         {
-            var screen = camera.WorldToScreenPoint(new Vector3(point, GroundHeight(point)));
+            // Segment geometry is in legacy game units; the camera and the terrain are in meters.
+            var ground = point * S;
+            var screen = camera.WorldToScreenPoint(new Vector3(ground, GroundHeight(ground)));
             if (screen.Z is >= 0 and <= 1)
             {
-                var half = SplatHalfSize(game, point, GroundHeight, 2f, StripSplatPixels);
+                var half = SplatHalfSize(game, ground, GroundHeight, 2f * S, StripSplatPixels);
                 Splat(mask, (int)MathF.Round(screen.X), (int)MathF.Round(screen.Y), half);
             }
         }
@@ -359,9 +366,11 @@ internal static partial class SedanSidewalksProofFlow
         foreach (var trigger in triggers)
         {
             var z = trigger.Points.Select(point => point.Z).Distinct().Single();
-            for (var x = (float)trigger.Points.Min(point => point.X); x <= trigger.Points.Max(point => point.X); x += 1f)
+
+            // Trigger points are runtime meters; the sampling step is one legacy game unit.
+            for (var x = (float)trigger.Points.Min(point => point.X); x <= trigger.Points.Max(point => point.X); x += 1f * S)
             {
-                for (var y = (float)trigger.Points.Min(point => point.Y); y <= trigger.Points.Max(point => point.Y); y += 1f)
+                for (var y = (float)trigger.Points.Min(point => point.Y); y <= trigger.Points.Max(point => point.Y); y += 1f * S)
                 {
                     var point = new Vector2(x, y);
                     if (!Contains(trigger, point))
@@ -372,7 +381,7 @@ internal static partial class SedanSidewalksProofFlow
                     var screen = camera.WorldToScreenPoint(new Vector3(point, z));
                     if (screen.Z is >= 0 and <= 1)
                     {
-                        var half = SplatHalfSize(game, point, _ => z, 1f, WaterSplatPixels);
+                        var half = SplatHalfSize(game, point, _ => z, 1f * S, WaterSplatPixels);
                         Splat(mask, (int)MathF.Round(screen.X), (int)MathF.Round(screen.Y), half);
                     }
                 }
@@ -401,8 +410,8 @@ internal static partial class SedanSidewalksProofFlow
     }
 
     /// <summary>
-    /// Splat half size in pixels for a ground point: the larger of the minimum and half the projected
-    /// pixel step of an <paramref name="offset"/>-unit move east or north, so samples stay joined at low cameras.
+    /// Splat half size in pixels for a runtime ground point in meters: the larger of the minimum and half the projected
+    /// pixel step of an <paramref name="offset"/>-meter move east or north, so samples stay joined at low cameras.
     /// </summary>
     private static int SplatHalfSize(Game game, Vector2 point, Func<Vector2, float> height, float offset, int minimum)
     {
