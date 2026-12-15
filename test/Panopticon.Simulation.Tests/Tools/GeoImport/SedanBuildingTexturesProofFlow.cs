@@ -11,6 +11,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Logic.Map;
@@ -40,6 +41,9 @@ internal static class SedanBuildingTexturesProofFlow
     private const int SurfaceErosionRadius = 2;
     private const long MinimumChangedPixels = 2000;
     private const double MinimumOnBuildingShare = 0.90;
+
+    // Proof distances are authored in legacy game units; scale to meters at the runtime call sites.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     private static readonly string[] TextureNames =
     [
@@ -266,9 +270,10 @@ internal static class SedanBuildingTexturesProofFlow
         foreach (var trigger in triggers)
         {
             var z = trigger.Points.Select(point => point.Z).Distinct().Single();
-            for (var x = (float)trigger.Points.Min(point => point.X); x <= trigger.Points.Max(point => point.X); x += 1f)
+            // Trigger points are runtime meters; the step is one legacy game unit.
+            for (var x = (float)trigger.Points.Min(point => point.X); x <= trigger.Points.Max(point => point.X); x += 1f * S)
             {
-                for (var y = (float)trigger.Points.Min(point => point.Y); y <= trigger.Points.Max(point => point.Y); y += 1f)
+                for (var y = (float)trigger.Points.Min(point => point.Y); y <= trigger.Points.Max(point => point.Y); y += 1f * S)
                 {
                     var position = new Vector2(x, y);
                     if (!Contains(trigger, position))
@@ -522,13 +527,13 @@ internal static class SedanBuildingTexturesProofFlow
             var view = game.Scene3D.TacticalView;
             view.InitHeightForMap();
             view.SetAngleAndPitchToDefault();
-            view.SnapHeightAboveGround(shot.Height);
+            view.SnapHeightAboveGround(shot.Height * S);
             if (shot.Pitch is { } pitch)
             {
                 view.SetPitch(pitch);
             }
 
-            view.LookAt(new Vector3(shot.LookAt, 0f));
+            view.LookAt(new Vector3(shot.LookAt * S, 0f));
             for (var frame = 0; frame < 3; frame++)
             {
                 game.Panel.EnsureFrame(new Panopticon.Mathematics.Rectangle(0, 0, FrameSize, FrameSize));
@@ -544,6 +549,9 @@ internal static class SedanBuildingTexturesProofFlow
 
     private static object FocusBounds(Game game, CameraShot shot, DetailTarget walls)
     {
+        // Points are package geometry in legacy game units; the camera and the terrain take meters.
+        Vector3 ToWorld(Vector3 point) => new(point.X * S, point.Y * S, point.Z * S);
+        float GroundHeight(Vector2 point) => game.TerrainLogic.GetGroundHeight(point.X * S, point.Y * S) / S;
         var points = new List<Vector3>();
         if (shot.Name == "aerial")
         {
@@ -554,7 +562,7 @@ internal static class SedanBuildingTexturesProofFlow
             points.AddRange(offsets.Select(offset =>
             {
                 var position = centre + offset;
-                return new Vector3(position, game.TerrainLogic.GetGroundHeight(position.X, position.Y));
+                return new Vector3(position, GroundHeight(position));
             }));
         }
         else
@@ -567,7 +575,7 @@ internal static class SedanBuildingTexturesProofFlow
             }
         }
 
-        var projected = points.Select(game.Scene3D.Camera.WorldToScreenPoint).ToArray();
+        var projected = points.Select(point => game.Scene3D.Camera.WorldToScreenPoint(ToWorld(point))).ToArray();
         Assert.NotEmpty(projected);
         var x0 = Math.Clamp((int)MathF.Floor(projected.Min(point => point.X)), 0, FrameSize - 1);
         var y0 = Math.Clamp((int)MathF.Floor(projected.Min(point => point.Y)), 0, FrameSize - 1);

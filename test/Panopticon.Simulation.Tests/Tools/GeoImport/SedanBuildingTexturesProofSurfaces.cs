@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.Maps;
+using Panopticon.Content.Importing.Units.Materialization;
 using Xunit;
 
 namespace Panopticon.Tests.Tools.GeoImport;
@@ -12,6 +13,9 @@ internal static class SedanBuildingTexturesProofSurfaces
     private const int FrameSize = 1600;
     private const byte WallClass = 1;
     private const byte RoofClass = 2;
+
+    // Mesh chunks are package geometry in legacy game units; the camera takes meters.
+    private const float S = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     public static byte[] Classify(
         IReadOnlyList<BuildingMeshChunk> chunks,
@@ -31,7 +35,7 @@ internal static class SedanBuildingTexturesProofSurfaces
             {
                 if (category == WallClass && sanityCount < 50)
                 {
-                    var point = new Vector3((float)vertex.X, (float)vertex.Y, (float)vertex.Z);
+                    var point = new Vector3((float)vertex.X * S, (float)vertex.Y * S, (float)vertex.Z * S);
                     var clip = Vector4.Transform(new Vector4(point, 1f), viewProjection);
                     if (clip.W > 0.01f)
                     {
@@ -66,7 +70,7 @@ internal static class SedanBuildingTexturesProofSurfaces
 
     private static Projected Project(BuildingVertex vertex, Matrix4x4 viewProjection, Func<Vector3, Vector3> worldToScreen)
     {
-        var point = new Vector3((float)vertex.X, (float)vertex.Y, (float)vertex.Z);
+        var point = new Vector3((float)vertex.X * S, (float)vertex.Y * S, (float)vertex.Z * S);
         var clip = Vector4.Transform(new Vector4(point, 1f), viewProjection);
         var screen = worldToScreen(point);
         return new Projected(screen.X, screen.Y, screen.Z, clip.W, clip.W > 0.01f && screen.Z is >= 0f and <= 1f);
