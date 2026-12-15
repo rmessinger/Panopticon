@@ -643,3 +643,11 @@ Model: `BuildingIntegrityModel` has no engine dependency. Headless callers const
 ### Terrain overlay layer
 
 The optional terrain overlay layer is the manifest `terrainOverlays` member, written after `buildings`. Each entry holds an `id`, a `sourceId`, a `material` naming a palette entry, an `outer` ring, optional `holes`, and a `texture` naming the canonical terrain texture in `BlendTileData.Textures`. Rings are in map-local game units. The member is omitted when no overlays exist. A package with this layer is version 4.
+
+### Baseline masks and building claims (version 5)
+
+The `baselineMasks` layer is one optional entry per chunk, written beside `masks`. Its encoding matches `masks` (`uint8`, core-only, 129 per axis). Bit 0 is Impassable and bit 1 is Unbuildable, the non-building state before building footprints were stamped. Forced playable-area bits are included. A package with this layer is version 5. Every chunk carries it or none does.
+
+Each entry in `buildings.json` may carry `claimedCells`, a flat `[x0, y0, x1, y1, ...]` array of terrain lattice cells. The cells are the sample cells (point-in-polygon at the lattice node) of the building's footprint parts, the same rule that stamped the masks. The member is omitted when the building carries no claim data. Absent claims or absent baseline masks keep destroyed footprints blocked.
+
+Payload masks hold the baseline in bits 2 and 3 beside the final bits in 0 and 1. The converter splits them into `masks` and `baselineMasks`.

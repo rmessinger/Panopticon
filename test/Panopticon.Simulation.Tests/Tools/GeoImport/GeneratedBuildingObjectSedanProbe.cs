@@ -7,6 +7,7 @@ using System.Linq;
 using System.Numerics;
 using System.Text.Json;
 using Panopticon.Content.Importing.Maps;
+using NavigationClass = Panopticon.Navigation.Navigation;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Content.Importing.Units.Materialization;
@@ -701,6 +702,166 @@ public sealed class GeneratedBuildingObjectSedanProbe
     {
         var look = building.Translation + new Vector3(0f, 0f, 20f);
         return (look + offset, look);
+    }
+
+    // WP1101 probe: loads a package with baseline masks, destroys one building whose footprint no other source claims,
+    // and records the path and passability across its former cells. Runs only when WP1101_PROBE_PACKAGE and WP1101_PROBE_OUT are set.
+    [Trait("Category", "Interactive")]
+    [GameFact(SageGame.CncGenerals)]
+    public void FootprintClearingProbe()
+    {
+        var package = Environment.GetEnvironmentVariable("WP1101_PROBE_PACKAGE")?.Trim();
+        var output = Environment.GetEnvironmentVariable("WP1101_PROBE_OUT")?.Trim();
+        if (string.IsNullOrWhiteSpace(package) || string.IsNullOrWhiteSpace(output))
+        {
+            return;
+        }
+
+        Assert.False(File.Exists(output), $"Refusing to overwrite {output}.");
+
+        var model = new PackageReader(package).Read();
+        var target = ChooseIsolatedBuilding(model);
+
+        var userRoot = Path.Combine(Path.GetTempPath(), "opencode", "wp1101-probe", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(userRoot);
+        using var game = new Panopticon.Game(
+            InstalledFilesTestData.GetInstallation(SageGame.CncGenerals),
+            preferredBackend: null,
+            new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userRoot },
+            window: null);
+
+        var loadStart = Stopwatch.GetTimestamp();
+        game.LoadMap(package, [], GameType.SinglePlayer);
+        var loadMs = Stopwatch.GetElapsedTime(loadStart).TotalMilliseconds;
+        game.EnableFixedLogicTimestep();
+
+        var navigation = game.Scene3D.Navigation;
+        var terrain = game.Scene3D.Terrain;
+        var buildingObject = game.Scene3D.GameObjects.Objects.Single(o => o.BodyModule is GeneratedBuildingBody body && body.SourceId == target.Identity);
+        var cells = target.Cells;
+
+        var blockedBefore = cells.Count(c => !navigation.Graph.GetNode(c.X, c.Y).IsPassable);
+        var pathBefore = PathThroughCells(navigation, target);
+
+        for (var i = 0; i < WarmTicks; i++)
+        {
+            game.Update(Array.Empty<InputMessage>());
+        }
+
+        var normalMs = new double[MeasuredTicks];
+        for (var i = 0; i < MeasuredTicks; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            game.Update(Array.Empty<InputMessage>());
+            normalMs[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        var body = (GeneratedBuildingBody)buildingObject.BodyModule;
+        var destroyFrameMs = 0d;
+        var frames = 0;
+        for (; frames < 2000 && !buildingObject.IsDestroyed; frames++)
+        {
+            body.AttemptDamage(new DamageInfoInput { DamageType = DamageType.Explosion, Amount = 1_000_000f, ImpactPosition = buildingObject.Translation + new Vector3(0f, 0f, 1f) });
+            var start = Stopwatch.GetTimestamp();
+            game.Update(Array.Empty<InputMessage>());
+            var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (buildingObject.IsDestroyed)
+            {
+                destroyFrameMs = elapsed;
+            }
+        }
+
+        Assert.True(buildingObject.IsDestroyed, "The probe building must reach destruction.");
+
+        var blockedAfter = cells.Count(c => !navigation.Graph.GetNode(c.X, c.Y).IsPassable);
+        var impassableAfter = cells.Count(c => terrain.ImpassableAt(NodeWorld(navigation, c)));
+        var pathAfter = PathThroughCells(navigation, target);
+        var passableAfter = cells.Count(c => navigation.Graph.GetNode(c.X, c.Y).IsPassable);
+
+        var lines = new[]
+        {
+            $"package={package}",
+            $"building={target.Identity} claimedCells={cells.Count}",
+            $"loadMs={loadMs:F1}",
+            $"blockedNodesBefore={blockedBefore} blockedNodesAfter={blockedAfter} passableAfter={passableAfter}",
+            $"terrainImpassableAfter={impassableAfter}",
+            $"pathCellsBefore={pathBefore} pathCellsAfter={pathAfter}",
+            $"destroyFrames={frames} normalFrameMedianMs={Median(normalMs):F3} destroyFrameMs={destroyFrameMs:F3}",
+        };
+        File.WriteAllLines(output, lines);
+    }
+
+    private sealed record ProbeBuilding(string Identity, IReadOnlyList<(int X, int Y)> Cells, Vector3 Centre);
+
+    // A building whose claimed cells no other building claims and whose baseline is clear, so its release must open them.
+    private static ProbeBuilding ChooseIsolatedBuilding(MapInterchange model)
+    {
+        var chunks = model.Layout.Chunks.ToDictionary(c => (c.Key.Cx, c.Key.Cy));
+        var width = model.Layout.LatticeWidth;
+        var claimCount = new Dictionary<(int X, int Y), int>();
+        foreach (var building in model.Buildings!.Buildings)
+        {
+            foreach (var cell in building.ClaimedCells!)
+            {
+                claimCount[(cell.X, cell.Y)] = claimCount.GetValueOrDefault((cell.X, cell.Y)) + 1;
+            }
+        }
+
+        foreach (var building in model.Buildings!.Buildings)
+        {
+            var cells = building.ClaimedCells!.Select(c => (c.X, c.Y)).ToArray();
+            if (cells.Length < 9 || cells.Any(c => claimCount[c] != 1 || BaselineBits(chunks, c) != 0))
+            {
+                continue;
+            }
+
+            return new ProbeBuilding($"{building.SourceId}/{building.FeatureId}", cells, Vector3.Zero);
+        }
+
+        throw new InvalidOperationException($"No isolated building in a {width}-wide lattice.");
+    }
+
+    private static int BaselineBits(IReadOnlyDictionary<(int Cx, int Cy), Chunk> chunks, (int X, int Y) cell)
+    {
+        var cx = Math.Min(cell.X / MapChunkGeometry.IntervalsPerChunkAxis, 2);
+        var cy = Math.Min(cell.Y / MapChunkGeometry.IntervalsPerChunkAxis, 2);
+        var chunk = chunks[(cx, cy)];
+        var i = cell.X - (cx * MapChunkGeometry.IntervalsPerChunkAxis);
+        var j = cell.Y - (cy * MapChunkGeometry.IntervalsPerChunkAxis);
+        return chunk.BaselineMasks!.Flags[(j * MapChunkGeometry.CorePointsPerAxis) + i];
+    }
+
+    private static Vector3 NodeWorld(NavigationClass navigation, (int X, int Y) cell)
+    {
+        var position = navigation.GetNodePosition(navigation.Graph.GetNode(cell.X, cell.Y));
+        return new Vector3(position.X, position.Y, 0f);
+    }
+
+    // Plans across the footprint's middle row and counts sampled path points that fall on its claimed cells.
+    private static int PathThroughCells(NavigationClass navigation, ProbeBuilding target)
+    {
+        var minX = target.Cells.Min(c => c.X);
+        var maxX = target.Cells.Max(c => c.X);
+        var midY = (int)Math.Round(target.Cells.Average(c => c.Y));
+        var start = NodeWorld(navigation, (minX - 4, midY));
+        var end = NodeWorld(navigation, (maxX + 4, midY));
+        var path = navigation.CalculatePath(start, end, out _);
+        var claimed = new HashSet<(int X, int Y)>(target.Cells);
+        var hits = 0;
+        for (var i = 0; i + 1 < path.Count; i++)
+        {
+            for (var t = 0; t <= 8; t++)
+            {
+                var p = Vector3.Lerp(path[i], path[i + 1], t / 8f);
+                var node = navigation.GetNodeAt(p);
+                if (node is not null && claimed.Contains((node.X, node.Y)))
+                {
+                    hits++;
+                }
+            }
+        }
+
+        return hits;
     }
 
     private static int SleepyUpdateModuleCount(GameLogic logic)
