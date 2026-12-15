@@ -234,8 +234,8 @@ const uint MATERIAL_OVERRIDE_UV_ROTATE = 128u;
 // generated building segments set this bit; their vertices are not shared across sections, so each triangle has one level.
 const uint MATERIAL_OVERRIDE_STRUCTURAL_DAMAGE = 256u;
 
-// Weakened darkens the surface. Near failure adds a dark red cast and near-black crack lines on a diagonal lattice in world
-// metres.
+// Weakened warms the colour toward a scorched grey-brown. Near failure adds a strong red cast and near-black crack lines on
+// a diagonal lattice in world metres.
 vec3 ApplyStructuralDamage(vec3 color, uint level, vec3 worldPosition)
 {
     if (level == 0u)
@@ -245,17 +245,17 @@ vec3 ApplyStructuralDamage(vec3 color, uint level, vec3 worldPosition)
 
     if (level == 1u)
     {
-        return color * 0.6;
+        return mix(color, vec3(0.55, 0.42, 0.30), 0.5);
     }
 
-    float latticeA = abs(fract((worldPosition.x + (worldPosition.y * 0.6) + (worldPosition.z * 0.35)) * 0.8) - 0.5);
-    float latticeB = abs(fract((worldPosition.y - (worldPosition.x * 0.5) + (worldPosition.z * 0.45)) * 0.7) - 0.5);
-    if (min(latticeA, latticeB) < 0.04)
+    float latticeA = abs(fract((worldPosition.x + (worldPosition.y * 0.6) + (worldPosition.z * 0.35)) * 0.35) - 0.5);
+    float latticeB = abs(fract((worldPosition.y - (worldPosition.x * 0.5) + (worldPosition.z * 0.45)) * 0.3) - 0.5);
+    if (min(latticeA, latticeB) < 0.06)
     {
-        return vec3(0.03, 0.02, 0.02);
+        return vec3(0.02, 0.01, 0.01);
     }
 
-    return (color * vec3(0.35, 0.25, 0.25)) + vec3(0.12, 0.0, 0.0);
+    return mix(color, vec3(0.6, 0.12, 0.06), 0.7);
 }
 
 vec2 ApplyUvOverride(vec2 uv)
