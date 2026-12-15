@@ -104,7 +104,9 @@ internal sealed class GraphicsSettingsController
             effectivePrefilteredTerrainTextures,
             effectiveDecalLimit,
             requested.TerrainDecalLighting,
-            requested.ShadowDecals);
+            requested.ShadowDecals,
+            requested.CursorPolicy,
+            requested.CursorPackPath);
     }
 
     /// <summary>

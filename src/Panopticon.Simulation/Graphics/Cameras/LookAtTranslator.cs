@@ -68,7 +68,12 @@ public sealed class LookAtTranslator(TacticalView tacticalView, CursorManager cu
         //   return;
 
 
-        _prevCursor = _cursorManager.CurrentCursorName;
+        // Captured once per scroll: re-entering edge scrolling must not save a scroll direction cursor.
+        if (!IsScrolling)
+        {
+            _prevCursor = _cursorManager?.CurrentCursorName;
+        }
+
         ScrollType = scrollType;
         IsScrolling = scrollType != ScrollType.None;
         // TheInGameUI->setScrolling( TRUE );
@@ -80,8 +85,21 @@ public sealed class LookAtTranslator(TacticalView tacticalView, CursorManager cu
         IsScrolling = false;
         // TheInGameUI->setScrolling( FALSE );
         _tacticalView.MouseLock = false;
-        _cursorManager.SetCursor(_prevCursor, gameTime);
+        if (!string.IsNullOrEmpty(_prevCursor))
+        {
+            _cursorManager?.SetCursor(_prevCursor, gameTime);
+        }
+
         ScrollType = ScrollType.None;
+    }
+
+    /// <summary>
+    /// Maps a screen-space offset to a clockwise octant: 0=E, 1=SE, 2=S, 3=SW, 4=W, 5=NW, 6=N, 7=NE.
+    /// Matches the <c>Scroll</c> cursor's <c>Directions = 8</c> image order. +X is east and +Y is south.
+    /// </summary>
+    internal static int GetScrollDirectionIndex(float dx, float dy)
+    {
+        return ((int)MathF.Floor((MathF.Atan2(dy, dx) + MathF.PI / 8f) / (MathF.PI / 4f)) % 8 + 8) % 8;
     }
 
     private Point2D? GetRMBScrollAnchor()
@@ -505,6 +523,11 @@ public sealed class LookAtTranslator(TacticalView tacticalView, CursorManager cu
                         else if (_currentPos.X > screenSize.X - EdgeScrollSize)
                         {
                             offset.X = 1.0f;
+                        }
+
+                        if (offset.X != 0f || offset.Y != 0f)
+                        {
+                            _cursorManager?.SetCursor("Scroll", GetScrollDirectionIndex(offset.X, offset.Y), gameTime);
                         }
 
                         offset *= speedFactor * ScrollAmount * keyboardScrollSpeedFactor;
