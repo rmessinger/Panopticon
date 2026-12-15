@@ -145,6 +145,21 @@ public sealed class PackageReader : IMapReader
                     masks = new MaskLayer(masksResult.Payload);
                 }
 
+                MaskLayer? baselineMasks = null;
+
+                if (layerLookup.TryGetValue((cx, cy, MapPackageFormat.LayerKindBaselineMasks), out var baselineEntry))
+                {
+                    var baselineResult = MapPackageChunkFileReader.ReadBaselineMasks(_packageRoot, baselineEntry);
+
+                    if (!baselineResult.Success)
+                    {
+                        throw new MapImportException(
+                            baselineResult.Diagnostics.Select(d => new MapInterchangeDiagnostic(d.Code, d.Message)).ToArray());
+                    }
+
+                    baselineMasks = new MaskLayer(baselineResult.Payload);
+                }
+
                 ImageryLayer? imagery = null;
 
                 if (layerLookup.TryGetValue((cx, cy, MapPackageFormat.LayerKindImagery), out var imageryEntry))
@@ -160,7 +175,7 @@ public sealed class PackageReader : IMapReader
                     imagery = new ImageryLayer(imageryEntry.Width, imageryEntry.Height, imageryResult.Payload);
                 }
 
-                chunks.Add(new Chunk(new ChunkKey(cx, cy), heights, materials, masks, imagery));
+                chunks.Add(new Chunk(new ChunkKey(cx, cy), heights, materials, masks, imagery, baselineMasks));
             }
         }
 

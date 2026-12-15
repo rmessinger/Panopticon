@@ -461,7 +461,7 @@ public sealed class LegacyMapPackageImporterTests
         return (tempRoot, packageDir);
     }
 
-    private static MapInterchange BuildValidInterchange()
+    internal static MapInterchange BuildValidInterchange(byte[]? baselineMasks = null)
     {
         const int latticePoints = 129;
         const int coreExtent = 129;
@@ -478,7 +478,8 @@ public sealed class LegacyMapPackageImporterTests
             new HeightLayer(heights),
             new MaterialLayer(materials),
             new MaskLayer(masks),
-            null);
+            null,
+            baselineMasks is null ? null : new MaskLayer(baselineMasks));
 
         var layout = new TerrainLayout(
             new MapQuantity(10, MapQuantityUnit.GameUnit, MapQuantityFrame.MapLocalXy),

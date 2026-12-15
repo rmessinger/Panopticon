@@ -1,5 +1,7 @@
 #nullable enable
 
+using System;
+
 namespace Panopticon.Content.Importing.MapSources.Package;
 
 /// <summary>
@@ -17,6 +19,9 @@ public interface IMapPackagePayloadProvider
 
     /// <summary>Raw flag bytes for one masks layer entry.</summary>
     byte[] GetMasks(MapPackageLayerEntry entry);
+
+    /// <summary>Raw flag bytes for one baseline masks layer entry. Providers without baseline data cannot write such entries.</summary>
+    byte[] GetBaselineMasks(MapPackageLayerEntry entry) => throw new NotSupportedException("This payload provider carries no baseline masks.");
 
     /// <summary>Raw RGBA8 pixel bytes for one imagery layer entry.</summary>
     byte[] GetImagery(MapPackageLayerEntry entry);

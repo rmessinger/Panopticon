@@ -253,6 +253,7 @@ public static class MapPackageDirectoryWriter
                 MapPackageFormat.LayerKindHeights => MapPackageChunkCodec.EncodeHeights(payloads.GetHeights(entry)),
                 MapPackageFormat.LayerKindMaterials => MapPackageChunkCodec.EncodeMaterials(payloads.GetMaterials(entry)),
                 MapPackageFormat.LayerKindMasks => MapPackageChunkCodec.EncodeMasks(payloads.GetMasks(entry)),
+                MapPackageFormat.LayerKindBaselineMasks => MapPackageChunkCodec.EncodeMasks(payloads.GetBaselineMasks(entry)),
                 MapPackageFormat.LayerKindImagery => MapPackageChunkCodec.EncodeImagery(payloads.GetImagery(entry)),
                 _ => throw new InvalidOperationException($"Unknown layer kind '{entry.LayerKind}'."),
             };

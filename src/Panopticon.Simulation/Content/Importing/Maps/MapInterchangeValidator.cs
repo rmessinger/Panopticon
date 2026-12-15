@@ -318,6 +318,47 @@ public static class MapInterchangeValidator
 
         ValidateLayerConsistency(chunks.Count, chunksWithMaterials, "materials", diagnostics);
         ValidateLayerConsistency(chunks.Count, chunksWithMasks, "masks", diagnostics);
+        ValidateBaselineMasks(chunks.Values, definedBits, diagnostics);
+    }
+
+    private static void ValidateBaselineMasks(IEnumerable<Chunk> chunks, byte definedBits, List<MapInterchangeDiagnostic> diagnostics)
+    {
+        var chunkCount = 0;
+        var chunksWithBaseline = 0;
+
+        foreach (var chunk in chunks)
+        {
+            chunkCount++;
+            var baseline = chunk.BaselineMasks;
+            if (baseline is null)
+            {
+                continue;
+            }
+
+            chunksWithBaseline++;
+            var name = Describe(chunk.Key);
+
+            if (chunk.Masks is null || baseline.Flags.Count != chunk.Masks.Flags.Count)
+            {
+                diagnostics.Add(new MapInterchangeDiagnostic(
+                    MapInterchangeDiagnostic.MaskLength,
+                    $"Chunk {name} baseline masks must match its final masks in length."));
+                continue;
+            }
+
+            for (var index = 0; index < baseline.Flags.Count; index++)
+            {
+                if ((baseline.Flags[index] & ~definedBits) != 0)
+                {
+                    diagnostics.Add(new MapInterchangeDiagnostic(
+                        MapInterchangeDiagnostic.MaskBits,
+                        $"Chunk {name} baseline mask cell {index} carries bits outside MapMaskFlags (0x{baseline.Flags[index]:X2})."));
+                    break;
+                }
+            }
+        }
+
+        ValidateLayerConsistency(chunkCount, chunksWithBaseline, "baseline masks", diagnostics);
     }
 
     private static void ValidateLayerConsistency(int chunkCount, int chunksWithLayer, string layerName, List<MapInterchangeDiagnostic> diagnostics)
