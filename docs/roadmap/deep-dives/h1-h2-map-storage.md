@@ -656,7 +656,11 @@ Destruction: `BuildingDestroyed` is raised, then each occupant leaves through th
 
 Sleep: the module returns `Forever` while empty and civilian-owned. It wakes when an occupant is added or queued to leave, so unoccupied buildings cost no update per frame.
 
-Persistence: slot count is stored in the module stream. Every generated building now has this module, so the object layout changes. Saves containing generated buildings written before this change are not tested for compatibility.
+Firing: an occupant's weapon fires from its own position, which is the building centre while inside. The engine reads no fire-point positions in simulation, so the garrison needs none. `Garrison_OccupantFiresAtEnemyInRangeFromInside` covers this headless. The infantry rifle range is 30.48 m, so targets must lie within that distance of the centre.
+
+Persistence: slot count is stored in the module stream. Every generated building now has this module. A save written before this change has no garrison block for these objects. The object reader takes the stored module count and skips the missing block, so the save loads (`PreWp1162Save_WithoutGarrisonBlock_LoadsWithZeroSlots`). The garrison then keeps its default of zero slots, so those buildings cannot be garrisoned after such a load. Recomputing slots from the footprint on load is not implemented.
+
+Sedan cost (Release, `GeneratedBuildingObjectSedanProbe`, 1,676 buildings, three runs each): the existing probe's logic tick median is 18.79, 18.87, 14.88 ms at base e943bf40c and 18.03, 18.08, 17.52 ms at head. The difference is within run-to-run noise. Sleepy update modules rise from 54,456 to 56,132 (one garrison module per building). With one occupied building, `GameLogic.Update` medians were 10.7 to 12.5 ms empty and 10.8 to 12.5 ms occupied across three runs.
 
 Line of sight: no path exists. `AttackUsesLineOfSight` is parsed but never read, `ObjectKinds.NonOccluding` is defined but never tested, `FogOfWarOn` is parsed but unused, and `ShroudReveal` persists a radius only. Structures, INI or generated, neither block vision nor direct fire, so generated buildings do not either.
 
