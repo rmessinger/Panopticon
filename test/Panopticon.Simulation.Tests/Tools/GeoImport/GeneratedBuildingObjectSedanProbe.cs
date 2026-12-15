@@ -699,9 +699,10 @@ public sealed class GeneratedBuildingObjectSedanProbe
         return (minX, minY, maxX, maxY);
     }
 
-    // WP1162: one garrisoned generated building on the Sedan package. Times the logic tick with an infantry occupant inside,
-    // then captures the building before entry (a), after entry (b), and after exit (c). Runs only when WP1162_PROBE_PACKAGE
-    // and WP1162_PROBE_OUT are set; WP1162_PROBE_PNG_PREFIX names the captures ("-a.png", "-b.png", "-c.png" are appended).
+    // WP1162: one generated building on the Sedan package, garrisonable, timed by GameLogic.Update (one logic frame per call)
+    // before and after an infantry occupant enters. Captures the building before entry (a), after entry (b), and after exit (c).
+    // Runs only when WP1162_PROBE_PACKAGE and WP1162_PROBE_OUT are set; WP1162_PROBE_PNG_PREFIX names the captures
+    // ("a.png", "b.png", "c.png" are appended) and is optional.
     [Trait("Category", "Interactive")]
     [GameFact(SageGame.CncGenerals)]
     public void Wp1162GarrisonProbe()
@@ -724,7 +725,9 @@ public sealed class GeneratedBuildingObjectSedanProbe
             new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userRoot },
             window: null);
         game.LoadMap(package, [], GameType.SinglePlayer);
+        game.StartRun();
         game.EnableFixedLogicTimestep();
+        game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
 
         var buildings = game.Scene3D.GameObjects.Objects.Where(o => o.BodyModule is GeneratedBuildingBody).ToList();
         var garrisonable = buildings.Where(b => b.FindBehavior<GeneratedBuildingGarrisonContain>()?.TotalSlots > 0).ToList();
@@ -742,11 +745,10 @@ public sealed class GeneratedBuildingObjectSedanProbe
         var unit = game.Scene3D.GameObjects.CreateObject(definition, owner);
         unit.UpdateTransform(outside, null);
         var camera = CameraFor(target, CaptureOffset);
-        game.Panel.EnsureFrame(new Rectangle(0, 0, 960, 720));
         neutral.SelectUnits(new[] { target });
 
+        string PlayerLabel(Player p) => p == owner ? "occupant side" : p == civilian ? "civilian" : p == neutral ? "neutral" : "other";
         var ownerLog = new List<string>();
-        string Owner() => owner.Name ?? "unnamed";
 
         void Frame(string tag)
         {
@@ -764,36 +766,43 @@ public sealed class GeneratedBuildingObjectSedanProbe
                 FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, path);
             }
 
-            ownerLog.Add($"{tag}: building owner = {(target.Owner == owner ? Owner() : target.Owner == civilian ? "civilian" : "other")}, occupants = {garrison.ContainedObjectIds.Count}, unit inside = {unit.ContainerId.IsValid}, unit translation = {unit.Translation}");
+            ownerLog.Add($"{tag}: frame {game.GameLogic.CurrentFrame.Value}, building owner = {PlayerLabel(target.Owner)}, occupants = {garrison.ContainedObjectIds.Count}, unit inside = {unit.ContainerId.IsValid}, unit hidden = {unit.Hidden}, unit translation = {unit.Translation}, exit translation = {outside}");
+        }
+
+        double[] TimeTicks()
+        {
+            var ms = new double[MeasuredTicks];
+            for (var i = 0; i < MeasuredTicks; i++)
+            {
+                var start = Stopwatch.GetTimestamp();
+                game.GameLogic.Update();
+                ms[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+
+            return ms;
         }
 
         for (var i = 0; i < WarmTicks; i++)
         {
-            game.Update(Array.Empty<InputMessage>());
+            game.GameLogic.Update();
         }
 
         Frame("a");
+        var emptyTicks = TimeTicks();
 
         garrison.Add(unit, initial: true);
         for (var i = 0; i < WarmTicks; i++)
         {
-            game.Update(Array.Empty<InputMessage>());
-        }
-
-        var tickMs = new double[MeasuredTicks];
-        for (var i = 0; i < MeasuredTicks; i++)
-        {
-            var start = Stopwatch.GetTimestamp();
-            game.Update(Array.Empty<InputMessage>());
-            tickMs[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            game.GameLogic.Update();
         }
 
         Frame("b");
+        var occupiedTicks = TimeTicks();
 
         garrison.Evacuate();
         for (var i = 0; i < WarmTicks; i++)
         {
-            game.Update(Array.Empty<InputMessage>());
+            game.GameLogic.Update();
         }
 
         Frame("c");
@@ -804,11 +813,13 @@ public sealed class GeneratedBuildingObjectSedanProbe
             garrisonableBuildings = garrisonable.Count,
             targetCapacity = garrison.TotalSlots,
             targetFootprintMajorMinor = $"{shape.MajorRadius:F3} x {shape.MinorRadius:F3}",
-            occupantSide = Owner(),
-            logicTickWithOccupantMeanMs = Mean(tickMs),
-            logicTickWithOccupantMedianMs = Median(tickMs),
+            occupantSide = PlayerLabel(owner),
+            logicTickEmptyMedianMs = Median(emptyTicks),
+            logicTickEmptyMeanMs = Mean(emptyTicks),
+            logicTickOccupiedMedianMs = Median(occupiedTicks),
+            logicTickOccupiedMeanMs = Mean(occupiedTicks),
             ownerLog,
-            captures = pngPrefix is null ? Array.Empty<string>() : new[] { pngPrefix + "a.png", pngPrefix + "b.png", pngPrefix + "c.png" },
+            captures = string.IsNullOrWhiteSpace(pngPrefix) ? Array.Empty<string>() : new[] { pngPrefix + "a.png", pngPrefix + "b.png", pngPrefix + "c.png" },
             userRoot,
         };
 
