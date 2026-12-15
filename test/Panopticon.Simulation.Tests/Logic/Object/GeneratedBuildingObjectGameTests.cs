@@ -115,11 +115,11 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
         Step(300);
 
         Assert.Null(chinaTank.CurrentWeapon!.CurrentTarget);
-        Assert.Empty(BuildingBodies(game).SelectMany(b => b.Hits));
+        Assert.All(BuildingBodies(game), body => Assert.Equal(GeneratedBuildingState.Standing, body.IntegrityState));
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void ForceAttack_RecordsHitWithImpactPosition_AndBuildingSurvives()
+    public void ForceAttack_OnBuildingWithoutStructure_Survives()
     {
         using var game = _game = CreateGame();
         var scene = game.Scene3D;
@@ -137,17 +137,13 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
         Step(600);
 
         var body = (GeneratedBuildingBody)building.BodyModule;
-        Assert.NotEmpty(body.Hits);
-        Assert.All(body.Hits, hit => Assert.NotNull(hit.ImpactPosition));
-        Assert.All(body.Hits, hit => Assert.True(
-            Vector3.Distance(hit.ImpactPosition!.Value, building.Translation) < 400f,
-            $"impact {hit.ImpactPosition} is not near the building"));
+        Assert.Equal(GeneratedBuildingState.Standing, body.IntegrityState);
         Assert.False(building.IsEffectivelyDead);
         Assert.False(building.IsDestroyed);
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void Checkpoint_RestoresBuildingObjectsWithIdentityAndHits_WithoutDuplicates()
+    public void Checkpoint_RestoresBuildingObjectsWithIdentityAndState_WithoutDuplicates()
     {
         using var game = _game = CreateGame();
         var scene = game.Scene3D;
@@ -163,9 +159,8 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
         new OrderProcessor(game).Process([order]);
         Step(600);
 
-        var before = BuildingBodies(game).Select(b => (b.SourceId, b.Hits.Count, b.Hits.Select(h => h.ImpactPosition).ToArray())).OrderBy(x => x.SourceId, StringComparer.Ordinal).ToArray();
+        var before = BuildingBodies(game).Select(b => (b.SourceId, b.IntegrityState)).OrderBy(x => x.SourceId, StringComparer.Ordinal).ToArray();
         Assert.Equal(2, before.Length);
-        Assert.True(before.Single(x => x.SourceId.EndsWith("/F1", StringComparison.Ordinal)).Item2 > 0);
 
         byte[] checkpoint;
         using (var stream = new MemoryStream())
@@ -183,7 +178,7 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
             SaveFile.LoadFromStream(stream, game);
         }
 
-        var after = BuildingBodies(game).Select(b => (b.SourceId, b.Hits.Count, b.Hits.Select(h => h.ImpactPosition).ToArray())).OrderBy(x => x.SourceId, StringComparer.Ordinal).ToArray();
+        var after = BuildingBodies(game).Select(b => (b.SourceId, b.IntegrityState)).OrderBy(x => x.SourceId, StringComparer.Ordinal).ToArray();
         _output.WriteLine($"checkpoint bytes: {checkpoint.Length}");
         Assert.Equal(before.Length, after.Length);
         Assert.Empty(BuildingObjects(game).Intersect(game.GameLogic.ObjectsForLogicTick));
@@ -191,8 +186,7 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
         for (var i = 0; i < before.Length; i++)
         {
             Assert.Equal(before[i].SourceId, after[i].SourceId);
-            Assert.Equal(before[i].Item2, after[i].Item2);
-            Assert.Equal(before[i].Item3, after[i].Item3);
+            Assert.Equal(before[i].IntegrityState, after[i].IntegrityState);
         }
 
         // Restored shapes must rebuild colliders, so selection still works after restore.
@@ -228,7 +222,7 @@ public sealed class GeneratedBuildingObjectGameTests : IDisposable
 
         var lines = BuildingBodies(game)
             .OrderBy(b => b.SourceId, StringComparer.Ordinal)
-            .Select(b => $"{b.SourceId}|{b.Hits.Count}|{string.Join(";", b.Hits.Select(h => $"{h.ImpactPosition}:{h.Amount}"))}")
+            .Select(b => $"{b.SourceId}|{b.IntegrityState}")
             .ToList();
         lines.Add($"objects={scene.GameObjects.Objects.Count()} frame={game.GameLogic.CurrentFrame} draw={game.GameLogic.Random.Next(0, 1_000_000)}");
         lines.AddRange(BuildingObjects(game).OrderBy(o => o.Translation.X).Select(o => o.Translation.ToString()));

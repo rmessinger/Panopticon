@@ -32,6 +32,13 @@ public sealed class GeneratedBuildingObjectSedanProbe
     private const int MeasuredTicks = 120;
     private const int PackageReads = 5;
 
+    // WP1166: loads applied to distinct buildings and repeated on one, and the cascade budget.
+    private const int FirstLoadSamples = 50;
+    private const int RepeatLoadSamples = 200;
+    private const float ProbeLoadAmount = 40f;
+    private const float ProbeCascadeAmount = 10_000_000f;
+    private const int CascadeTickLimit = 100_000;
+
     // Capture camera offset from the building's look point (runtime meters).
     private static readonly Vector3 CaptureOffset = new(-45f, -60f, 40f);
 
@@ -104,32 +111,55 @@ public sealed class GeneratedBuildingObjectSedanProbe
 
         var target = ChooseVisibleBuilding(game, buildingObjects, CaptureOffset);
         var attacker = game.PlayerManager.NeutralPlayer;
-        var ranger = game.AssetStore.ObjectDefinitions.GetByName("AmericaInfantryRanger");
-        var unit = game.Scene3D.GameObjects.CreateObject(ranger, attacker);
-        // Runtime meters: the ranger's rifle reaches about 30.5 m, so 40 m keeps the attacker in range.
-        var spot = target.Translation + new Vector3(40f, 0f, 0f);
-        spot.Z = game.TerrainLogic.HeightMap.GetHeight(spot.X, spot.Y);
-        unit.UpdateTransform(spot, null);
-        for (var i = 0; i < 30; i++)
-        {
-            game.Update(Array.Empty<InputMessage>());
-        }
-
-        attacker.SelectUnits(new[] { unit });
-        var order = new Order(game.Scene3D.GetPlayerIndex(attacker), OrderType.ForceAttackObject);
-        order.AddObjectIdArgument(target.Id);
-        new OrderProcessor(game).Process([order]);
-
-        var hits = ((GeneratedBuildingBody)target.BodyModule).Hits;
-        for (var i = 0; i < 900 && hits.Count == 0; i++)
-        {
-            game.Update(Array.Empty<InputMessage>());
-        }
-
-        var body = (GeneratedBuildingBody)target.BodyModule;
         attacker.SelectUnits(new[] { target });
         Assert.True(target.IsSelected);
         Assert.False(target.IsKindOf(ObjectKinds.HasHealthBar));
+
+        // WP1166 cost measurements. Loads and cascades run on buildings other than the captured one.
+        var integrity = game.GameLogic.GeneratedBuildingIntegrity;
+        var loadFirstMs = new List<double>();
+        foreach (var building in buildingObjects.Where(b => b != target).Take(FirstLoadSamples))
+        {
+            var start = Stopwatch.GetTimestamp();
+            ((GeneratedBuildingBody)building.BodyModule).AttemptDamage(ProbeLoad(building, ProbeLoadAmount));
+            loadFirstMs.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        }
+
+        var loadRepeatMs = new double[RepeatLoadSamples];
+        var repeatTarget = buildingObjects.FirstOrDefault(b => b != target && ((GeneratedBuildingBody)b.BodyModule).IntegrityState != GeneratedBuildingState.Destroyed);
+        for (var i = 0; i < RepeatLoadSamples && repeatTarget is not null; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            ((GeneratedBuildingBody)repeatTarget.BodyModule).AttemptDamage(ProbeLoad(repeatTarget, ProbeLoadAmount * 0.01f));
+            loadRepeatMs[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        var cascadeTarget = buildingObjects.Where(b => b != target && b.BodyModule is GeneratedBuildingBody { IntegritySectionCount: > 0 })
+            .OrderBy(b => ((GeneratedBuildingBody)b.BodyModule).SourceId, StringComparer.Ordinal)
+            .FirstOrDefault();
+        // Drain the pending work of the loads above so the cascade measurement covers only its own building.
+        for (var tick = 0; tick < CascadeTickLimit && integrity.ActiveBuildingCount > 0; tick++)
+        {
+            integrity.Tick(game.GameLogic.CurrentFrame);
+        }
+
+        var cascadeTicksMs = new List<double>();
+        var collapses = 0;
+        var cascadeDestroyed = false;
+        if (cascadeTarget is not null)
+        {
+            var cascadeBody = (GeneratedBuildingBody)cascadeTarget.BodyModule;
+            integrity.SectionCollapsed += (_, _) => collapses++;
+            integrity.BuildingDestroyed += (_, args) => cascadeDestroyed = ReferenceEquals(args.Building, cascadeTarget);
+            cascadeBody.AttemptDamage(ProbeLoad(cascadeTarget, ProbeCascadeAmount));
+            for (var tick = 0; tick < CascadeTickLimit && integrity.ActiveBuildingCount > 0; tick++)
+            {
+                var start = Stopwatch.GetTimestamp();
+                integrity.Tick(game.GameLogic.CurrentFrame);
+                cascadeTicksMs.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            }
+        }
+
         var captureCamera = CameraFor(target, CaptureOffset);
         game.Scene3D.Camera.SetLookAt(captureCamera.Eye, captureCamera.Look, Vector3.UnitZ);
         var camera3D = game.Scene3D.Camera;
@@ -176,8 +206,16 @@ public sealed class GeneratedBuildingObjectSedanProbe
             renderMeanMs = Mean(renderMs),
             renderMedianMs = Median(renderMs),
             renderP95Ms = Percentile(renderMs, 0.95),
-            forceFireHits = body.Hits.Count,
-            firstImpact = body.Hits.Count > 0 ? body.Hits[0].ImpactPosition?.ToString() : null,
+            structuredBuildings = buildingObjects.Count(b => ((GeneratedBuildingBody)b.BodyModule).IntegritySectionCount > 0),
+            loadFirstPerBuildingMeanMs = loadFirstMs.Count > 0 ? Mean(loadFirstMs.ToArray()) : 0d,
+            loadFirstSamples = loadFirstMs.Count,
+            loadRepeatMeanMs = Mean(loadRepeatMs),
+            loadRepeatSamples = RepeatLoadSamples,
+            cascadeCollapseEvents = collapses,
+            cascadeDestroyed,
+            cascadeTicks = cascadeTicksMs.Count,
+            cascadeTotalMs = cascadeTicksMs.Sum(),
+            cascadeMeanTickMs = cascadeTicksMs.Count > 0 ? Mean(cascadeTicksMs.ToArray()) : 0d,
             selectedBuildingId = selectedId,
             buildingBase = target.Translation.ToString(),
             buildingBoxHalfExtents = $"{target.Geometry.Shapes[0].MajorRadius:F3} x {target.Geometry.Shapes[0].MinorRadius:F3}",
@@ -192,6 +230,13 @@ public sealed class GeneratedBuildingObjectSedanProbe
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
         File.WriteAllText(output, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
     }
+
+    private static DamageInfoInput ProbeLoad(GameObject building, float amount) => new()
+    {
+        DamageType = DamageType.Explosion,
+        Amount = amount,
+        ImpactPosition = building.Translation + new Vector3(0f, 0f, 1.5f),
+    };
 
     // Largest footprint first. A candidate passes when its projected box lies inside the frame, is at least
     // 150 px wide, and no other live object is nearer the camera while overlapping it on screen: other buildings
