@@ -26,7 +26,9 @@ namespace Panopticon.Tests.Logic.Object;
 public sealed class GeneratedBuildingObjectGameTests : IDisposable
 {
     // Turreted units lose their weapon target while moving (TurretAIUpdate), so the attacker is an infantry unit.
-    private const float AttackerStandoff = 90f;
+    // Runtime lengths are meters (H2b). The ranger's rifle range is about 30.5 m (100 ft) and the building's
+    // near edge is 30 m from its center, so this standoff keeps the attacker in range.
+    private const float AttackerStandoff = 40f;
 
     private static readonly Vector3 FirstCenter = new(1200f, 1200f, 0f);
     private static readonly Vector3 SecondCenter = new(1800f, 1000f, 0f);
