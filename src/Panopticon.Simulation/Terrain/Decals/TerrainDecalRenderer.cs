@@ -1,11 +1,9 @@
-using System;
 using System.Collections.Generic;
 using Panopticon.Content.Loaders;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Shaders;
 using Panopticon.Mathematics;
 using Panopticon.Rendering;
-using Veldrid;
 
 namespace Panopticon.Terrain.Decals;
 
@@ -17,7 +15,6 @@ internal sealed class TerrainDecalRenderer : DisposableBase
     private readonly RenderBucket _bucket;
     private readonly ConstantBuffer<TerrainDecalShaderResources.DecalConstants> _constants;
     private readonly List<TerrainDecalRenderObject> _objects = new();
-    private Texture _craterDirtTexture;
     private int _version = -1;
     private bool _dirty;
     internal int MeshBuildCount { get; private set; }
@@ -85,7 +82,7 @@ internal sealed class TerrainDecalRenderer : DisposableBase
             var mesh = TerrainDecalMesher.Build(_heightMap, run);
             if (mesh.Indices.Length > 0)
             {
-                var renderObject = new TerrainDecalRenderObject(_context, mesh, ResolveTexture(template), _constants.Buffer);
+                var renderObject = new TerrainDecalRenderObject(_context, mesh, template, _constants.Buffer);
                 _bucket.AddObject(renderObject);
                 _objects.Add(renderObject);
             }
@@ -96,21 +93,6 @@ internal sealed class TerrainDecalRenderer : DisposableBase
         _version = _store.Version;
         _dirty = false;
         MeshBuildCount++;
-    }
-
-    private Texture ResolveTexture(TerrainDecalTemplate template)
-    {
-        if (!template.IsGenerated)
-        {
-            return _context.AssetStore.Textures.GetByName(template.TextureName);
-        }
-
-        if (template.TextureName != TerrainDecalTemplate.CraterDirt.TextureName)
-        {
-            throw new InvalidOperationException($"No generated texture named '{template.TextureName}'.");
-        }
-
-        return _craterDirtTexture ??= AddDisposable(CraterDirtTexture.Create(_context.GraphicsDevice));
     }
 
     private void ClearObjects()
