@@ -728,8 +728,9 @@ public sealed class GeneratedBuildingObjectSedanProbe
 
         var buildings = game.Scene3D.GameObjects.Objects.Where(o => o.BodyModule is GeneratedBuildingBody).ToList();
         var garrisonable = buildings.Where(b => b.FindBehavior<GeneratedBuildingGarrisonContain>()?.TotalSlots > 0).ToList();
-        var target = ChooseVisibleBuilding(game, garrisonable, CaptureOffset);
+        var target = ChooseVisibleBuilding(game, buildings, CaptureOffset);
         var garrison = target.FindBehavior<GeneratedBuildingGarrisonContain>()!;
+        Assert.True(garrison.TotalSlots > 0, "The chosen building is not garrisonable.");
         var neutral = game.PlayerManager.NeutralPlayer;
         var civilian = game.PlayerManager.GetCivilianPlayer();
         var owner = game.PlayerManager.Players.FirstOrDefault(p => p != neutral && p != civilian)
