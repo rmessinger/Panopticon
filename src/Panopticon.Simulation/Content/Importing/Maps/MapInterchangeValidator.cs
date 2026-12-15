@@ -1043,6 +1043,7 @@ public static class MapInterchangeValidator
             return;
         }
 
+        ValidateBuildingTextures(layer.Textures, diagnostics);
         var meshChunkKeys = ValidateMeshChunks(layer.MeshChunks, diagnostics);
 
         if (layer.Buildings is null)
@@ -1094,6 +1095,71 @@ public static class MapInterchangeValidator
             for (var index = 0; index < building.Parts.Count; index++)
             {
                 ValidateBuildingPart(building.Parts[index], $"{subject} part {index}", meshChunkKeys, seenPartStableIds, diagnostics);
+            }
+        }
+    }
+
+    private static void ValidateBuildingTextures(BuildingTextureSet? textures, List<MapInterchangeDiagnostic> diagnostics)
+    {
+        if (textures is null)
+        {
+            return;
+        }
+
+        if (textures.Files is null || textures.Bindings is null)
+        {
+            AddNullComponent(diagnostics, "BuildingTextureSet.Files or Bindings");
+            return;
+        }
+
+        if (textures.Files.Count == 0 || textures.Bindings.Count == 0)
+        {
+            diagnostics.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.BuildingLayer, "Building texture files and bindings must both be non-empty."));
+        }
+
+        var files = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in textures.Files)
+        {
+            if (file is null)
+            {
+                AddNullComponent(diagnostics, "BuildingTextureSet.Files entry");
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(file.Name) || !files.Add(file.Name))
+            {
+                diagnostics.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.BuildingLayer, $"Building texture name '{file.Name}' is blank or duplicated."));
+            }
+
+            if (file.Encoding == "rgba8"
+                && (file.Width <= 0 || file.Height <= 0 || file.Bytes is null || file.Bytes.Length != (long)file.Width * file.Height * 4))
+            {
+                diagnostics.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.BuildingLayer, $"RGBA8 building texture '{file.Name}' has invalid dimensions or byte length."));
+            }
+        }
+
+        var variants = new HashSet<int>();
+        foreach (var binding in textures.Bindings)
+        {
+            if (binding is null)
+            {
+                AddNullComponent(diagnostics, "BuildingTextureSet.Bindings entry");
+                continue;
+            }
+
+            if (binding.MaterialVariant < 0 || !variants.Add(binding.MaterialVariant))
+            {
+                diagnostics.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.BuildingLayer, $"Building texture material variant {binding.MaterialVariant} is negative or duplicated."));
+            }
+
+            if (!files.Contains(binding.Texture))
+            {
+                diagnostics.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.BuildingLayer, $"Building texture binding names missing texture '{binding.Texture}'."));
+            }
+
+            if (!double.IsFinite(binding.TileSizeMeters) || binding.TileSizeMeters <= 0 || binding.TileSizeMeters > 100)
+            {
+                diagnostics.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.BuildingLayer, $"Building texture binding for variant {binding.MaterialVariant} has invalid tile size."));
             }
         }
     }
@@ -1342,6 +1408,13 @@ public static class MapInterchangeValidator
                     MapInterchangeDiagnostic.BuildingLayer,
                     $"{subject} vertex {index} position ({vertex.X}, {vertex.Y}, {vertex.Z}) is not finite."));
                 positionsFinite = false;
+            }
+
+            if (!double.IsFinite(vertex.U) || !double.IsFinite(vertex.V))
+            {
+                diagnostics.Add(new MapInterchangeDiagnostic(
+                    MapInterchangeDiagnostic.BuildingLayer,
+                    $"{subject} vertex {index} texture coordinate ({vertex.U}, {vertex.V}) is not finite."));
             }
 
             if (!double.IsFinite(vertex.NormalX) || !double.IsFinite(vertex.NormalY) || !double.IsFinite(vertex.NormalZ))

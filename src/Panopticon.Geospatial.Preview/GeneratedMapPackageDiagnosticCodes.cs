@@ -94,4 +94,10 @@ public static class GeneratedMapPackageDiagnosticCodes
 
     /// <summary>Fatal: the package road opt-in is invalid (blank or unknown road source, unverified road template, or a template without a source); no package is written.</summary>
     public const string RoadSelectionInvalid = "GEO-PKG-036";
+
+    /// <summary>Fatal: the building texture opt-in is invalid; no package is written.</summary>
+    public const string BuildingTexturesInvalid = "GEO-PKG-037";
+
+    /// <summary>Informational: count of carried texture files and bindings.</summary>
+    public const string BuildingTexturesApplied = "GEO-PKG-038";
 }

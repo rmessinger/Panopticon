@@ -145,7 +145,7 @@ public static class GeneratedBuildingBuilder
 
                 try
                 {
-                    AppendPartTriangles(chunkTriangles, chunkX, chunkY, building, localPart, gabled, baseZ, eaveZ);
+                    AppendPartTriangles(chunkTriangles, chunkX, chunkY, building, localPart, gabled, baseZ, eaveZ, transform.MetersPerGameUnit);
                 }
                 catch (Exception ex)
                 {
@@ -590,7 +590,8 @@ public static class GeneratedBuildingBuilder
         LocalPart part,
         bool gabled,
         double baseZ,
-        double eaveZ)
+        double eaveZ,
+        double metersPerGameUnit)
     {
         if (!chunkTriangles.TryGetValue((chunkX, chunkY), out var buckets))
         {
@@ -600,23 +601,25 @@ public static class GeneratedBuildingBuilder
 
         var wallVariant = building.MaterialVariant;
         var roofVariant = wallVariant + RoofVariantOffset;
+        var wallTextureScale = metersPerGameUnit / GeneratedBuildingMaterialVariants.TextureTileMeters(wallVariant);
+        var roofTextureScale = metersPerGameUnit / GeneratedBuildingMaterialVariants.TextureTileMeters(roofVariant);
 
         foreach (var polygon in part.Polygons)
         {
-            AppendWallRings(Bucket(buckets, wallVariant), polygon.Outer, outerRing: true, baseZ, eaveZ);
+            AppendWallRings(Bucket(buckets, wallVariant), polygon.Outer, outerRing: true, baseZ, eaveZ, wallTextureScale);
 
             foreach (var inner in polygon.Inners)
             {
-                AppendWallRings(Bucket(buckets, wallVariant), inner, outerRing: false, baseZ, eaveZ);
+                AppendWallRings(Bucket(buckets, wallVariant), inner, outerRing: false, baseZ, eaveZ, wallTextureScale);
             }
 
             if (gabled)
             {
-                AppendGableRoof(Bucket(buckets, roofVariant), Bucket(buckets, wallVariant), polygon, eaveZ);
+                AppendGableRoof(Bucket(buckets, roofVariant), Bucket(buckets, wallVariant), polygon, eaveZ, roofTextureScale, wallTextureScale);
             }
             else
             {
-                AppendFlatRoof(Bucket(buckets, roofVariant), polygon, eaveZ);
+                AppendFlatRoof(Bucket(buckets, roofVariant), polygon, eaveZ, roofTextureScale);
             }
         }
     }
@@ -632,7 +635,7 @@ public static class GeneratedBuildingBuilder
         return triangles;
     }
 
-    private static void AppendWallRings(List<MeshTriangle> triangles, LocalRing ring, bool outerRing, double baseZ, double eaveZ)
+    private static void AppendWallRings(List<MeshTriangle> triangles, LocalRing ring, bool outerRing, double baseZ, double eaveZ, double textureScale)
     {
         var points = OrientRing(ring.Points, counterClockwise: outerRing);
         var count = points.Length;
@@ -642,6 +645,7 @@ public static class GeneratedBuildingBuilder
             return;
         }
 
+        var arcLength = 0d;
         for (var index = 0; index < count; index++)
         {
             var start = points[index];
@@ -654,19 +658,24 @@ public static class GeneratedBuildingBuilder
 
             var dx = end.X - start.X;
             var dy = end.Y - start.Y;
-            var scale = 1d / Math.Sqrt((dx * dx) + (dy * dy));
+            var edgeLength = Math.Sqrt((dx * dx) + (dy * dy));
+            var startU = arcLength * textureScale;
+            var endU = (arcLength + edgeLength) * textureScale;
+            var topV = (eaveZ - baseZ) * textureScale;
+            var scale = 1d / edgeLength;
             var normalX = dy * scale;
             var normalY = -dx * scale;
-            var baseVertex = new BuildingVertex(start.X, start.Y, baseZ, normalX, normalY, 0d);
-            var startTop = new BuildingVertex(start.X, start.Y, eaveZ, normalX, normalY, 0d);
-            var endTop = new BuildingVertex(end.X, end.Y, eaveZ, normalX, normalY, 0d);
-            var endBase = new BuildingVertex(end.X, end.Y, baseZ, normalX, normalY, 0d);
+            var baseVertex = new BuildingVertex(start.X, start.Y, baseZ, normalX, normalY, 0d, startU, 0d);
+            var startTop = new BuildingVertex(start.X, start.Y, eaveZ, normalX, normalY, 0d, startU, topV);
+            var endTop = new BuildingVertex(end.X, end.Y, eaveZ, normalX, normalY, 0d, endU, topV);
+            var endBase = new BuildingVertex(end.X, end.Y, baseZ, normalX, normalY, 0d, endU, 0d);
+            arcLength += edgeLength;
             triangles.Add(new MeshTriangle(baseVertex, endTop, startTop));
             triangles.Add(new MeshTriangle(baseVertex, endBase, endTop));
         }
     }
 
-    private static void AppendFlatRoof(List<MeshTriangle> triangles, LocalPolygon polygon, double eaveZ)
+    private static void AppendFlatRoof(List<MeshTriangle> triangles, LocalPolygon polygon, double eaveZ, double textureScale)
     {
         var factory = GeometryFactory.Default;
         var shell = factory.CreateLinearRing(ClosedCoordinates(polygon.Outer.Points, counterClockwise: true));
@@ -697,7 +706,8 @@ public static class GeneratedBuildingBuilder
                 coordinates[1].Y,
                 coordinates[2].X,
                 coordinates[2].Y,
-                eaveZ);
+                eaveZ,
+                textureScale);
         }
     }
 
@@ -709,7 +719,8 @@ public static class GeneratedBuildingBuilder
         double by,
         double cx,
         double cy,
-        double z)
+        double z,
+        double textureScale)
     {
         var crossZ = ((bx - ax) * (cy - ay)) - ((by - ay) * (cx - ax));
 
@@ -725,9 +736,9 @@ public static class GeneratedBuildingBuilder
         }
 
         triangles.Add(new MeshTriangle(
-            new BuildingVertex(ax, ay, z, 0d, 0d, 1d),
-            new BuildingVertex(bx, by, z, 0d, 0d, 1d),
-            new BuildingVertex(cx, cy, z, 0d, 0d, 1d)));
+            new BuildingVertex(ax, ay, z, 0d, 0d, 1d, ax * textureScale, ay * textureScale),
+            new BuildingVertex(bx, by, z, 0d, 0d, 1d, bx * textureScale, by * textureScale),
+            new BuildingVertex(cx, cy, z, 0d, 0d, 1d, cx * textureScale, cy * textureScale)));
     }
 
     private static Coordinate[] ClosedCoordinates(LocalPoint[] points, bool counterClockwise)
@@ -748,7 +759,9 @@ public static class GeneratedBuildingBuilder
         List<MeshTriangle> roofTriangles,
         List<MeshTriangle> wallTriangles,
         LocalPolygon polygon,
-        double eaveZ)
+        double eaveZ,
+        double roofTextureScale,
+        double wallTextureScale)
     {
         var hull = StripCollinear(UniqueRingVertices(polygon.Outer.Points));
 
@@ -818,7 +831,7 @@ public static class GeneratedBuildingBuilder
         // A convex footprint crosses the ridge line exactly twice; anything else is kept closed as a flat roof.
         if (ridgeIndices.Count != 2)
         {
-            AppendFlatRoof(roofTriangles, polygon, eaveZ);
+            AppendFlatRoof(roofTriangles, polygon, eaveZ, roofTextureScale);
             return;
         }
 
@@ -833,8 +846,8 @@ public static class GeneratedBuildingBuilder
             (chainA, chainB) = (chainB, chainA);
         }
 
-        AppendChainRoof(roofTriangles, chainA, eaveZ, ridgeZ);
-        AppendChainRoof(roofTriangles, chainB, eaveZ, ridgeZ);
+        AppendChainRoof(roofTriangles, chainA, eaveZ, ridgeZ, roofTextureScale);
+        AppendChainRoof(roofTriangles, chainB, eaveZ, ridgeZ, roofTextureScale);
 
         var orderedGableEnds = gableEnds
             .OrderBy(gable => ((gable.Apex.X - centroid.X) * axis.X) + ((gable.Apex.Y - centroid.Y) * axis.Y))
@@ -853,7 +866,8 @@ public static class GeneratedBuildingBuilder
                 closingEdge ? p : q,
                 eaveZ,
                 ridgeZ,
-                centroid);
+                centroid,
+                wallTextureScale);
         }
     }
 
@@ -871,7 +885,7 @@ public static class GeneratedBuildingBuilder
     }
 
     // Chain is [ridge, eave..., ridge]; the eave run is fanned from the far ridge node.
-    private static void AppendChainRoof(List<MeshTriangle> triangles, List<RoofNode> chain, double eaveZ, double ridgeZ)
+    private static void AppendChainRoof(List<MeshTriangle> triangles, List<RoofNode> chain, double eaveZ, double ridgeZ, double textureScale)
     {
         var start = chain[0];
         var end = chain[^1];
@@ -884,10 +898,10 @@ public static class GeneratedBuildingBuilder
 
         for (var index = eaveSteps - 1; index >= 1; index--)
         {
-            AppendUpwardTriangle(triangles, At(chain[index].Point, eaveZ), At(chain[index + 1].Point, eaveZ), At(end.Point, ridgeZ));
+            AppendUpwardTriangle(triangles, At(chain[index].Point, eaveZ, textureScale), At(chain[index + 1].Point, eaveZ, textureScale), At(end.Point, ridgeZ, textureScale));
         }
 
-        AppendUpwardTriangle(triangles, At(chain[1].Point, eaveZ), At(end.Point, ridgeZ), At(start.Point, ridgeZ));
+        AppendUpwardTriangle(triangles, At(chain[1].Point, eaveZ, textureScale), At(end.Point, ridgeZ, textureScale), At(start.Point, ridgeZ, textureScale));
     }
 
     private static void AppendGableEndTriangle(
@@ -897,11 +911,18 @@ public static class GeneratedBuildingBuilder
         LocalPoint end,
         double eaveZ,
         double ridgeZ,
-        LocalPoint centroid)
+        LocalPoint centroid,
+        double textureScale)
     {
-        var a = new BuildingVertex(start.X, start.Y, eaveZ, 0d, 0d, 0d);
-        var b = new BuildingVertex(apex.X, apex.Y, ridgeZ, 0d, 0d, 0d);
-        var c = new BuildingVertex(end.X, end.Y, eaveZ, 0d, 0d, 0d);
+        var dx = end.X - start.X;
+        var dy = end.Y - start.Y;
+        var edgeLength = Math.Sqrt((dx * dx) + (dy * dy));
+        var dirX = dx / edgeLength;
+        var dirY = dy / edgeLength;
+        BuildingVertex Vertex(LocalPoint point, double z) => new(point.X, point.Y, z, 0d, 0d, 0d, (((point.X - start.X) * dirX) + ((point.Y - start.Y) * dirY)) * textureScale, (z - eaveZ) * textureScale);
+        var a = Vertex(start, eaveZ);
+        var b = Vertex(apex, ridgeZ);
+        var c = Vertex(end, eaveZ);
         var cross = Cross3(a, b, c);
         var lengthSquared = (cross.X * cross.X) + (cross.Y * cross.Y) + (cross.Z * cross.Z);
 
@@ -950,10 +971,10 @@ public static class GeneratedBuildingBuilder
             WithNormal(c, cross.X * scale, cross.Y * scale, cross.Z * scale)));
     }
 
-    private static BuildingVertex At(LocalPoint point, double z) => new(point.X, point.Y, z, 0d, 0d, 0d);
+    private static BuildingVertex At(LocalPoint point, double z, double textureScale) => new(point.X, point.Y, z, 0d, 0d, 0d, point.X * textureScale, point.Y * textureScale);
 
     private static BuildingVertex WithNormal(BuildingVertex vertex, double normalX, double normalY, double normalZ) =>
-        new(vertex.X, vertex.Y, vertex.Z, normalX, normalY, normalZ);
+        new(vertex.X, vertex.Y, vertex.Z, normalX, normalY, normalZ, vertex.U, vertex.V);
 
     private static (double X, double Y, double Z) Cross3(BuildingVertex a, BuildingVertex b, BuildingVertex c)
     {

@@ -24,6 +24,40 @@ public sealed class MapInterchangeBuildingValidationTests
     }
 
     [Fact]
+    public void BuildingTextures_AreValidated()
+    {
+        var file = new BuildingTextureFile("surface", "buildings/textures/surface", "rgba8", 1, 1, [1, 2, 3, 4]);
+        var binding = new BuildingTextureBinding(0, "surface", 2.5);
+        var basic = BuildLayer();
+        var valid = new BuildingLayerSet(basic.Buildings, basic.MeshChunks, new BuildingTextureSet([file], [binding]));
+        Assert.Empty(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), valid)));
+
+        Assert.Contains(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), WithTextures(valid, [binding with { Texture = "missing" }], [file]))), diagnostic => diagnostic.Code == MapInterchangeDiagnostic.BuildingLayer);
+        Assert.Contains(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), WithTextures(valid, [binding, binding], [file]))), diagnostic => diagnostic.Code == MapInterchangeDiagnostic.BuildingLayer);
+        Assert.Contains(MapInterchangeValidator.Validate(WithLayer(BuildValidModel(), WithTextures(valid, [binding], [file with { Bytes = [1] }]))), diagnostic => diagnostic.Code == MapInterchangeDiagnostic.BuildingLayer);
+    }
+
+    private static BuildingLayerSet WithTextures(BuildingLayerSet layer, IReadOnlyList<BuildingTextureBinding> bindings, IReadOnlyList<BuildingTextureFile> files) =>
+        new(layer.Buildings, layer.MeshChunks, new BuildingTextureSet(files, bindings));
+
+    [Fact]
+    public void MeshSegment_NonFiniteTextureCoordinate_IsRejected()
+    {
+        var valid = WithLayer(BuildValidModel(), BuildLayer());
+        Assert.Empty(MapInterchangeValidator.Validate(valid));
+
+        var segment = BuildSegment(vertices:
+        [
+            new BuildingVertex(0, 0, 0, 0, 0, 1, double.NaN, 0),
+            Vertex(10, 0, 0),
+            Vertex(10, 8, 5),
+        ]);
+        var diagnostics = MapInterchangeValidator.Validate(WithSegment(segment));
+
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Message.Contains("texture coordinate", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void NullBuildingLayerIsSkipped()
     {
         Assert.Null(BuildValidModel().Buildings);
@@ -312,8 +346,8 @@ public sealed class MapInterchangeBuildingValidationTests
         attributes["building"] = "mutated";
 
         Assert.Empty(MapInterchangeValidator.Validate(model));
-        Assert.Equal(1, model.Buildings!.Buildings.Count);
-        Assert.Equal(1, model.Buildings.MeshChunks.Count);
+        Assert.Single(model.Buildings!.Buildings);
+        Assert.Single(model.Buildings.MeshChunks);
         Assert.Equal("yes", model.Buildings.Buildings[0].Attributes["building"]);
     }
 

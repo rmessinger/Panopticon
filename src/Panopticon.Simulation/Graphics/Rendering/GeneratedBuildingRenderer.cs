@@ -4,11 +4,13 @@ using System.IO;
 using System.Numerics;
 using Panopticon.Content;
 using Panopticon.Content.Importing.Maps;
+using Panopticon.Content.Importing.MapSources;
 using Panopticon.Graphics.Shaders;
 using Panopticon.Mathematics;
 using Panopticon.Rendering;
 using Panopticon.Utilities.Extensions;
 using Veldrid;
+using Veldrid.ImageSharp;
 
 namespace Panopticon.Graphics.Rendering;
 
@@ -21,16 +23,31 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
     private const int MaxVerticesPerSegment = ushort.MaxValue;
 
     private readonly List<Segment> _segments = new();
+
+    private GeneratedBuildingTextureLibrary _textures;
     private RenderPipeline _pipeline;
 
     // Test-only observation point: fires once per created segment with every owned handle so
     // lifecycle tests can verify disposal and inject failures without reflection; null by default.
     internal static Action<IReadOnlyList<IDisposable>> TestSegmentHandlesCreated;
+    // Test-only observation point: fires once per created GPU texture so lifecycle tests can
+    // verify disposal; null by default.
+    internal static Action<Texture> TestTextureCreated;
+    internal int BoundTextureCount => _textures.Count;
 
-    internal GeneratedBuildingRenderer(GraphicsLoadContext loadContext, IReadOnlyList<BuildingMeshChunk> meshChunks)
+    internal GeneratedBuildingRenderer(GraphicsLoadContext loadContext, BuildingLayerSet buildings)
+        : this(loadContext, RuntimeBridge.MaterializeBuildingMeshes(buildings), buildings.Textures)
+    {
+    }
+
+    internal GeneratedBuildingRenderer(
+        GraphicsLoadContext loadContext,
+        IReadOnlyList<BuildingMeshChunk> meshChunks,
+        BuildingTextureSet textures = null)
     {
         try
         {
+            _textures = AddDisposable(new GeneratedBuildingTextureLibrary(loadContext, textures));
             foreach (var chunk in meshChunks)
             {
                 foreach (var segment in chunk.Segments)
@@ -103,6 +120,7 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
         var graphicsDevice = loadContext.GraphicsDevice;
 
         var vertices = new MeshShaderResources.MeshVertex.Basic[segment.Vertices.Count];
+        var texCoords = new MeshShaderResources.MeshVertex.TexCoords[vertices.Length];
         for (var i = 0; i < vertices.Length; i++)
         {
             var vertex = segment.Vertices[i];
@@ -116,6 +134,11 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
                 Normal0 = normal,
                 Normal1 = normal,
                 BoneWeight0 = 1f,
+            };
+            texCoords[i] = new MeshShaderResources.MeshVertex.TexCoords
+            {
+                UV0 = new Vector2((float)vertex.U, (float)vertex.V),
+                UV1 = Vector2.Zero,
             };
         }
 
@@ -131,8 +154,6 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
 
             indices[i] = (ushort)index;
         }
-
-        var texCoords = new MeshShaderResources.MeshVertex.TexCoords[vertices.Length];
 
         var vertexBuffer = AddDisposable(graphicsDevice.CreateStaticBuffer(vertices, BufferUsage.VertexBuffer));
         var texCoordBuffer = AddDisposable(graphicsDevice.CreateStaticBuffer(texCoords, BufferUsage.VertexBuffer));
@@ -150,6 +171,7 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
         var renderItemConstantsPS = AddDisposable(new ConstantBuffer<MeshShaderResources.RenderItemConstantsPS>(
             graphicsDevice,
             "GeneratedBuilding.RenderItemConstantsPS"));
+        var hasTexture = _textures.TryGet(segment.MaterialVariant, out var boundMaterial);
         renderItemConstantsPS.Value = new MeshShaderResources.RenderItemConstantsPS
         {
             HouseColor = Vector3.One,
@@ -165,7 +187,7 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
             loadContext.StandardGraphicsResources.GetNullStructuredBuffer(64),
             renderItemConstantsPS));
 
-        var material = CreateForwardMaterial(loadContext, segment.MaterialVariant);
+        var material = hasTexture ? boundMaterial : CreateForwardMaterial(loadContext, segment.MaterialVariant);
 
         TestSegmentHandlesCreated?.Invoke([vertexBuffer, texCoordBuffer, indexBuffer, renderItemConstantsVS, renderItemConstantsPS, resourceSet]);
 
@@ -186,7 +208,7 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
             });
     }
 
-    private static Material CreateForwardMaterial(GraphicsLoadContext loadContext, int materialVariant)
+    internal static Material CreateForwardMaterial(GraphicsLoadContext loadContext, int materialVariant)
     {
         var diffuse = GeneratedBuildingPalette.ColorFor(materialVariant);
         var nullTexture = loadContext.StandardGraphicsResources.NullTexture;
@@ -225,6 +247,33 @@ public sealed class GeneratedBuildingRenderer : DisposableBase
             constants,
             nullTexture,
             nullTexture);
+    }
+
+    // Textured surfaces use the engine's object lighting, with ambient equal to diffuse, like imported models.
+    internal static FixedFunctionShaderResources.MaterialConstantsType TexturedMaterialConstants()
+    {
+        return new FixedFunctionShaderResources.MaterialConstantsType
+        {
+            NumTextureStages = 1,
+            Material = new FixedFunctionShaderResources.VertexMaterial
+            {
+                Ambient = Vector3.One,
+                Diffuse = Vector3.One,
+                Specular = Vector3.Zero,
+                Emissive = Vector3.Zero,
+                Shininess = 0f,
+                Opacity = 1f,
+            },
+            Shading = new FixedFunctionShaderResources.ShadingConfiguration
+            {
+                DiffuseLightingType = FixedFunctionShaderResources.DiffuseLightingType.Modulate,
+                SpecularEnabled = false,
+                TexturingEnabled = true,
+                SecondaryTextureColorBlend = FixedFunctionShaderResources.SecondaryTextureBlend.Disable,
+                SecondaryTextureAlphaBlend = FixedFunctionShaderResources.SecondaryTextureBlend.Disable,
+                AlphaTest = false,
+            },
+        };
     }
 
     private readonly record struct Segment(

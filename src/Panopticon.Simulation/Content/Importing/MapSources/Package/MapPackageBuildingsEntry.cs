@@ -10,4 +10,6 @@ public sealed record MapPackageBuildingsEntry(
     long ByteLength,
     string Sha256,
     int BuildingCount,
-    IReadOnlyList<MapPackageBuildingMeshEntry> MeshChunks);
+    IReadOnlyList<MapPackageBuildingMeshEntry> MeshChunks,
+    IReadOnlyList<MapPackageBuildingTextureEntry>? Textures = null,
+    IReadOnlyList<MapPackageBuildingTextureBinding>? TextureBindings = null);
