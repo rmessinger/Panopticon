@@ -76,6 +76,10 @@ public class Navigation
     // going through a full path request.
     internal Node GetNodeAt(Vector3 position) => GetClosestNode(_graph, position);
 
+    // WP1175: bit-identical mapping to what GetNodeAt truncates, so smoothing walks the true
+    // lattice segment between live positions.
+    internal Vector2 GetLatticePosition(Vector2 worldPosition) => _heightMap.GetHeightMapPosition(new Vector3(worldPosition, 0f));
+
     internal Vector3 GetNodeWorldPosition(Node node)
     {
         var pos = GetNodePosition(node);
