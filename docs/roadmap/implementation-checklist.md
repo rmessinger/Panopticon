@@ -1216,7 +1216,7 @@ non-physical objects do not receive bodies.
     [deep dive](deep-dives/f1-f3-terrain-deformation.md#54-excavation-and-ejecta).
   - AC: each crater that changes a height plays the stock `MortarDebris` and `MortarDust` particle
     systems once at the crater centre on the deformed surface; the burst scales by
-    `clamp(radius / 15 m, 0.5, 2)` on particle size, size growth, and emission velocity with the
+    `clamp(radius / 30 m, 0.25, 1)` on particle size, size growth, and emission velocity with the
     stock burst count; a missing template creates no system and raises no exception; headless and
     mocked hosts create no system; the burst holds no simulation state and draws no logic random
     numbers, so same-seed runs are unchanged. See the

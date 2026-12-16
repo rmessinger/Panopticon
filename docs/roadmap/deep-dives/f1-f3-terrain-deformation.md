@@ -375,9 +375,9 @@ written to saves, so a system restored from a save plays at scale 1 for its rema
 |---|---|
 | `DebrisTemplateName` | `MortarDebris` |
 | `DustTemplateName` | `MortarDust` |
-| `ReferenceRadius` | 15 m (the stock MortarDebris burst is sized for about this scorch blast) |
-| `MinScale` | 0.5 |
-| `MaxScale` | 2.0 |
+| `ReferenceRadius` | 30 m (twice the scorch blast the stock MortarDebris burst is sized for; at 15 m the burst read too large over craters) |
+| `MinScale` | 0.25 |
+| `MaxScale` | 1.0 |
 
 ## 6. Decisions and source tickets
 
