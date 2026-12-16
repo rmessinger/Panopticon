@@ -280,7 +280,7 @@ public sealed class TerrainDeformationLayerExposureTests
         return MathF.Sqrt((dx * dx) + (dy * dy));
     }
 
-    private static TerrainDeformationLayer ApplyToFreshLayer(params TerrainDeformationStamp[] stamps) => ApplyToFreshLayer(null, stamps);
+    private static TerrainDeformationLayer ApplyToFreshLayer(params TerrainDeformationStamp[] stamps) => ApplyToFreshLayer(TerrainExcavationRules.Default, stamps);
 
     private static TerrainDeformationLayer ApplyToFreshLayer(TerrainExcavationRules rules, params TerrainDeformationStamp[] stamps)
     {
