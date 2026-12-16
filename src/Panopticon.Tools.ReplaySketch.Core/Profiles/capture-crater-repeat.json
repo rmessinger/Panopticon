@@ -15,8 +15,8 @@
     { "Id": "usa", "Side": "FactionAmerica", "Name": "USA" }
   ],
   "Actors": [
-    { "Id": "ranger", "Definition": "AmericaInfantryRanger", "Owner": "usa", "X": 252, "Y": 192, "FacingDegrees": 0 },
-    { "Id": "humvee", "Definition": "AmericaVehicleHumvee", "Owner": "usa", "X": 258, "Y": 202, "FacingDegrees": 90 }
+    { "Id": "ranger", "Definition": "AmericaInfantryRanger", "Owner": "usa", "X": 212, "Y": 146, "FacingDegrees": 0 },
+    { "Id": "humvee", "Definition": "AmericaVehicleHumvee", "Owner": "usa", "X": 198, "Y": 144, "FacingDegrees": 90 }
   ],
   "Scorches": [],
   "Craters": [
@@ -26,9 +26,9 @@
   ],
   "Camera": {
     "Mode": "Explicit",
-    "LookAt": { "X": 228, "Y": 200, "Z": 0 },
-    "Height": 45,
-    "PitchDegrees": 25
+    "LookAt": { "X": 205, "Y": 150, "Z": 0 },
+    "Height": 34,
+    "PitchDegrees": 10
   },
   "Commands": [],
   "Expectations": []
