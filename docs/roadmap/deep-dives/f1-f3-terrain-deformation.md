@@ -350,6 +350,35 @@ Units are not moved to the new surface. Units over a bowl keep their height and 
 are partly buried until knock-back exists. Knock-back of units standing inside the crater radius,
 scaled by the strength of the weapon, is a follow-up outside Track F.
 
+### 5.5 Crater ejecta burst
+
+`CraterEjectaBurst` subscribes to `TerrainLogic.CraterApplied`, the stamp-level event raised last by
+`ApplyDeformation`, after heights, normals, and the exposure mask are updated. Weapon craters and
+scripted stamps play alike. Weapon detonation FX (the scorch decal through G11) are unchanged. The
+burst is created in the `Scene3D` constructor after `ParticleSystemManager`.
+
+For each stamp, the burst looks up the stock `MortarDebris` and `MortarDust` templates by name
+through `AssetStore.FXParticleSystemTemplates`. A missing template (mods, other games) is skipped
+silently; shipped INI is not edited. Both systems are created at the crater centre at the deformed
+surface height (`HeightMap.GetHeight` at the stamp centre) through `ParticleSystemManager.Create`.
+The scale is `clamp(radius / ReferenceRadius, MinScale, MaxScale)`, applied as a per-instance
+`ParticleSystem.BurstScale` multiplier on particle size, size growth rate, and emission velocity.
+Burst count, lifetime, gravity, drift, and damping stay stock, and the shared template is never
+changed.
+
+The burst holds no simulation state and draws no logic random numbers. Particle randomness comes
+from the engine's particle generator, so same-seed runs are unchanged. `ParticleSystemManager`
+exists only with a `Scene3D`, so mocked and headless hosts create no system. The scale is not
+written to saves, so a system restored from a save plays at scale 1 for its remaining life.
+
+| Rule | Default |
+|---|---|
+| `DebrisTemplateName` | `MortarDebris` |
+| `DustTemplateName` | `MortarDust` |
+| `ReferenceRadius` | 15 m (the stock MortarDebris burst is sized for about this scorch blast) |
+| `MinScale` | 0.5 |
+| `MaxScale` | 2.0 |
+
 ## 6. Decisions and source tickets
 
 Decisions are recorded in [open-questions.md](../open-questions.md) under "Terrain deformation
@@ -368,6 +397,7 @@ and ejecta".
 | F3 | 1174 | Crater dirt exposure mask: layer mask, whole-map exposure texture, terrain and road shader dirt, installed tests | 1168 |
 | F3 | 1179 | Excavation accumulation with `CompositionExponent`, ejecta deposit with exact volume balance, `ITerrainDepositFilter`, exposure over ejecta | 1174 |
 | F3 | 1180 | `CraterDepositFilter` for structures, bridge decks, and water; ejecta bounds in `HeightsChanged`; rim evidence | 1179 |
+| F3 | 1181 | `CraterEjectaBurst`: stock `MortarDebris` and `MortarDust` at each new crater's centre, per-instance radius scaling | 1174 |
 
 ## Architecture Diagrams
 
@@ -669,6 +699,17 @@ classDiagram
     class ITerrainDepositFilter {
         <<F3>>
     }
+    class CraterEjectaBurst {
+        <<F3>>
+        +OnCraterApplied(TerrainDeformationStamp)
+    }
+    class CraterEjectaBurstSettings {
+        <<F3>>
+        +ScaleFor(radius) float
+    }
+    class ParticleSystem {
+        +BurstScale float +new
+    }
     ITerrainDepositFilter <|.. CraterDepositFilter
     CraterNugget ..> CraterDepositFilter : structures, bridges, water
     WeaponTemplate o-- WeaponEffectNugget
@@ -681,6 +722,9 @@ classDiagram
     CraterNugget ..> TerrainLogic : ApplyDeformation
     TerrainLogic ..> Terrain : ExposureChanged
     Terrain ..> TerrainDeformationLayer : CopyExposure
+    TerrainLogic ..> CraterEjectaBurst : CraterApplied
+    CraterEjectaBurst ..> CraterEjectaBurstSettings : ScaleFor
+    CraterEjectaBurst ..> ParticleSystem : Create at crater centre
 ```
 
 ### F3 sequence: projectile impact to crater
@@ -695,6 +739,7 @@ sequenceDiagram
     participant S as TerrainDeformationSettings
     participant TL as TerrainLogic
     participant T as Terrain
+    participant CEB as CraterEjectaBurst
 
     B->>B: CheckForHit, Detonate
     B->>W: FireWarhead: SetTarget, Fire
@@ -707,6 +752,8 @@ sequenceDiagram
         CN->>TL: ApplyDeformation(stamp at blast centre)
         TL-->>T: ExposureChanged(texel rect)
         T->>T: UpdateTexture(exposure mask rect)
+        TL-->>CEB: CraterApplied(stamp)
+        CEB->>CEB: Create MortarDebris and MortarDust at the crater centre, scaled by radius
     else no crater
         Note over CN: non-explosive type, radius below one cell, air burst, bridge, water, or flag off
     end

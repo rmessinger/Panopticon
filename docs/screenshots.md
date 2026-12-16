@@ -286,6 +286,16 @@ the screen centre and measures its height from the ground there, so `LookAt` sit
 `Height` 34 with `PitchDegrees` 10 frames it (positive `PitchDegrees` tilts from the 37.5 degree
 default toward the horizon).
 
+Crater bursts: each new crater plays the stock `MortarDebris` and `MortarDust` systems at its
+centre (section 5.5 of the terrain deformation deep dive); debris lives 100 logic frames and dust
+150, so a burst needs about 150 frames to play out and later frames of the crater profiles now
+carry a brown haze. On `capture-weapon-crater.json` the first Scud missile lands near logic frame
+94 and the second near 412, and the missile's own fireball covers the view from about frame 98;
+the burst is clearest in frames 94 to 97, so copy the profile with `"CaptureStride": 1` and
+`"DurationFrames": 200` for the first impact. On `capture-terrain-crater.json` the 40 frames end
+nine frames after the last stamp; a copy with `"DurationFrames": 96` shows the bursts rising and
+merging, and the three 15 m stamps cover the view in haze from about frame 34 at this camera.
+
 Projectile-orientation profiles can use a `ProjectileOrientation` expectation to require a
 minimum local `+X` versus sampled-travel dot product and optional ascent or descent samples.
 Pass `--projectile-orientation` to draw travel in white and local `+X` in cyan. Reference

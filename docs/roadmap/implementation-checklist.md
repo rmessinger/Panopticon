@@ -1214,6 +1214,13 @@ non-physical objects do not receive bodies.
     share goes to the remaining vertices) and its share beyond the map edge is dropped; dirt
     exposure covers ejecta by thickness; units are not moved. See the
     [deep dive](deep-dives/f1-f3-terrain-deformation.md#54-excavation-and-ejecta).
+  - AC: each crater that changes a height plays the stock `MortarDebris` and `MortarDust` particle
+    systems once at the crater centre on the deformed surface; the burst scales by
+    `clamp(radius / 15 m, 0.5, 2)` on particle size, size growth, and emission velocity with the
+    stock burst count; a missing template creates no system and raises no exception; headless and
+    mocked hosts create no system; the burst holds no simulation state and draws no logic random
+    numbers, so same-seed runs are unchanged. See the
+    [deep dive](deep-dives/f1-f3-terrain-deformation.md#55-crater-ejecta-burst).
 - [ ] F4 Physics engine integration (pluggable rigid-body seam, headless-capable).
   - AC: a falling/stacking scene runs windowed and headless within the same authored bounds, and
     the B1 harness reports `Timestep` cost at 100/1k/10k bodies.
