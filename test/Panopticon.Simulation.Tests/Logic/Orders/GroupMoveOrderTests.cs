@@ -35,8 +35,7 @@ public class GroupMoveOrderTests : MockedGameTest
     {
         var game = new TestGame(SageGame.CncGenerals);
         var player = HierarchyTestPlayers.CreateAiPlayer(game);
-        // The cliff map's leader route chord now crosses an impassable cell, costing a fallback per follower (WP1175).
-        var (navigation, _, start, end) = CreateOpenNavigation();
+        var (navigation, _, start, end) = CreateNavigation();
 
         // Cluster eight units so every formation offset lands on a passable tile at the
         // destination found below; the leader (nearest to the destination) is unambiguous.
@@ -116,19 +115,6 @@ public class GroupMoveOrderTests : MockedGameTest
             Assert.True(targets.Count > 0);
             Assert.Equal(end, targets[^1]);
         }
-    }
-
-    private (NavigationClass Navigation, HeightMap HeightMap, Vector3 Start, Vector3 End) CreateOpenNavigation()
-    {
-        var tiles = Panopticon.Data.Map.BlendTileData.Create(16, 16);
-        var heightMap = new HeightMap(Panopticon.Data.Map.HeightMapData.Create(0, new ushort[16, 16]));
-        var navigation = new NavigationClass(tiles, heightMap);
-
-        var start = heightMap.GetPosition(1, 1);
-        var end = heightMap.GetPosition(14, 14);
-        Assert.True(navigation.IsPassable(start));
-        Assert.True(navigation.IsPassable(end));
-        return (navigation, heightMap, start, end);
     }
 
     private (NavigationClass Navigation, HeightMap HeightMap, Vector3 Start, Vector3 End) CreateNavigation()
