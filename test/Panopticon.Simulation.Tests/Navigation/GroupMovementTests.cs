@@ -142,44 +142,18 @@ public class GroupMovementTests : MockedGameTest
     [Fact, Trait("Category", "Roadmap")]
     public void SquadMove_BlockedFollowerLandsOnTheNearestPassableCell()
     {
-        var (navigation, heightMap, start, _) = CreateNavigation();
+        var tiles = BlendTileData.Create(16, 16);
+        var heightMap = new HeightMap(HeightMapData.Create(0, new ushort[16, 16]));
+        var navigation = new NavigationClass(tiles, heightMap);
 
-        // A one-tile diagonal formation offset: the follower sits exactly one tile diagonally
-        // from the leader, so its landing slot is the tile diagonally adjacent to the
-        // destination. The offset points away from the map's passable interior so the follower
-        // stays farther from matching destinations than the leader, keeping the leader
-        // unambiguous. The scan finds a destination whose slot is impassable while the
-        // destination itself stays passable.
-        var leader = NewUnit(start + Offset(1, 1));
-        var follower = NewUnit(leader.Translation + Offset(-10, -10));
-        var offset2D = Offset(-10, -10);
-
-        Vector3? blockedLanding = null;
-        var destination = Vector3.Zero;
-        for (var y = 2; blockedLanding is null && y < heightMap.Height - 1; y++)
-        {
-            for (var x = 2; blockedLanding is null && x < heightMap.Width - 1; x++)
-            {
-                var candidate = heightMap.GetPosition(x, y);
-                var landing = candidate + offset2D;
-                if (!navigation.IsPassable(candidate) || navigation.IsPassable(landing))
-                {
-                    continue;
-                }
-
-                var leaderDelta = leader.Translation - candidate;
-                var followerDelta = follower.Translation - candidate;
-                var leaderDistance = leaderDelta.X * leaderDelta.X + leaderDelta.Y * leaderDelta.Y;
-                var followerDistance = followerDelta.X * followerDelta.X + followerDelta.Y * followerDelta.Y;
-                if (followerDistance > leaderDistance)
-                {
-                    blockedLanding = landing;
-                    destination = candidate;
-                }
-            }
-        }
-
-        Assert.NotNull(blockedLanding);
+        // WP1175: the cliff map scenario's retrace leg now crosses an impassable cell, so the
+        // landing is exercised on clear terrain: one blocked cell, (9, 4), is the follower's
+        // formation slot at the passable destination (9, 5), with the leader nearest to it.
+        navigation.Graph.GetNode(9, 4).Passability = Passability.Impassable;
+        var leader = NewUnit(heightMap.GetPosition(2, 5));
+        var follower = NewUnit(heightMap.GetPosition(2, 4));
+        var destination = heightMap.GetPosition(9, 5);
+        Vector3? blockedLanding = heightMap.GetPosition(9, 4);
 
         var before = NavigationClass.PathRequestCount;
         var statsBefore = navigation.Statistics;
@@ -204,6 +178,33 @@ public class GroupMovementTests : MockedGameTest
         Assert.Equal(leader.AIUpdate.TargetPoints.Count, ai.TargetPoints.Count);
         Assert.True(navigation.IsPassable(ai.TargetPoints[^1]));
         Assert.NotEqual(blockedLanding.Value, ai.TargetPoints[^1]);
+    }
+
+    [Fact, Trait("Category", "Roadmap")]
+    public void SquadMove_RerouteLegCrossingABlockedCellFallsBackToOwnSearch()
+    {
+        var (navigation, _, start, end) = CreateNavigation();
+        // WP1175: the leader route on this map keeps the raw diagonal step (13,7)->(12,8) whose
+        // chord crosses impassable (12,7); the follower's offset slot is blocked so it takes the
+        // reroute branch, whose retrace leg fails the every-cell walk, so it pays for its own search.
+        var leader = NewUnit(start + Offset(1, 1));
+        var follower = NewUnit(start);
+
+        var before = NavigationClass.PathRequestCount;
+        var statsBefore = navigation.Statistics;
+
+        GroupMovement.MoveSquad(navigation, new List<GameObject> { leader, follower }, end);
+
+        Assert.Equal(before + 2, NavigationClass.PathRequestCount);
+
+        var stats = navigation.Statistics;
+        Assert.Equal(1, stats.ReroutedFollowers - statsBefore.ReroutedFollowers);
+        Assert.Equal(1, stats.FallbackFollowers - statsBefore.FallbackFollowers);
+        Assert.Equal(0, stats.LandedFollowers - statsBefore.LandedFollowers);
+
+        var ai = follower.AIUpdate;
+        Assert.True(ai.TargetPoints.Count > 0);
+        Assert.Equal(end, ai.TargetPoints[^1]);
     }
 
     [Fact, Trait("Category", "Roadmap")]
@@ -311,7 +312,10 @@ public class GroupMovementTests : MockedGameTest
     [Fact, Trait("Category", "Roadmap")]
     public void SquadMove_AsyncOrderPathsSubmitsAndAssignsOnDrain()
     {
-        var (navigation, _, start, end) = CreateNavigation();
+        // On the cliff map the leader route's raw diagonal step chord crosses an impassable cell,
+        // which sends both followers to their own searches (SquadMove_RerouteLegCrossingABlockedCellFallsBackToOwnSearch);
+        // the open grid keeps this test about the async drain.
+        var (navigation, _, start, end) = CreateOpenNavigation();
         navigation.Options.AsyncOrderPaths = true;
         var leader = NewUnit(start + Offset(1, 1));
         var followers = new List<GameObject>
