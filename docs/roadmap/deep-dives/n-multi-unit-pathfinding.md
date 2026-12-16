@@ -76,9 +76,11 @@ Authored against the 33.3 ms tick anchor. N0 confirms or revises them with measu
 - Generation-stamped scratch: `Node` carries a search generation, so visited checks compare an
   integer instead of hashing. Route and waypoint buffers become caller-supplied.
 - `NavigationRegions`: connected-region labels over the grid using exactly the neighbour rule of
-  `Node.GetAdjacentNodes` (8 neighbours, target-cell passability only). `UpdateAreaPassability`
-  marks labels dirty; the next query relabels. A request whose adjusted start and end sit in
-  different regions returns the same empty result as a failed search, without searching.
+  `Node.GetAdjacentNodes` (8 neighbours, each checked for target-cell passability, and a (+1,-1)
+  or (-1,+1) diagonal also needs the cell its chord lies in to be passable (WP1177)).
+  `UpdateAreaPassability` marks labels dirty; the next query relabels. A request whose adjusted
+  start and end sit in different regions returns the same empty result as a failed search,
+  without searching.
 - `PassabilitySnapshot`: workers copy a passability byte array keyed by a version that
   `UpdateAreaPassability` increments, and each worker reuses one search graph across requests.
   This replaces the per-tick `ClonePassability`.
