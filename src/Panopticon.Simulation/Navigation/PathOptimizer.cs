@@ -68,88 +68,104 @@ public static class PathOptimizer
             return false;
         }
 
-        return IsDirectLinePassable(startNode, endNode, navigation.Graph);
+        // WP1175: the callers pass live positions, so walk the true segment between them
+        // instead of the endpoint cells' corner points.
+        var startLattice = navigation.GetLatticePosition(start);
+        var endLattice = navigation.GetLatticePosition(end);
+        return CrossesOnlyPassableCells(navigation.Graph, startLattice.X, startLattice.Y, endLattice.X, endLattice.Y);
     }
 
     // WI-N7-02: shared with OffsetRouteValidator for offset retrace validation.
-    internal static bool IsDirectLinePassable(Node start, Node end, Graph graph)
+    internal static bool IsDirectLinePassable(Node start, Node end, Graph graph) =>
+        CrossesOnlyPassableCells(graph, start.X, start.Y, end.X, end.Y);
+
+    // WP1175: walks every cell the continuous segment crosses instead of rasterizing node
+    // centres. Cell membership follows the navigation lookup (HeightMap.GetTilePositionOrNull):
+    // cell (x, y) is the half-open square [x, x+1) x [y, y+1) over its lattice point, so the
+    // walk compares exact lattice-line crossings in double arithmetic (no division). The start
+    // cell stays exempt and the end cell is never reported as blocking, matching the caller
+    // contracts; off-graph cells are impassable.
+    private static bool CrossesOnlyPassableCells(Graph graph, double startX, double startY, double endX, double endY)
     {
-        // Use the Bresenham algorithm for line rasterization to
-        // determine which tiles we need to check:
-        // https://en.wikipedia.org/wiki/Bresenham%27s_line_algorithm
-
-        int x1 = start.X;
-        int y1 = start.Y;
-
-        int x2 = end.X;
-        int y2 = end.Y;
-
-        int dx = Math.Abs(x2 - x1);
-        int dy = Math.Abs(y2 - y1);
-
-        int distance = Math.Max(dx, dy);
-        int d, dInc1, dInc2;
-
-        int x, xInc1, xInc2;
-        int y, yInc1, yInc2;
-
-        if (dx >= dy)
+        var deltaX = endX - startX;
+        var deltaY = endY - startY;
+        if (deltaX == 0 && deltaY == 0)
         {
-            d = (2 * dy) - dx;
-            dInc1 = dy << 1;
-            dInc2 = (dy - dx) << 1;
-            xInc1 = 1;
-            xInc2 = 1;
-            yInc1 = 0;
-            yInc2 = 1;
-        }
-        else
-        {
-            d = (2 * dx) - dy;
-            dInc1 = dx << 1;
-            dInc2 = (dx - dy) << 1;
-            xInc1 = 0;
-            xInc2 = 1;
-            yInc1 = 1;
-            yInc2 = 1;
+            return true;
         }
 
-        if (x1 > x2)
+        // Both endpoints inside one cell: the cell square is convex, so the whole segment
+        // stays inside the exempt start and end cell.
+        if ((int)startX == (int)endX && (int)startY == (int)endY)
         {
-            xInc1 = -xInc1;
-            xInc2 = -xInc2;
+            return true;
         }
 
-        if (y1 > y2)
-        {
-            yInc1 = -yInc1;
-            yInc2 = -yInc2;
-        }
+        var stepX = deltaX > 0 ? 1 : deltaX < 0 ? -1 : 0;
+        var stepY = deltaY > 0 ? 1 : deltaY < 0 ? -1 : 0;
+        var lengthX = Math.Abs(deltaX);
+        var lengthY = Math.Abs(deltaY);
+        var endCellX = (int)endX;
+        var endCellY = (int)endY;
+        var cellX = (int)startX;
+        var cellY = (int)startY;
 
-        x = x1;
-        y = y1;
-
-        for (int i = 0; i < distance; i++)
+        while (true)
         {
-            if (d < 0)
+            var nextLineX = stepX > 0 ? cellX + 1 : cellX;
+            var nextLineY = stepY > 0 ? cellY + 1 : cellY;
+            var crossingX = stepX == 0 ? double.PositiveInfinity : Math.Abs(nextLineX - startX) * lengthY;
+            var crossingY = stepY == 0 ? double.PositiveInfinity : Math.Abs(nextLineY - startY) * lengthX;
+
+            if (crossingX < crossingY)
             {
-                d += dInc1;
-                x += xInc1;
-                y += yInc1;
+                cellX += stepX;
+            }
+            else if (crossingY < crossingX)
+            {
+                cellY += stepY;
             }
             else
             {
-                d += dInc2;
-                x += xInc2;
-                y += yInc2;
+                // Corner pass: the lookup puts a lattice corner in exactly one cell, its own,
+                // so the segment visits that cell and the one it enters next and nothing
+                // else. Cutting between two blocked diagonal neighbours therefore stays
+                // allowed, as it is for the search's diagonal moves. When the corner is the
+                // end cell the end point is that corner, so nothing is entered past it.
+                if (nextLineX == endCellX && nextLineY == endCellY)
+                {
+                    return true;
+                }
+
+                var enteredX = cellX + stepX;
+                var enteredY = cellY + stepY;
+
+                // The corner's own cell is a distinct cell only for mixed-sign directions;
+                // otherwise it is the cell being left (already checked or the exempt start
+                // cell) or the entered cell below.
+                var cornerIsDistinct = (nextLineX != cellX || nextLineY != cellY)
+                    && (nextLineX != enteredX || nextLineY != enteredY);
+                if (cornerIsDistinct && !IsCellPassable(graph, nextLineX, nextLineY))
+                {
+                    return false;
+                }
+
+                cellX = enteredX;
+                cellY = enteredY;
             }
 
-            if (!graph.GetNode(x, y).IsPassable)
+            if (cellX == endCellX && cellY == endCellY)
+            {
+                return true;
+            }
+
+            if (!IsCellPassable(graph, cellX, cellY))
             {
                 return false;
             }
         }
-
-        return true;
     }
+
+    private static bool IsCellPassable(Graph graph, int x, int y) =>
+        graph.TryGetNode(x, y, out var node) && node.IsPassable;
 }
