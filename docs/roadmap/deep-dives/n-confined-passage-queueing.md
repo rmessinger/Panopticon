@@ -21,9 +21,9 @@ Reactive jam resolution (wait, give way, local repath) is N8, in the
 Code facts (see the [grounding appendix](#appendix-grounding)):
 
 - Paths are point-sized. `Graph.Search` treats each cell as passable or not, and
-  `PathOptimizer.SmoothPath` removes nodes while a Bresenham line stays on passable cells. A
-  smoothed route through a gap therefore runs along the gap's corner cells, and every unit from
-  the same side aims at nearly the same corner point.
+  `PathOptimizer.SmoothPath` removes nodes while the segment between its endpoints crosses
+  passable cells only (WP1175). A smoothed route through a gap therefore runs along the gap's
+  corner cells, and every unit from the same side aims at nearly the same corner point.
 - Units do not know a passage exists. Nothing measures width along a route, and no code relates
   two units whose routes cross the same gap.
 - The only unit-unit interaction is the swept-footprint gate (clearance = both bounding radii +

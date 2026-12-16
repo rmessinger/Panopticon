@@ -7,9 +7,8 @@ namespace Panopticon.Navigation;
 
 /// <summary>
 /// Card WI-N7-02: detects formation-offset retrace routes that cross impassable cells even
-/// though the offset destination itself is passable. Segment walks use the same Bresenham line
-/// rule as <see cref="PathOptimizer"/> smoothing, which mirrors the search's diagonal
-/// movement.
+/// though the offset destination itself is passable. Segment walks use the same cell walk as
+/// <see cref="PathOptimizer"/> smoothing, every cell the segment crosses.
 /// </summary>
 internal static class OffsetRouteValidator
 {
