@@ -32,6 +32,8 @@ public sealed class ParticleSystem : RenderObject, IPersistableObject
     private readonly Func<Vector3> _getPresentationAnchor;
     private readonly Matrix4x4 _worldMatrix;
 
+    private readonly float _burstScale = 1f;
+
     private readonly FXParticleEmissionVelocityBase _velocityType;
     private readonly FXParticleEmissionVolumeBase _volumeType;
 
@@ -90,6 +92,17 @@ public sealed class ParticleSystem : RenderObject, IPersistableObject
 
     public int CurrentParticleCount { get; private set; }
 
+    /// <summary>Per-instance multiplier on emitted particle size, size growth, and emission velocity; the shared template is unchanged.</summary>
+    internal float BurstScale => _burstScale;
+
+    /// <summary>Translation of the fixed world matrix (zero for delegate-driven systems).</summary>
+    internal Vector3 EmitterPosition => _worldMatrix.Translation;
+
+    /// <summary>
+    /// Particle slots including dead ones; empty for systems that never emit (test use only).
+    /// </summary>
+    internal ReadOnlySpan<Particle> Particles => _particles is null ? ReadOnlySpan<Particle>.Empty : _particles;
+
     public override string DebugName { get; }
 
     public override MaterialPass MaterialPass { get; }
@@ -116,10 +129,12 @@ public sealed class ParticleSystem : RenderObject, IPersistableObject
     internal ParticleSystem(
         FXParticleSystemTemplate template,
         AssetLoadContext loadContext,
-        in Matrix4x4 worldMatrix)
+        in Matrix4x4 worldMatrix,
+        float burstScale = 1f)
         : this(template, loadContext)
     {
         _worldMatrix = worldMatrix;
+        _burstScale = burstScale;
     }
 
     private ParticleSystem(
@@ -360,7 +375,7 @@ public sealed class ParticleSystem : RenderObject, IPersistableObject
         {
             var ray = _volumeType.GetRay();
 
-            var velocity = _velocityType?.GetVelocity(ray.Direction, Template.EmissionVolume) ?? Vector3.Zero;
+            var velocity = (_velocityType?.GetVelocity(ray.Direction, Template.EmissionVolume) ?? Vector3.Zero) * _burstScale;
 
             // TODO: Look at Definition.Type == Streak, etc.
 
@@ -406,8 +421,8 @@ public sealed class ParticleSystem : RenderObject, IPersistableObject
         // so the value picked per particle here must be divided by 255 too.
         particle.ColorScale = Template.Colors.ColorScale.GetRandomFloat() / 255.0f;
 
-        particle.Size = startSize + Template.Size.GetRandomFloat();
-        particle.SizeRate = update.SizeRate.GetRandomFloat();
+        particle.Size = (startSize + Template.Size.GetRandomFloat()) * _burstScale;
+        particle.SizeRate = update.SizeRate.GetRandomFloat() * _burstScale;
         particle.SizeRateDamping = update.SizeRateDamping.GetRandomFloat();
 
         var physics = (FXParticleDefaultPhysics)Template.Physics;

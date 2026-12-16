@@ -8,6 +8,7 @@ using Panopticon.Content.Loaders;
 using Panopticon.Content.Util;
 using Panopticon.Data.Map;
 using Panopticon.DataStructures;
+using Panopticon.FX;
 using Panopticon.Graphics.Cameras;
 using Panopticon.Graphics.ParticleSystems;
 using Panopticon.Graphics.ProjectileStreams;
@@ -499,6 +500,14 @@ public sealed class Scene3D : DisposableBase, IScene3D
         }
 
         ParticleSystemManager = AddDisposable(new ParticleSystemManager(this, game.AssetStore.LoadContext));
+
+        AddDisposable(new CraterEjectaBurst(
+            game.TerrainLogic,
+            game.AssetStore.FXParticleSystemTemplates.GetByName,
+            (template, position, scale) => ParticleSystemManager.Create(
+                template,
+                Matrix4x4.CreateTranslation(position),
+                scale)));
 
         TracerManager = AddDisposable(new TracerManager(this, game.AssetStore.LoadContext));
 
