@@ -52,31 +52,42 @@ public class Node : FastPriorityQueueNode
 
     internal void GetAdjacentNodes(List<(Node, int)> adjacentNodes, Passability requiredPassability = Passability.Passable)
     {
-        foreach (var ((dx, dy), cost) in Neighbours)
+        foreach (var (step, chordCell, cost) in Neighbours)
         {
-            if (_graph.TryGetNode(X + dx, Y + dy, out var node) && node.Passability.HasFlag(requiredPassability))
+            // WP1177: a mixed-sign diagonal's chord runs through a third cell, so the search
+            // requires that cell to be passable, mirroring PathOptimizer.IsDirectLinePassable.
+            // Same-sign diagonals only touch their start and end cells and cardinals stay on
+            // one lattice line, so their (0,0) chord offset skips the extra check.
+            if (_graph.TryGetNode(X + step.X, Y + step.Y, out var node)
+                && node.Passability.HasFlag(requiredPassability)
+                && ChordCellPassable(X, Y, chordCell, requiredPassability))
             {
                 adjacentNodes.Add((node, cost));
             }
         }
     }
 
-    private static readonly ((int, int), int)[] Neighbours = {
+    private bool ChordCellPassable(int x, int y, (int X, int Y) chordCell, Passability requiredPassability) =>
+        chordCell == (0, 0)
+        || (_graph.TryGetNode(x + chordCell.X, y + chordCell.Y, out var node)
+            && node.Passability.HasFlag(requiredPassability));
+
+    private static readonly ((int X, int Y) Step, (int X, int Y) ChordCell, int Cost)[] Neighbours = {
         // Top
-        ((0, -1), CardinalDirCost),
+        ((0, -1), (0, 0), CardinalDirCost),
         // Top left
-        ((-1, -1), DiagonalDirCost),
+        ((-1, -1), (0, 0), DiagonalDirCost),
         // Left
-        ((-1, 0), CardinalDirCost),
-        // Bottom left
-        ((-1, 1), DiagonalDirCost),
+        ((-1, 0), (0, 0), CardinalDirCost),
+        // Bottom left: chord cell (X-1, Y)
+        ((-1, 1), (-1, 0), DiagonalDirCost),
         // Bottom
-        ((0, 1), CardinalDirCost),
+        ((0, 1), (0, 0), CardinalDirCost),
         // Bottom right
-        ((1, 1), DiagonalDirCost),
+        ((1, 1), (0, 0), DiagonalDirCost),
         // Right
-        ((1, 0), CardinalDirCost),
-        // Top right
-        ((1, -1), DiagonalDirCost)
+        ((1, 0), (0, 0), CardinalDirCost),
+        // Top right: chord cell (X, Y-1)
+        ((1, -1), (0, -1), DiagonalDirCost)
     };
 }
