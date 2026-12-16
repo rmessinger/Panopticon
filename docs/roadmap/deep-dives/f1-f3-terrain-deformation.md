@@ -116,7 +116,7 @@ Height with deltas applied is the target's own height query: `HeightMap.GetHeigh
 | Member | Use |
 |---|---|
 | `Apply(in TerrainDeformationStamp)` returning `TerrainDeformationResult(Rectangle LatticeBounds, int ChangedVertices)` | The only mutator. |
-| `GetDelta(int, int)`, `GetBaseHeight(int, int)` | Tests, F6 slope derivation, debugging. |
+| `GetDelta(int, int)`, `GetExcavation(int, int)`, `GetBaseHeight(int, int)` | Tests, F6 slope derivation, debugging. |
 | `Tiles`, `Version` | F7 persistence payload and change detection. |
 
 `TerrainLogic` owns the layer and is the simulation entry point:
@@ -257,8 +257,9 @@ Crater dirt is a per-texel exposure mask stored in the F1 deformation layer, not
 axis, about 0.76 m per texel, 4 KB per touched tile. Only tiles the disc intersects allocate a
 tile or a mask. `TerrainDeformationLayer.Apply` writes a soft disc of radius `1.2 * stamp.Radius`
 with a noisy edge. The edge noise comes from `TerrainNoise` (value noise seeded by the stamp
-centre), so it is stable for a given impact point and uses no logic random draws. Texels compose
-by max: order independent and idempotent. A stamp that changes no height writes no exposure. The
+centre), so it is stable for a given impact point and uses no logic random draws. Disc texels
+compose by max: order independent and idempotent. Ejecta exposure (section 5.4) follows deposit
+thickness, which depends on impact order. A stamp that changes no height writes no exposure. The
 read API is `GetExposure(texelX, texelY)` and `CopyExposure(bounds, destination)`;
 `TerrainDeformationResult.ExposureTexelBounds` is the changed texel rectangle.
 
@@ -291,7 +292,7 @@ steps per stamp:
 1. Excavate. Each vertex inside the radius updates `E` by the section 3.2 rule and is lowered to
    `base - E` if above it. The removed volume is the sum of the actual height drops, so ejecta from
    an earlier crater that fell into the bowl is dug out again, and a partly overlapping stamp
-   counts only its new part.
+   counts only its new part. A zero-depth stamp changes nothing.
 2. Deposit. The removed volume times `EjectaFactor` is spread over vertices between
    `RimInnerRadiusFactor * Radius` and `EjectaOuterRadiusFactor * Radius` that this stamp did not
    lower. Weight per vertex is `(Radius / r)^3` scaled by `1 + EdgeNoise * n`, where `n` is
@@ -311,8 +312,10 @@ steps per stamp:
 | `EjectaExposureThickness` | 0.25 m |
 
 Volume is balanced in layer units: centimetres of delta times lattice cell area. The deposit
-total is the rounded removed total times `EjectaFactor`, distributed by largest remainder so the
-integer sum is exact. A `HeightMap` target rounds to its elevation step (0.1905 m on 8-bit maps),
+total is `removed - round(removed x (1 - EjectaFactor))` centimetres, which equals the rounded
+removed total times `EjectaFactor` away from half-centimetre ties and keeps the layer-wide delta
+sum at exactly `-round(removed x (1 - EjectaFactor))`. Largest remainder distribution makes the
+integer sum exact. A `HeightMap` target rounds to its elevation step (0.1905 m on 8-bit maps),
 so thin outer ejecta is invisible there while the layer still records it.
 
 Deposit exclusions come from `ITerrainDepositFilter.CanDeposit(int x, int y)`, an optional
@@ -335,7 +338,9 @@ refresh over the rim. A 15 m crater changes heights over a 75 m wide square.
 
 The exposure mask (section 5.3) also covers ejecta: outside the bowl disc a texel takes
 `clamp(thickness / EjectaExposureThickness, 0, 1)`, where `thickness` is this stamp's deposit
-interpolated at the texel. Composition stays per-texel max.
+interpolated at the texel. Composition stays per-texel max. A texel takes the max of the disc
+value and the ejecta value, and the bilinear interpolation carries a thin tail up to about one
+cell beyond the ring.
 
 Slopes: a single default crater keeps the 27 degree lip slope of section 5.2 plus a rim of about
 a third of the depth. Repeat hits deepen a bowl toward `MaxExcavation` and can exceed the 45
@@ -411,6 +416,7 @@ classDiagram
         <<F1>>
         +Apply(TerrainDeformationStamp, ITerrainDepositFilter filter) TerrainDeformationResult
         +GetDelta(int x, int y) float
+        +GetExcavation(int x, int y) float
         +GetBaseHeight(int x, int y) float
         +GetExposure(int texelX, int texelY) byte
         +CopyExposure(Rectangle bounds, byte[] destination)

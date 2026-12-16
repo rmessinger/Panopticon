@@ -48,12 +48,22 @@ public sealed class TerrainLogicDeformationTests
             {
                 var r = Distance(x, y, stamp);
                 var expected = ExpectedHeight(data, stamp, x, y);
+                var height = logic.HeightMap.GetHeight(x, y);
 
-                Assert.InRange(logic.HeightMap.GetHeight(x, y), expected - step, expected + step);
-                Assert.InRange(
-                    logic.GetGroundHeight(x * HeightMap.HorizontalScale, y * HeightMap.HorizontalScale),
-                    expected - step,
-                    expected + step);
+                // Excavated vertices follow the profile. The float boundary of the disc can round to zero
+                // excavation and receive deposit instead, as can the whole ring out to the inclusive 2.5R reach.
+                if (logic.Deformation.GetExcavation(x, y) > 0 || r > (2.5f * Radius))
+                {
+                    Assert.InRange(height, expected - step, expected + step);
+                    Assert.InRange(
+                        logic.GetGroundHeight(x * HeightMap.HorizontalScale, y * HeightMap.HorizontalScale),
+                        expected - step,
+                        expected + step);
+                }
+                else
+                {
+                    Assert.True(height >= expected - step, $"Vertex ({x},{y}) was lowered below the base height.");
+                }
 
                 if (r < Radius)
                 {
@@ -63,6 +73,33 @@ public sealed class TerrainLogicDeformationTests
         }
 
         Assert.True(checkedVertices > 20);
+    }
+
+    [Fact]
+    public void RimVerticesRiseAboveBase()
+    {
+        var (logic, data) = Build(sixteenBit: false);
+        var stamp = Stamp();
+        var step = data.VerticalScale;
+
+        logic.ApplyDeformation(stamp);
+
+        var raised = 0;
+
+        for (var y = 0; y < RenderedLattice; y++)
+        {
+            for (var x = 0; x < RenderedLattice; x++)
+            {
+                var r = Distance(x, y, stamp);
+
+                if (r >= Radius && r < (1.2f * Radius) && logic.HeightMap.GetHeight(x, y) > (ExpectedHeight(data, stamp, x, y) + step))
+                {
+                    raised++;
+                }
+            }
+        }
+
+        Assert.True(raised > 0, "No rim vertex rose above the base height.");
     }
 
     [Theory]
@@ -169,7 +206,8 @@ public sealed class TerrainLogicDeformationTests
         logic.ApplyDeformation(stamp);
         Assert.Equal(1, raised);
 
-        logic.ApplyDeformation(stamp);
+        // A zero-depth stamp changes nothing, even with ejecta inside the disc.
+        logic.ApplyDeformation(new TerrainDeformationStamp(stamp.Center, Radius, 0f));
         Assert.Equal(1, raised);
 
         logic.ApplyDeformation(new TerrainDeformationStamp(new Vector2(-500f, -500f), Radius, Depth));

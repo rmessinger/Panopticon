@@ -156,13 +156,14 @@ public sealed class TerrainLogic : IPersistableObject
             HeightMap.Width,
             HeightMap.Height,
             HeightMap.HorizontalScale,
-            HeightMap.BorderWidth);
+            HeightMap.BorderWidth,
+            TerrainExcavationRules.Default);
     }
 
     public TerrainDeformationLayer Deformation { get; private set; }
 
     /// <summary>
-    /// Raised with the lattice bounds of changed vertices after each <see cref="ApplyDeformation"/> that changes a height.
+    /// Raised with the lattice bounds covering the ejecta extent after each <see cref="ApplyDeformation"/> that changes a height.
     /// </summary>
     public event Action<Rectangle> HeightsChanged;
 
@@ -173,13 +174,14 @@ public sealed class TerrainLogic : IPersistableObject
     public event Action<Rectangle> ExposureChanged;
 
     /// <summary>
-    /// Applies a crater stamp to the heightmap, refreshes normals once over the changed area, and raises
-    /// <see cref="HeightsChanged"/>, then <see cref="ExposureChanged"/> when the apply exposed dirt, only when
-    /// at least one vertex changed.
+    /// Applies a crater stamp to the heightmap, refreshes normals once over the changed area (the bounds cover the
+    /// ejecta extent), and raises <see cref="HeightsChanged"/>, then <see cref="ExposureChanged"/> when the apply
+    /// exposed dirt, only when at least one vertex changed. The optional <paramref name="filter"/> rejects vertices
+    /// from receiving ejecta.
     /// </summary>
-    public void ApplyDeformation(in TerrainDeformationStamp stamp)
+    public void ApplyDeformation(in TerrainDeformationStamp stamp, ITerrainDepositFilter filter = null)
     {
-        var result = Deformation.Apply(stamp);
+        var result = Deformation.Apply(stamp, filter);
 
         if (result.ChangedVertices == 0)
         {

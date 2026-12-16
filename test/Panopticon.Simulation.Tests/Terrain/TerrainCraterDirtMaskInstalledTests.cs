@@ -18,7 +18,7 @@ public sealed class TerrainCraterDirtMaskInstalledTests
     private const int CraterRadiusCells = 4;
 
     [GameFact(SageGame.CncGenerals)]
-    public void Crater_ExposesDirtInsideTheDirtRadiusOnly_AndAddsNoDecal()
+    public void Crater_ExposesDirtOverTheDiscAndEjecta_AndAddsNoDecal()
     {
         RunOnAlpineAssault(game =>
         {
@@ -52,8 +52,10 @@ public sealed class TerrainCraterDirtMaskInstalledTests
                     var angle = direction * MathF.PI / 4f;
                     var innerX = stamp.Center.X + (0.6f * dirtRadius * MathF.Cos(angle));
                     var innerY = stamp.Center.Y + (0.6f * dirtRadius * MathF.Sin(angle));
-                    var outerX = stamp.Center.X + (1.3f * dirtRadius * MathF.Cos(angle));
-                    var outerY = stamp.Center.Y + (1.3f * dirtRadius * MathF.Sin(angle));
+
+                    // Beyond the 2.5R ejecta ring and its interpolation tail the exposure is exactly 0.
+                    var outerX = stamp.Center.X + (2.6f * dirtRadius * MathF.Cos(angle));
+                    var outerY = stamp.Center.Y + (2.6f * dirtRadius * MathF.Sin(angle));
                     var innerTexelX = ExposureTexel(innerX, heightMap);
                     var innerTexelY = ExposureTexel(innerY, heightMap);
                     var outerTexelX = ExposureTexel(outerX, heightMap);
@@ -75,7 +77,8 @@ public sealed class TerrainCraterDirtMaskInstalledTests
                 Assert.Equal(0, terrain.Decals.Count);
                 Assert.Equal(version, terrain.Decals.Version);
 
-                game.TerrainLogic.ApplyDeformation(stamp);
+                // A repeated stamp deepens the crater and exposes more texels, so the no-change check uses a zero-depth stamp.
+                game.TerrainLogic.ApplyDeformation(new TerrainDeformationStamp(stamp.Center, stamp.Radius, 0f));
                 Assert.Equal(1, events);
                 Assert.Equal(1, terrain.ExposureUploadCount);
                 Assert.Equal(0, terrain.Decals.Count);

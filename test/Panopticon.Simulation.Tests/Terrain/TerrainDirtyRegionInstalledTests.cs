@@ -28,7 +28,7 @@ public sealed class TerrainDirtyRegionInstalledTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void Crater_RebuildsExactlyTheIntersectingPatchesOnFirstUpdate()
+    public void Crater_RebuildsTheIntersectingPatchesWithinBudget()
     {
         RunOnAlpineAssault(game =>
         {
@@ -41,17 +41,30 @@ public sealed class TerrainDirtyRegionInstalledTests
 
             var bounds = Assert.Single(changed);
             var expected = IndicesIntersecting(terrain, bounds);
-            Assert.InRange(expected.Length, 1, MaxRebuildsPerUpdate);
+            Assert.Equal(9, expected.Length);
 
-            var before = terrain.Patches.ToArray();
+            var rebuiltPerUpdate = new List<int>();
+            var pending = new HashSet<int>(expected);
             var rebuildsBefore = terrain.PatchRebuildCount;
 
-            terrain.Update(game.Scene3D.Waters, default, game.EffectiveGraphicsSettings);
+            for (var update = 0; update < 3 && terrain.DirtyRegionCount > 0; update++)
+            {
+                var before = terrain.Patches.ToArray();
 
-            var rebuilt = ChangedIndices(terrain, before);
-            Assert.Equal(expected, rebuilt);
-            Assert.Equal(expected.Length, terrain.PatchRebuildCount - rebuildsBefore);
+                terrain.Update(game.Scene3D.Waters, default, game.EffectiveGraphicsSettings);
+
+                var rebuilt = ChangedIndices(terrain, before);
+                rebuiltPerUpdate.Add(rebuilt.Length);
+                Assert.True(rebuilt.Length <= MaxRebuildsPerUpdate, $"Rebuilt {rebuilt.Length} patches in one update.");
+                Assert.All(rebuilt, index => Assert.Contains(index, pending));
+                pending.ExceptWith(rebuilt);
+            }
+
             Assert.Equal(0, terrain.DirtyRegionCount);
+            Assert.Empty(pending);
+            Assert.Equal(expected.Length, rebuiltPerUpdate.Sum());
+            Assert.Equal(expected.Length, terrain.PatchRebuildCount - rebuildsBefore);
+            _output.WriteLine($"Crater patch rebuilds per update: {string.Join(", ", rebuiltPerUpdate)}.");
         });
     }
 
