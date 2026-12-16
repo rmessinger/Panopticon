@@ -1181,7 +1181,8 @@ non-physical objects do not receive bodies.
 - [ ] F1 Terrain deformation data model (deltas layered on the chunked heightmap).
   - AC: with no renderer, a crater stamp applied through `TerrainDeformationLayer` lowers heights
     read back from both `RuntimeTerrainChunkStore` and `HeightMap` to the paraboloid profile within
-    one elevation step; overlapping and repeated stamps give the lower envelope in any order;
+    one elevation step; repeated stamps on one spot deepen it by the `CompositionExponent` rule
+    (1.41 and 1.73 times the single depth for the default 2) up to `MaxExcavation`;
     untouched tiles allocate nothing; `TerrainLogic.ApplyDeformation` raises one bounded
     `HeightsChanged` per changed stamp. See the
     [deep dive](deep-dives/f1-f3-terrain-deformation.md#3-f1-deformation-data-model).
@@ -1207,6 +1208,12 @@ non-physical objects do not receive bodies.
     roads fade out over the mask; craters add no decal, and a repeated stamp that changes no
     height changes nothing. See the
     [deep dive](deep-dives/f1-f3-terrain-deformation.md#53-crater-dirt-exposure-mask).
+  - AC: the volume a crater removes, times `EjectaFactor` (default 1.0), is deposited as rim and
+    ejecta between 0.85 and 2.5 times the radius with an exact integer centimetre balance in the
+    layer; ejecta is not deposited on structure footprints, generated bridge decks, or water (its
+    share goes to the remaining vertices) and its share beyond the map edge is dropped; dirt
+    exposure covers ejecta by thickness; units are not moved. See the
+    [deep dive](deep-dives/f1-f3-terrain-deformation.md#54-excavation-and-ejecta).
 - [ ] F4 Physics engine integration (pluggable rigid-body seam, headless-capable).
   - AC: a falling/stacking scene runs windowed and headless within the same authored bounds, and
     the B1 harness reports `Timestep` cost at 100/1k/10k bodies.
