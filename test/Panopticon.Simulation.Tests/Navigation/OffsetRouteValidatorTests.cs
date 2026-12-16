@@ -212,7 +212,7 @@ public class OffsetRouteValidatorTests : MockedGameTest
     {
         var navigation = CreateNavigation();
 
-        // The mid-route waypoint lands on the wall at (5, 6); the Bresenham segment walk skips
+        // The mid-route waypoint lands on the wall at (5, 6); the segment walk skips
         // segment endpoints, so only the waypoint check catches this route.
         var route = new List<Vector3> { World(8, 2), World(5, 6), World(1, 2) };
         Assert.False(navigation.Graph.GetNode(5, 6).IsPassable);
