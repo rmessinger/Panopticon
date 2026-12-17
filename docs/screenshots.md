@@ -57,7 +57,7 @@ image when referring to the latest screenshot.
 |---|---|
 | Real X server (`:0`) | Present, but agent shells cannot authenticate (`Xauthority` mismatch); windowed apps cannot use it |
 | `Xvfb` / `xvfb-run` | Available; virtual displays work for X clients |
-| GPU | AMD Radeon RX 7600 (RADV). Works for offscreen Vulkan (headless device creation). Cannot present under Xvfb (no DRI3) |
+| GPU | NVIDIA GeForce RTX 5060 Ti (NVIDIA ICD) as of 2026-12-17; works for offscreen Vulkan (headless device creation). The checked-in visual-regression goldens were captured on an AMD Radeon RX 7600 (RADV), so `VisualRegression` reports `HostMismatch` (exit 6) and skips the pixel comparison until goldens are recaptured on a reference host; a same-host before/after diff of its captures stands in |
 | OpenGL backend | Unusable: Veldrid.SPIRV's GLSL emitter crashes cross-compiling the `FixedFunction` shader (bundled native bug) |
 | llvmpipe / lavapipe | Software Vulkan ICD at `/usr/share/vulkan/icd.d/lvp_icd.json`; renders but never presents to Xvfb within usable time |
 | `ffmpeg` | Available; `x11grab` captures a virtual display to PNG |
@@ -305,6 +305,14 @@ profiles: `capture-projectile-orientation-shell.json`,
 
 Verify content before sharing: the manifest's target `Health` should fall across the sequence
 and a non-trivial number of frames should list a projectile.
+
+Stock particle-system evidence uses the same route: the profile triggers the effect through
+combat and its comment names the stock particle system. No command plays an FXList or particle
+system by name. `FX_DamageInfantryStruck` (a tank shell hitting infantry) plays
+`InfantryMortarDebris`, the sibling of `MortarDebris`. `MortarDebris` itself is only played by
+`WeaponFX_BattleshipTargetExplode`, whose sole emitter is the model-less
+`AmericaBattleshipBogusTarget`; `Drawable.GetWeaponFireFXBoneTransform` returns null for it and
+`FiringWeaponState` skips the fire FX, so that system cannot be captured through combat.
 
 ### Routing diagnostics
 
