@@ -4,6 +4,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -19,6 +20,9 @@ public static class MapPackageBuildingCodec
 
     /// <summary>Version 2 adds per-part meshRanges. Layers without ranges still serialize as version 1.</summary>
     public const int RangedDocumentVersion = 2;
+
+    /// <summary>Version 3 adds per-building structure objects. Layers without structure still serialize as version 2 or 1.</summary>
+    public const int StructuredDocumentVersion = 3;
 
     /// <summary>Version 1 stores position and normal in 24-byte vertices.</summary>
     public const int LegacyMeshFormatVersion = 1;
@@ -54,20 +58,84 @@ public static class MapPackageBuildingCodec
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    public static byte[] SerializeMetadata(IReadOnlyList<GeneratedBuilding> buildings)
+    /// <summary>
+    /// Serializes buildings.json. Layers with structure write version 3 and require the sidecar bytes from
+    /// <see cref="SerializeStructureSidecar"/>, which the document references by path, length, and SHA-256.
+    /// </summary>
+    public static byte[] SerializeMetadata(IReadOnlyList<GeneratedBuilding> buildings, byte[]? structureSidecar = null)
     {
         ArgumentNullException.ThrowIfNull(buildings);
         var hasRanges = buildings.Any(building => building.Parts.Any(part => part.MeshRanges is not null));
+        var hasStructure = buildings.Any(building => building.Structure is not null);
+        MapPackageBuildingStructureReference? reference = null;
+
+        if (hasStructure)
+        {
+            ArgumentNullException.ThrowIfNull(structureSidecar);
+            reference = new MapPackageBuildingStructureReference(MapPackageFormat.BuildingStructurePath, structureSidecar.Length, Sha256Hex(structureSidecar));
+        }
+
+        var version = hasStructure ? StructuredDocumentVersion : hasRanges ? RangedDocumentVersion : DocumentVersion;
         var document = new MapPackageBuildingDocument(
-            hasRanges ? RangedDocumentVersion : DocumentVersion,
-            buildings.Select(MapPackageGeneratedBuilding.FromModel).ToArray());
+            version,
+            buildings.Select(MapPackageGeneratedBuilding.FromModel).ToArray(),
+            reference);
         var json = JsonSerializer.Serialize(document, SerializerOptions).Replace("\r\n", "\n") + "\n";
         return Encoding.UTF8.GetBytes(json);
     }
 
-    public static IReadOnlyList<GeneratedBuilding> DeserializeMetadata(byte[] bytes)
+    /// <summary>Encodes the structure sidecar for the buildings that carry structure; null when none do.</summary>
+    public static byte[]? SerializeStructureSidecar(IReadOnlyList<GeneratedBuilding> buildings)
+    {
+        ArgumentNullException.ThrowIfNull(buildings);
+        return buildings.Any(building => building.Structure is not null)
+            ? MapPackageBuildingStructureSidecar.Encode(buildings)
+            : null;
+    }
+
+    /// <summary>Decodes buildings.json. Version 3 documents need the sidecar bytes, which must match the reference.</summary>
+    public static IReadOnlyList<GeneratedBuilding> DeserializeMetadata(byte[] bytes, byte[]? structureSidecar = null)
     {
         ArgumentNullException.ThrowIfNull(bytes);
+        var document = ParseDocument(bytes);
+        var structures = new BuildingStructure?[document.Buildings.Count];
+
+        if (document.Structure is { } reference)
+        {
+            if (structureSidecar is null)
+            {
+                throw new FormatException("Building metadata references a structure sidecar; its bytes are required.");
+            }
+
+            VerifyStructureReference(reference, structureSidecar);
+            var partIds = document.Buildings.Select(building => (IReadOnlyList<string>)building.Parts.Select(part => part.PartStableId).ToArray()).ToArray();
+            var decoded = MapPackageBuildingStructureSidecar.Decode(structureSidecar, partIds);
+
+            for (var index = 0; index < structures.Length; index++)
+            {
+                structures[index] = decoded[index];
+            }
+        }
+
+        try
+        {
+            return document.Buildings.Select((building, index) => building.ToModel(structures[index])).ToArray();
+        }
+        catch (ArgumentException ex)
+        {
+            throw new FormatException($"Building metadata JSON holds an invalid building: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>Returns the sidecar reference of a version 3 document, or null for versions 1 and 2.</summary>
+    public static MapPackageBuildingStructureReference? ReadStructureReference(byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        return ParseDocument(bytes).Structure;
+    }
+
+    private static MapPackageBuildingDocument ParseDocument(byte[] bytes)
+    {
         MapPackageBuildingDocument? document;
         try
         {
@@ -83,9 +151,9 @@ public static class MapPackageBuildingCodec
             throw new FormatException("Building metadata JSON is empty.");
         }
 
-        if (document.Version is not (DocumentVersion or RangedDocumentVersion))
+        if (document.Version is not (DocumentVersion or RangedDocumentVersion or StructuredDocumentVersion))
         {
-            throw new FormatException($"Building metadata document version {document.Version} is unsupported; expected {DocumentVersion} or {RangedDocumentVersion}.");
+            throw new FormatException($"Building metadata document version {document.Version} is unsupported; expected {DocumentVersion}, {RangedDocumentVersion} or {StructuredDocumentVersion}.");
         }
 
         if (document.Buildings is null)
@@ -99,15 +167,38 @@ public static class MapPackageBuildingCodec
             throw new FormatException($"Building metadata version {DocumentVersion} carries mesh ranges; ranges require version {RangedDocumentVersion}.");
         }
 
-        try
+        if (document.Version is not StructuredDocumentVersion && document.Structure is not null)
         {
-            return document.Buildings.Select(building => building.ToModel()).ToArray();
+            throw new FormatException($"Building metadata version {document.Version} carries a structure reference; structure requires version {StructuredDocumentVersion}.");
         }
-        catch (ArgumentException ex)
+
+        if (document.Structure is { } reference && !string.Equals(reference.Path, MapPackageFormat.BuildingStructurePath, StringComparison.Ordinal))
         {
-            throw new FormatException($"Building metadata JSON holds an invalid building: {ex.Message}", ex);
+            throw new FormatException($"Building structure path '{reference.Path}' must be '{MapPackageFormat.BuildingStructurePath}'.");
+        }
+
+        if (document.Buildings.Any(building => building is null))
+        {
+            throw new FormatException("Building metadata JSON holds a null building entry.");
+        }
+
+        return document;
+    }
+
+    private static void VerifyStructureReference(MapPackageBuildingStructureReference reference, byte[] sidecar)
+    {
+        if (sidecar.LongLength != reference.ByteLength)
+        {
+            throw new FormatException($"Building structure sidecar has {sidecar.Length} bytes; the metadata declares {reference.ByteLength}.");
+        }
+
+        if (!string.Equals(Sha256Hex(sidecar), reference.Sha256, StringComparison.Ordinal))
+        {
+            throw new FormatException("Building structure sidecar SHA-256 does not match the metadata reference.");
         }
     }
+
+    private static string Sha256Hex(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
     public static byte[] EncodeMesh(BuildingMeshChunk chunk) => EncodeMesh(chunk, includeTextureCoordinates: false);
 

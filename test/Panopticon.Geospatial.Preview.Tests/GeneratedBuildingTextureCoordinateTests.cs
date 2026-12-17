@@ -166,7 +166,7 @@ public sealed class GeneratedBuildingTextureCoordinateTests
         };
         PreviewPayloadFixture.CreatePayload(scratch.Root, features: features.ToList());
         using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
-        var result = GeneratedMapPackageConverter.Convert(reader, MapName, Path.Combine(scratch.Root, "package"), PreviewPayloadFixture.DefaultTextureMap());
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, Path.Combine(scratch.Root, "package"), PreviewPayloadFixture.DefaultTextureMap(), buildingStructures: false);
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         return (result.Model!.Buildings!, result.Model.Layout.GeospatialTransform!.MetersPerGameUnit);
     }

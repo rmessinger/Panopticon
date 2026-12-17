@@ -212,6 +212,7 @@ public sealed class LegacyMapPackageImporter
 
         MapPackageBuildingsEntry? buildingsEntry = null;
         byte[]? buildingMetadataBytes = null;
+        byte[]? buildingStructureBytes = null;
         var buildingMeshBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var buildingTextureBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
 
@@ -219,7 +220,8 @@ public sealed class LegacyMapPackageImporter
         {
             try
             {
-                buildingMetadataBytes = MapPackageBuildingCodec.SerializeMetadata(buildingLayer.Buildings);
+                buildingStructureBytes = MapPackageBuildingCodec.SerializeStructureSidecar(buildingLayer.Buildings);
+                buildingMetadataBytes = MapPackageBuildingCodec.SerializeMetadata(buildingLayer.Buildings, buildingStructureBytes);
                 var meshEntries = new List<MapPackageBuildingMeshEntry>(buildingLayer.MeshChunks.Count);
 
                 foreach (var meshChunk in buildingLayer.MeshChunks)
@@ -298,7 +300,8 @@ public sealed class LegacyMapPackageImporter
             vectorBytes,
             buildingMetadataBytes,
             buildingMeshBytes,
-            buildingTextureBytes);
+            buildingTextureBytes,
+            buildingStructureBytes);
 
         return MapPackageDirectoryWriter.Write(targetPackageRoot, manifest, payloadProvider);
     }
@@ -368,6 +371,7 @@ public sealed class LegacyMapPackageImporter
         private readonly byte[]? _buildingMetadata;
         private readonly IReadOnlyDictionary<string, byte[]> _buildingMeshes;
         private readonly IReadOnlyDictionary<string, byte[]> _buildingTextures;
+        private readonly byte[]? _buildingStructure;
 
         public InterchangePayloadProvider(
             Dictionary<(int X, int Y), Chunk> chunks,
@@ -376,7 +380,8 @@ public sealed class LegacyMapPackageImporter
             byte[]? vectorLayer = null,
             byte[]? buildingMetadata = null,
             IReadOnlyDictionary<string, byte[]>? buildingMeshes = null,
-            IReadOnlyDictionary<string, byte[]>? buildingTextures = null)
+            IReadOnlyDictionary<string, byte[]>? buildingTextures = null,
+            byte[]? buildingStructure = null)
         {
             _chunks = chunks;
             _retained = retained;
@@ -385,6 +390,7 @@ public sealed class LegacyMapPackageImporter
             _buildingMetadata = buildingMetadata;
             _buildingMeshes = buildingMeshes ?? new Dictionary<string, byte[]>(StringComparer.Ordinal);
             _buildingTextures = buildingTextures ?? new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            _buildingStructure = buildingStructure;
         }
 
         public float[] GetHeights(MapPackageLayerEntry entry)
@@ -430,6 +436,8 @@ public sealed class LegacyMapPackageImporter
         public byte[] GetVectorLayer(MapPackageVectorLayerEntry entry) => _vectorLayer ?? [];
 
         public byte[] GetBuildingMetadata(MapPackageBuildingsEntry entry) => _buildingMetadata ?? [];
+
+        public byte[] GetBuildingStructure() => _buildingStructure ?? [];
 
         public byte[] GetBuildingMesh(MapPackageBuildingMeshEntry entry) =>
             _buildingMeshes.TryGetValue(entry.Path, out var bytes) ? bytes : [];

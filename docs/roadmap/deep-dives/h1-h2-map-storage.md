@@ -586,7 +586,9 @@ The vector layer is an optional strict-JSON sidecar at `vectors/vector-features.
 
 ### Generated building layer
 
-The optional building layer is the `buildings/` entry. `buildings/buildings.json` (version 1) holds 1,676 building records (4,419,451 bytes, SHA-256 `f9c525b198de933cb0b0bd05697a194447f2bf91c0b7cbf66458694e0f599d2f`). The mesh is nine chunk files, `buildings/chunk-<x>-<y>.bin` for x and y from 0 to 2, in `pbm1` encoding, with 72 segments, 125,625 vertices, 125,625 indices, and 41,875 triangles in total. A package with this layer is version 3.
+The optional building layer is the `buildings/` entry. `buildings/buildings.json` holds the building records. Document version 1 carries no ranges. Version 2 adds per-part `meshRanges`, the triangle runs of each part inside its chunk segments. Version 3 adds a `structure` reference to the binary sidecar `buildings/structure.pbs` (PBS1), which holds each building's storeys, sections (mesh ranges as segment, first index, and count; mask cells as a four-bit mask), and elements (support ids as deltas, strengths). Section ids are composed from the part list at decode, not stored. A layer without structure writes version 2, and a layer without ranges writes version 1. The statistics below describe the version 1 layer measured at the time.
+
+The version 1 layer holds 1,676 building records (4,419,451 bytes, SHA-256 `f9c525b198de933cb0b0bd05697a194447f2bf91c0b7cbf66458694e0f599d2f`). The mesh is nine chunk files, `buildings/chunk-<x>-<y>.bin` for x and y from 0 to 2, in `pbm1` encoding, with 72 segments, 125,625 vertices, 125,625 indices, and 41,875 triangles in total. A package with this layer is version 3.
 
 Generation from the Sedan payload (`r2-03-footprints-payload-v2`) turns 1,679 source parts into 1,676 buildings, reported as GEO-PKG-013. Heights come from source attributes for 1,662 buildings and from the usage median for 14; 0 use the global median. Roofs are 569 gabled and 1,107 flat.
 

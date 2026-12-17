@@ -12,6 +12,7 @@ using Panopticon.Geospatial.Grid;
 using Panopticon.Geospatial.Interchange;
 using Panopticon.Geospatial.Payload.Models;
 using GeneratedFeature = Panopticon.Geospatial.Features.GeneratedFeature;
+using WallEdge = Panopticon.Geospatial.Preview.BuildingPartPartition.WallEdge;
 
 namespace Panopticon.Geospatial.Preview;
 
@@ -53,7 +54,8 @@ public static class GeneratedBuildingBuilder
         IReadOnlyList<GeneratedFeature> features,
         PayloadGridDefinition grid,
         IReadOnlyList<Chunk> chunks,
-        bool buildingKit = false)
+        bool buildingKit = false,
+        bool structures = true)
     {
         var conflicts = new List<GeneratedMapPackageNotice>();
         var parts = CollectParts(features, conflicts);
@@ -127,6 +129,7 @@ public static class GeneratedBuildingBuilder
 
             var baseZ = building.SupportMinZ - SinkGameUnits;
             var eaveZ = building.SupportMaxZ + building.HeightGameUnits;
+            var layout = new BuildingStoreyLayout(baseZ, eaveZ, transform.MetersPerGameUnit, transform.VerticalExaggeration);
             BuildingKitDetails? kit = null;
 
             if (kitTotals is not null)
@@ -152,6 +155,7 @@ public static class GeneratedBuildingBuilder
                 }
             }
 
+            var partitions = structures ? new BuildingPartPartition[localParts.Length] : null;
             var pendingParts = new List<PendingPart>(localParts.Length);
 
             for (var partIndex = 0; partIndex < localParts.Length; partIndex++)
@@ -169,11 +173,16 @@ public static class GeneratedBuildingBuilder
                 var (centroidX, centroidY) = FirstPolygonCentroid(localPart.Polygons);
                 var chunkX = ClampIndex(Math.Floor(centroidX / ChunkSpanGameUnits), grid.ChunksX - 1);
                 var chunkY = ClampIndex(Math.Floor(centroidY / ChunkSpanGameUnits), grid.ChunksY - 1);
-                var countsBefore = BucketCounts(chunkTriangles, chunkX, chunkY);
+                var triangles = new Dictionary<int, List<MeshTriangle>>();
 
                 try
                 {
-                    AppendPartTriangles(chunkTriangles, chunkX, chunkY, building, localPart, gabled, baseZ, eaveZ, transform.MetersPerGameUnit);
+                    if (partitions is not null)
+                    {
+                        partitions[partIndex] = new BuildingPartPartition(layout, FootprintGeometry(localPart.Polygons));
+                    }
+
+                    AppendPartTriangles(triangles, building, localPart, gabled, baseZ, eaveZ, transform.MetersPerGameUnit, partitions?[partIndex]);
                 }
                 catch (Exception ex)
                 {
@@ -186,13 +195,25 @@ public static class GeneratedBuildingBuilder
 
                 if (kit is not null)
                 {
-                    AppendPartKitTriangles(chunkTriangles, chunkX, chunkY, partIndex, kit);
+                    AppendPartKitTriangles(triangles, partIndex, kit, partitions?[partIndex]);
                 }
 
-                pendingParts.Add(new PendingPart(localPart.StableId, footprint, chunkX, chunkY, TriangleRunsSince(chunkTriangles, chunkX, chunkY, countsBefore)));
+                pendingParts.Add(AppendPartRuns(chunkTriangles, chunkX, chunkY, localPart.StableId, footprint, partitions?[partIndex], triangles));
             }
 
-            pendingBuildings.Add(new PendingBuilding(building, baseZ, eaveZ, pendingParts));
+            PendingStructure? pendingStructure = null;
+
+            if (partitions is not null)
+            {
+                var (materialClass, materialRule) = GeneratedBuildingMaterialClassifier.Classify(building.Attributes, ParseHeight(building.Attributes) ?? building.HeightMeters);
+                var elements = BuildingStructureDerivation.Derive(
+                    localParts.Select((part, index) => (part.StableId, partitions[index]!)).ToArray(),
+                    layout,
+                    materialClass);
+                pendingStructure = new PendingStructure(layout.StoreyCount, layout.StoreyHeight, BuildingStoreyLayout.CellSizeGameUnits, materialClass, materialRule, elements);
+            }
+
+            pendingBuildings.Add(new PendingBuilding(building, baseZ, eaveZ, pendingParts, pendingStructure));
         }
 
         var meshChunks = new List<BuildingMeshChunk>(chunkTriangles.Count);
@@ -213,7 +234,7 @@ public static class GeneratedBuildingBuilder
 
                 for (var offset = 0; offset < triangles.Count; offset += TrianglesPerSegmentLimit)
                 {
-                    segments.Add(BuildSegment(variant, triangles, offset, Math.Min(TrianglesPerSegmentLimit, triangles.Count - offset)));
+                    segments.Add(BuildSegment(variant, triangles, offset, Math.Min(TrianglesPerSegmentLimit, triangles.Count - offset), shareVertices: structures));
                 }
             }
 
@@ -230,47 +251,76 @@ public static class GeneratedBuildingBuilder
         return (new BuildingLayerSet(layerBuildings, meshChunks), [new GeneratedMapPackageNotice(GeneratedMapPackageDiagnosticCodes.BuildingGenerated, summary)], conflicts, kitTotals?.Summary());
     }
 
-    private static Dictionary<int, int> BucketCounts(Dictionary<(int ChunkX, int ChunkY), Dictionary<int, List<MeshTriangle>>> chunkTriangles, int chunkX, int chunkY)
-    {
-        var counts = new Dictionary<int, int>();
-
-        if (chunkTriangles.TryGetValue((chunkX, chunkY), out var buckets))
-        {
-            foreach (var (variant, triangles) in buckets)
-            {
-                counts.Add(variant, triangles.Count);
-            }
-        }
-
-        return counts;
-    }
-
-    // A part appends to its chunk's buckets without interleaving, so its triangles form one run per variant.
-    private static List<TriangleRun> TriangleRunsSince(
+    private static PendingPart AppendPartRuns(
         Dictionary<(int ChunkX, int ChunkY), Dictionary<int, List<MeshTriangle>>> chunkTriangles,
         int chunkX,
         int chunkY,
-        Dictionary<int, int> countsBefore)
+        string stableId,
+        VectorGeometry footprint,
+        BuildingPartPartition? partition,
+        Dictionary<int, List<MeshTriangle>> triangles)
     {
-        var runs = new List<TriangleRun>();
-
         if (!chunkTriangles.TryGetValue((chunkX, chunkY), out var buckets))
         {
-            return runs;
+            buckets = [];
+            chunkTriangles.Add((chunkX, chunkY), buckets);
         }
 
-        foreach (var variant in buckets.Keys.OrderBy(variant => variant))
-        {
-            var start = countsBefore.GetValueOrDefault(variant);
-            var count = buckets[variant].Count - start;
+        var partRuns = new List<TriangleRun>();
+        var sectionRuns = new List<TriangleRun>[partition?.Sections.Count ?? 0];
 
-            if (count > 0)
+        for (var index = 0; index < sectionRuns.Length; index++)
+        {
+            sectionRuns[index] = [];
+        }
+
+        // A part's triangles are appended in section order, so each variant run and each section run is contiguous.
+        foreach (var variant in triangles.Keys.OrderBy(variant => variant))
+        {
+            var ordered = triangles[variant].OrderBy(triangle => triangle.Section).ToArray();
+
+            if (ordered.Length == 0)
             {
-                runs.Add(new TriangleRun(variant, start, count));
+                continue;
+            }
+
+            var target = Bucket(buckets, variant);
+            var start = target.Count;
+            target.AddRange(ordered);
+            partRuns.Add(new TriangleRun(variant, start, ordered.Length));
+
+            if (partition is null)
+            {
+                continue;
+            }
+
+            for (var offset = 0; offset < ordered.Length;)
+            {
+                var section = ordered[offset].Section;
+                var end = offset + 1;
+
+                while (end < ordered.Length && ordered[end].Section == section)
+                {
+                    end++;
+                }
+
+                sectionRuns[section].Add(new TriangleRun(variant, start + offset, end - offset));
+                offset = end;
             }
         }
 
-        return runs;
+        var sections = partition is null
+            ? []
+            : partition.Sections.Select((section, index) => new PendingSection(
+                BuildingStructureDerivation.SectionId(stableId, section.CellX, section.CellY, section.Storey),
+                section.Kind,
+                section.CellX,
+                section.CellY,
+                section.Storey,
+                section.MaskCells,
+                sectionRuns[index])).ToArray();
+
+        return new PendingPart(stableId, footprint, chunkX, chunkY, partRuns, sections);
     }
 
     private static GeneratedBuilding ToGeneratedBuilding(PendingBuilding pending, Dictionary<(int ChunkX, int ChunkY), Dictionary<int, int>> segmentBases)
@@ -282,8 +332,27 @@ public static class GeneratedBuildingBuilder
                 part.Footprint,
                 part.ChunkX,
                 part.ChunkY,
-                MeshRangesOf(part, segmentBases)))
+                MeshRangesOf(part.Runs, part.ChunkX, part.ChunkY, segmentBases)))
             .ToArray();
+        var structure = pending.Structure is null
+            ? null
+            : new BuildingStructure(
+                pending.Structure.StoreyCount,
+                pending.Structure.StoreyHeight,
+                pending.Structure.CellSize,
+                pending.Structure.MaterialClass,
+                pending.Structure.MaterialRule,
+                pending.Parts
+                    .SelectMany(part => part.Sections.Select(section => new BuildingSection(
+                        section.Id,
+                        section.Kind,
+                        section.CellX,
+                        section.CellY,
+                        section.Storey,
+                        MeshRangesOf(section.Runs, part.ChunkX, part.ChunkY, segmentBases),
+                        section.MaskCells)))
+                    .ToArray(),
+                pending.Structure.Elements);
 
         return new GeneratedBuilding(
             building.SourceId,
@@ -301,17 +370,22 @@ public static class GeneratedBuildingBuilder
             SinkGameUnits,
             pending.BaseZ,
             pending.EaveZ,
-            parts);
+            parts,
+            structure);
     }
 
     // Triangle t of a variant lives in segment (segment base + t / TrianglesPerSegmentLimit) at index 3 * (t % limit).
-    private static IReadOnlyList<BuildingMeshRange> MeshRangesOf(PendingPart part, Dictionary<(int ChunkX, int ChunkY), Dictionary<int, int>> segmentBases)
+    private static IReadOnlyList<BuildingMeshRange> MeshRangesOf(
+        IReadOnlyList<TriangleRun> runs,
+        int chunkX,
+        int chunkY,
+        Dictionary<(int ChunkX, int ChunkY), Dictionary<int, int>> segmentBases)
     {
         var ranges = new List<BuildingMeshRange>();
 
-        foreach (var run in part.Runs)
+        foreach (var run in runs)
         {
-            var segmentBase = segmentBases[(part.ChunkX, part.ChunkY)][run.Variant];
+            var segmentBase = segmentBases[(chunkX, chunkY)][run.Variant];
             var end = run.Start + run.Count;
 
             for (var triangle = run.Start; triangle < end;)
@@ -326,10 +400,24 @@ public static class GeneratedBuildingBuilder
         return ranges.OrderBy(range => range.SegmentIndex).ThenBy(range => range.FirstIndex).ToArray();
     }
 
-    private static BuildingMeshSegment BuildSegment(int variant, List<MeshTriangle> triangles, int offset, int count)
+    // Footprint polygons as one NTS geometry; used only for section cell and mask tests.
+    private static Geometry FootprintGeometry(IReadOnlyList<LocalPolygon> polygons)
+    {
+        var factory = GeometryFactory.Default;
+        var shapes = polygons
+            .Select(polygon => factory.CreatePolygon(
+                factory.CreateLinearRing(ClosedCoordinates(polygon.Outer.Points, counterClockwise: true)),
+                polygon.Inners.Select(ring => factory.CreateLinearRing(ClosedCoordinates(ring.Points, counterClockwise: false))).ToArray()))
+            .ToArray();
+        return shapes.Length == 1 ? shapes[0] : factory.CreateMultiPolygon(shapes);
+    }
+
+    // With shareVertices, identical vertices within one segment reuse one entry; positions, normals, and UVs are unchanged.
+    private static BuildingMeshSegment BuildSegment(int variant, List<MeshTriangle> triangles, int offset, int count, bool shareVertices)
     {
         var vertices = new List<BuildingVertex>(count * 3);
         var indices = new List<uint>(count * 3);
+        var shared = shareVertices ? new Dictionary<BuildingVertex, uint>() : null;
         double minX = double.PositiveInfinity;
         double minY = double.PositiveInfinity;
         double minZ = double.PositiveInfinity;
@@ -339,9 +427,9 @@ public static class GeneratedBuildingBuilder
 
         for (var triangle = offset; triangle < offset + count; triangle++)
         {
-            AppendVertex(vertices, indices, triangles[triangle].A, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
-            AppendVertex(vertices, indices, triangles[triangle].B, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
-            AppendVertex(vertices, indices, triangles[triangle].C, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+            AppendVertex(vertices, indices, shared, triangles[triangle].A, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+            AppendVertex(vertices, indices, shared, triangles[triangle].B, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+            AppendVertex(vertices, indices, shared, triangles[triangle].C, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
         }
 
         return new BuildingMeshSegment(variant, vertices, indices, minX, minY, minZ, maxX, maxY, maxZ);
@@ -350,6 +438,7 @@ public static class GeneratedBuildingBuilder
     private static void AppendVertex(
         List<BuildingVertex> vertices,
         List<uint> indices,
+        Dictionary<BuildingVertex, uint>? shared,
         BuildingVertex vertex,
         ref double minX,
         ref double minY,
@@ -364,8 +453,16 @@ public static class GeneratedBuildingBuilder
         maxX = Math.Max(maxX, vertex.X);
         maxY = Math.Max(maxY, vertex.Y);
         maxZ = Math.Max(maxZ, vertex.Z);
-        indices.Add((uint)vertices.Count);
+        if (shared is not null && shared.TryGetValue(vertex, out var existing))
+        {
+            indices.Add(existing);
+            return;
+        }
+
+        var index = (uint)vertices.Count;
+        indices.Add(index);
         vertices.Add(vertex);
+        shared?.Add(vertex, index);
     }
 
     private static List<BuildingPartSource> CollectParts(IReadOnlyList<GeneratedFeature> features, List<GeneratedMapPackageNotice> conflicts)
@@ -758,43 +855,37 @@ public static class GeneratedBuildingBuilder
     }
 
     private static void AppendPartTriangles(
-        Dictionary<(int ChunkX, int ChunkY), Dictionary<int, List<MeshTriangle>>> chunkTriangles,
-        int chunkX,
-        int chunkY,
+        Dictionary<int, List<MeshTriangle>> buckets,
         BuildingSource building,
         LocalPart part,
         bool gabled,
         double baseZ,
         double eaveZ,
-        double metersPerGameUnit)
+        double metersPerGameUnit,
+        BuildingPartPartition? partition)
     {
-        if (!chunkTriangles.TryGetValue((chunkX, chunkY), out var buckets))
-        {
-            buckets = [];
-            chunkTriangles.Add((chunkX, chunkY), buckets);
-        }
-
         var wallVariant = building.MaterialVariant;
         var roofVariant = wallVariant + RoofVariantOffset;
         var wallTextureScale = metersPerGameUnit / GeneratedBuildingMaterialVariants.TextureTileMeters(wallVariant);
         var roofTextureScale = metersPerGameUnit / GeneratedBuildingMaterialVariants.TextureTileMeters(roofVariant);
 
-        foreach (var polygon in part.Polygons)
+        for (var polygonIndex = 0; polygonIndex < part.Polygons.Count; polygonIndex++)
         {
-            AppendWallRings(Bucket(buckets, wallVariant), polygon.Outer, outerRing: true, baseZ, eaveZ, wallTextureScale);
+            var polygon = part.Polygons[polygonIndex];
+            AppendWallRings(Bucket(buckets, wallVariant), polygon.Outer, outerRing: true, polygonIndex, ringIndex: 0, baseZ, eaveZ, wallTextureScale, partition);
 
-            foreach (var inner in polygon.Inners)
+            for (var innerIndex = 0; innerIndex < polygon.Inners.Count; innerIndex++)
             {
-                AppendWallRings(Bucket(buckets, wallVariant), inner, outerRing: false, baseZ, eaveZ, wallTextureScale);
+                AppendWallRings(Bucket(buckets, wallVariant), polygon.Inners[innerIndex], outerRing: false, polygonIndex, innerIndex + 1, baseZ, eaveZ, wallTextureScale, partition);
             }
 
             if (gabled)
             {
-                AppendGableRoof(Bucket(buckets, roofVariant), Bucket(buckets, wallVariant), polygon, eaveZ, roofTextureScale, wallTextureScale);
+                AppendGableRoof(Bucket(buckets, roofVariant), Bucket(buckets, wallVariant), polygon, eaveZ, roofTextureScale, wallTextureScale, partition);
             }
             else
             {
-                AppendFlatRoof(Bucket(buckets, roofVariant), polygon, eaveZ, roofTextureScale);
+                AppendFlatRoof(Bucket(buckets, roofVariant), polygon, eaveZ, roofTextureScale, partition);
             }
         }
     }
@@ -936,19 +1027,12 @@ public static class GeneratedBuildingBuilder
     }
 
     private static void AppendPartKitTriangles(
-        Dictionary<(int ChunkX, int ChunkY), Dictionary<int, List<MeshTriangle>>> chunkTriangles,
-        int chunkX,
-        int chunkY,
+        Dictionary<int, List<MeshTriangle>> buckets,
         int partIndex,
-        BuildingKitDetails kit)
+        BuildingKitDetails kit,
+        BuildingPartPartition? partition)
     {
-        if (!chunkTriangles.TryGetValue((chunkX, chunkY), out var buckets))
-        {
-            buckets = [];
-            chunkTriangles.Add((chunkX, chunkY), buckets);
-        }
-
-        AppendKitQuads(Bucket(buckets, GeneratedBuildingMaterialVariants.KitWindowVariant), kit.WindowQuadsByPart[partIndex]);
+        AppendKitQuads(Bucket(buckets, GeneratedBuildingMaterialVariants.KitWindowVariant), kit.WindowQuadsByPart[partIndex], partition);
 
         if (partIndex != kit.MainPartIndex)
         {
@@ -957,19 +1041,39 @@ public static class GeneratedBuildingBuilder
 
         if (kit.DoorQuad is { } doorQuad)
         {
-            AppendKitQuads(Bucket(buckets, GeneratedBuildingMaterialVariants.KitDoorVariant), [doorQuad]);
+            AppendKitQuads(Bucket(buckets, GeneratedBuildingMaterialVariants.KitDoorVariant), [doorQuad], partition);
         }
 
-        AppendKitQuads(Bucket(buckets, GeneratedBuildingMaterialVariants.KitChimneyVariant), kit.ChimneyFaces);
+        AppendKitQuads(Bucket(buckets, GeneratedBuildingMaterialVariants.KitChimneyVariant), kit.ChimneyFaces, partition);
     }
 
-    private static void AppendKitQuads(List<MeshTriangle> triangles, IReadOnlyList<GeneratedBuildingKitQuad> quads)
+    // A quad's triangles belong to the section holding the mean of its six triangle vertices; quads are never clipped.
+    private static void AppendKitQuads(List<MeshTriangle> triangles, IReadOnlyList<GeneratedBuildingKitQuad> quads, BuildingPartPartition? partition)
     {
         foreach (var quad in quads)
         {
-            foreach (var (a, b, c) in quad.Triangles())
+            var pieces = quad.Triangles();
+            var section = 0;
+
+            if (partition is not null)
             {
-                triangles.Add(new MeshTriangle(a, b, c));
+                var sumX = 0d;
+                var sumY = 0d;
+                var sumZ = 0d;
+
+                foreach (var (a, b, c) in pieces)
+                {
+                    sumX += a.X + b.X + c.X;
+                    sumY += a.Y + b.Y + c.Y;
+                    sumZ += a.Z + b.Z + c.Z;
+                }
+
+                section = partition.SectionForPoint(sumX / 6d, sumY / 6d, sumZ / 6d);
+            }
+
+            foreach (var (a, b, c) in pieces)
+            {
+                triangles.Add(new MeshTriangle(a, b, c, section));
             }
         }
     }
@@ -983,7 +1087,16 @@ public static class GeneratedBuildingBuilder
     private static void CountSkip(SortedDictionary<string, int> skips, string reason, int count = 1) =>
         skips[reason] = skips.GetValueOrDefault(reason) + count;
 
-    private static void AppendWallRings(List<MeshTriangle> triangles, LocalRing ring, bool outerRing, double baseZ, double eaveZ, double textureScale)
+    private static void AppendWallRings(
+        List<MeshTriangle> triangles,
+        LocalRing ring,
+        bool outerRing,
+        int polygonIndex,
+        int ringIndex,
+        double baseZ,
+        double eaveZ,
+        double textureScale,
+        BuildingPartPartition? partition)
     {
         var points = OrientRing(ring.Points, counterClockwise: outerRing);
         var count = points.Length;
@@ -1007,23 +1120,32 @@ public static class GeneratedBuildingBuilder
             var dx = end.X - start.X;
             var dy = end.Y - start.Y;
             var edgeLength = Math.Sqrt((dx * dx) + (dy * dy));
-            var startU = arcLength * textureScale;
-            var endU = (arcLength + edgeLength) * textureScale;
-            var topV = (eaveZ - baseZ) * textureScale;
             var scale = 1d / edgeLength;
             var normalX = dy * scale;
             var normalY = -dx * scale;
-            var baseVertex = new BuildingVertex(start.X, start.Y, baseZ, normalX, normalY, 0d, startU, 0d);
-            var startTop = new BuildingVertex(start.X, start.Y, eaveZ, normalX, normalY, 0d, startU, topV);
-            var endTop = new BuildingVertex(end.X, end.Y, eaveZ, normalX, normalY, 0d, endU, topV);
-            var endBase = new BuildingVertex(end.X, end.Y, baseZ, normalX, normalY, 0d, endU, 0d);
+
+            if (partition is null)
+            {
+                var startU = arcLength * textureScale;
+                var endU = (arcLength + edgeLength) * textureScale;
+                var topV = (eaveZ - baseZ) * textureScale;
+                var baseVertex = new BuildingVertex(start.X, start.Y, baseZ, normalX, normalY, 0d, startU, 0d);
+                var startTop = new BuildingVertex(start.X, start.Y, eaveZ, normalX, normalY, 0d, startU, topV);
+                var endTop = new BuildingVertex(end.X, end.Y, eaveZ, normalX, normalY, 0d, endU, topV);
+                var endBase = new BuildingVertex(end.X, end.Y, baseZ, normalX, normalY, 0d, endU, 0d);
+                triangles.Add(new MeshTriangle(baseVertex, endTop, startTop));
+                triangles.Add(new MeshTriangle(baseVertex, endBase, endTop));
+            }
+            else
+            {
+                partition.AppendWallEdge(triangles, new WallEdge(polygonIndex, ringIndex, index), start.X, start.Y, end.X, end.Y, normalX, normalY, arcLength, edgeLength, textureScale);
+            }
+
             arcLength += edgeLength;
-            triangles.Add(new MeshTriangle(baseVertex, endTop, startTop));
-            triangles.Add(new MeshTriangle(baseVertex, endBase, endTop));
         }
     }
 
-    private static void AppendFlatRoof(List<MeshTriangle> triangles, LocalPolygon polygon, double eaveZ, double textureScale)
+    private static void AppendFlatRoof(List<MeshTriangle> triangles, LocalPolygon polygon, double eaveZ, double textureScale, BuildingPartPartition? partition)
     {
         var factory = GeometryFactory.Default;
         var shell = factory.CreateLinearRing(ClosedCoordinates(polygon.Outer.Points, counterClockwise: true));
@@ -1055,7 +1177,8 @@ public static class GeneratedBuildingBuilder
                 coordinates[2].X,
                 coordinates[2].Y,
                 eaveZ,
-                textureScale);
+                textureScale,
+                partition);
         }
     }
 
@@ -1068,7 +1191,8 @@ public static class GeneratedBuildingBuilder
         double cx,
         double cy,
         double z,
-        double textureScale)
+        double textureScale,
+        BuildingPartPartition? partition)
     {
         var crossZ = ((bx - ax) * (cy - ay)) - ((by - ay) * (cx - ax));
 
@@ -1083,10 +1207,24 @@ public static class GeneratedBuildingBuilder
             (by, cy) = (cy, by);
         }
 
-        triangles.Add(new MeshTriangle(
+        EmitRoofTriangle(
+            triangles,
+            partition,
             new BuildingVertex(ax, ay, z, 0d, 0d, 1d, ax * textureScale, ay * textureScale),
             new BuildingVertex(bx, by, z, 0d, 0d, 1d, bx * textureScale, by * textureScale),
-            new BuildingVertex(cx, cy, z, 0d, 0d, 1d, cx * textureScale, cy * textureScale)));
+            new BuildingVertex(cx, cy, z, 0d, 0d, 1d, cx * textureScale, cy * textureScale));
+    }
+
+    // Unpartitioned meshes keep one triangle per emitted face; partitioned meshes clip the face to its section cells.
+    private static void EmitRoofTriangle(List<MeshTriangle> triangles, BuildingPartPartition? partition, BuildingVertex a, BuildingVertex b, BuildingVertex c)
+    {
+        if (partition is null)
+        {
+            triangles.Add(new MeshTriangle(a, b, c));
+            return;
+        }
+
+        partition.AppendRoofTriangle(triangles, a, b, c);
     }
 
     private static Coordinate[] ClosedCoordinates(LocalPoint[] points, bool counterClockwise)
@@ -1109,7 +1247,8 @@ public static class GeneratedBuildingBuilder
         LocalPolygon polygon,
         double eaveZ,
         double roofTextureScale,
-        double wallTextureScale)
+        double wallTextureScale,
+        BuildingPartPartition? partition)
     {
         var hull = StripCollinear(UniqueRingVertices(polygon.Outer.Points));
 
@@ -1148,7 +1287,7 @@ public static class GeneratedBuildingBuilder
         // A convex footprint crosses the ridge line exactly twice; anything else is kept closed as a flat roof.
         if (ridgeIndices.Count != 2)
         {
-            AppendFlatRoof(roofTriangles, polygon, eaveZ, roofTextureScale);
+            AppendFlatRoof(roofTriangles, polygon, eaveZ, roofTextureScale, partition);
             return;
         }
 
@@ -1163,8 +1302,9 @@ public static class GeneratedBuildingBuilder
             (chainA, chainB) = (chainB, chainA);
         }
 
-        AppendChainRoof(roofTriangles, chainA, eaveZ, ridgeZ, roofTextureScale);
-        AppendChainRoof(roofTriangles, chainB, eaveZ, ridgeZ, roofTextureScale);
+        AppendChainRoof(roofTriangles, chainA, eaveZ, ridgeZ, roofTextureScale, partition);
+        AppendChainRoof(roofTriangles, chainB, eaveZ, ridgeZ, roofTextureScale, partition);
+        var hullOrientation = SignedArea(hull) >= 0d ? 1d : -1d;
 
         var orderedGableEnds = gableEnds
             .OrderBy(gable => ((gable.Apex.X - centroid.X) * axis.X) + ((gable.Apex.Y - centroid.Y) * axis.Y))
@@ -1176,6 +1316,9 @@ public static class GeneratedBuildingBuilder
             var p = hull[edge];
             var q = hull[(edge + 1) % hull.Length];
             var closingEdge = edge == hull.Length - 1;
+            var edgeLength = Math.Sqrt(((q.X - p.X) * (q.X - p.X)) + ((q.Y - p.Y) * (q.Y - p.Y)));
+            var outwardX = hullOrientation * (q.Y - p.Y) / edgeLength;
+            var outwardY = -hullOrientation * (q.X - p.X) / edgeLength;
             AppendGableEndTriangle(
                 wallTriangles,
                 closingEdge ? q : p,
@@ -1184,7 +1327,10 @@ public static class GeneratedBuildingBuilder
                 eaveZ,
                 ridgeZ,
                 centroid,
-                wallTextureScale);
+                wallTextureScale,
+                partition,
+                outwardX,
+                outwardY);
         }
     }
 
@@ -1299,7 +1445,7 @@ public static class GeneratedBuildingBuilder
     }
 
     // Chain is [ridge, eave..., ridge]; the eave run is fanned from the far ridge node.
-    private static void AppendChainRoof(List<MeshTriangle> triangles, List<RoofNode> chain, double eaveZ, double ridgeZ, double textureScale)
+    private static void AppendChainRoof(List<MeshTriangle> triangles, List<RoofNode> chain, double eaveZ, double ridgeZ, double textureScale, BuildingPartPartition? partition)
     {
         var start = chain[0];
         var end = chain[^1];
@@ -1312,10 +1458,10 @@ public static class GeneratedBuildingBuilder
 
         for (var index = eaveSteps - 1; index >= 1; index--)
         {
-            AppendUpwardTriangle(triangles, At(chain[index].Point, eaveZ, textureScale), At(chain[index + 1].Point, eaveZ, textureScale), At(end.Point, ridgeZ, textureScale));
+            AppendUpwardTriangle(triangles, At(chain[index].Point, eaveZ, textureScale), At(chain[index + 1].Point, eaveZ, textureScale), At(end.Point, ridgeZ, textureScale), partition);
         }
 
-        AppendUpwardTriangle(triangles, At(chain[1].Point, eaveZ, textureScale), At(end.Point, ridgeZ, textureScale), At(start.Point, ridgeZ, textureScale));
+        AppendUpwardTriangle(triangles, At(chain[1].Point, eaveZ, textureScale), At(end.Point, ridgeZ, textureScale), At(start.Point, ridgeZ, textureScale), partition);
     }
 
     private static void AppendGableEndTriangle(
@@ -1326,7 +1472,10 @@ public static class GeneratedBuildingBuilder
         double eaveZ,
         double ridgeZ,
         LocalPoint centroid,
-        double textureScale)
+        double textureScale,
+        BuildingPartPartition? partition,
+        double outwardX,
+        double outwardY)
     {
         var dx = end.X - start.X;
         var dy = end.Y - start.Y;
@@ -1356,13 +1505,20 @@ public static class GeneratedBuildingBuilder
         }
 
         var scale = 1d / Math.Sqrt(lengthSquared);
-        triangles.Add(new MeshTriangle(
-            WithNormal(a, cross.X * scale, cross.Y * scale, cross.Z * scale),
-            WithNormal(b, cross.X * scale, cross.Y * scale, cross.Z * scale),
-            WithNormal(c, cross.X * scale, cross.Y * scale, cross.Z * scale)));
+        var v0 = WithNormal(a, cross.X * scale, cross.Y * scale, cross.Z * scale);
+        var v1 = WithNormal(b, cross.X * scale, cross.Y * scale, cross.Z * scale);
+        var v2 = WithNormal(c, cross.X * scale, cross.Y * scale, cross.Z * scale);
+
+        if (partition is null)
+        {
+            triangles.Add(new MeshTriangle(v0, v1, v2));
+            return;
+        }
+
+        partition.AppendGableEndTriangle(triangles, v0, v1, v2, start.X, start.Y, end.X, end.Y, outwardX, outwardY);
     }
 
-    private static void AppendUpwardTriangle(List<MeshTriangle> triangles, BuildingVertex a, BuildingVertex b, BuildingVertex c)
+    private static void AppendUpwardTriangle(List<MeshTriangle> triangles, BuildingVertex a, BuildingVertex b, BuildingVertex c, BuildingPartPartition? partition)
     {
         var cross = Cross3(a, b, c);
         var lengthSquared = (cross.X * cross.X) + (cross.Y * cross.Y) + (cross.Z * cross.Z);
@@ -1379,10 +1535,12 @@ public static class GeneratedBuildingBuilder
         }
 
         var scale = 1d / Math.Sqrt(lengthSquared);
-        triangles.Add(new MeshTriangle(
+        EmitRoofTriangle(
+            triangles,
+            partition,
             WithNormal(a, cross.X * scale, cross.Y * scale, cross.Z * scale),
             WithNormal(b, cross.X * scale, cross.Y * scale, cross.Z * scale),
-            WithNormal(c, cross.X * scale, cross.Y * scale, cross.Z * scale)));
+            WithNormal(c, cross.X * scale, cross.Y * scale, cross.Z * scale));
     }
 
     private static BuildingVertex At(LocalPoint point, double z, double textureScale) => new(point.X, point.Y, z, 0d, 0d, 0d, point.X * textureScale, point.Y * textureScale);
@@ -1702,13 +1860,34 @@ public static class GeneratedBuildingBuilder
 
     private sealed record LocalPart(string StableId, GeoGeometry Geometry, IReadOnlyList<LocalPolygon> Polygons);
 
-    private sealed record MeshTriangle(BuildingVertex A, BuildingVertex B, BuildingVertex C);
-
     private readonly record struct TriangleRun(int Variant, int Start, int Count);
 
-    private sealed record PendingPart(string StableId, VectorGeometry Footprint, int ChunkX, int ChunkY, IReadOnlyList<TriangleRun> Runs);
+    private sealed record PendingSection(
+        string Id,
+        BuildingSectionKind Kind,
+        int CellX,
+        int CellY,
+        int Storey,
+        IReadOnlyList<BuildingLatticeCell> MaskCells,
+        IReadOnlyList<TriangleRun> Runs);
 
-    private sealed record PendingBuilding(BuildingSource Building, double BaseZ, double EaveZ, IReadOnlyList<PendingPart> Parts);
+    private sealed record PendingPart(
+        string StableId,
+        VectorGeometry Footprint,
+        int ChunkX,
+        int ChunkY,
+        IReadOnlyList<TriangleRun> Runs,
+        IReadOnlyList<PendingSection> Sections);
+
+    private sealed record PendingStructure(
+        int StoreyCount,
+        double StoreyHeight,
+        double CellSize,
+        BuildingMaterialClass MaterialClass,
+        string MaterialRule,
+        IReadOnlyList<BuildingStructureElement> Elements);
+
+    private sealed record PendingBuilding(BuildingSource Building, double BaseZ, double EaveZ, IReadOnlyList<PendingPart> Parts, PendingStructure? Structure);
 
     private sealed class BuildingKitDetails
     {

@@ -31,6 +31,9 @@ public static class MapPackageFormat
 
     public const string BuildingsMetadataPath = "buildings/buildings.json";
 
+    /// <summary>Binary building structure sidecar referenced by buildings.json version 3.</summary>
+    public const string BuildingStructurePath = "buildings/structure.pbs";
+
     public const string BuildingTexturesPathPrefix = "buildings/textures/";
 
     public static string BuildingTexturePath(string name) => BuildingTexturesPathPrefix + name;

@@ -854,3 +854,26 @@
   take further R phases instead of growing a Track B sub-phase. Card IDs, sub-phase labels, the
   deep dive, and the plan keep their B4b names to avoid renaming every reference. W3a now depends
   on R2, the standalone payload its cards already consume, instead of the whole former B4b.
+
+- Generated building internal structure (WP1165). Decision (2026-12-15): each generated building
+  carries a pre-computed load-bearing structure. The structure is stored in the binary sidecar
+  `buildings/structure.pbs` (PBS1), and `buildings.json` version 3 references it by path, byte
+  length, and SHA-256. Storeys divide the building height into a whole count nearest the 3 m
+  nominal height, with exact storey heights spanning base to eave. Structure cells are 20 game
+  unit squares aligned to the terrain lattice, each covering a 2 by 2 block of lattice cells. A
+  section is one storey of one part and cell, or the roof of one part and cell. Wall and roof
+  triangles split at cell and storey boundaries, so each triangle belongs to one section, and the
+  emitted shape is unchanged. Identical vertices within a mesh segment are stored once. A section's
+  mask cells are a four-bit mask over its 2 by 2 block. Elements are one foundation (id 0, the only
+  root), one wall per ring edge per cell and storey, a column where a storey section has no wall,
+  one slab per storey section, and one roof per roof section. Walls, columns, and slabs rest on the
+  storey below in the same cell, with storey 0 resting on the foundation; roofs rest on the top
+  storey. The material class comes from the first matching source rule: nature (heavy masonry),
+  usage_1 religious (heavy masonry), industrial or agricultural usage and greenhouse or mixed-industry
+  nature (steel frame), annex usage (timber), height of 15 m or more (reinforced concrete), otherwise
+  masonry. Strengths for Wall, Column, Slab, and Roof are HeavyMasonry 400/300/250/150,
+  ReinforcedConcrete 350/400/300/200, Masonry 200/150/150/100, SteelFrame 150/250/120/60, and Timber
+  80/60/60/40, defined once in `BuildingStrengthTable`. Points outside a section cell resolve to the
+  nearest section cell. Layers without structure keep writing versions 1 and 2. Runtime consumption
+  (damage, collapse, rendering by section) is deferred. Model and validation:
+  [deep dive](deep-dives/h1-h2-map-storage.md#generated-building-layer).

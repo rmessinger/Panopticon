@@ -116,7 +116,7 @@ public sealed class GeneratedBuildingGableRoofTests
         using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
         var target = Path.Combine(scratch.Root, "package");
 
-        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap(), buildingStructures: false);
 
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         var layers = result.Model!.Buildings!;
@@ -144,7 +144,7 @@ public sealed class GeneratedBuildingGableRoofTests
         using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
         var target = Path.Combine(scratch.Root, "package");
 
-        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap(), buildingStructures: false);
 
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         var layers = result.Model!.Buildings!;

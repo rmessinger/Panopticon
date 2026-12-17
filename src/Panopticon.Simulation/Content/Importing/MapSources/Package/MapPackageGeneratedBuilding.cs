@@ -52,7 +52,8 @@ public sealed record MapPackageGeneratedBuilding(
             building.Parts.Select(MapPackageBuildingPart.FromModel).ToArray());
     }
 
-    public GeneratedBuilding ToModel()
+    /// <summary>Builds the model record; the structure comes from the sidecar and is null for versions 1 and 2.</summary>
+    public GeneratedBuilding ToModel(BuildingStructure? structure = null)
     {
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var pair in Attributes)
@@ -76,6 +77,7 @@ public sealed record MapPackageGeneratedBuilding(
             SinkGameUnits,
             BaseZ,
             EaveZ,
-            Parts.Select(part => part.ToModel()).ToArray());
+            Parts.Select(part => part.ToModel()).ToArray(),
+            structure);
     }
 }
