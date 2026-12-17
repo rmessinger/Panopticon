@@ -4,7 +4,10 @@ using System.Numerics;
 
 namespace Panopticon.Logic.Object;
 
-/// <summary>One damage event recorded by <see cref="GeneratedBuildingBody"/>. Null impact means the source gave no position.</summary>
+/// <summary>
+/// Version 1 record of <see cref="GeneratedBuildingBody"/> damage. Read only, to skip the list in version 1 saves;
+/// version 2 saves do not write it. Null impact means the source gave no position.
+/// </summary>
 public readonly record struct GeneratedBuildingHit(Vector3? ImpactPosition, float Amount, DamageType DamageType)
 {
     internal static void Persist(StatePersister persister, ref GeneratedBuildingHit hit)

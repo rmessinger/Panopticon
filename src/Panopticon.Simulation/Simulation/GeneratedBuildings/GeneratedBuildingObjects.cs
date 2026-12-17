@@ -8,6 +8,7 @@ using System.Numerics;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Logic.Object;
+using Panopticon.Simulation.GeneratedBuildings.Integrity;
 
 namespace Panopticon.Simulation.GeneratedBuildings;
 
@@ -30,6 +31,8 @@ internal static class GeneratedBuildingObjects
         var definition = GeneratedBuildingObjectDefinition.Register(game.AssetStore.ObjectDefinitions);
         var owner = game.PlayerManager.GetCivilianPlayer();
         var metersPerGameUnit = UnitConversionPolicy.GeneralsFeetToMeters;
+        var integrity = game.GameLogic.GeneratedBuildingIntegrity;
+        integrity.Clear();
 
         foreach (var building in layer.Buildings)
         {
@@ -42,6 +45,12 @@ internal static class GeneratedBuildingObjects
                 building.Parts.Select(part => ToMeters(part.Footprint, metersPerGameUnit)),
                 building.BaseZ * metersPerGameUnit,
                 topZ);
+
+            // Buildings without a structure stay indestructible (WP1098 behaviour), so they are not registered.
+            if (building.Structure is not null)
+            {
+                integrity.Register(identity, new RegisteredBuildingStructure(building.Structure, building.BaseZ * metersPerGameUnit, metersPerGameUnit));
+            }
 
             var gameObject = game.GameLogic.CreateObject(definition, owner);
             var body = gameObject.BodyModule as GeneratedBuildingBody

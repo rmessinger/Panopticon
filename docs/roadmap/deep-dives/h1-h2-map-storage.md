@@ -617,6 +617,24 @@ Residual limits:
 - Global lighting uses the fixed converter defaults, time of day is Morning (following the 1-based `LegacyMapReader` precedent), and the waypoint path set is empty.
 - Render-only captures use an empty `Players` list. Playable sides need WP1024 and are not part of this layer.
 
+### Generated building integrity
+
+Each generated building object carries a `GeneratedBuildingBody` with no health pool. `Health` and `MaxHealth` read 0. A load (`AttemptDamage`) is scaled by the damage-type and material-class table in `GeneratedBuildingDamageScale`, whose values are provisional tuning, then routed into the structure.
+
+Routing: sections whose cell and storey volume lies within reach R of the impact share the load by proximity, with a larger share for sections facing the source. R is the shock wave radius when positive, otherwise half a structure cell. With no section in reach, the nearest standing section takes the load. Within a section, walls and roofs take weight 1, columns 0.5, and slabs 0.25. The package stores no wall edges, so facing applies per section, not per wall.
+
+Collapse: an element fails at zero strength. An element is supported when it stands and at least one supporter is supported. The foundation supports storey 0. A storey section collapses when fewer than half of its walls and columns stand and are supported. A roof section collapses when none of its elements is supported. A collapse fails all elements of its section. The building is destroyed when its last section collapses. Buildings without a structure are indestructible.
+
+Categorical state: `GeneratedBuildingState` is Standing (no element failed), Partial (some element failed, not every section collapsed), or Destroyed. `DamageState` maps these to Pristine, Damaged, and Rubble, because sound and model-condition consumers read that enum and need no number. Section states are exposed per index.
+
+Propagation: `GeneratedBuildingIntegrityService` ticks from `GameLogic.Update`. Each frame spends at most 256 steps across buildings, in object order, and carries the rest over. Only buildings with pending work are queued, so idle buildings cost nothing per frame.
+
+Events: `SectionCollapsed` is raised per collapse. `BuildingDestroyed` is raised once, before the object leaves the scene through `GameObject.Destroy`.
+
+Persistence: body version 2 stores element strengths, support flags, section states, and pending sections. Version 1 saves read the hit list and discard it, so their structures start at full strength.
+
+Model: `BuildingIntegrityModel` has no engine dependency. Headless callers construct it from a `BuildingStructure` (see `GeneratedBuildingCollapseScenario` in ReplaySketch.Core).
+
 ### Terrain overlay layer
 
 The optional terrain overlay layer is the manifest `terrainOverlays` member, written after `buildings`. Each entry holds an `id`, a `sourceId`, a `material` naming a palette entry, an `outer` ring, optional `holes`, and a `texture` naming the canonical terrain texture in `BlendTileData.Textures`. Rings are in map-local game units. The member is omitted when no overlays exist. A package with this layer is version 4.
