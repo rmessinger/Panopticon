@@ -28,6 +28,7 @@ public static class GeneratedMapPackageConverter
 {
     private const string TerrainAssetScope = "terrain";
     private const string LegacyAssetScope = "legacy";
+    private const byte FinalMaskBits = (byte)(TerrainMaskFlags.Impassable | TerrainMaskFlags.Unbuildable);
     private const string ControlPointCategory = "control-point";
     private const int HeightSectionVersion = 5;
     private const string HeightQuantizationLimitation =
@@ -502,12 +503,23 @@ public static class GeneratedMapPackageConverter
             }
         }
 
+        // Payload masks carry the final bits in 0 and 1 and the non-building baseline in 2 and 3.
+        var combinedFlags = masks.Flags.ToArray();
+        var finalFlags = new byte[combinedFlags.Length];
+        var baselineFlags = new byte[combinedFlags.Length];
+        for (var i = 0; i < combinedFlags.Length; i++)
+        {
+            finalFlags[i] = (byte)(combinedFlags[i] & FinalMaskBits);
+            baselineFlags[i] = (byte)((combinedFlags[i] >> 2) & FinalMaskBits);
+        }
+
         return new Chunk(
             new ChunkKey(chunkX, chunkY),
             new HeightLayer(heightQuantizer.Quantize(terrain.Heights.Span)),
             new MaterialLayer(materials.Indices.ToArray()),
-            new MaskLayer(masks.Flags.ToArray()),
-            imagery);
+            new MaskLayer(finalFlags),
+            imagery,
+            new MaskLayer(baselineFlags));
     }
 
     private static TLayer? ReadLayer<TLayer>(

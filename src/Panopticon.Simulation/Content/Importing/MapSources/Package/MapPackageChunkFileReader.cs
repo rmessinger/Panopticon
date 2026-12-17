@@ -71,6 +71,23 @@ public static class MapPackageChunkFileReader
         return new(MapPackageChunkCodec.DecodeMasks(bytes), []);
     }
 
+    public static MapPackageChunkReadResult<byte[]> ReadBaselineMasks(string packageRoot, MapPackageLayerEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+
+        if (!RequireKindAndEncoding(entry, MapPackageFormat.LayerKindBaselineMasks, MapPackageFormat.EncodingUint8, out var kindError))
+        {
+            return Fail<byte[]>(kindError);
+        }
+
+        if (!TryReadVerifiedBytes(packageRoot, entry.Path, entry.ByteLength, entry.Sha256, out var bytes, out var readError))
+        {
+            return Fail<byte[]>(readError);
+        }
+
+        return new(MapPackageChunkCodec.DecodeMasks(bytes), []);
+    }
+
     public static MapPackageChunkReadResult<byte[]> ReadImagery(string packageRoot, MapPackageLayerEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);

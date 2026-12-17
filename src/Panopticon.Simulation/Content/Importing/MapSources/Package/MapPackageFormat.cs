@@ -15,6 +15,9 @@ public static class MapPackageFormat
 
     public const int TerrainOverlayPackageVersion = 4;
 
+    /// <summary>Version 5 adds per-chunk baseline masks (non-building passability and buildability) beside the masks layer.</summary>
+    public const int BaselineMaskPackageVersion = 5;
+
     public const string ManifestFileName = "manifest.json";
 
     public const string EncodingFloat32Le = "float32-le";
@@ -46,6 +49,9 @@ public static class MapPackageFormat
     public const string LayerKindMaterials = "materials";
 
     public const string LayerKindMasks = "masks";
+
+    /// <summary>Per-chunk non-building mask bits. Same encoding as <see cref="LayerKindMasks"/>; requires <see cref="BaselineMaskPackageVersion"/>.</summary>
+    public const string LayerKindBaselineMasks = "baselineMasks";
 
     public const string LayerKindImagery = "imagery";
 

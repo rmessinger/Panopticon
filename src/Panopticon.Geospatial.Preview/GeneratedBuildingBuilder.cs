@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
 using NetTopologySuite.Geometries;
@@ -8,6 +9,7 @@ using NetTopologySuite.Triangulate.Polygon;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
+using Panopticon.Geospatial.Generation;
 using Panopticon.Geospatial.Grid;
 using Panopticon.Geospatial.Interchange;
 using Panopticon.Geospatial.Payload.Models;
@@ -213,7 +215,7 @@ public static class GeneratedBuildingBuilder
                 pendingStructure = new PendingStructure(layout.StoreyCount, layout.StoreyHeight, BuildingStoreyLayout.CellSizeGameUnits, materialClass, materialRule, elements);
             }
 
-            pendingBuildings.Add(new PendingBuilding(building, baseZ, eaveZ, pendingParts, pendingStructure));
+            pendingBuildings.Add(new PendingBuilding(building, baseZ, eaveZ, pendingParts, pendingStructure, FootprintClaims(building, latticeWidth, latticeHeight)));
         }
 
         var meshChunks = new List<BuildingMeshChunk>(chunkTriangles.Count);
@@ -371,7 +373,51 @@ public static class GeneratedBuildingBuilder
             pending.BaseZ,
             pending.EaveZ,
             parts,
-            structure);
+            structure,
+            pending.Claims);
+    }
+
+    // Lattice cells whose mask sample lies inside one of the building's footprints: the cells the building's
+    // passability and buildability features stamp. Uses the mask stage's containment rule, so the set matches the bits.
+    private static IReadOnlyList<BuildingLatticeCell> FootprintClaims(BuildingSource building, int latticeWidth, int latticeHeight)
+    {
+        var cells = new SortedSet<(int X, int Y)>();
+        foreach (var part in building.Parts)
+        {
+            foreach (var polygon in PolygonsOf(part.Geometry))
+            {
+                foreach (var (x, y) in TerrainMaskGenerator.FootprintSampleCells(polygon, latticeWidth, latticeHeight))
+                {
+                    cells.Add((x, y));
+                }
+            }
+        }
+
+        return cells.Select(cell => new BuildingLatticeCell(cell.X, cell.Y)).ToArray();
+    }
+
+    private static IEnumerable<GeoPolygon> PolygonsOf(GeoGeometry geometry)
+    {
+        switch (geometry)
+        {
+            case GeoPolygon polygon:
+                yield return polygon;
+                break;
+
+            case GeoMultiGeometry multi:
+                foreach (var child in multi.Geometries)
+                {
+                    foreach (var polygon in PolygonsOf(child))
+                    {
+                        yield return polygon;
+                    }
+                }
+
+                break;
+
+            default:
+                throw new InvalidDataException($"Building footprint geometry '{geometry.GetType().Name}' has no polygon rings.");
+        }
     }
 
     // Triangle t of a variant lives in segment (segment base + t / TrianglesPerSegmentLimit) at index 3 * (t % limit).
@@ -1887,7 +1933,7 @@ public static class GeneratedBuildingBuilder
         string MaterialRule,
         IReadOnlyList<BuildingStructureElement> Elements);
 
-    private sealed record PendingBuilding(BuildingSource Building, double BaseZ, double EaveZ, IReadOnlyList<PendingPart> Parts, PendingStructure? Structure);
+    private sealed record PendingBuilding(BuildingSource Building, double BaseZ, double EaveZ, IReadOnlyList<PendingPart> Parts, PendingStructure? Structure, IReadOnlyList<BuildingLatticeCell> Claims);
 
     private sealed class BuildingKitDetails
     {

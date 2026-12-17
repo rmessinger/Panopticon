@@ -26,13 +26,14 @@ using Panopticon.Gui.Wnd.Controls;
 using Panopticon.Input;
 using Panopticon.Input.Cursors;
 using Panopticon.IO;
-using Panopticon.Simulation.GeneratedBuildings;
 using Panopticon.Logic;
 using Panopticon.Logic.Map;
 using Panopticon.Mathematics;
 using Panopticon.Network;
 using Panopticon.Rendering;
 using Panopticon.Scripting;
+using Panopticon.Simulation.GeneratedBuildings;
+using Panopticon.Simulation.GeneratedBuildings.Integrity;
 using Panopticon.Utilities;
 using Veldrid;
 using Veldrid.ImageSharp;
@@ -208,6 +209,76 @@ public sealed class Game : DisposableBase, IGame
     public void LoadSaveFile(FileSystemEntry entry)
     {
         SaveFile.Load(entry, this);
+        SyncGeneratedBuildingVisibility();
+        SyncGeneratedBuildingFootprints();
+    }
+
+    // Live events hide ranges as they happen; after a restore, visibility is rebuilt from the objects instead.
+    internal void SyncGeneratedBuildingVisibility()
+    {
+        if (_generatedBuildingRenderer is { } renderer)
+        {
+            GeneratedBuildingVisibility.Synchronize(renderer, GameLogic.Objects);
+        }
+    }
+
+    private void OnGeneratedBuildingSectionCollapsed(object sender, GeneratedBuildingSectionCollapsedEventArgs args)
+    {
+        _generatedBuildingRenderer?.HideSection(args.SourceId, args.SectionIndex);
+    }
+
+    private void OnGeneratedBuildingSectionDamageLevelChanged(object sender, GeneratedBuildingSectionDamageChangedEventArgs args)
+    {
+        _generatedBuildingRenderer?.SetSectionDamageLevel(args.SourceId, args.SectionIndex, args.Current);
+    }
+
+    private void OnGeneratedBuildingDestroyed(object sender, GeneratedBuildingDestroyedEventArgs args)
+    {
+        _generatedBuildingRenderer?.HideBuilding(args.SourceId);
+    }
+
+    // Covers buildings without a structure, which never raise BuildingDestroyed. A destroyed building releases its footprint.
+    private void OnGeneratedBuildingLifecycleChanged(object sender, GameObjectLifecycleEventArgs args)
+    {
+        if (args.Reason == GameObjectLifecycleEventReason.Destroyed && args.GameObject.BodyModule is Panopticon.Logic.Object.GeneratedBuildingBody body)
+        {
+            _generatedBuildingRenderer?.HideBuilding(body.SourceId);
+            ApplyGeneratedBuildingFootprintChanges(_generatedBuildingFootprints?.Release(body.SourceId) ?? []);
+        }
+    }
+
+    // After a restore the live buildings are the saved ones; the footprint state is recomputed from them.
+    internal void SyncGeneratedBuildingFootprints()
+    {
+        if (_generatedBuildingFootprints is null)
+        {
+            return;
+        }
+
+        var live = GameLogic.Objects
+            .Where(obj => !obj.IsDestroyed && obj.BodyModule is Panopticon.Logic.Object.GeneratedBuildingBody)
+            .Select(obj => ((Panopticon.Logic.Object.GeneratedBuildingBody)obj.BodyModule).SourceId)
+            .ToArray();
+        ApplyGeneratedBuildingFootprintChanges(_generatedBuildingFootprints.Synchronize(live));
+    }
+
+    // Writes changed cells to the navigation graph (incrementally) and to the terrain impassability feed.
+    private void ApplyGeneratedBuildingFootprintChanges(IReadOnlyList<FootprintCellChange> changes)
+    {
+        if (changes.Count == 0 || Scene3D?.Navigation is not { } navigation)
+        {
+            return;
+        }
+
+        navigation.UpdateNodePassability(changes.Select(change => (change.X, change.Y, !change.Impassable)).ToArray());
+
+        if (Scene3D.Terrain?.ImpassabilityOverride is { } feed)
+        {
+            foreach (var change in changes)
+            {
+                feed[change.X, change.Y] = change.Impassable;
+            }
+        }
     }
 
     public void LoadReplayFile(FileSystemEntry replayFileEntry)
@@ -464,6 +535,20 @@ public sealed class Game : DisposableBase, IGame
     public Scene2D Scene2D { get; }
 
     private GeneratedBuildingRenderer _generatedBuildingRenderer;
+
+    // Runtime mask state of generated building footprints; null when the map has no buildings or cannot attribute them.
+    private GeneratedBuildingFootprints _generatedBuildingFootprints;
+
+    // Test seam: records the live map path and game type that a direct LoadMap call does not, so save files can be written.
+    internal void RecordLiveMapForTest(string mapPath, GameType gameType)
+    {
+        CurrentMapPath = mapPath;
+        CurrentGameType = gameType;
+        InGame = true;
+    }
+
+    // Test seam: the footprint state of the loaded map, or null.
+    internal GeneratedBuildingFootprints GeneratedBuildingFootprintState => _generatedBuildingFootprints;
 
     private IScene3D _scene3D;
     public IScene3D Scene3D
@@ -742,6 +827,10 @@ public sealed class Game : DisposableBase, IGame
             IsLogicRunning = true;
 
             GameLogic = AddDisposable(new GameLogic(this));
+            GameLogic.GeneratedBuildingIntegrity.SectionCollapsed += OnGeneratedBuildingSectionCollapsed;
+            GameLogic.GeneratedBuildingIntegrity.BuildingDestroyed += OnGeneratedBuildingDestroyed;
+            GameLogic.GeneratedBuildingIntegrity.SectionDamageLevelChanged += OnGeneratedBuildingSectionDamageLevelChanged;
+            GameLogic.ObjectLifecycleChanged += OnGeneratedBuildingLifecycleChanged;
 
             GameClient = AddDisposable(new GameClient(this));
 
@@ -889,9 +978,11 @@ public sealed class Game : DisposableBase, IGame
                 mapObjects,
                 useMaskFeed ? maskFeed : null);
 
+            _generatedBuildingFootprints = null;
             if (model.Buildings is { } objectLayer && objectLayer.Buildings.Count > 0)
             {
                 GeneratedBuildingObjects.Materialize(this, objectLayer);
+                _generatedBuildingFootprints = GeneratedBuildingFootprints.TryCreate(model, objectLayer.Buildings);
             }
         }
         catch

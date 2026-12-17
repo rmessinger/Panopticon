@@ -820,7 +820,7 @@ public sealed class GeneratedMapPackageConverterTests
     }
 
     [Fact]
-    public void GeneratedMapPackageWithoutVectorFeaturesWritesVersionOnePackage()
+    public void GeneratedMapPackageWithoutVectorFeaturesWritesBaselineVersionPackage()
     {
         using var scratch = new PreviewPayloadFixture.ScratchRoot();
         var features = new[]
@@ -839,7 +839,7 @@ public sealed class GeneratedMapPackageConverterTests
 
         var (manifest, diagnostics) = MapPackageManifestJson.ParseAndValidate(File.ReadAllText(Path.Combine(target, MapPackageFormat.ManifestFileName)));
         Assert.Empty(diagnostics);
-        Assert.Equal(MapPackageFormat.CurrentPackageVersion, manifest!.PackageVersion);
+        Assert.Equal(MapPackageFormat.BaselineMaskPackageVersion, manifest!.PackageVersion);
         Assert.Null(manifest.VectorLayer);
         Assert.False(File.Exists(Path.Combine(target, MapPackageFormat.VectorLayerPath)));
         Assert.Null(new PackageReader(target).Read().VectorLayers);

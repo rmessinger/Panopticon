@@ -60,6 +60,14 @@ public sealed class GeneratedBuildingBody : BodyModule
         return _model?.SectionState(sectionIndex) ?? GeneratedSectionState.Standing;
     }
 
+    /// <summary>Damage level of one standing section; Intact when the building has no structure.</summary>
+    public GeneratedSectionDamageLevel GetSectionDamageLevel(int sectionIndex)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(sectionIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(sectionIndex, IntegritySectionCount);
+        return _model?.SectionDamageLevel(sectionIndex) ?? GeneratedSectionDamageLevel.Intact;
+    }
+
     /// <summary>Identity of one section as named by the package; null when the building has no structure.</summary>
     public string? GetSectionId(int sectionIndex) => _model?.SectionId(sectionIndex);
 
@@ -80,7 +88,24 @@ public sealed class GeneratedBuildingBody : BodyModule
 
     internal GameObject BuildingObject => GameObject;
 
-    internal bool HasIntegrityWork => _model is not null && _model.HasPendingWork;
+    // Pending structural steps: support refreshes and section evaluations.
+    internal bool HasStepWork => _model is not null && _model.HasPendingWork;
+
+    // Structural steps or damage-level changes waiting to be reported.
+    internal bool HasIntegrityWork => _model is not null && (_model.HasPendingWork || _model.HasDamageLevelChanges);
+
+    internal bool TryTakeDamageLevelChange(out int section, out GeneratedSectionDamageLevel previous, out GeneratedSectionDamageLevel current)
+    {
+        if (_model is not null)
+        {
+            return _model.TryTakeDamageLevelChange(out section, out previous, out current);
+        }
+
+        section = BuildingIntegrityModel.NoCollapse;
+        previous = GeneratedSectionDamageLevel.Intact;
+        current = GeneratedSectionDamageLevel.Intact;
+        return false;
+    }
 
     internal bool IsIntegrityDestroyed => _model?.IsDestroyed == true;
 
@@ -117,7 +142,7 @@ public sealed class GeneratedBuildingBody : BodyModule
         var source = SourcePosition(damageInput.SourceID);
         var impact = damageInput.ImpactPosition ?? (source is { } sourcePoint ? NearestPointOfBox(sourcePoint) : BoxMidHeight());
         _model.ApplyLoad(amount, impact, source, damageInput.ShockWaveRadius);
-        if (_model.HasPendingWork)
+        if (HasIntegrityWork)
         {
             integrity.Activate(this);
         }

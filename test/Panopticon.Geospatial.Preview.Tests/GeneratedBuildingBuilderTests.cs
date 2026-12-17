@@ -60,7 +60,7 @@ public sealed class GeneratedBuildingBuilderTests
     }
 
     [Fact]
-    public void ConvertedBuildingsReloadFromPackageAsVersionThree()
+    public void ConvertedBuildingsReloadFromPackageAsBaselineVersion()
     {
         using var scratch = new PreviewPayloadFixture.ScratchRoot();
         var features = new[]
@@ -86,7 +86,7 @@ public sealed class GeneratedBuildingBuilderTests
         var (manifest, manifestDiagnostics) = MapPackageManifestJson.ParseAndValidate(
             File.ReadAllText(Path.Combine(target, MapPackageFormat.ManifestFileName)));
         Assert.Empty(manifestDiagnostics);
-        Assert.Equal(MapPackageFormat.BuildingPackageVersion, manifest!.PackageVersion);
+        Assert.Equal(MapPackageFormat.BaselineMaskPackageVersion, manifest!.PackageVersion);
         Assert.NotNull(manifest.Buildings);
 
         var reloaded = new PackageReader(target).Read().Buildings!;

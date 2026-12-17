@@ -160,6 +160,23 @@ public sealed class LegacyMapPackageImporter
                         masksDigest));
                 }
 
+                if (chunk.BaselineMasks is not null)
+                {
+                    var baselineEncoded = MapPackageChunkCodec.EncodeMasks(chunk.BaselineMasks.Flags.ToArray());
+                    var baselineDigest = ComputeSha256Hex(baselineEncoded);
+
+                    layers.Add(new MapPackageLayerEntry(
+                        cx,
+                        cy,
+                        MapPackageFormat.LayerKindBaselineMasks,
+                        $"layers/baseline-masks_{cx}_{cy}.bin",
+                        MapPackageFormat.EncodingUint8,
+                        coreW,
+                        coreH,
+                        baselineEncoded.Length,
+                        baselineDigest));
+                }
+
                 if (chunk.Imagery is not null)
                 {
                     var imageryEncoded = MapPackageChunkCodec.EncodeImagery(chunk.Imagery.Rgba.ToArray());
@@ -270,7 +287,10 @@ public sealed class LegacyMapPackageImporter
             ? overlayLayer.Overlays.Select(MapPackageTerrainOverlay.FromModel).ToArray()
             : null;
 
-        var packageVersion = terrainOverlayEntries is not null
+        var carriesBaseline = interchange.Layout.Chunks.Any(chunk => chunk.BaselineMasks is not null);
+        var packageVersion = carriesBaseline
+            ? MapPackageFormat.BaselineMaskPackageVersion
+            : terrainOverlayEntries is not null
             ? MapPackageFormat.TerrainOverlayPackageVersion
             : buildingsEntry is not null
                 ? MapPackageFormat.BuildingPackageVersion
@@ -409,6 +429,12 @@ public sealed class LegacyMapPackageImporter
         {
             var chunk = _chunks[(entry.ChunkX, entry.ChunkY)];
             return chunk.Masks!.Flags is byte[] arr ? arr : chunk.Masks.Flags.ToArray();
+        }
+
+        public byte[] GetBaselineMasks(MapPackageLayerEntry entry)
+        {
+            var chunk = _chunks[(entry.ChunkX, entry.ChunkY)];
+            return chunk.BaselineMasks!.Flags is byte[] arr ? arr : chunk.BaselineMasks.Flags.ToArray();
         }
 
         public byte[] GetImagery(MapPackageLayerEntry entry)

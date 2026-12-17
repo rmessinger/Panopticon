@@ -47,7 +47,7 @@ public sealed class GeneratedMapPackageTerrainOverlayTests
         Assert.True(firstResult.Success, Joined(firstResult));
         Assert.True(secondResult.Success, Joined(secondResult));
         Assert.Null(firstResult.Model!.TerrainOverlays);
-        Assert.Equal(2, ManifestPackageVersion(firstPackage));
+        Assert.Equal(MapPackageFormat.BaselineMaskPackageVersion, ManifestPackageVersion(firstPackage));
         Assert.False(ManifestHasMember(firstPackage, "terrainOverlays"));
         Assert.DoesNotContain(firstResult.Notices, notice => notice.Code == GeneratedMapPackageDiagnosticCodes.TerrainOverlaysEmitted);
         Assert.Equal(PackageDigests(firstPackage), PackageDigests(secondPackage));
@@ -91,7 +91,7 @@ public sealed class GeneratedMapPackageTerrainOverlayTests
 
         Assert.Contains(result.Notices, notice => notice.Code == GeneratedMapPackageDiagnosticCodes.TerrainOverlaysEmitted
             && notice.Message.Contains("(dirt 2, rock 1)", StringComparison.Ordinal));
-        Assert.Equal(4, ManifestPackageVersion(package));
+        Assert.Equal(MapPackageFormat.BaselineMaskPackageVersion, ManifestPackageVersion(package));
 
         var reloaded = new PackageReader(package).Read().TerrainOverlays!.Overlays;
         Assert.Equal(overlays.Select(Describe), reloaded.Select(Describe));

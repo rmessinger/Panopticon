@@ -20,6 +20,12 @@ public sealed class BuildingIntegrityModel
     /// <summary>A section stands while at least this fraction of its wall and column elements is standing and supported.</summary>
     public const float MinimumSupportedLoadBearingRatio = 0.5f;
 
+    /// <summary>A standing section is Intact while its load-bearing strength stays at or above this fraction of the original.</summary>
+    public const float IntactStrengthRatio = 0.9f;
+
+    /// <summary>A standing section is Weakened at or above this fraction and NearFailure below it.</summary>
+    public const float WeakenedStrengthRatio = 0.5f;
+
     /// <summary>Returned by <see cref="Step"/> when the step collapsed no section.</summary>
     public const int NoCollapse = BuildingStructureIndex.NoIndex;
 
@@ -31,6 +37,9 @@ public sealed class BuildingIntegrityModel
     private readonly byte[] _scratch;
     private readonly int[] _queue;
     private readonly SortedSet<int> _pending = new();
+
+    // Last damage level reported per section. Derived from strengths, so it is rebuilt on load rather than persisted.
+    private readonly GeneratedSectionDamageLevel[] _reportedDamageLevels;
     private bool _supportStale;
     private int _failedElements;
     private int _collapsedSections;
@@ -44,6 +53,7 @@ public sealed class BuildingIntegrityModel
         _sectionWeight = new float[index.SectionCount];
         _scratch = new byte[index.ElementCount];
         _queue = new int[index.ElementCount];
+        _reportedDamageLevels = new GeneratedSectionDamageLevel[index.SectionCount];
     }
 
     /// <summary>
@@ -88,6 +98,56 @@ public sealed class BuildingIntegrityModel
 
     public GeneratedSectionState SectionState(int section) =>
         _sectionCollapsed[section] != 0 ? GeneratedSectionState.Collapsed : GeneratedSectionState.Standing;
+
+    /// <summary>Damage level of one section, computed from its current strengths.</summary>
+    public GeneratedSectionDamageLevel SectionDamageLevel(int section) =>
+        _sectionCollapsed[section] != 0 ? GeneratedSectionDamageLevel.NearFailure : ComputeDamageLevel(section);
+
+    /// <summary>True when a standing section's damage level differs from the last level reported.</summary>
+    internal bool HasDamageLevelChanges
+    {
+        get
+        {
+            for (var s = 0; s < _index.SectionCount; s++)
+            {
+                if (_sectionCollapsed[s] == 0 && ComputeDamageLevel(s) != _reportedDamageLevels[s])
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Takes the next standing section whose damage level changed since it was last reported, records the new level, and
+    /// returns true. Collapsed sections are not reported.
+    /// </summary>
+    internal bool TryTakeDamageLevelChange(out int section, out GeneratedSectionDamageLevel previous, out GeneratedSectionDamageLevel current)
+    {
+        for (var s = 0; s < _index.SectionCount; s++)
+        {
+            if (_sectionCollapsed[s] != 0)
+            {
+                continue;
+            }
+
+            current = ComputeDamageLevel(s);
+            if (current != _reportedDamageLevels[s])
+            {
+                section = s;
+                previous = _reportedDamageLevels[s];
+                _reportedDamageLevels[s] = current;
+                return true;
+            }
+        }
+
+        section = NoCollapse;
+        previous = GeneratedSectionDamageLevel.Intact;
+        current = GeneratedSectionDamageLevel.Intact;
+        return false;
+    }
 
     public string SectionId(int section) => _index.Structure.Sections[section].Id;
 
@@ -215,6 +275,7 @@ public sealed class BuildingIntegrityModel
             }
 
             RecountDerived();
+            SyncReportedDamageLevels();
         }
         else
         {
@@ -224,6 +285,49 @@ public sealed class BuildingIntegrityModel
                 persister.PersistUInt32(ref value, "PendingSection");
             }
         }
+    }
+
+    private void SyncReportedDamageLevels()
+    {
+        for (var s = 0; s < _index.SectionCount; s++)
+        {
+            _reportedDamageLevels[s] = ComputeDamageLevel(s);
+        }
+    }
+
+    // Load-bearing elements decide the level; a section without them uses all its elements. A failed element in that set is
+    // at least Weakened, so a single lost wall shows even while the strength ratio stays high.
+    private GeneratedSectionDamageLevel ComputeDamageLevel(int section)
+    {
+        var loadBearingOnly = _index.SectionLoadBearingCount[section] > 0;
+        var remaining = 0f;
+        var original = 0f;
+        var anyFailed = false;
+        for (var k = _index.SectionElementStart[section]; k < _index.SectionElementStart[section + 1]; k++)
+        {
+            var e = _index.SectionElements[k];
+            if (loadBearingOnly && !BuildingStructureIndex.IsLoadBearing(_index.ElementKind[e]))
+            {
+                continue;
+            }
+
+            remaining += Math.Max(_remaining[e], 0f);
+            original += _index.InitialStrength[e];
+            anyFailed |= _remaining[e] <= 0f;
+        }
+
+        if (original <= 0f)
+        {
+            return GeneratedSectionDamageLevel.Intact;
+        }
+
+        var ratio = remaining / original;
+        if (ratio < WeakenedStrengthRatio)
+        {
+            return GeneratedSectionDamageLevel.NearFailure;
+        }
+
+        return ratio < IntactStrengthRatio || anyFailed ? GeneratedSectionDamageLevel.Weakened : GeneratedSectionDamageLevel.Intact;
     }
 
     private void RecountDerived()

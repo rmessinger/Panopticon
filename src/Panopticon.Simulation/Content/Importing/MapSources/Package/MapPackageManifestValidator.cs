@@ -66,11 +66,11 @@ public static class MapPackageManifestValidator
                 $"Package format '{manifest.Format}' is not the expected format '{MapPackageFormat.PackageFormatName}'."));
         }
 
-        if (manifest.PackageVersion is < MapPackageFormat.CurrentPackageVersion or > MapPackageFormat.TerrainOverlayPackageVersion)
+        if (manifest.PackageVersion is < MapPackageFormat.CurrentPackageVersion or > MapPackageFormat.BaselineMaskPackageVersion)
         {
             diagnostics.Add(new MapPackageDiagnostic(
                 MapPackageDiagnostic.PackageVersion,
-                $"Package version {manifest.PackageVersion} is not supported; expected version {MapPackageFormat.CurrentPackageVersion} through {MapPackageFormat.TerrainOverlayPackageVersion}."));
+                $"Package version {manifest.PackageVersion} is not supported; expected version {MapPackageFormat.CurrentPackageVersion} through {MapPackageFormat.BaselineMaskPackageVersion}."));
         }
 
         if (manifest.VectorLayer is not null && manifest.PackageVersion < MapPackageFormat.VectorPackageVersion)
@@ -92,6 +92,15 @@ public static class MapPackageManifestValidator
             diagnostics.Add(new MapPackageDiagnostic(
                 MapPackageDiagnostic.PackageVersion,
                 $"Package version {manifest.PackageVersion} carries terrain overlays; terrain overlays require version {MapPackageFormat.TerrainOverlayPackageVersion}."));
+        }
+
+        if (manifest.PackageVersion < MapPackageFormat.BaselineMaskPackageVersion
+            && manifest.Layers is { } layerEntries
+            && layerEntries.Any(entry => entry?.LayerKind == MapPackageFormat.LayerKindBaselineMasks))
+        {
+            diagnostics.Add(new MapPackageDiagnostic(
+                MapPackageDiagnostic.PackageVersion,
+                $"Package version {manifest.PackageVersion} carries baseline masks; baseline masks require version {MapPackageFormat.BaselineMaskPackageVersion}."));
         }
 
         if (manifest.SchemaVersion != MapInterchange.CurrentSchemaVersion)
@@ -244,6 +253,7 @@ public static class MapPackageManifestValidator
         var materialsCount = 0L;
         var masksCount = 0L;
         var imageryCount = 0L;
+        var baselineCount = 0L;
         var heightsCoords = new HashSet<(int Cx, int Cy)>();
         int? imageryWidth = null;
         int? imageryHeight = null;
@@ -312,6 +322,18 @@ public static class MapPackageManifestValidator
                         diagnostics.Add(new MapPackageDiagnostic(
                             MapPackageDiagnostic.LayerEncoding,
                             $"Masks layer ({entry.ChunkX}, {entry.ChunkY}) declares encoding '{entry.Encoding}'; expected '{MapPackageFormat.EncodingUint8}'."));
+                    }
+
+                    bytesPerSample = 1;
+                    break;
+
+                case MapPackageFormat.LayerKindBaselineMasks:
+                    baselineCount++;
+                    if (entry.Encoding != MapPackageFormat.EncodingUint8)
+                    {
+                        diagnostics.Add(new MapPackageDiagnostic(
+                            MapPackageDiagnostic.LayerEncoding,
+                            $"Baseline masks layer ({entry.ChunkX}, {entry.ChunkY}) declares encoding '{entry.Encoding}'; expected '{MapPackageFormat.EncodingUint8}'."));
                     }
 
                     bytesPerSample = 1;
@@ -585,6 +607,13 @@ public static class MapPackageManifestValidator
                         $"Chunk ({entry.ChunkX}, {entry.ChunkY}) masks declares {entry.Width} x {entry.Height}; expected {coreW} x {coreH}."));
                 }
             }
+        }
+
+        if (baselineCount > 0 && baselineCount != expectedChunkCount)
+        {
+            diagnostics.Add(new MapPackageDiagnostic(
+                MapPackageDiagnostic.LayersConsistency,
+                $"{baselineCount} of {expectedChunkCount} chunks carry baseline masks; every chunk must carry baseline masks or none may."));
         }
 
         if (imageryCount > 0 && gridValid)

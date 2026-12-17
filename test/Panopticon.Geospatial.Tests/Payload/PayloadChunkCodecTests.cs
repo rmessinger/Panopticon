@@ -234,7 +234,7 @@ public class PayloadChunkCodecTests
     }
 
     [Theory]
-    [InlineData(4)]
+    [InlineData(0x10)]
     [InlineData(0x80)]
     [InlineData(0xFF)]
     public void DecodeMaskRejectsUndefinedBits(byte poison)

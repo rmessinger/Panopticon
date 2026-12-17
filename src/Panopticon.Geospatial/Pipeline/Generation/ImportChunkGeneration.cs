@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Panopticon.Geospatial.Features;
 using Panopticon.Geospatial.Generation;
@@ -201,6 +202,13 @@ internal static class ImportChunkGeneration
         var maskReport = new TerrainMaskReport();
         var descriptors = new PayloadChunkDescriptor[count];
 
+        // Building footprints stamp both mask bits. The baseline run drops them so the runtime can restore
+        // a cell's non-building state when its last building is destroyed. Without footprints the baseline is the final mask.
+        var footprintFeatures = generatedFeatures.Where(BuildingFootprintPolicy.IsFootprint).ToArray();
+        var baselineFeatures = footprintFeatures.Length == 0
+            ? generatedFeatures
+            : generatedFeatures.Where(feature => !BuildingFootprintPolicy.IsFootprint(feature)).ToArray();
+
         for (var cy = 0; cy < grid.ChunksY; cy++)
         {
             for (var cx = 0; cx < grid.ChunksX; cx++)
@@ -257,6 +265,25 @@ internal static class ImportChunkGeneration
                 {
                     return null;
                 }
+
+                var baselineChunk = footprintFeatures.Length == 0
+                    ? maskChunk
+                    : TerrainMaskGenerator.Generate(
+                        grid,
+                        stagedTerrain,
+                        baselineFeatures,
+                        plan.SlopeThresholds,
+                        null,
+                        diagnostics,
+                        limits,
+                        cancellationToken);
+
+                if (baselineChunk is null)
+                {
+                    return null;
+                }
+
+                maskChunk = TerrainMaskGenerator.WithBaseline(maskChunk, baselineChunk);
 
                 var maskReference = stagedFiles.WriteMask(maskChunk, cancellationToken);
 

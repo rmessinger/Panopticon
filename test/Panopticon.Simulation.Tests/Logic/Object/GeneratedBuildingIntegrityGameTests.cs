@@ -112,6 +112,42 @@ public sealed class GeneratedBuildingIntegrityGameTests : IDisposable
         Assert.Equal(BodyDamageType.Pristine, body.DamageState);
     }
 
+    // WP1161: loads that weaken one storey-0 section report its levels in order, once per change, before it collapses.
+    [GameFact(SageGame.CncGenerals)]
+    public void Load_ReportsSectionDamageLevelChangesOncePerChange_InOrder()
+    {
+        using var game = _game = CreateGame();
+        GeneratedBuildingObjects.Materialize(game, StructuredLayer());
+        var building = StructuredObjects(game).Single();
+        var body = (GeneratedBuildingBody)building.BodyModule;
+
+        var changes = new List<(int Section, GeneratedSectionDamageLevel Previous, GeneratedSectionDamageLevel Current)>();
+        var collapsed = new List<int>();
+        game.GameLogic.GeneratedBuildingIntegrity.SectionDamageLevelChanged += (_, args) => changes.Add((args.SectionIndex, args.Previous, args.Current));
+        game.GameLogic.GeneratedBuildingIntegrity.SectionCollapsed += (_, args) => collapsed.Add(args.SectionIndex);
+
+        for (var frame = 0; frame < DestructionFrameBudget && collapsed.Count == 0; frame++)
+        {
+            body.AttemptDamage(new DamageInfoInput { DamageType = DamageType.Explosion, Amount = 40f, ImpactPosition = ImpactAt(storey: 0), ShockWaveRadius = 0.1f });
+            Step(1);
+        }
+
+        Assert.NotEmpty(changes);
+        Assert.All(changes, change => Assert.True(change.Previous < change.Current));
+        Assert.Contains(changes, change => change.Current == GeneratedSectionDamageLevel.Weakened);
+        Assert.Equal(changes.Distinct().Count(), changes.Count);
+        foreach (var section in changes.Select(change => change.Section).Distinct())
+        {
+            var sequence = changes.Where(change => change.Section == section).Select(change => change.Current).ToList();
+            Assert.Equal(sequence.OrderBy(level => level).ToList(), sequence);
+            Assert.Equal(GeneratedSectionDamageLevel.Weakened, changes.First(change => change.Section == section).Current);
+        }
+
+        // The section that collapsed passed through Weakened first and reported no level after it collapsed.
+        var target = collapsed[0];
+        Assert.Contains(changes, change => change.Section == target && change.Current == GeneratedSectionDamageLevel.NearFailure);
+    }
+
     // Loads one wall section, checkpoints with propagation pending when requested, then records section states every frame.
     private string RunScenario(bool checkpointAfterLoad)
     {
