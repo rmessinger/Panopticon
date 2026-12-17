@@ -17,6 +17,9 @@ public class DebugOverlay
     public bool ShowQuadTree { get; set; }
     public bool ShowRoadMeshes { get; set; }
 
+    /// <summary>Extra text drawn under the overlay text while the overlay is enabled. Null or empty draws nothing.</summary>
+    public string? Label { get; set; }
+
     public Point2D MousePosition { get; internal set; }
     private Vector3? _mouseWorldPosition = null;
 
@@ -169,6 +172,11 @@ public class DebugOverlay
         }
 
         context.DrawText(_debugStringBuilder.ToString(), _debugFont, TextAlignment.Leading, ColorRgbaF.White, new RectangleF(10, 10, 400, 80));
+
+        if (!string.IsNullOrEmpty(Label))
+        {
+            context.DrawText(Label, _debugFont, TextAlignment.Leading, ColorRgbaF.White, new RectangleF(10, 110, 600, 40));
+        }
 
         // This is done here instead of in Update so that drawables with time of 0 will be drawn at least once.
         _debugDrawables.RemoveAll(x => x.Timer.HasValue && x.Timer.Value == 0);

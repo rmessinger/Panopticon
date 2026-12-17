@@ -80,7 +80,15 @@ public abstract class OpenContainModule : UpdateModule, IHasRallyPoint
         {
             GameEngine.AudioSystem.PlayAudioEvent(unit, GetEnterVoiceLine(unit.Definition.UnitSpecificSounds));
         }
+
+        OnContentsChanged();
     }
+
+    /// <summary>Called when an occupant is added or queued to leave, so a module that sleeps between updates can wake.</summary>
+    protected virtual void OnContentsChanged() { }
+
+    /// <summary>Sleep returned from <see cref="Update"/>. Modules with nothing pending return <see cref="UpdateSleepTime.Forever"/>.</summary>
+    protected virtual UpdateSleepTime SleepAfterUpdate() => UpdateSleepTime.None;
 
     public (Vector3? Start, Vector3? End) DefaultExitPath => (
         GameObject.Client?.TryGetBoneTransform(ExitBoneStartName, out var startBone) == true ? startBone.Translation : null,
@@ -99,6 +107,7 @@ public abstract class OpenContainModule : UpdateModule, IHasRallyPoint
         }
 
         _evacQueue.Add(new QueuedForEvac { ObjectId = unitId });
+        OnContentsChanged();
     }
 
     public void Evacuate()
@@ -137,8 +146,7 @@ public abstract class OpenContainModule : UpdateModule, IHasRallyPoint
             }
         }
 
-        // TODO(Port): Use correct value.
-        return UpdateSleepTime.None;
+        return SleepAfterUpdate();
     }
 
     private protected virtual void UpdateModuleSpecific() { }

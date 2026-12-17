@@ -40,11 +40,13 @@ internal static class GeneratedBuildingObjects
             var eaveZ = building.EaveZ * metersPerGameUnit;
             var renderedMaxZ = RenderedMaxGameZ(building, layer.MeshChunks);
             var topZ = Math.Max(eaveZ, renderedMaxZ is null ? eaveZ : renderedMaxZ.Value * metersPerGameUnit);
+            var footprints = building.Parts.Select(part => ToMeters(part.Footprint, metersPerGameUnit)).ToArray();
             var box = GeneratedBuildingBoxFit.Fit(
                 identity,
-                building.Parts.Select(part => ToMeters(part.Footprint, metersPerGameUnit)),
+                footprints,
                 building.BaseZ * metersPerGameUnit,
                 topZ);
+            var footprintArea = footprints.Sum(GeneratedBuildingGarrisonPolicy.FootprintArea);
 
             // Buildings without a structure stay indestructible (WP1098 behaviour), so they are not registered.
             if (building.Structure is not null)
@@ -56,6 +58,10 @@ internal static class GeneratedBuildingObjects
             var body = gameObject.BodyModule as GeneratedBuildingBody
                 ?? throw new InvalidOperationException($"Generated building object '{identity}' lacks its body module.");
             body.SourceId = identity;
+
+            var garrison = gameObject.FindBehavior<GeneratedBuildingGarrisonContain>()
+                ?? throw new InvalidOperationException($"Generated building object '{identity}' lacks its garrison module.");
+            garrison.SetCapacity(GeneratedBuildingGarrisonPolicy.Capacity(footprintArea, building.HeightMeters));
 
             var shape = gameObject.Geometry.Shapes[0];
             shape.Type = GeometryType.Box;
