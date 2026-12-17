@@ -51,6 +51,8 @@ to be written.
 
 Hard dependencies are in the phase table above; these are the coordination notes:
 
+- F5 and F6 cover generated map buildings as well as INI structures. [Track R](track-r-real-world-maps.md#generated-buildings)
+  supplies the damageable objects, per-building mesh ranges, and structure data.
 - F2 patch-mesh regeneration reuses [B5](track-b-scale.md) streaming/LOD rather than a parallel
   pipeline.
 - F4a coordinates with [B2/B4](track-b-scale.md): Bepu replaces solid-pair broad-phase/response,
