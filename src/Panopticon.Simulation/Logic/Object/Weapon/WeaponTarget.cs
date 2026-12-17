@@ -45,6 +45,7 @@ internal sealed class WeaponTarget
                 DamageFXOverride = damageFXOverride,
                 DeathType = deathType,
                 Amount = (float)amount,
+                ImpactPosition = targetObject.Translation,
             });
         }
     }

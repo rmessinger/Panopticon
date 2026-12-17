@@ -406,6 +406,106 @@ public sealed class MapPackageBuildingLayerTests
         return new BuildingMeshChunk(0, 0, [new BuildingMeshSegment(original.MaterialVariant, vertices, original.Indices, original.MinX, original.MinY, original.MinZ, original.MaxX, original.MaxY, original.MaxZ)]);
     }
 
+    [Fact]
+    public void MeshRanges_RoundTripByPartStableIdAndResaveIdentically()
+    {
+        using var scratch = new ScratchRoot();
+        var first = Path.Combine(scratch.Root, "first");
+        var layer = BuildRangedBuildingLayer();
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(layer), first).Success);
+        Assert.Equal(MapPackageBuildingCodec.RangedDocumentVersion, MetadataVersion(first));
+
+        var loaded = new PackageReader(first).Read().Buildings!;
+        AssertBuildingLayersEqual(layer, loaded);
+
+        var rangesByPart = loaded.Buildings.SelectMany(building => building.Parts)
+            .ToDictionary(part => part.PartStableId, part => part.MeshRanges!.Select(range => (range.SegmentIndex, range.FirstIndex, range.IndexCount)).ToArray());
+        Assert.Equal([(0, 0, 3), (1, 0, 3)], rangesByPart["part-0"]);
+        Assert.Equal([(0, 3, 3), (1, 3, 3)], rangesByPart["part-1"]);
+
+        var second = Path.Combine(scratch.Root, "second");
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(loaded), second).Success);
+        Assert.Equal(File.ReadAllBytes(Path.Combine(first, BuildingsPath)), File.ReadAllBytes(Path.Combine(second, BuildingsPath)));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(first, MeshPath)), File.ReadAllBytes(Path.Combine(second, MeshPath)));
+    }
+
+    [Fact]
+    public void LayerWithoutRanges_WritesVersionOneDocumentAndLoadsWithoutRanges()
+    {
+        using var scratch = new ScratchRoot();
+        var packageDir = WriteBuildingPackage(scratch, "no-ranges");
+
+        Assert.Equal(MapPackageBuildingCodec.DocumentVersion, MetadataVersion(packageDir));
+        Assert.DoesNotContain("meshRanges", File.ReadAllText(Path.Combine(packageDir, BuildingsPath)), StringComparison.Ordinal);
+        Assert.All(new PackageReader(packageDir).Read().Buildings!.Buildings.SelectMany(building => building.Parts), part => Assert.Null(part.MeshRanges));
+    }
+
+    [Fact]
+    public void VersionOneDocumentCarryingRanges_FailsToLoad()
+    {
+        using var scratch = new ScratchRoot();
+        var packageDir = Path.Combine(scratch.Root, "v1-with-ranges");
+        Assert.True(LegacyMapPackageImporter.Import(BuildModel(BuildRangedBuildingLayer()), packageDir).Success);
+
+        var metadataFile = Path.Combine(packageDir, BuildingsPath);
+        var document = JsonNode.Parse(File.ReadAllBytes(metadataFile))!.AsObject();
+        document["version"] = JsonValue.Create(MapPackageBuildingCodec.DocumentVersion);
+        var metadataBytes = Encoding.UTF8.GetBytes(document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }).Replace("\r\n", "\n") + "\n");
+        File.WriteAllBytes(metadataFile, metadataBytes);
+
+        var manifestPath = Path.Combine(packageDir, MapPackageFormat.ManifestFileName);
+        var root = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+        root["buildings"]!["byteLength"] = JsonValue.Create(metadataBytes.Length);
+        root["buildings"]!["sha256"] = JsonValue.Create(Sha256Hex(metadataBytes));
+        File.WriteAllText(manifestPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+
+        var exception = Assert.Throws<MapImportException>(() => new PackageReader(packageDir).Read());
+
+        Assert.Contains(exception.Diagnostics, diagnostic => diagnostic.Code == MapPackageDiagnostic.BuildingLayer && diagnostic.Message.Contains("ranges require version", StringComparison.Ordinal));
+    }
+
+    // Two segments (variants 1 and 2) hold the same quad; each part owns one of its two triangles in both.
+    private static BuildingLayerSet BuildRangedBuildingLayer()
+    {
+        var template = BuildBuildingLayer().MeshChunks[0].Segments[0];
+        var first = template;
+        var second = new BuildingMeshSegment(2, template.Vertices, template.Indices, template.MinX, template.MinY, template.MinZ, template.MaxX, template.MaxY, template.MaxZ);
+        var footprint = new VectorPolygonGeometry(
+            new VectorRing(
+            [
+                new VectorPosition(0d, 0d, null),
+                new VectorPosition(4d, 0d, null),
+                new VectorPosition(4d, 4d, null),
+                new VectorPosition(0d, 4d, null),
+                new VectorPosition(0d, 0d, null),
+            ]),
+            []);
+        var parts = new[]
+        {
+            new BuildingPart("part-0", footprint, 0, 0, [new BuildingMeshRange(0, 0, 3), new BuildingMeshRange(1, 0, 3)]),
+            new BuildingPart("part-1", footprint, 0, 0, [new BuildingMeshRange(0, 3, 3), new BuildingMeshRange(1, 3, 3)]),
+        };
+        var building = new GeneratedBuilding(
+            "osm-way-2",
+            "bldg-1",
+            new Dictionary<string, string> { ["building"] = "yes" },
+            12d,
+            "SourceAttribute",
+            12d,
+            "Flat",
+            null,
+            1,
+            "FootprintMedian",
+            0d,
+            2d,
+            0.5d,
+            0d,
+            12d,
+            parts);
+
+        return new BuildingLayerSet([building], [new BuildingMeshChunk(0, 0, [first, second])]);
+    }
+
     private static string WriteBuildingPackage(ScratchRoot scratch, string name)
     {
         var packageDir = Path.Combine(scratch.Root, name);
@@ -546,6 +646,7 @@ public sealed class MapPackageBuildingLayerTests
                 Assert.Equal(left.Parts[part].ChunkX, right.Parts[part].ChunkX);
                 Assert.Equal(left.Parts[part].ChunkY, right.Parts[part].ChunkY);
                 Assert.Equal(GeometryText(left.Parts[part].Footprint), GeometryText(right.Parts[part].Footprint));
+                Assert.Equal(RangeText(left.Parts[part].MeshRanges), RangeText(right.Parts[part].MeshRanges));
             }
         }
 
@@ -576,6 +677,12 @@ public sealed class MapPackageBuildingLayerTests
             }
         }
     }
+
+    private static string RangeText(IReadOnlyList<BuildingMeshRange>? ranges) =>
+        ranges is null ? "none" : string.Join(";", ranges.Select(range => $"{range.SegmentIndex}:{range.FirstIndex}:{range.IndexCount}"));
+
+    private static int MetadataVersion(string packageDir) =>
+        JsonNode.Parse(File.ReadAllBytes(Path.Combine(packageDir, BuildingsPath)))!["version"]!.GetValue<int>();
 
     private static string AttributeText(IReadOnlyDictionary<string, string> attributes) =>
         string.Join(";", attributes.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value));

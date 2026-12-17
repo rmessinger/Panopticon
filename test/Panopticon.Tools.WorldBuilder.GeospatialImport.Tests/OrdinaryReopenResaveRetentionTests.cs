@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Text;
+using System.Text.Json.Nodes;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
@@ -176,6 +178,36 @@ public sealed class OrdinaryReopenResaveRetentionTests : IDisposable
         Assert.Equal(cycleCKeys, hashesAfterCycleCSave.Keys.OrderBy(key => key, StringComparer.Ordinal));
         GeneratedPackageParity.AssertSameHashes(hashesBeforeCycleCSave, hashesAfterCycleCSave, cycleCKeys, "cycle C idempotent in-place resave");
         Assert.Equal(waypointCountBeforeCycleCSave, WaypointCount(resaved));
+    }
+
+    [Fact]
+    public void OrdinaryReopen_SaveAsPackageToNewDirectory_RetainsBuildingMeshRangesByteIdentical()
+    {
+        var (original, _, _) = BuildOriginalPackage();
+        var originalBuildingsDir = Path.Combine(original, "buildings");
+        var originalMetadata = File.ReadAllBytes(Path.Combine(originalBuildingsDir, "buildings.json"));
+        var originalMeshNames = Directory.GetFiles(originalBuildingsDir, "chunk-*.bin").Select(Path.GetFileName).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(MapPackageBuildingCodec.RangedDocumentVersion, JsonNode.Parse(originalMetadata)!["version"]!.GetValue<int>());
+        Assert.Contains("\"meshRanges\"", Encoding.UTF8.GetString(originalMetadata), StringComparison.Ordinal);
+        Assert.NotEmpty(originalMeshNames);
+
+        var reopened = EditorMap.OpenPackage(original);
+        var resaved = Path.Combine(_scratchRoot, "mesh-range-resave");
+        reopened.SaveAsPackage(resaved);
+
+        var resavedBuildingsDir = Path.Combine(resaved, "buildings");
+        var resavedMeshNames = Directory.GetFiles(resavedBuildingsDir, "chunk-*.bin").Select(Path.GetFileName).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+        Assert.Equal(originalMeshNames, resavedMeshNames);
+        Assert.True(originalMetadata.AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(resavedBuildingsDir, "buildings.json"))), "buildings/buildings.json changed on Save As.");
+
+        foreach (var meshName in originalMeshNames)
+        {
+            Assert.True(
+                File.ReadAllBytes(Path.Combine(originalBuildingsDir, meshName)).AsSpan()
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(resavedBuildingsDir, meshName))),
+                $"buildings/{meshName} changed on Save As.");
+        }
     }
 
     [Fact]

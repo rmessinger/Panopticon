@@ -1134,6 +1134,106 @@ public static class MapInterchangeValidator
                 ValidateBuildingPart(building.Parts[index], $"{subject} part {index}", meshChunkKeys, seenPartStableIds, diagnostics);
             }
         }
+
+        if (meshChunkKeys is not null)
+        {
+            ValidateBuildingMeshRanges(layer.Buildings, layer.MeshChunks, diagnostics);
+        }
+    }
+
+    // Layers without ranges skip coverage. With ranges, every part carries them and every triangle of every segment falls in exactly one range.
+    private static void ValidateBuildingMeshRanges(IReadOnlyList<GeneratedBuilding> buildings, IReadOnlyList<BuildingMeshChunk> meshChunks, List<MapInterchangeDiagnostic> diagnostics)
+    {
+        var parts = buildings
+            .Where(building => building?.Parts is not null)
+            .SelectMany(building => building.Parts)
+            .Where(part => part is not null)
+            .ToArray();
+
+        if (!parts.Any(part => part.MeshRanges is not null))
+        {
+            return;
+        }
+
+        var segmentsByChunk = new Dictionary<(int ChunkX, int ChunkY), IReadOnlyList<BuildingMeshSegment>>();
+        var coverage = new Dictionary<(int ChunkX, int ChunkY), bool[][]>();
+
+        foreach (var chunk in meshChunks)
+        {
+            if (chunk?.Segments is null || !segmentsByChunk.TryAdd((chunk.ChunkX, chunk.ChunkY), chunk.Segments))
+            {
+                continue;
+            }
+
+            coverage.Add((chunk.ChunkX, chunk.ChunkY), chunk.Segments.Select(segment => new bool[(segment?.Indices?.Count ?? 0) / 3]).ToArray());
+        }
+
+        foreach (var part in parts)
+        {
+            if (part.MeshRanges is null)
+            {
+                diagnostics.Add(new MapInterchangeDiagnostic(
+                    MapInterchangeDiagnostic.BuildingLayer,
+                    $"BuildingPart '{part.PartStableId}' carries no mesh ranges while other parts do."));
+                continue;
+            }
+
+            if (!coverage.TryGetValue((part.ChunkX, part.ChunkY), out var segmentCoverage))
+            {
+                continue;
+            }
+
+            var segments = segmentsByChunk[(part.ChunkX, part.ChunkY)];
+
+            foreach (var range in part.MeshRanges)
+            {
+                if (range is null)
+                {
+                    AddNullComponent(diagnostics, $"BuildingPart '{part.PartStableId}' MeshRanges entry");
+                    continue;
+                }
+
+                if (range.SegmentIndex < 0 || range.SegmentIndex >= segmentCoverage.Length
+                    || range.FirstIndex < 0 || range.IndexCount < 3 || range.FirstIndex % 3 != 0 || range.IndexCount % 3 != 0
+                    || (long)range.FirstIndex + range.IndexCount > (segments[range.SegmentIndex]?.Indices?.Count ?? 0))
+                {
+                    diagnostics.Add(new MapInterchangeDiagnostic(
+                        MapInterchangeDiagnostic.BuildingLayer,
+                        $"BuildingPart '{part.PartStableId}' range (segment {range.SegmentIndex}, first index {range.FirstIndex}, count {range.IndexCount}) is outside its chunk ({part.ChunkX}, {part.ChunkY}) segments or is not triangle-aligned."));
+                    continue;
+                }
+
+                var triangles = segmentCoverage[range.SegmentIndex];
+
+                for (var triangle = range.FirstIndex / 3; triangle < (range.FirstIndex + range.IndexCount) / 3; triangle++)
+                {
+                    if (triangles[triangle])
+                    {
+                        diagnostics.Add(new MapInterchangeDiagnostic(
+                            MapInterchangeDiagnostic.BuildingLayer,
+                            $"BuildingPart '{part.PartStableId}' range overlaps another range in mesh chunk ({part.ChunkX}, {part.ChunkY}) segment {range.SegmentIndex}."));
+                        break;
+                    }
+
+                    triangles[triangle] = true;
+                }
+            }
+        }
+
+        foreach (var (key, segmentCoverage) in coverage)
+        {
+            for (var segment = 0; segment < segmentCoverage.Length; segment++)
+            {
+                var uncovered = segmentCoverage[segment].Count(covered => !covered);
+
+                if (uncovered > 0)
+                {
+                    diagnostics.Add(new MapInterchangeDiagnostic(
+                        MapInterchangeDiagnostic.BuildingLayer,
+                        $"BuildingMeshChunk ({key.ChunkX}, {key.ChunkY}) segment {segment} has {uncovered} triangle(s) outside every part range."));
+                }
+            }
+        }
     }
 
     private static void ValidateBuildingTextures(BuildingTextureSet? textures, List<MapInterchangeDiagnostic> diagnostics)

@@ -153,7 +153,9 @@ public class DamageNugget : WeaponEffectNugget
         {
             if (InnerDamageNugget == null)
             {
-                directTarget?.AttemptDamage(damageInput);
+                var directInput = damageInput;
+                directInput.ImpactPosition = source.IsProjectile ? source.Translation : directTarget?.Translation;
+                directTarget?.AttemptDamage(directInput);
             }
 
             return;
@@ -171,6 +173,8 @@ public class DamageNugget : WeaponEffectNugget
             .Distinct()
             .OrderBy(victim => victim.Id.Index)
             .ToArray();
+        var splashInput = damageInput;
+        splashInput.ImpactPosition = position;
         foreach (var victim in victims)
         {
             if (victim.IsEffectivelyDead || victim.BodyModule == null || victim.IsProjectile)
@@ -187,7 +191,7 @@ public class DamageNugget : WeaponEffectNugget
 
             if (victim == directTarget || AffectsSplashTarget(victim, source, context.Weapon.Template.RadiusDamageAffects))
             {
-                victim.AttemptDamage(damageInput);
+                victim.AttemptDamage(splashInput);
             }
         }
     }

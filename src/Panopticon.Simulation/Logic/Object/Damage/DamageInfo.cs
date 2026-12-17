@@ -81,6 +81,12 @@ public struct DamageInfoInput() : IPersistableObject
     /// </summary>
     public float Amount;
 
+    /// <summary>
+    /// Where the damage landed, when the source knows it. Transient: persistence does not write it,
+    /// so consumers that keep hit history store their own copy.
+    /// </summary>
+    public Vector3? ImpactPosition;
+
     // The following fields are used for damage causing shockwave, forcing
     // units affected to be pushed around.
 

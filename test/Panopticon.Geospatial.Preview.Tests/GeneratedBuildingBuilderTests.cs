@@ -532,6 +532,112 @@ public sealed class GeneratedBuildingBuilderTests
         Assert.All(building.Parts, part => Assert.Equal((0, 0), (part.ChunkX, part.ChunkY)));
     }
 
+    [Fact]
+    public void PartMeshRanges_CoverEachTriangleOnceAndStayWithinTheirFootprint()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var features = new List<GeneratedFeature>
+        {
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-a", "bat-a#0", GameSquare(100d, 100d, 160d, 160d), BuildingAttributes(hauteur: 12d, usage: "residential")),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-b", "bat-b#0", GameLShape(400d, 100d), BuildingAttributes(hauteur: 8d, usage: "industrial")),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "multi", "multi#0", GameSquare(700d, 100d, 760d, 160d), BuildingAttributes(hauteur: 12d, usage: "residential")),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "multi", "multi#1", GameSquare(800d, 100d, 860d, 160d), BuildingAttributes(hauteur: 12d, usage: "residential")),
+        };
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var layer = result.Model!.Buildings!;
+        AssertRangesCoverEachTriangleOnce(layer);
+
+        var footprints = new Dictionary<string, (double MinX, double MinY, double MaxX, double MaxY)>
+        {
+            ["bat-a/bat-a#0"] = (100d, 100d, 160d, 160d),
+            ["bat-b/bat-b#0"] = (400d, 100d, 500d, 200d),
+            ["multi/multi#0"] = (700d, 100d, 760d, 160d),
+            ["multi/multi#1"] = (800d, 100d, 860d, 160d),
+        };
+        var parts = layer.Buildings.SelectMany(building => building.Parts).ToArray();
+        Assert.Equal(footprints.Keys.OrderBy(key => key, StringComparer.Ordinal), parts.Select(part => part.PartStableId).OrderBy(key => key, StringComparer.Ordinal));
+
+        foreach (var part in parts)
+        {
+            var (minX, minY, maxX, maxY) = footprints[part.PartStableId];
+            var segments = layer.MeshChunks.Single(chunk => chunk.ChunkX == part.ChunkX && chunk.ChunkY == part.ChunkY).Segments;
+
+            foreach (var range in part.MeshRanges!)
+            {
+                var segment = segments[range.SegmentIndex];
+
+                for (var index = range.FirstIndex; index < range.FirstIndex + range.IndexCount; index++)
+                {
+                    var vertex = segment.Vertices[(int)segment.Indices[index]];
+                    Assert.InRange(vertex.X, minX - 1e-6, maxX + 1e-6);
+                    Assert.InRange(vertex.Y, minY - 1e-6, maxY + 1e-6);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void PartMeshRanges_SplitAcrossSegmentsAtTheTriangleLimit()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var squares = Enumerable.Range(0, 3000)
+            .Select(index => (GeoGeometry)GameSquare(10d + (index % 60 * 3d), 10d + (index / 60 * 3d), 12d + (index % 60 * 3d), 12d + (index / 60 * 3d)))
+            .ToList();
+        var feature = new GeneratedFeature(
+            GeneratedFeatureKind.Annotation,
+            new GeoMultiGeometry(squares),
+            "vectors",
+            "grid-0",
+            "grid-0#0",
+            0,
+            BuildingAttributes(hauteur: 12d, usage: "residential"));
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: [feature]);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var layer = result.Model!.Buildings!;
+        var part = Assert.Single(layer.Buildings).Parts.Single();
+        var chunk = layer.MeshChunks.Single(candidate => candidate.ChunkX == part.ChunkX && candidate.ChunkY == part.ChunkY);
+        Assert.True(chunk.Segments.Count > 1, "The wall variant must exceed one segment so the range split is exercised.");
+        Assert.Contains(part.MeshRanges!, range => range.SegmentIndex == 1);
+        Assert.All(part.MeshRanges!, range => Assert.True(range.IndexCount > 0 && range.FirstIndex % 3 == 0));
+        AssertRangesCoverEachTriangleOnce(layer);
+    }
+
+    private static void AssertRangesCoverEachTriangleOnce(BuildingLayerSet layer)
+    {
+        var coverage = layer.MeshChunks.ToDictionary(
+            chunk => (chunk.ChunkX, chunk.ChunkY),
+            chunk => chunk.Segments.Select(segment => new bool[segment.Indices.Count / 3]).ToArray());
+
+        foreach (var part in layer.Buildings.SelectMany(building => building.Parts))
+        {
+            Assert.NotNull(part.MeshRanges);
+
+            foreach (var range in part.MeshRanges!)
+            {
+                var triangles = coverage[(part.ChunkX, part.ChunkY)][range.SegmentIndex];
+
+                for (var triangle = range.FirstIndex / 3; triangle < (range.FirstIndex + range.IndexCount) / 3; triangle++)
+                {
+                    Assert.False(triangles[triangle], $"Part '{part.PartStableId}' covers triangle {triangle} of segment {range.SegmentIndex} a second time.");
+                    triangles[triangle] = true;
+                }
+            }
+        }
+
+        Assert.All(coverage.Values.SelectMany(segments => segments), triangles => Assert.All(triangles, covered => Assert.True(covered)));
+    }
+
     private static GeoPolygon GameSquare(double x0, double y0, double x1, double y1) =>
         new(Ring((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)));
 

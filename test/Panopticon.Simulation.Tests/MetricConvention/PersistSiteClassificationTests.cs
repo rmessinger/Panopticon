@@ -98,6 +98,10 @@ public sealed class PersistSiteClassificationTests
             ["ActualDamageDealt"] = "damage",
             ["ActualDamageClipped"] = "damage",
         },
+        ["src/Panopticon.Simulation/Logic/Object/Body/GeneratedBuildingHit.cs"] = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["amount"] = "damage",
+        },
         ["src/Panopticon.Simulation/Logic/Object/ExperienceTracker.cs"] = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["_experienceScalar"] = "multiplier ratio",

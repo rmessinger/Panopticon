@@ -26,6 +26,7 @@ using Panopticon.Gui.Wnd.Controls;
 using Panopticon.Input;
 using Panopticon.Input.Cursors;
 using Panopticon.IO;
+using Panopticon.Simulation.GeneratedBuildings;
 using Panopticon.Logic;
 using Panopticon.Logic.Map;
 using Panopticon.Mathematics;
@@ -887,6 +888,11 @@ public sealed class Game : DisposableBase, IGame
                 playerSettings,
                 mapObjects,
                 useMaskFeed ? maskFeed : null);
+
+            if (model.Buildings is { } objectLayer && objectLayer.Buildings.Count > 0)
+            {
+                GeneratedBuildingObjects.Materialize(this, objectLayer);
+            }
         }
         catch
         {

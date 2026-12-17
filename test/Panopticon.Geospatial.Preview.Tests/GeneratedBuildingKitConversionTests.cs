@@ -177,7 +177,7 @@ public sealed class GeneratedBuildingKitConversionTests
         Assert.All(
             changed,
             path => Assert.True(
-                path == "manifest.json"
+                path is "manifest.json" or "buildings/buildings.json"
                 || (path.StartsWith("buildings/chunk-", StringComparison.Ordinal) && path.EndsWith(".bin", StringComparison.Ordinal))
                 || path.StartsWith("buildings/textures/", StringComparison.Ordinal),
                 path));

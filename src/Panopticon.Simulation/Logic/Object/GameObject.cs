@@ -531,7 +531,10 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
         // TODO: Instead of GameObject owning the drawable, which makes logic tests a little awkward,
         // perhaps create Drawable somewhere else and attach it to this GameObject?
-        Client = gameEngine.GameClient?.CreateClientObject(objectDefinition, this);
+        // Idle definitions get no drawable: GeneratedBuildingRenderer draws generated building meshes.
+        Client = objectDefinition.SkipIdleObjectLogicTicks
+            ? null
+            : gameEngine.GameClient?.CreateClientObject(objectDefinition, this);
 
         var behaviors = new List<BehaviorModule>();
 
@@ -543,7 +546,12 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
             AddModule(tag, behavior);
         }
 
-        AddBehavior("ModuleTag_SMCHelper", new ObjectSpecialModelConditionHelper(this, gameEngine));
+        // Idle helpers are update modules that wake every frame and do no work. Definitions that
+        // skip idle logic ticks get none of them, which keeps them out of the sleepy update heap.
+        if (!objectDefinition.SkipIdleObjectLogicTicks)
+        {
+            AddBehavior("ModuleTag_SMCHelper", new ObjectSpecialModelConditionHelper(this, gameEngine));
+        }
 
         if (objectDefinition.KindOf.Get(ObjectKinds.CanBeRepulsed))
         {
@@ -557,29 +565,32 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
             AddBehavior("ModuleTag_SubdualDamageHelper", _subdualDamageHelper = new SubdualDamageHelper(this, gameEngine));
         }
 
-        // TODO: This shouldn't be added to all objects. I don't know what the rule is.
-        // Maybe KindOf = CAN_ATTACK ?
-        AddBehavior("ModuleTag_DefectionHelper", new ObjectDefectionHelper(this, gameEngine));
-
-        // TODO: This shouldn't be added to all objects. I don't know what the rule is.
-        // Probably only those with weapons.
-        AddBehavior("ModuleTag_WeaponStatusHelper", new ObjectWeaponStatusHelper(this, gameEngine));
-
-        // TODO: This shouldn't be added to all objects. I don't know what the rule is.
-        // Probably only those with weapons.
-        AddBehavior("ModuleTag_FiringTrackerHelper", new ObjectFiringTrackerHelper(this, gameEngine));
-
-        // TODO: This shouldn't be added to all objects. I don't know what the rule is.
-        if (_gameEngine.Game.SageGame is not SageGame.CncGenerals and not SageGame.CncGeneralsZeroHour)
+        if (!objectDefinition.SkipIdleObjectLogicTicks)
         {
-            // this was added in bfme and is not present in generals or zero hour
-            AddBehavior("ModuleTag_ExperienceHelper", new ExperienceUpdate(this, gameEngine));
-        }
+            // TODO: This shouldn't be added to all objects. I don't know what the rule is.
+            // Maybe KindOf = CAN_ATTACK ?
+            AddBehavior("ModuleTag_DefectionHelper", new ObjectDefectionHelper(this, gameEngine));
 
-        // TODO: This shouldn't be added to all objects. I don't know what the rule is.
-        if (_gameEngine.Game.SageGame >= SageGame.CncGeneralsZeroHour)
-        {
-            AddBehavior("ModuleTag_TempWeaponBonusHelper", new TempWeaponBonusHelper(this, gameEngine));
+            // TODO: This shouldn't be added to all objects. I don't know what the rule is.
+            // Probably only those with weapons.
+            AddBehavior("ModuleTag_WeaponStatusHelper", new ObjectWeaponStatusHelper(this, gameEngine));
+
+            // TODO: This shouldn't be added to all objects. I don't know what the rule is.
+            // Probably only those with weapons.
+            AddBehavior("ModuleTag_FiringTrackerHelper", new ObjectFiringTrackerHelper(this, gameEngine));
+
+            // TODO: This shouldn't be added to all objects. I don't know what the rule is.
+            if (_gameEngine.Game.SageGame is not SageGame.CncGenerals and not SageGame.CncGeneralsZeroHour)
+            {
+                // this was added in bfme and is not present in generals or zero hour
+                AddBehavior("ModuleTag_ExperienceHelper", new ExperienceUpdate(this, gameEngine));
+            }
+
+            // TODO: This shouldn't be added to all objects. I don't know what the rule is.
+            if (_gameEngine.Game.SageGame >= SageGame.CncGeneralsZeroHour)
+            {
+                AddBehavior("ModuleTag_TempWeaponBonusHelper", new TempWeaponBonusHelper(this, gameEngine));
+            }
         }
 
         foreach (var behaviorDataContainer in objectDefinition.Behaviors.Values)
@@ -660,7 +671,7 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
     {
         get
         {
-            if (!IsStructure)
+            if (!IsStructure || Definition.ExcludedFromAreaPassability)
             {
                 return false;
             }
@@ -750,6 +761,19 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
         {
             _gameEngine.Navigation.UpdateAreaPassability(this, false);
         }
+    }
+
+    /// <summary>Rebuilds colliders from the current geometry. Used when a shape changes after creation.</summary>
+    internal void RebuildColliders()
+    {
+        Colliders.Clear();
+        foreach (var shape in Geometry.Shapes)
+        {
+            Colliders.Add(Collider.Create(shape, Transform));
+        }
+
+        RoughCollider = Collider.Create(Colliders);
+        _gameEngine.Quadtree.Update(this);
     }
 
     public void UpdateColliders()
@@ -1783,9 +1807,9 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
         reader.PersistObjectId(ref CreatedByObjectID);
         reader.PersistObjectId(ref BuiltByObjectID);
 
-        var drawableId = Client.ClientObjectId;
+        var drawableId = Client?.ClientObjectId ?? 0;
         reader.PersistUInt32(ref drawableId);
-        if (reader.Mode == StatePersistMode.Read)
+        if (reader.Mode == StatePersistMode.Read && Client != null)
         {
             Client.ClientObjectId = drawableId;
         }

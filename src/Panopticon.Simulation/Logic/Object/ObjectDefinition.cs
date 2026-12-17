@@ -521,6 +521,16 @@ public class ObjectDefinition : BaseAsset
     public bool IsForbidden { get; private set; }
     public bool IsBridge { get; private set; }
     public bool IsPrerequisite { get; private set; }
+
+    /// <summary>Structure objects that leave the navigation graph unchanged. Set by code-built definitions only.</summary>
+    public bool ExcludedFromAreaPassability { get; internal set; }
+
+    /// <summary>
+    /// Objects with no per-tick or per-frame work. They are left out of the logic tick list, get
+    /// no idle helper modules, and are skipped by the 2D overlay pass. Set by code-built definitions only.
+    /// </summary>
+    internal bool SkipIdleObjectLogicTicks { get; set; }
+
     public Dictionary<BitArray<WeaponSetConditions>, WeaponTemplateSet> WeaponSets { get; internal set; } = new Dictionary<BitArray<WeaponSetConditions>, WeaponTemplateSet>();
     public List<ArmorTemplateSet> ArmorSets { get; internal set; } = [];
     public LazyAssetReference<CommandSet> CommandSet { get; set; }
