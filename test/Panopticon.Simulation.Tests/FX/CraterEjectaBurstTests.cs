@@ -43,14 +43,14 @@ public sealed class CraterEjectaBurstTests : MockedGameTest
             Assert.Equal(centre.Y, entry.Position.Y, 3);
             Assert.Equal(deformedHeight, entry.Position.Z, 3);
             Assert.True(entry.Position.Z < (BaseElevation * data.VerticalScale));
-            Assert.Equal(0.75f, entry.Scale, 3);
+            Assert.Equal(1.05f, entry.Scale, 3);
         }
 
         Generals.TerrainLogic.ApplyDeformation(new TerrainDeformationStamp(Lattice(10, 10), 7.5f, 3f));
 
         Assert.Equal(4, created.Count);
-        Assert.Equal(0.25f, created[2].Scale, 3);
-        Assert.Equal(0.25f, created[3].Scale, 3);
+        Assert.Equal(0.35f, created[2].Scale, 3);
+        Assert.Equal(0.35f, created[3].Scale, 3);
         Assert.Equal(3f * created[2].Scale, created[0].Scale, 3);
     }
 

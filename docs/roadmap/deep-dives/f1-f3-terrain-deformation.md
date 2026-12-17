@@ -361,7 +361,7 @@ For each stamp, the burst looks up the stock `MortarDebris` and `MortarDust` tem
 through `AssetStore.FXParticleSystemTemplates`. A missing template (mods, other games) is skipped
 silently; shipped INI is not edited. Both systems are created at the crater centre at the deformed
 surface height (`HeightMap.GetHeight` at the stamp centre) through `ParticleSystemManager.Create`.
-The scale is `clamp(radius / ReferenceRadius, MinScale, MaxScale)`, applied as a per-instance
+The scale is `clamp(SizeFactor * radius / ReferenceRadius, MinScale, MaxScale)`, applied as a per-instance
 `ParticleSystem.BurstScale` multiplier on particle size, size growth rate, and emission velocity.
 Burst count, lifetime, gravity, drift, and damping stay stock, and the shared template is never
 changed.
@@ -375,9 +375,10 @@ written to saves, so a system restored from a save plays at scale 1 for its rema
 |---|---|
 | `DebrisTemplateName` | `MortarDebris` |
 | `DustTemplateName` | `MortarDust` |
-| `ReferenceRadius` | 30 m (twice the scorch blast the stock MortarDebris burst is sized for; at 15 m the burst read too large over craters) |
-| `MinScale` | 0.25 |
-| `MaxScale` | 1.0 |
+| `ReferenceRadius` | 15 m (the scorch blast the stock MortarDebris burst is sized for) |
+| `SizeFactor` | 0.7 (chosen from a 50 to 100 percent capture sweep; full size read too large over craters, half size too small) |
+| `MinScale` | 0.35 |
+| `MaxScale` | 1.4 |
 
 ## 6. Decisions and source tickets
 

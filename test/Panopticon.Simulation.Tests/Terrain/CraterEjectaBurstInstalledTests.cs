@@ -40,13 +40,13 @@ public sealed class CraterEjectaBurstInstalledTests
             Assert.InRange(debris.EmitterPosition.Y, centre.Y - HeightMap.HorizontalScale, centre.Y + HeightMap.HorizontalScale);
             Assert.Equal(heightAfter, debris.EmitterPosition.Z, 3);
             Assert.True(debris.EmitterPosition.Z < heightBefore);
-            Assert.Equal(0.5f, debris.BurstScale, 3);
+            Assert.Equal(0.7f, debris.BurstScale, 3);
 
             Assert.InRange(dust.EmitterPosition.X, centre.X - HeightMap.HorizontalScale, centre.X + HeightMap.HorizontalScale);
             Assert.InRange(dust.EmitterPosition.Y, centre.Y - HeightMap.HorizontalScale, centre.Y + HeightMap.HorizontalScale);
             Assert.Equal(heightAfter, dust.EmitterPosition.Z, 3);
             Assert.True(dust.EmitterPosition.Z < heightBefore);
-            Assert.Equal(0.5f, dust.BurstScale, 3);
+            Assert.Equal(0.7f, dust.BurstScale, 3);
 
             manager.Update(new TimeInterval(TimeSpan.Zero, TimeSpan.Zero));
             Assert.True(debris.CurrentParticleCount > 0);
@@ -63,10 +63,10 @@ public sealed class CraterEjectaBurstInstalledTests
 
             var cases = new (int LatticeX, int LatticeY, float Radius, float ExpectedScale)[]
             {
-                (40, 40, 7.5f, 0.25f),
-                (60, 40, 15f, 0.5f),
-                (80, 40, 22.5f, 0.75f),
-                (100, 40, 60f, 1f),
+                (40, 40, 7.5f, 0.35f),
+                (60, 40, 15f, 0.7f),
+                (80, 40, 22.5f, 1.05f),
+                (100, 40, 60f, 1.4f),
             };
 
             foreach (var (latticeX, latticeY, radius, expectedScale) in cases)
