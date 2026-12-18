@@ -1,37 +1,59 @@
 name: Close accepted OpenProject tickets
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   validate:
-    if: github.event.pull_request.merged && contains(github.event.pull_request.body, 'Closes OP:')
     runs-on: ubuntu-latest
+    outputs:
+      pull_request: ${{ steps.lookup.outputs.pull_request }}
     steps:
     - uses: actions/checkout@v6
       with:
-        ref: ${{ github.event.pull_request.merge_commit_sha }}
         persist-credentials: false
+    - name: Find the PR merged at this commit
+      id: lookup
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -o pipefail
+        gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+        jq -sc --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
+          [.[][] | select(.base.ref == "main" and .merged_at != null and .merge_commit_sha == $sha)] |
+          if length > 1 then error("Ambiguous merged PR") else .[0] end |
+          select(.body // "" | contains("Closes OP:")) |
+          {repository: {full_name: $repo},
+           pull_request: {number, body, merge_commit_sha, base: {ref: .base.ref}, merged: true}}
+        ' > closure-event.json
+        if [[ -s closure-event.json ]]; then
+          printf 'pull_request=%s\n' "$(cat closure-event.json)" >> "$GITHUB_OUTPUT"
+        fi
     - run: python3 -m unittest discover -s scripts/tests -p test_close_openproject.py
-    - run: python3 scripts/close_openproject.py --validate
+      if: steps.lookup.outputs.pull_request != ''
+    - run: python3 scripts/close_openproject.py closure-event.json --validate
+      if: steps.lookup.outputs.pull_request != ''
 
   close:
     needs: validate
+    if: needs.validate.outputs.pull_request != ''
     runs-on: ubuntu-latest
     environment: openproject-closure
     concurrency:
-      group: openproject-closure-${{ github.event.pull_request.number }}
+      group: openproject-closure-${{ github.sha }}
       cancel-in-progress: false
     steps:
     - uses: actions/checkout@v6
       with:
-        ref: ${{ github.event.pull_request.merge_commit_sha }}
         persist-credentials: false
-    - run: python3 scripts/close_openproject.py
+    - run: |
+        printf '%s\n' "$CLOSURE_EVENT" > closure-event.json
+        python3 scripts/close_openproject.py closure-event.json
       env:
+        CLOSURE_EVENT: ${{ needs.validate.outputs.pull_request }}
         OPENPROJECT_TOKEN: ${{ secrets.OPENPROJECT_TOKEN }}

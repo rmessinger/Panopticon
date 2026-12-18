@@ -98,9 +98,10 @@ def close_ticket(request, ticket_id, note, actor_id):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("event_path", help="JSON file containing the merged PR metadata.")
     parser.add_argument("--validate", action="store_true", help="Check the PR event without contacting OpenProject.")
     args = parser.parse_args()
-    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as source:
+    with open(args.event_path, encoding="utf-8") as source:
         ids, note = read_closure(json.load(source))
     if not ids or args.validate:
         print(f"Explicit closure targets: {ids}")
