@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Content.Loaders;
 using Panopticon.Graphics.Shaders;
 using Panopticon.Logic.Object;
@@ -17,6 +18,12 @@ namespace Panopticon.Graphics.ParticleSystems;
 public sealed class ParticleSystem : RenderObject, IPersistableObject
 {
     public const int KeyframeCount = 8;
+
+    // The original engine caps the per-particle start-size bonus at MAX_SIZE_BONUS = 50 source units.
+    private const float MaxSizeBonus = 50f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
+    // Placeholder world-space culling radius around a metric world position; used only for frustum culling.
+    private const float CullingBoundingRadius = 10f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     public delegate ref readonly Matrix4x4 GetMatrixReferenceDelegate();
 
@@ -111,7 +118,7 @@ public sealed class ParticleSystem : RenderObject, IPersistableObject
         AxisAlignedBoundingBox.CreateFromSphere(
             new BoundingSphere(
                 _worldTransform.Translation,
-                10)); // TODO
+                CullingBoundingRadius)); // TODO
 
     internal ParticleSystem(
         FXParticleSystemTemplate template,
@@ -392,7 +399,7 @@ public sealed class ParticleSystem : RenderObject, IPersistableObject
                 _startSize);
 
             // TODO: Is this definitely incremented per particle, not per burst?
-            _startSize = Math.Min(_startSize + _startSizeRate, 50);
+            _startSize = Math.Min(_startSize + _startSizeRate, MaxSizeBonus);
         }
     }
 

@@ -32,6 +32,9 @@ public sealed class FXParticleSystemTemplate : BaseAsset
         { "Event", (parser, x) => x.Event = ParseModule(parser, EventModuleParseTable) }
     };
 
+    // Lengths and per-frame rates in every module table below are authored in source units
+    // (feet) and convert to meters at parse time. Only the length factor applies, as in
+    // ParticleSystemTemplate.
     private static readonly IniParseTable<FXParticleSystemTemplate> SystemFieldParseTable = new IniParseTable<FXParticleSystemTemplate>
     {
         { "Priority", (parser, x) => x.Priority = parser.ParseEnum<ParticleSystemPriority>() },
@@ -41,12 +44,12 @@ public sealed class FXParticleSystemTemplate : BaseAsset
         { "ParticleName", (parser, x) => x.ParticleTexture = parser.ParseTextureReference() },
         { "PerParticleAttachedSystem", (parser, x) => x.PerParticleAttachedSystem = parser.ParseAssetReference() },
         { "SlaveSystem", (parser, x) => x.SlaveSystem = parser.ParseAssetReference() },
-        { "SlavePosOffset", (parser, x) => x.SlavePosOffset = parser.ParseVector3() },
+        { "SlavePosOffset", (parser, x) => x.SlavePosOffset = parser.ParseDistanceVector3() },
         { "Lifetime", (parser, x) => x.Lifetime = parser.ParseRandomVariable() },
         { "SystemLifetime", (parser, x) => x.SystemLifetime = parser.ParseInteger() },
         { "SortLevel", (parser, x) => x.SortLevel = parser.ParseInteger() },
-        { "Size", (parser, x) => x.Size = parser.ParseRandomVariable() },
-        { "StartSizeRate", (parser, x) => x.StartSizeRate = parser.ParseRandomVariable() },
+        { "Size", (parser, x) => x.Size = parser.ParseDistanceRandomVariable() },
+        { "StartSizeRate", (parser, x) => x.StartSizeRate = parser.ParseDistanceRandomVariable() },
         { "IsGroundAligned", (parser, x) => x.IsGroundAligned = parser.ParseBoolean() },
         { "IsEmitAboveGroundOnly", (parser, x) => x.IsEmitAboveGroundOnly = parser.ParseBoolean() },
         { "IsParticleUpTowardsEmitter", (parser, x) => x.IsParticleUpTowardsEmitter = parser.ParseBoolean() },
@@ -228,7 +231,7 @@ public sealed class FXParticleUpdateDefault : FXParticleUpdateBase
 
     private static readonly IniParseTable<FXParticleUpdateDefault> FieldParseTable = new IniParseTable<FXParticleUpdateDefault>
     {
-        { "SizeRate", (parser, x) => x.SizeRate = parser.ParseRandomVariable() },
+        { "SizeRate", (parser, x) => x.SizeRate = parser.ParseDistanceRandomVariable() },
         { "SizeRateDamping", (parser, x) => x.SizeRateDamping = parser.ParseRandomVariable() },
         { "AngleZ", (parser, x) => x.AngleZ = parser.ParseRandomVariable() },
         { "AngularRateZ", (parser, x) => x.AngularRateZ = parser.ParseRandomVariable() },
@@ -267,12 +270,12 @@ public sealed class FXParticleUpdateRenderObject : FXParticleUpdateBase
         { "AngleZ", (parser, x) => x.AngleZ = parser.ParseRandomVariable() },
         { "AngularRateZ", (parser, x) => x.AngularRateZ = parser.ParseRandomVariable() },
         { "AngularDamping", (parser, x) => x.AngularDamping = parser.ParseRandomVariable() },
-        { "StartSizeX", (parser, x) => x.StartSizeX = parser.ParseRandomVariable() },
-        { "StartSizeY", (parser, x) => x.StartSizeY = parser.ParseRandomVariable() },
-        { "StartSizeZ", (parser, x) => x.StartSizeZ = parser.ParseRandomVariable() },
-        { "SizeRateX", (parser, x) => x.SizeRateX = parser.ParseRandomVariable() },
-        { "SizeRateY", (parser, x) => x.SizeRateY = parser.ParseRandomVariable() },
-        { "SizeRateZ", (parser, x) => x.SizeRateZ = parser.ParseRandomVariable() },
+        { "StartSizeX", (parser, x) => x.StartSizeX = parser.ParseDistanceRandomVariable() },
+        { "StartSizeY", (parser, x) => x.StartSizeY = parser.ParseDistanceRandomVariable() },
+        { "StartSizeZ", (parser, x) => x.StartSizeZ = parser.ParseDistanceRandomVariable() },
+        { "SizeRateX", (parser, x) => x.SizeRateX = parser.ParseDistanceRandomVariable() },
+        { "SizeRateY", (parser, x) => x.SizeRateY = parser.ParseDistanceRandomVariable() },
+        { "SizeRateZ", (parser, x) => x.SizeRateZ = parser.ParseDistanceRandomVariable() },
         { "SizeDampingX", (parser, x) => x.SizeDampingX = parser.ParseRandomVariable() },
         { "SizeDampingY", (parser, x) => x.SizeDampingY = parser.ParseRandomVariable() },
         { "SizeDampingZ", (parser, x) => x.SizeDampingZ = parser.ParseRandomVariable() },
@@ -327,9 +330,9 @@ public sealed class FXParticleDefaultPhysics : FXParticlePhysicsBase
 
     private static readonly IniParseTable<FXParticleDefaultPhysics> FieldParseTable = new IniParseTable<FXParticleDefaultPhysics>
     {
-        { "Gravity", (parser, x) => x.Gravity = parser.ParseFloat() },
+        { "Gravity", (parser, x) => x.Gravity = parser.ParseDistanceFloat() },
         { "VelocityDamping", (parser, x) => x.VelocityDamping = parser.ParseRandomVariable() },
-        { "DriftVelocity", (parser, x) => x.DriftVelocity = parser.ParseVector3() },
+        { "DriftVelocity", (parser, x) => x.DriftVelocity = parser.ParseDistanceVector3() },
         { "ParticlesAttachToBone", (parser, x) => x.ParticlesAttachToBone = parser.ParseBoolean() },
         { "Swirly", (parser, x) => x.Swirly = parser.ParseBoolean() }
     };
@@ -439,8 +442,8 @@ public sealed class FXParticleWind
     {
         { "WindMotion", (parser, x) => x.WindMotion = parser.ParseEnum<ParticleSystemWindMotion>() },
         { "WindStrength", (parser, x) => x.WindStrength = parser.ParseFloat() },
-        { "WindFullStrengthDist", (parser, x) => x.WindFullStrengthDist = parser.ParseFloat() },
-        { "WindZeroStrengthDist", (parser, x) => x.WindZeroStrengthDist = parser.ParseFloat() },
+        { "WindFullStrengthDist", (parser, x) => x.WindFullStrengthDist = parser.ParseDistanceFloat() },
+        { "WindZeroStrengthDist", (parser, x) => x.WindZeroStrengthDist = parser.ParseDistanceFloat() },
         { "WindAngleChangeMin", (parser, x) => x.WindAngleChangeMin = parser.ParseFloat() },
         { "WindAngleChangeMax", (parser, x) => x.WindAngleChangeMax = parser.ParseFloat() },
         { "WindPingPongStartAngleMin", (parser, x) => x.WindPingPongStartAngleMin = parser.ParseFloat() },
@@ -478,8 +481,8 @@ public sealed class FXParticleEmissionVelocityCylinder : FXParticleEmissionVeloc
 
     private static readonly IniParseTable<FXParticleEmissionVelocityCylinder> FieldParseTable = new IniParseTable<FXParticleEmissionVelocityCylinder>
     {
-        { "Radial", (parser, x) => x.Radial = parser.ParseRandomVariable() },
-        { "Normal", (parser, x) => x.Normal = parser.ParseRandomVariable() },
+        { "Radial", (parser, x) => x.Radial = parser.ParseDistanceRandomVariable() },
+        { "Normal", (parser, x) => x.Normal = parser.ParseDistanceRandomVariable() },
     };
 
     public RandomVariable Radial { get; internal set; }
@@ -504,9 +507,9 @@ public sealed class FXParticleEmissionVelocityOrtho : FXParticleEmissionVelocity
 
     private static readonly IniParseTable<FXParticleEmissionVelocityOrtho> FieldParseTable = new IniParseTable<FXParticleEmissionVelocityOrtho>
     {
-        { "X", (parser, x) => x.X = parser.ParseRandomVariable() },
-        { "Y", (parser, x) => x.Y = parser.ParseRandomVariable() },
-        { "Z", (parser, x) => x.Z = parser.ParseRandomVariable() },
+        { "X", (parser, x) => x.X = parser.ParseDistanceRandomVariable() },
+        { "Y", (parser, x) => x.Y = parser.ParseDistanceRandomVariable() },
+        { "Z", (parser, x) => x.Z = parser.ParseDistanceRandomVariable() },
     };
 
     public RandomVariable X { get; internal set; }
@@ -529,8 +532,8 @@ public sealed class FXParticleEmissionVelocityOutward : FXParticleEmissionVeloci
 
     private static readonly IniParseTable<FXParticleEmissionVelocityOutward> FieldParseTable = new IniParseTable<FXParticleEmissionVelocityOutward>
     {
-        { "Speed", (parser, x) => x.Speed = parser.ParseRandomVariable() },
-        { "OtherSpeed", (parser, x) => x.OtherSpeed = parser.ParseRandomVariable() },
+        { "Speed", (parser, x) => x.Speed = parser.ParseDistanceRandomVariable() },
+        { "OtherSpeed", (parser, x) => x.OtherSpeed = parser.ParseDistanceRandomVariable() },
     };
 
     public RandomVariable Speed { get; internal set; }
@@ -588,7 +591,7 @@ public class FXParticleEmissionVelocitySphere : FXParticleEmissionVelocityBase
 
     internal static readonly IniParseTable<FXParticleEmissionVelocitySphere> SphereFieldParseTable = new IniParseTable<FXParticleEmissionVelocitySphere>
     {
-        { "Speed", (parser, x) => x.Speed = parser.ParseRandomVariable() },
+        { "Speed", (parser, x) => x.Speed = parser.ParseDistanceRandomVariable() },
     };
 
     public RandomVariable Speed { get; internal set; }
@@ -639,9 +642,9 @@ public sealed class FXParticleEmissionVolumeCylinder : FXParticleEmissionVolumeB
 
     private static readonly IniParseTable<FXParticleEmissionVolumeCylinder> FieldParseTable = BaseFieldParseTable.Concat(new IniParseTable<FXParticleEmissionVolumeCylinder>
     {
-        { "Radius", (parser, x) => x.Radius = parser.ParseFloat() },
-        { "Length", (parser, x) => x.Length = parser.ParseFloat() },
-        { "Offset", (parser, x) => x.Offset = parser.ParseVector3() },
+        { "Radius", (parser, x) => x.Radius = parser.ParseDistanceFloat() },
+        { "Length", (parser, x) => x.Length = parser.ParseDistanceFloat() },
+        { "Offset", (parser, x) => x.Offset = parser.ParseDistanceVector3() },
         { "RadiusRate", (parser, x) => x.RadiusRate = parser.ParseFloat() },
     });
 
@@ -677,8 +680,8 @@ public sealed class FXParticleEmissionVolumeLine : FXParticleEmissionVolumeBase
 
     private static readonly IniParseTable<FXParticleEmissionVolumeLine> FieldParseTable = BaseFieldParseTable.Concat(new IniParseTable<FXParticleEmissionVolumeLine>
     {
-        { "StartPoint", (parser, x) => x.StartPoint = parser.ParseVector3() },
-        { "EndPoint", (parser, x) => x.EndPoint = parser.ParseVector3() },
+        { "StartPoint", (parser, x) => x.StartPoint = parser.ParseDistanceVector3() },
+        { "EndPoint", (parser, x) => x.EndPoint = parser.ParseDistanceVector3() },
     });
 
     public Vector3 StartPoint { get; internal set; }
@@ -705,7 +708,7 @@ public sealed class FXParticleEmissionVolumeSphere : FXParticleEmissionVolumeBas
 
     private static readonly IniParseTable<FXParticleEmissionVolumeSphere> FieldParseTable = BaseFieldParseTable.Concat(new IniParseTable<FXParticleEmissionVolumeSphere>
     {
-        { "Radius", (parser, x) => x.Radius = parser.ParseFloat() }
+        { "Radius", (parser, x) => x.Radius = parser.ParseDistanceFloat() }
     });
 
     public float Radius { get; internal set; }
@@ -731,9 +734,9 @@ public sealed class FXParticleEmissionVolumeTerrainFire : FXParticleEmissionVolu
 
     private static readonly IniParseTable<FXParticleEmissionVolumeTerrainFire> FieldParseTable = BaseFieldParseTable.Concat(new IniParseTable<FXParticleEmissionVolumeTerrainFire>
     {
-        { "Xoffset", (parser, x) => x.Xoffset = parser.ParseRandomVariable() },
-        { "Yoffset", (parser, x) => x.Yoffset = parser.ParseRandomVariable() },
-        { "Zoffset", (parser, x) => x.Zoffset = parser.ParseRandomVariable() },
+        { "Xoffset", (parser, x) => x.Xoffset = parser.ParseDistanceRandomVariable() },
+        { "Yoffset", (parser, x) => x.Yoffset = parser.ParseDistanceRandomVariable() },
+        { "Zoffset", (parser, x) => x.Zoffset = parser.ParseDistanceRandomVariable() },
         { "CellEmissionChance", (parser, x) => x.CellEmissionChance = parser.ParseFloat() }
     });
 
@@ -755,7 +758,7 @@ public sealed class FXParticleEmissionVolumeBox : FXParticleEmissionVolumeBase
 
     private static readonly IniParseTable<FXParticleEmissionVolumeBox> FieldParseTable = BaseFieldParseTable.Concat(new IniParseTable<FXParticleEmissionVolumeBox>
     {
-        { "HalfSize", (parser, x) => x.HalfSize = parser.ParseVector3() }
+        { "HalfSize", (parser, x) => x.HalfSize = parser.ParseDistanceVector3() }
     });
 
     public Vector3 HalfSize { get; internal set; }
@@ -794,7 +797,7 @@ public sealed class FXParticleEmissionVolumeLightning : FXParticleEmissionVolume
 
     private static readonly IniParseTable<FXParticleEmissionVolumeLightning> FieldParseTable = BaseFieldParseTable.Concat(new IniParseTable<FXParticleEmissionVolumeLightning>
     {
-        { "EndPoint", (parser, x) => x.EndPoint = parser.ParseVector3() },
+        { "EndPoint", (parser, x) => x.EndPoint = parser.ParseDistanceVector3() },
         { "Amplitude1", (parser, x) => x.Amplitude1 = parser.ParseRandomVariable() },
         { "Frequency1", (parser, x) => x.Frequency1 = parser.ParseRandomVariable() },
         { "Phase1", (parser, x) => x.Phase1 = parser.ParseRandomVariable() },
@@ -804,7 +807,7 @@ public sealed class FXParticleEmissionVolumeLightning : FXParticleEmissionVolume
         { "Amplitude3", (parser, x) => x.Amplitude3 = parser.ParseRandomVariable() },
         { "Frequency2", (parser, x) => x.Frequency2 = parser.ParseRandomVariable() },
         { "Frequency3", (parser, x) => x.Frequency3 = parser.ParseRandomVariable() },
-        { "StartPoint", (parser, x) => x.StartPoint = parser.ParseVector3() },
+        { "StartPoint", (parser, x) => x.StartPoint = parser.ParseDistanceVector3() },
     });
 
     public Vector3 EndPoint { get; private set; }
@@ -847,7 +850,7 @@ public sealed class FXParticleEventCollision : FXParticleEventBase
 
     private static readonly IniParseTable<FXParticleEventCollision> FieldParseTable = BaseFieldParseTable.Concat(new IniParseTable<FXParticleEventCollision>
     {
-        { "HeightOffset", (parser, x) => x.HeightOffset = parser.ParseRandomVariable() },
+        { "HeightOffset", (parser, x) => x.HeightOffset = parser.ParseDistanceRandomVariable() },
         { "OrientFXToTerrain", (parser, x) => x.OrientFXToTerrain = parser.ParseBoolean() },
     });
 
