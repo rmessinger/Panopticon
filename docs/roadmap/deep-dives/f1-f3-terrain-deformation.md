@@ -375,10 +375,10 @@ written to saves, so a system restored from a save plays at scale 1 for its rema
 |---|---|
 | `DebrisTemplateName` | `MortarDebris` |
 | `DustTemplateName` | `MortarDust` |
-| `ReferenceRadius` | 15 m (the scorch blast the stock MortarDebris burst is sized for) |
-| `SizeFactor` | 0.7 (chosen from a 50 to 100 percent capture sweep; full size read too large over craters, half size too small) |
-| `MinScale` | 0.35 |
-| `MaxScale` | 1.4 |
+| `ReferenceRadius` | 15 m, the default maximum crater radius (`TerrainDeformationSettings.MaxRadius`). The stock list `WeaponFX_BattleshipTargetExplode` pairs the burst with a `TerrainScorch` `Radius` of 15 legacy units, 4.57 m in original scale (WP1185 converts that nugget), not a 15 m blast. |
+| `SizeFactor` | 1.0 (the stock size; particle templates convert to metres at parse time) |
+| `MinScale` | 0.5 (half the stock size, for craters of 7.5 m and below) |
+| `MaxScale` | 1.5 (reached at 22.5 m; above it the fastest stock debris is still airborne when its 100-frame lifetime ends, because the burst scale leaves gravity unchanged) |
 
 ## 6. Decisions and source tickets
 

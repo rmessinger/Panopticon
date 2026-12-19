@@ -288,13 +288,14 @@ default toward the horizon).
 
 Crater bursts: each new crater plays the stock `MortarDebris` and `MortarDust` systems at its
 centre (section 5.5 of the terrain deformation deep dive); debris lives 100 logic frames and dust
-150, so a burst needs about 150 frames to play out and later frames of the crater profiles now
-carry a brown haze. On `capture-weapon-crater.json` the first Scud missile lands near logic frame
-94 and the second near 412, and the missile's own fireball covers the view from about frame 98;
-the burst is clearest in frames 94 to 97, so copy the profile with `"CaptureStride": 1` and
-`"DurationFrames": 200` for the first impact. On `capture-terrain-crater.json` the 40 frames end
-nine frames after the last stamp; a copy with `"DurationFrames": 96` shows the bursts rising and
-merging, and the three 15 m stamps cover the view in haze from about frame 34 at this camera.
+150, so a burst needs about 150 frames to play out. On `capture-weapon-crater.json` the first Scud
+missile lands near logic frame 94 and the second near 412. In a copy with `"CaptureStride": 1` and
+`"DurationFrames": 200` (capture frame 0 is logic frame 6) the impact is at capture frame 90, the
+missile's fireball peaks from about frame 98 to 130, and the burst reads best from about frame
+136 to 156, when the debris falls back through the dust over the crater. On
+`capture-terrain-crater.json` the 40 frames end nine frames after the last stamp; a copy with
+`"DurationFrames": 96` shows the bursts rising from about frame 14 and merging into a haze over the
+upper two thirds of the frame from about frame 40, which thins from about frame 78.
 
 Projectile-orientation profiles can use a `ProjectileOrientation` expectation to require a
 minimum local `+X` versus sampled-travel dot product and optional ascent or descent samples.
@@ -309,10 +310,12 @@ and a non-trivial number of frames should list a projectile.
 Stock particle-system evidence uses the same route: the profile triggers the effect through
 combat and its comment names the stock particle system. No command plays an FXList or particle
 system by name. `FX_DamageInfantryStruck` (a tank shell hitting infantry) plays
-`InfantryMortarDebris`, the sibling of `MortarDebris`. `MortarDebris` itself is only played by
-`WeaponFX_BattleshipTargetExplode`, whose sole emitter is the model-less
-`AmericaBattleshipBogusTarget`; `Drawable.GetWeaponFireFXBoneTransform` returns null for it and
-`FiringWeaponState` skips the fire FX, so that system cannot be captured through combat.
+`InfantryMortarDebris`, the sibling of `MortarDebris`. Among stock FX lists only
+`WeaponFX_BattleshipTargetExplode` names `MortarDebris`, and its sole emitter is the model-less
+`AmericaBattleshipBogusTarget`: `Drawable.GetWeaponFireFXBoneTransform` returns null for it and
+`FiringWeaponState` skips the fire FX. `MortarDebris` still reaches a capture through the crater
+ejecta burst of any ground burst that leaves a crater (`capture-weapon-crater.json` and
+`capture-scud-missile.json`; see "Crater bursts").
 
 ### Routing diagnostics
 
