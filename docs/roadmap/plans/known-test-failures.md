@@ -32,7 +32,6 @@ Additional failures observed at baseline commit `82b280417f53f039914611930c1aa03
 | ID | Test | Recorded symptom | Investigation target |
 |---|---|---|---|
 | TF-09 | `FX/TerrainScorchDataTests.InstalledMaps_RecordScorchProducers` | Missing `maps/heavyfire-preview/heavyfire-preview.map`. | Broken installed-corpus symlink to `/tmp/opencode/m0-maps/Command & Conquer Generals/Maps/heavyfire/heavyfire.map`; prerequisite-blocked on this host. |
-| TF-10 | `Tools/ReplaySketch/P6cSpecialPowerTests.HijackerUpdate_HijacksEnemyVehicleOnContact` | Vehicle owner remains USA (player 2), expected GLA (player 4), after 300 movement frames. | Contact-hijack movement and ownership transfer; cause unconfirmed. |
 
 ## Machine-readable baseline
 
