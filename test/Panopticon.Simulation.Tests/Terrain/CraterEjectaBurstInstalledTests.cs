@@ -63,7 +63,7 @@ public sealed class CraterEjectaBurstInstalledTests
 
             var cases = new (int LatticeX, int LatticeY, float Radius, float ExpectedScale)[]
             {
-                (40, 40, 7.5f, 0.5f),
+                (40, 40, 3.048f, 0.35f),
                 (60, 40, 15f, 1.0f),
                 (80, 40, 22.5f, 1.5f),
                 (100, 40, 60f, 1.5f),

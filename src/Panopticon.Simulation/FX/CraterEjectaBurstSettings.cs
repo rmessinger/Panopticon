@@ -17,7 +17,7 @@ internal static class CraterEjectaBurstSettings
     // (4.57 m in original scale), not a 15 m blast.
     public const float ReferenceRadius = 15f;
     public const float SizeFactor = 1.0f;
-    public const float MinScale = 0.5f;
+    public const float MinScale = 0.35f;
     public const float MaxScale = 1.5f;
 
     public static float ScaleFor(float radius) =>
