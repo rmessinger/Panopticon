@@ -7,9 +7,10 @@ namespace Panopticon.Terrain;
 public readonly record struct TerrainDeformationStamp(Vector2 Center, float Radius, float Depth);
 
 /// <summary>
-/// Lattice rectangle covering the changed vertices, and how many vertices changed.
-/// <see cref="ExposureTexelBounds"/> is the dirt-exposure texel rectangle (whole-map texel coordinates, 4 texels per
-/// lattice cell) covering every texel changed by the apply; empty (<see cref="Rectangle.Width"/> == 0) when none changed.
+/// Lattice rectangle covering the ejecta extent (EjectaOuterRadiusFactor times the stamp radius around the centre,
+/// clipped to the lattice) of an apply that changed at least one vertex, empty otherwise. <see cref="ExposureTexelBounds"/>
+/// is the dirt-exposure texel rectangle (whole-map texel coordinates, 4 texels per lattice cell) covering every texel
+/// changed by the apply, including ejecta exposure; empty (<see cref="Rectangle.Width"/> == 0) when none changed.
 /// </summary>
 public readonly record struct TerrainDeformationResult(Rectangle LatticeBounds, int ChangedVertices, Rectangle ExposureTexelBounds = default);
 

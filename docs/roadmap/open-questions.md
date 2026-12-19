@@ -881,7 +881,8 @@
   runtime layer of 16 by 16 point tiles (stored base height plus integer centimetre delta) and
   writes composed heights through to the resident `HeightMap` or the B4a-5 chunk store, so existing
   height readers need no change. Stamps are paraboloid bowls composed by lower envelope: order
-  independent, idempotent, and bounded in depth, at the cost of no raised terrain. B4a region
+  independent, idempotent, and bounded in depth, at the cost of no raised terrain (superseded by
+  "Crater excavation and ejecta", 2026-12-16). B4a region
   deltas remain the editor undo contract and are not reused at runtime. Passability is deferred to
   F6, the physics terrain collider to F4a, and persistence to F7. See the
   [deep dive](deep-dives/f1-f3-terrain-deformation.md#3-f1-deformation-data-model).
@@ -904,6 +905,14 @@
   decal. This supersedes the 2026-10-26 plan to reuse G11's decal store for crater textures.
   Craters add no decals and do not count against the decal limit; scorch stays a G11 decal.
   Terrain lerps toward the map's own dirt texture with the stock `DirtType1` fallback, and roads
-  fade out over the mask. Overlapping craters keep deepest-wins heights. A per-map dirt texture
-  override is deferred. Saving the mask is F7. See the
-  [deep dive](deep-dives/f1-f3-terrain-deformation.md#53-crater-dirt-exposure-mask).
+  fade out over the mask. A per-map dirt texture override is deferred. Saving the mask is F7. See
+  the [deep dive](deep-dives/f1-f3-terrain-deformation.md#53-crater-dirt-exposure-mask).
+- Crater excavation and ejecta. Decision (2026-12-16): craters displace earth instead of erasing
+  it. Each vertex accumulates excavation below its base as `(E^k + p^k)^(1/k)` with `k = 2`
+  (repeat hits deepen with diminishing returns, glancing overlaps add little) up to 7.5 m,
+  replacing the 2026-12-13 lower envelope. The volume actually removed, times a tunable
+  `EjectaFactor` (default 1.0), is deposited as rim and ejecta out to 2.5 times the radius, not on
+  structures, bridge decks, or water; ejecta beyond the map edge is dropped. The surface now
+  depends on impact order, which is fixed per logic frame. Units are not moved to the new surface;
+  knock-back scaled to weapon strength is a follow-up outside Track F. See the
+  [deep dive](deep-dives/f1-f3-terrain-deformation.md#54-excavation-and-ejecta).

@@ -38,7 +38,7 @@ Out of scope, with the owning phase:
 | Passability from crater slope, placement blocking, structure footprints | F6 |
 | Physics terrain collider refresh | F4a |
 | Saving and loading deltas, replay capture | F7 |
-| Raised terrain (rims, berms, debris mounds) | Not planned; see section 3.2. |
+| Raised terrain other than crater rims and ejecta (berms, debris mounds) | Not planned; rims and ejecta are section 5.4. |
 | Tile repainting of cratered cells | Not planned; no partial update path exists for the tile data texture. Crater dirt uses the separate exposure mask texture (section 5.3). |
 | Structural destruction | F5 |
 
@@ -60,15 +60,27 @@ lattice.
 
 ### 3.2 Composition
 
-Each vertex stores one delta. Applying a stamp sets `delta = min(delta, stampDelta)`: the lower
-envelope of all stamps. This rule is commutative, associative, and idempotent, so the result does
-not depend on the order of impacts within a logic frame, and repeated hits on one spot converge on
-the deepest single crater instead of digging without bound. Raised terrain does not fit this rule
-and is excluded. Overlapping craters widen into a lumpy depression of bounded depth instead of
-deepening one spot.
+Each vertex stores an excavation depth `E` below its base height and a delta. A stamp with bowl
+depth `p` at the vertex sets:
 
-The composed height is always recomputed as `base + delta` from the stored base, never
-accumulated on the previous composed value, so quantization does not drift.
+```
+E' = min((E^k + p^k)^(1/k), MaxExcavation)
+```
+
+`k` is `TerrainExcavationRules.CompositionExponent`, default 2. `k = 1` sums stamp depths and
+`k = infinity` keeps the deepest stamp. With `k = 2`, repeat hits on one spot reach 1.41, 1.73,
+and 2.0 times the single-hit depth, and a glancing overlap adds little depth at the seam. The rule
+models earth falling back into a deepening bowl. `E` is commutative and associative in the stamps;
+the composed surface is not, because excavated earth is deposited as rim and ejecta (section
+5.4).
+
+A vertex inside a stamp is lowered to `base - E'` when it is above that surface; a vertex already
+lower keeps its height. The composed height is always recomputed as `base + delta` from the stored
+base, never accumulated on the previous composed value, so quantization does not drift.
+
+Composition before 2026-12-16 was the lower envelope (`delta = min(delta, stampDelta)`). It was
+replaced so that repeated shelling deepens a crater with diminishing returns and displaced earth
+is conserved instead of erased.
 
 ### 3.3 Storage
 
@@ -78,11 +90,12 @@ aligned to the `TerrainPatch` grid and nested eight to a side inside a B4a `Chun
 (`ChunkKey` = tile key divided by 8). A tile is allocated on first touch and holds:
 
 - `float[] BaseHeights`: heights copied from the target at allocation (copy on write).
-- `short[] DeltaCm`: delta in whole centimetres, range 0 to -32767.
+- `short[] DeltaCm`: delta in whole centimetres, signed: negative in bowls, positive under ejecta.
+- `short[] ExcavationCm`: accumulated excavation `E` in whole centimetres, 0 to 32767.
 
-A tile costs 1.5 KB. The worst case, every vertex of a map touched, is 6 bytes per vertex (6.3 MB
+A tile costs 2 KB. The worst case, every vertex of a map touched, is 8 bytes per vertex (8.4 MB
 on a 1024 by 1024 map), so the layer needs no cap or eviction. Depth is bounded per stamp by
-`TerrainDeformationSettings.MaxDepth` and, by the envelope rule, per vertex as well.
+`TerrainDeformationSettings.MaxDepth` and per vertex by `TerrainExcavationRules.MaxExcavation`.
 
 The layer does not own heights. It writes composed heights through `ITerrainHeightTarget`
 (`GetHeight(int, int)`, `SetHeight(int, int, float)`):
@@ -103,7 +116,7 @@ Height with deltas applied is the target's own height query: `HeightMap.GetHeigh
 | Member | Use |
 |---|---|
 | `Apply(in TerrainDeformationStamp)` returning `TerrainDeformationResult(Rectangle LatticeBounds, int ChangedVertices)` | The only mutator. |
-| `GetDelta(int, int)`, `GetBaseHeight(int, int)` | Tests, F6 slope derivation, debugging. |
+| `GetDelta(int, int)`, `GetExcavation(int, int)`, `GetBaseHeight(int, int)` | Tests, F6 slope derivation, debugging. |
 | `Tiles`, `Version` | F7 persistence payload and change detection. |
 
 `TerrainLogic` owns the layer and is the simulation entry point:
@@ -115,7 +128,7 @@ pattern of the existing bounded writers: write, one normals refresh, one notific
 ### 3.5 Determinism and consumers
 
 Determinism is not a roadmap requirement. The design still avoids needless divergence: deltas are
-integers, composition is order independent, and no random draw is involved.
+integers, stamps apply in fixed logic frame order, and no random draw is involved.
 
 | Consumer of height | F1 to F3 state | Owner of the rest |
 |---|---|---|
@@ -244,8 +257,9 @@ Crater dirt is a per-texel exposure mask stored in the F1 deformation layer, not
 axis, about 0.76 m per texel, 4 KB per touched tile. Only tiles the disc intersects allocate a
 tile or a mask. `TerrainDeformationLayer.Apply` writes a soft disc of radius `1.2 * stamp.Radius`
 with a noisy edge. The edge noise comes from `TerrainNoise` (value noise seeded by the stamp
-centre), so it is stable for a given impact point and uses no logic random draws. Texels compose
-by max: order independent and idempotent. A stamp that changes no height writes no exposure. The
+centre), so it is stable for a given impact point and uses no logic random draws. Disc texels
+compose by max: order independent and idempotent. Ejecta exposure (section 5.4) follows deposit
+thickness, which depends on impact order. A stamp that changes no height writes no exposure. The
 read API is `GetExposure(texelX, texelY)` and `CopyExposure(bounds, destination)`;
 `TerrainDeformationResult.ExposureTexelBounds` is the changed texel rectangle.
 
@@ -270,10 +284,77 @@ not count against the decal limit (`GraphicsSettings.TerrainDecalLimit`). Persis
 saves is F7: the mask lives in the layer, so saving the deltas saves it. A per-map dirt texture
 override is deferred.
 
+### 5.4 Excavation and ejecta
+
+A crater displaces earth instead of erasing it. `TerrainDeformationLayer.Apply` runs in two
+steps per stamp:
+
+1. Excavate. Each vertex inside the radius updates `E` by the section 3.2 rule and is lowered to
+   `base - E` if above it. The removed volume is the sum of the actual height drops, so ejecta from
+   an earlier crater that fell into the bowl is dug out again, and a partly overlapping stamp
+   counts only its new part. A zero-depth stamp changes nothing.
+2. Deposit. The removed volume times `EjectaFactor` is spread over vertices between
+   `RimInnerRadiusFactor * Radius` and `EjectaOuterRadiusFactor * Radius` that this stamp did not
+   lower. Weight per vertex is `(Radius / r)^3` scaled by `1 + EdgeNoise * n`, where `n` is
+   `TerrainNoise` in -1 to 1 seeded by the stamp centre. Most volume lands on the rim and thins
+   outward; ejecta landing in an older bowl partly fills it.
+
+`TerrainExcavationRules` is a record passed to the layer constructor:
+
+| Rule | Default |
+|---|---|
+| `CompositionExponent` | 2 |
+| `MaxExcavation` | 7.5 m (2.5 times `TerrainDeformationSettings.MaxDepth`) |
+| `EjectaFactor` | 1.0 (volume conserved; above 1 models loosened earth, below 1 compaction) |
+| `RimInnerRadiusFactor` | 0.85 |
+| `EjectaOuterRadiusFactor` | 2.5 |
+| `EdgeNoise` | 0.25 |
+| `EjectaExposureThickness` | 0.25 m |
+
+Volume is balanced in layer units: centimetres of delta times lattice cell area. The deposit
+total is `removed - round(removed x (1 - EjectaFactor))` centimetres, which equals the rounded
+removed total times `EjectaFactor` away from half-centimetre ties and keeps the layer-wide delta
+sum at exactly `-round(removed x (1 - EjectaFactor))`. Largest remainder distribution makes the
+integer sum exact. A `HeightMap` target rounds to its elevation step (0.1905 m on 8-bit maps),
+so thin outer ejecta is invisible there while the layer still records it.
+
+Deposit exclusions come from `ITerrainDepositFilter.CanDeposit(int x, int y)`, an optional
+argument to `Apply`:
+
+| Excluded vertex | Handling |
+|---|---|
+| Outside the lattice | Weight is kept in the normalisation and its share is dropped. |
+| Under a structure footprint, a generated bridge deck, or water | Weight is removed from the normalisation, so the share goes to the remaining vertices. If none remain, the volume is dropped. |
+
+`CraterNugget` supplies `CraterDepositFilter`, built once per stamp from structure colliders
+returned by `PartitionCellManager.QueryObjects` over the ejecta bounds,
+`TerrainLogic.GetGeneratedBridgeSurfaceHeight`, and `TerrainLogic.IsUnderwater`. Scripted stamps
+(capture profiles, tests) pass no filter. Excavation inside the bowl is unchanged by the filter;
+the section 5.1 guards already reject bridge and water centres.
+
+`TerrainDeformationResult.LatticeBounds` and `HeightsChanged` cover the ejecta extent,
+`EjectaOuterRadiusFactor * Radius`, so normals, patches (section 4), shadow decals, and roads
+refresh over the rim. A 15 m crater changes heights over a 75 m wide square.
+
+The exposure mask (section 5.3) also covers ejecta: outside the bowl disc a texel takes
+`clamp(thickness / EjectaExposureThickness, 0, 1)`, where `thickness` is this stamp's deposit
+interpolated at the texel. Composition stays per-texel max. A texel takes the max of the disc
+value and the ejecta value, and the bilinear interpolation carries a thin tail up to about one
+cell beyond the ring.
+
+Slopes: a single default crater keeps the 27 degree lip slope of section 5.2 plus a rim of about
+a third of the depth. Repeat hits deepen a bowl toward `MaxExcavation` and can exceed the 45
+degree threshold. Passability from slope remains F6.
+
+Units are not moved to the new surface. Units over a bowl keep their height and units on a rim
+are partly buried until knock-back exists. Knock-back of units standing inside the crater radius,
+scaled by the strength of the weapon, is a follow-up outside Track F.
+
 ## 6. Decisions and source tickets
 
 Decisions are recorded in [open-questions.md](../open-questions.md) under "Terrain deformation
-model", "Terrain deformation rendering", "Weapon craters", and "Crater dirt".
+model", "Terrain deformation rendering", "Weapon craters", "Crater dirt", and "Crater excavation
+and ejecta".
 
 | Phase | OpenProject | Ticket | Follows |
 |---|---|---|---|
@@ -285,6 +366,8 @@ model", "Terrain deformation rendering", "Weapon craters", and "Crater dirt".
 | F3 | 1172 | Crater parameters on `WeaponTemplate`, defaults, `WeaponRecord` and INI overrides, stock weapon table | 1167 |
 | F3 | 1173 | `CraterNugget`, guards, `Configuration.TerrainDeformation`, impact tests | 1172, 1168 |
 | F3 | 1174 | Crater dirt exposure mask: layer mask, whole-map exposure texture, terrain and road shader dirt, installed tests | 1168 |
+| F3 | 1179 | Excavation accumulation with `CompositionExponent`, ejecta deposit with exact volume balance, `ITerrainDepositFilter`, exposure over ejecta | 1174 |
+| F3 | 1180 | `CraterDepositFilter` for structures, bridge decks, and water; ejecta bounds in `HeightsChanged`; rim evidence | 1179 |
 
 ## Architecture Diagrams
 
@@ -311,13 +394,29 @@ classDiagram
         <<F1>>
         +float[] BaseHeights
         +short[] DeltaCm
+        +short[] ExcavationCm
         +byte[] Exposure
         +ExposureTexelsPerCell int
     }
+    class TerrainExcavationRules {
+        <<F3>>
+        +float CompositionExponent
+        +float MaxExcavation
+        +float EjectaFactor
+        +float RimInnerRadiusFactor
+        +float EjectaOuterRadiusFactor
+        +float EdgeNoise
+        +float EjectaExposureThickness
+    }
+    class ITerrainDepositFilter {
+        <<F3>>
+        +CanDeposit(int x, int y) bool
+    }
     class TerrainDeformationLayer {
         <<F1>>
-        +Apply(TerrainDeformationStamp) TerrainDeformationResult
+        +Apply(TerrainDeformationStamp, ITerrainDepositFilter filter) TerrainDeformationResult
         +GetDelta(int x, int y) float
+        +GetExcavation(int x, int y) float
         +GetBaseHeight(int x, int y) float
         +GetExposure(int texelX, int texelY) byte
         +CopyExposure(Rectangle bounds, byte[] destination)
@@ -362,6 +461,8 @@ classDiagram
     TerrainDeformationLayer o-- TerrainDeltaTile : sparse by tile key
     TerrainDeformationLayer ..> TerrainDeformationStamp
     TerrainDeformationLayer ..> TerrainDeformationResult
+    TerrainDeformationLayer --> TerrainExcavationRules
+    TerrainDeformationLayer ..> ITerrainDepositFilter : ejecta exclusions
     ITerrainHeightTarget <|.. HeightMap
     ITerrainHeightTarget <|.. RuntimeTerrainChunkStore
     ITerrainLatticeSampler <|.. HeightMap
@@ -382,12 +483,19 @@ sequenceDiagram
     TL->>Layer: Apply(stamp)
     loop each lattice vertex inside the radius
         Layer->>Tile: allocate on first touch, copy base from HM.GetHeight
-        Layer->>Tile: DeltaCm = min(DeltaCm, stampDelta)
-        opt delta changed
-            Layer->>HM: SetHeight(x, y, base + delta)
+        Layer->>Tile: ExcavationCm = min((E^k + p^k)^(1/k), MaxExcavation)
+        opt composed height above base - E
+            Layer->>Tile: DeltaCm = -E, add drop to removed volume
         end
     end
-    loop each exposure texel inside 1.2 x radius
+    loop each vertex in the ejecta ring not lowered by this stamp
+        Layer->>Layer: weight (R / r)^3 with edge noise, skip if filter rejects
+    end
+    Layer->>Tile: DeltaCm += share of removed volume x EjectaFactor (largest remainder)
+    loop each changed vertex
+        Layer->>HM: SetHeight(x, y, base + delta)
+    end
+    loop each exposure texel in the bowl disc or under ejecta
         Layer->>Tile: allocate mask on first touch, Exposure = max(Exposure, stampExposure)
     end
     Layer-->>TL: TerrainDeformationResult with ExposureTexelBounds
@@ -554,6 +662,15 @@ classDiagram
     WeaponEffectNugget <|-- DamageNugget
     WeaponEffectNugget <|-- ProjectileNugget
     WeaponEffectNugget <|-- CraterNugget
+    class CraterDepositFilter {
+        <<F3>>
+        +CanDeposit(int x, int y) bool
+    }
+    class ITerrainDepositFilter {
+        <<F3>>
+    }
+    ITerrainDepositFilter <|.. CraterDepositFilter
+    CraterNugget ..> CraterDepositFilter : structures, bridges, water
     WeaponTemplate o-- WeaponEffectNugget
     UnitCombatMaterializer ..> WeaponRecord
     UnitCombatMaterializer ..> WeaponTemplate : sets crater overrides

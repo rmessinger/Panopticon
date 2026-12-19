@@ -5,8 +5,9 @@ using Panopticon.Terrain;
 namespace Panopticon.Logic.Object;
 
 /// <summary>
-/// Lowers the terrain under an explosive impact. Appended once to a template whose crater resolves
-/// (<see cref="WeaponTemplate.EnsureCraterNugget"/>). Simulation state, so it never runs from an FX list.
+/// Lowers the terrain under an explosive impact and keeps the ejecta off structure footprints, bridge decks,
+/// and water. Appended once to a template whose crater resolves (<see cref="WeaponTemplate.EnsureCraterNugget"/>).
+/// Simulation state, so it never runs from an FX list.
 /// </summary>
 public sealed class CraterNugget : WeaponEffectNugget
 {
@@ -35,7 +36,8 @@ public sealed class CraterNugget : WeaponEffectNugget
             return;
         }
 
-        game.TerrainLogic.ApplyDeformation(new TerrainDeformationStamp(new Vector2(centre.X, centre.Y), crater.Radius, crater.Depth));
+        var stamp = new TerrainDeformationStamp(new Vector2(centre.X, centre.Y), crater.Radius, crater.Depth);
+        game.TerrainLogic.ApplyDeformation(stamp, CraterDepositFilter.Create(game, stamp.Center, crater.Radius * TerrainExcavationRules.Default.EjectaOuterRadiusFactor));
     }
 
     private static bool CanCraterAt(TerrainLogic terrain, Vector3 centre, float radius)

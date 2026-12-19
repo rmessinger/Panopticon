@@ -35,11 +35,13 @@ public sealed class TerrainDeformationLayerExposureTests
         var centreTexelY = (int)MathF.Floor((stamp.Center.Y / Scale) * TerrainDeltaTile.ExposureTexelsPerCell);
         Assert.Equal(255, layer.GetExposure(centreTexelX, centreTexelY));
 
-        var bounds = result.ExposureTexelBounds;
-        var minX = Math.Max(0, bounds.Left - 4);
-        var minY = Math.Max(0, bounds.Top - 4);
-        var maxX = Math.Min(layer.ExposureWidth - 1, bounds.Right + 3);
-        var maxY = Math.Min(layer.ExposureHeight - 1, bounds.Bottom + 3);
+        // Beyond the ejecta ring plus its interpolation tail no texel can hold ejecta exposure.
+        var reach = (2.5f * stamp.Radius) + (2f * Scale);
+        var reachTexels = (int)MathF.Ceiling((reach / Scale) * TerrainDeltaTile.ExposureTexelsPerCell);
+        var minX = Math.Max(0, centreTexelX - reachTexels);
+        var minY = Math.Max(0, centreTexelY - reachTexels);
+        var maxX = Math.Min(layer.ExposureWidth - 1, centreTexelX + reachTexels);
+        var maxY = Math.Min(layer.ExposureHeight - 1, centreTexelY + reachTexels);
         var fullCount = 0;
         var zeroCount = 0;
 
@@ -54,7 +56,7 @@ public sealed class TerrainDeformationLayerExposureTests
                     Assert.Equal(255, layer.GetExposure(tx, ty));
                     fullCount++;
                 }
-                else if (distance >= dirtRadius)
+                else if (distance >= reach)
                 {
                     Assert.Equal(0, layer.GetExposure(tx, ty));
                     zeroCount++;
@@ -64,22 +66,35 @@ public sealed class TerrainDeformationLayerExposureTests
 
         Assert.True(fullCount > 0);
         Assert.True(zeroCount > 0);
+
+        for (var direction = 0; direction < 8; direction++)
+        {
+            var angle = direction * MathF.PI / 4f;
+            var worldX = stamp.Center.X + (1.5f * stamp.Radius * MathF.Cos(angle));
+            var worldY = stamp.Center.Y + (1.5f * stamp.Radius * MathF.Sin(angle));
+            var texelX = (int)MathF.Floor((worldX / Scale) * TerrainDeltaTile.ExposureTexelsPerCell);
+            var texelY = (int)MathF.Floor((worldY / Scale) * TerrainDeltaTile.ExposureTexelsPerCell);
+
+            Assert.True(layer.GetExposure(texelX, texelY) > 0, $"No exposure in direction {direction} at texel ({texelX},{texelY}).");
+        }
     }
 
     [Fact]
     public void ExposureComposesByMaxIndependentOfOrder()
     {
+        // Ejecta thickness depends on impact order, so order independence is asserted without ejecta.
         var first = Stamp(60, 50, radiusCells: 6f, depth: 1.5f);
         var second = Stamp(64, 53, radiusCells: 5f, depth: 2f);
+        var noEjecta = TerrainExcavationRules.Default with { EjectaFactor = 0f };
 
-        var forward = new TerrainDeformationLayer(LoadedStore(), LatticeCountX, LatticeCountY, Scale, 0);
+        var forward = new TerrainDeformationLayer(LoadedStore(), LatticeCountX, LatticeCountY, Scale, 0, noEjecta);
         var changedFirst = forward.Apply(first);
         var changedSecond = forward.Apply(second);
-        var reverse = new TerrainDeformationLayer(LoadedStore(), LatticeCountX, LatticeCountY, Scale, 0);
+        var reverse = new TerrainDeformationLayer(LoadedStore(), LatticeCountX, LatticeCountY, Scale, 0, noEjecta);
         reverse.Apply(second);
         reverse.Apply(first);
-        var onlyFirst = ApplyToFreshLayer(first);
-        var onlySecond = ApplyToFreshLayer(second);
+        var onlyFirst = ApplyToFreshLayer(noEjecta, first);
+        var onlySecond = ApplyToFreshLayer(noEjecta, second);
         var left = Math.Min(changedFirst.ExposureTexelBounds.Left, changedSecond.ExposureTexelBounds.Left) - 4;
         var top = Math.Min(changedFirst.ExposureTexelBounds.Top, changedSecond.ExposureTexelBounds.Top) - 4;
         var right = Math.Max(changedFirst.ExposureTexelBounds.Right, changedSecond.ExposureTexelBounds.Right) + 3;
@@ -97,7 +112,7 @@ public sealed class TerrainDeformationLayerExposureTests
     }
 
     [Fact]
-    public void ReapplyingStampChangesNoTexels()
+    public void ZeroDepthStampChangesNoVerticesOrTexels()
     {
         var stamp = Stamp(60, 50, radiusCells: 6f, depth: 1.5f);
         var layer = new TerrainDeformationLayer(LoadedStore(), LatticeCountX, LatticeCountY, Scale, 0);
@@ -105,7 +120,8 @@ public sealed class TerrainDeformationLayerExposureTests
         var versionAfterFirst = layer.Version;
         var before = Snapshot(layer, first.ExposureTexelBounds);
 
-        var second = layer.Apply(stamp);
+        // A zero-depth stamp changes nothing, even with ejecta inside the disc.
+        var second = layer.Apply(Stamp(60, 50, radiusCells: 6f, depth: 0f));
 
         Assert.True(first.ChangedVertices > 0);
         Assert.Equal(0, second.ChangedVertices);
@@ -247,7 +263,7 @@ public sealed class TerrainDeformationLayerExposureTests
         var first = layer.Apply(Stamp(60, 50, radiusCells: 6f, depth: 1.5f));
         var before = Snapshot(layer, first.ExposureTexelBounds);
 
-        var second = layer.Apply(Stamp(60, 50, radiusCells: 3f, depth: 1f));
+        var second = layer.Apply(Stamp(60, 50, radiusCells: 3f, depth: 0f));
 
         Assert.True(first.ChangedVertices > 0);
         Assert.Equal(0, second.ChangedVertices);
@@ -264,9 +280,11 @@ public sealed class TerrainDeformationLayerExposureTests
         return MathF.Sqrt((dx * dx) + (dy * dy));
     }
 
-    private static TerrainDeformationLayer ApplyToFreshLayer(params TerrainDeformationStamp[] stamps)
+    private static TerrainDeformationLayer ApplyToFreshLayer(params TerrainDeformationStamp[] stamps) => ApplyToFreshLayer(TerrainExcavationRules.Default, stamps);
+
+    private static TerrainDeformationLayer ApplyToFreshLayer(TerrainExcavationRules rules, params TerrainDeformationStamp[] stamps)
     {
-        var layer = new TerrainDeformationLayer(LoadedStore(), LatticeCountX, LatticeCountY, Scale, 0);
+        var layer = new TerrainDeformationLayer(LoadedStore(), LatticeCountX, LatticeCountY, Scale, 0, rules);
 
         foreach (var stamp in stamps)
         {

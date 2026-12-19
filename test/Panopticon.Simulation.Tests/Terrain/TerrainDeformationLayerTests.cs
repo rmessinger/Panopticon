@@ -56,7 +56,7 @@ public sealed class TerrainDeformationLayerTests
     }
 
     [Fact]
-    public void VerticesOutsideRadiusKeepBaseHeight()
+    public void VerticesOutsideTheEjectaRingKeepBaseHeight()
     {
         var store = LoadedStore();
         var layer = new TerrainDeformationLayer(store, LatticeCountX, LatticeCountY, Scale, 0);
@@ -68,7 +68,7 @@ public sealed class TerrainDeformationLayerTests
         {
             for (var x = 50; x <= 70; x++)
             {
-                if (Distance(x, y, stamp) < stamp.Radius)
+                if (Distance(x, y, stamp) <= (2.5f * stamp.Radius))
                 {
                     continue;
                 }
@@ -77,11 +77,33 @@ public sealed class TerrainDeformationLayerTests
                 Assert.Equal(0f, layer.GetDelta(x, y));
             }
         }
+
+        var rimChecked = 0;
+
+        for (var y = 40; y <= 60; y++)
+        {
+            for (var x = 50; x <= 70; x++)
+            {
+                var r = Distance(x, y, stamp);
+
+                if (r < stamp.Radius || r >= (1.2f * stamp.Radius))
+                {
+                    continue;
+                }
+
+                Assert.True(layer.GetDelta(x, y) > 0f, $"Rim vertex ({x},{y}) has delta {layer.GetDelta(x, y)}.");
+                Assert.InRange(store.GetHeight(x, y), HeightAt(x, y) + (layer.GetDelta(x, y)) - 0.01f, HeightAt(x, y) + (layer.GetDelta(x, y)) + 0.01f);
+                rimChecked++;
+            }
+        }
+
+        Assert.True(rimChecked > 0);
     }
 
     [Fact]
-    public void OverlappingStampsComposeToSameHeightsInEitherOrder()
+    public void OverlappingStampsComposeExcavationInEitherOrderWhileEjectaDependsOnOrder()
     {
+        // Excavation composes order independently, but ejecta deposit depends on impact order, so the surface is not order independent.
         var first = Stamp(60, 50, radiusCells: 6f, depth: 1.5f);
         var second = Stamp(64, 53, radiusCells: 5f, depth: 2.0f);
 
@@ -99,29 +121,28 @@ public sealed class TerrainDeformationLayerTests
         {
             for (var x = 50; x <= 72; x++)
             {
-                Assert.Equal(forward.GetHeight(x, y), reverse.GetHeight(x, y));
-                Assert.Equal(forwardLayer.GetDelta(x, y), reverseLayer.GetDelta(x, y));
-
-                var deepest = Math.Min(ProfileDeltaOrZero(x, y, first), ProfileDeltaOrZero(x, y, second));
-                Assert.InRange(forwardLayer.GetDelta(x, y), deepest - 0.01f, deepest + 0.01f);
+                Assert.InRange(forwardLayer.GetExcavation(x, y), reverseLayer.GetExcavation(x, y) - 0.011f, reverseLayer.GetExcavation(x, y) + 0.011f);
             }
         }
+
+        Assert.Equal(0, SumDeltaCm(forwardLayer));
+        Assert.Equal(0, SumDeltaCm(reverseLayer));
     }
 
     [Fact]
-    public void ReapplyingStampChangesNoVertices()
+    public void ReapplyingStampDeepensWithDiminishingReturns()
     {
         var store = LoadedStore();
         var layer = new TerrainDeformationLayer(store, LatticeCountX, LatticeCountY, Scale, 0);
         var stamp = Stamp(60, 50, radiusCells: 6f, depth: 1.5f);
 
         var first = layer.Apply(stamp);
-        var versionAfterFirst = layer.Version;
         var second = layer.Apply(stamp);
 
         Assert.True(first.ChangedVertices > 0);
-        Assert.Equal(0, second.ChangedVertices);
-        Assert.Equal(versionAfterFirst, layer.Version);
+        Assert.True(second.ChangedVertices > 0);
+        Assert.Equal(2, layer.Version);
+        Assert.InRange(layer.GetExcavation(60, 50), (1.5f * MathF.Sqrt(2f)) - 0.01f, (1.5f * MathF.Sqrt(2f)) + 0.01f);
     }
 
     [Fact]
@@ -237,11 +258,23 @@ public sealed class TerrainDeformationLayerTests
         return -stamp.Depth * (1f - (t * t));
     }
 
-    private static float ProfileDeltaOrZero(int x, int y, TerrainDeformationStamp stamp) =>
-        ProfileDelta(Distance(x, y, stamp), stamp);
-
     // Small smooth base surface. Values stay near 20 m so float error is far below one centimetre.
     private static float HeightAt(int latticeX, int latticeY) => 20f + (0.001f * (latticeX + (7 * latticeY)));
+
+    private static long SumDeltaCm(TerrainDeformationLayer layer)
+    {
+        long sum = 0;
+
+        foreach (var tile in layer.Tiles.Values)
+        {
+            for (var i = 0; i < TerrainDeltaTile.PointCount; i++)
+            {
+                sum += tile.DeltaCm[i];
+            }
+        }
+
+        return sum;
+    }
 
     private static RuntimeTerrainChunkStore LoadedStore()
     {
