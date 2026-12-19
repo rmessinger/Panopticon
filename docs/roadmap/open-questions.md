@@ -877,3 +877,23 @@
   nearest section cell. Layers without structure keep writing versions 1 and 2. Runtime consumption
   (damage, collapse, rendering by section) is deferred. Model and validation:
   [deep dive](deep-dives/h1-h2-map-storage.md#generated-building-layer).
+- Terrain deformation model. Decision (2026-12-13): F1 stores crater deltas in its own sparse
+  runtime layer of 16 by 16 point tiles (stored base height plus integer centimetre delta) and
+  writes composed heights through to the resident `HeightMap` or the B4a-5 chunk store, so existing
+  height readers need no change. Stamps are paraboloid bowls composed by lower envelope: order
+  independent, idempotent, and bounded in depth, at the cost of no raised terrain. B4a region
+  deltas remain the editor undo contract and are not reused at runtime. Passability is deferred to
+  F6, the physics terrain collider to F4a, and persistence to F7. See the
+  [deep dive](deep-dives/f1-f3-terrain-deformation.md#3-f1-deformation-data-model).
+- Terrain deformation rendering. Decision (2026-12-13): F2 keeps the existing bounded
+  height-change hook and adds a dirty patch queue drained in `Terrain.Update` under a per-frame
+  patch budget, so no patch rebuild runs in the logic tick. Only vertex data is rebuilt; tile and
+  blend data are not. Streamed patches are replaced in place instead of forgotten. F2 depends on
+  B4a-4 terrain streaming, not B5. See the
+  [deep dive](deep-dives/f1-f3-terrain-deformation.md#4-f2-runtime-mesh-and-rendering-update).
+- Weapon craters. Decision (2026-12-13): F3 applies craters from a weapon effect nugget that runs
+  once per fire, not from `DamageModule`, which never sees impact position or victimless blasts.
+  Explosive damage types crater by default, sized from the primary damage radius, with optional
+  per-weapon overrides on `WeaponTemplate`, `WeaponRecord`, and the INI parse table. Deformation
+  stays behind `Configuration.TerrainDeformation`, default off until F6. Scorch marks remain G11.
+  See the [deep dive](deep-dives/f1-f3-terrain-deformation.md#5-f3-weapon-driven-deformation).
