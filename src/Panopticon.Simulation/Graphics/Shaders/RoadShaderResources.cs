@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Panopticon.Graphics;
 using Panopticon.Rendering;
 using Veldrid;
 
@@ -15,10 +17,18 @@ internal sealed class RoadShaderResources : ShaderSetBase
 
     private Sampler _worldSampler;
 
-    public RoadShaderResources(ShaderSetStore store, Sampler worldSampler)
+    private readonly ConstantBuffer<RoadMaterialConstants> _exposureConstants;
+
+    private Texture _exposureMask;
+
+    public RoadShaderResources(ShaderSetStore store, Sampler worldSampler, Texture defaultExposureMask)
         : base(store, "Road", RoadVertex.VertexDescriptor)
     {
+        ArgumentNullException.ThrowIfNull(defaultExposureMask);
+
         _worldSampler = worldSampler;
+        _exposureMask = defaultExposureMask;
+        _exposureConstants = AddDisposable(new ConstantBuffer<RoadMaterialConstants>(GraphicsDevice, "RoadMaterialConstants"));
 
         Pipeline = AddDisposable(
             store.GraphicsDevice.ResourceFactory.CreateGraphicsPipeline(
@@ -54,6 +64,26 @@ internal sealed class RoadShaderResources : ShaderSetBase
     {
         _worldSampler = worldSampler;
 
+        RebuildMaterialSets();
+    }
+
+    /// <summary>
+    /// Rebinds every cached road material to a new terrain dirt exposure mask. The terrain calls this once per map,
+    /// before any road exists, so the default black mask keeps roads fully visible until then.
+    /// </summary>
+    internal void SetExposureMask(Texture mask, in Vector4 transform)
+    {
+        ArgumentNullException.ThrowIfNull(mask);
+
+        _exposureMask = mask;
+        _exposureConstants.Value = new RoadMaterialConstants { ExposureMaskTransform = transform };
+        _exposureConstants.Update(GraphicsDevice);
+
+        RebuildMaterialSets();
+    }
+
+    private void RebuildMaterialSets()
+    {
         foreach (var texture in _cachedMaterials.Keys.ToArray())
         {
             var material = _cachedMaterials[texture];
@@ -69,7 +99,15 @@ internal sealed class RoadShaderResources : ShaderSetBase
             new ResourceSetDescription(
                 MaterialResourceLayout,
                 texture,
-                _worldSampler)));
+                _worldSampler,
+                _exposureConstants.Buffer,
+                _exposureMask)));
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RoadMaterialConstants
+    {
+        public Vector4 ExposureMaskTransform;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RoadVertex

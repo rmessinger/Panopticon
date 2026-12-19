@@ -11,6 +11,9 @@ layout(set = MATERIAL_CONSTANTS_RESOURCE_SET, binding = 0) uniform TerrainMateri
     vec2 MapSize;
     bool IsMacroTextureStretched;
     int CausticTextureIndex;
+    vec2 MaskSize;
+    uint DirtTextureIndex;
+    uint DirtCellSize;
 } _TerrainMaterialConstants;
 
 layout(set = MATERIAL_CONSTANTS_RESOURCE_SET, binding = 1) uniform utexture2D TileData;
@@ -44,6 +47,7 @@ layout(set = MATERIAL_CONSTANTS_RESOURCE_SET, binding = 4) uniform texture2DArra
 layout(set = MATERIAL_CONSTANTS_RESOURCE_SET, binding = 5) uniform texture2D MacroTexture;
 layout(set = MATERIAL_CONSTANTS_RESOURCE_SET, binding = 6) uniform texture2DArray CausticsTextures;
 layout(set = MATERIAL_CONSTANTS_RESOURCE_SET, binding = 7) uniform sampler Sampler;
+layout(set = MATERIAL_CONSTANTS_RESOURCE_SET, binding = 8) uniform texture2D ExposureMask;
 
 layout(location = 0) in vec3 in_WorldPosition;
 layout(location = 1) in vec3 in_WorldNormal;
@@ -247,6 +251,16 @@ void main()
         in_ViewSpaceDepth, ivec2(gl_FragCoord.xy));
 
     vec3 textureColor = SampleBlendedTextures(in_UV);
+
+    // Dirt exposure mask: 4 texels per lattice cell, in_UV is the raw lattice coordinate.
+    vec2 exposureUV = (in_UV * 4.0) / _TerrainMaterialConstants.MaskSize;
+    float dirtExposure = texture(sampler2D(ExposureMask, Sampler), exposureUV).r;
+
+    if (dirtExposure > 0.0)
+    {
+        vec3 dirtColor = SampleTexture(_TerrainMaterialConstants.DirtTextureIndex, in_UV, dFdx(in_UV), dFdy(in_UV));
+        textureColor = mix(textureColor, dirtColor, dirtExposure);
+    }
 
     vec3 cloudColor = GetCloudColor(in_CloudUV);
 

@@ -6,11 +6,23 @@ namespace Panopticon.Terrain;
 
 /// <summary>
 /// Sparse lower-envelope crater deltas over the height lattice. Each vertex keeps the deepest stamp delta,
-/// and composed heights are written through <see cref="ITerrainHeightTarget"/> as base + delta.
+/// and composed heights are written through <see cref="ITerrainHeightTarget"/> as base + delta. Each tile also
+/// stores a lazily allocated dirt exposure mask composed per texel by max, so exposure is order independent and
+/// idempotent; the mask runs at 4 texels per lattice cell per axis, stored per tile next to the deltas.
 /// </summary>
 public sealed class TerrainDeformationLayer
 {
     private const int MinDeltaCm = -32767;
+
+    private const float DirtExposureRadiusScale = 1.2f;
+
+    private const float ExposureEdgeStartMean = 0.80f;
+
+    private const float ExposureEdgeAmplitude = 0.20f;
+
+    private const float ExposureFeather = 0.10f;
+
+    private const float ExposureNoiseWavelength = 4f;
 
     private readonly ITerrainHeightTarget _target;
 
@@ -48,6 +60,10 @@ public sealed class TerrainDeformationLayer
 
     /// <summary>Increments once per <see cref="Apply"/> that changes at least one stored delta.</summary>
     public int Version { get; private set; }
+
+    public int ExposureWidth => _latticeWidth * TerrainDeltaTile.ExposureTexelsPerCell;
+
+    public int ExposureHeight => _latticeHeight * TerrainDeltaTile.ExposureTexelsPerCell;
 
     public TerrainDeformationResult Apply(in TerrainDeformationStamp stamp)
     {
@@ -103,13 +119,14 @@ public sealed class TerrainDeformationLayer
             return new TerrainDeformationResult(default, 0);
         }
 
+        var exposureBounds = WriteExposure(stamp);
         Version++;
         var bounds = new Rectangle(
             changedMinX,
             changedMinY,
             changedMaxX - changedMinX + 1,
             changedMaxY - changedMinY + 1);
-        return new TerrainDeformationResult(bounds, changed);
+        return new TerrainDeformationResult(bounds, changed, exposureBounds);
     }
 
     public float GetDelta(int x, int y)
@@ -128,6 +145,133 @@ public sealed class TerrainDeformationLayer
         return _tiles.TryGetValue(TileKey(x, y), out var tile)
             ? tile.BaseHeights[LocalIndex(x, y)]
             : _target.GetHeight(x, y);
+    }
+
+    /// <summary>Stored dirt exposure byte at a whole-map exposure texel, or 0 when the tile does not exist or has no mask.</summary>
+    public byte GetExposure(int texelX, int texelY)
+    {
+        ValidateExposureTexelIndex(texelX, texelY);
+
+        return _tiles.TryGetValue(TileKey(texelX / TerrainDeltaTile.ExposureTexelsPerCell, texelY / TerrainDeltaTile.ExposureTexelsPerCell), out var tile)
+            && tile.Exposure is not null
+                ? tile.Exposure[LocalTexelIndex(texelX, texelY)]
+                : (byte)0;
+    }
+
+    /// <summary>Copies the dirt exposure mask for a whole-map texel rectangle row-major; texels of tiles without a mask copy as 0.</summary>
+    public void CopyExposure(Rectangle texelBounds, Span<byte> destination)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(destination.Length, texelBounds.Width * texelBounds.Height);
+        ArgumentOutOfRangeException.ThrowIfNegative(texelBounds.X);
+        ArgumentOutOfRangeException.ThrowIfNegative(texelBounds.Y);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(texelBounds.Right, ExposureWidth);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(texelBounds.Bottom, ExposureHeight);
+
+        destination.Clear();
+
+        if (texelBounds.Width == 0 || texelBounds.Height == 0)
+        {
+            return;
+        }
+
+        var firstTileTx = texelBounds.X / TerrainDeltaTile.ExposureTexelsPerAxis;
+        var lastTileTx = (texelBounds.Right - 1) / TerrainDeltaTile.ExposureTexelsPerAxis;
+
+        for (var ty = texelBounds.Y; ty < texelBounds.Bottom; ty++)
+        {
+            var tileTy = ty / TerrainDeltaTile.ExposureTexelsPerAxis;
+            var rowOffsetInTile = (ty % TerrainDeltaTile.ExposureTexelsPerAxis) * TerrainDeltaTile.ExposureTexelsPerAxis;
+            var destinationRow = destination.Slice((ty - texelBounds.Y) * texelBounds.Width, texelBounds.Width);
+
+            for (var column = firstTileTx; column <= lastTileTx; column++)
+            {
+                if (!_tiles.TryGetValue(new TerrainDeltaTileKey(column, tileTy), out var tile) || tile.Exposure is null)
+                {
+                    continue;
+                }
+
+                var tileOriginTx = column * TerrainDeltaTile.ExposureTexelsPerAxis;
+                var sourceStart = Math.Clamp(texelBounds.X - tileOriginTx, 0, TerrainDeltaTile.ExposureTexelsPerAxis - 1);
+                var sourceEnd = Math.Clamp((texelBounds.Right - 1) - tileOriginTx, 0, TerrainDeltaTile.ExposureTexelsPerAxis - 1);
+                var destinationStart = Math.Max(texelBounds.X, tileOriginTx) - texelBounds.X;
+
+                tile.Exposure.AsSpan(rowOffsetInTile + sourceStart, sourceEnd - sourceStart + 1)
+                    .CopyTo(destinationRow.Slice(destinationStart));
+            }
+        }
+    }
+
+    /// <summary>Composes one stamp's dirt exposure disc into the tile masks by per-texel max and returns the tight changed-texel rectangle.</summary>
+    private Rectangle WriteExposure(in TerrainDeformationStamp stamp)
+    {
+        var dirtRadius = stamp.Radius * DirtExposureRadiusScale;
+        var centreLatticeX = (stamp.Center.X / _horizontalScale) + _borderWidth;
+        var centreLatticeY = (stamp.Center.Y / _horizontalScale) + _borderWidth;
+        var texelMinX = (int)Math.Clamp(MathF.Floor((centreLatticeX - (dirtRadius / _horizontalScale)) * TerrainDeltaTile.ExposureTexelsPerCell), 0f, ExposureWidth - 1);
+        var texelMaxX = (int)Math.Clamp(MathF.Ceiling((centreLatticeX + (dirtRadius / _horizontalScale)) * TerrainDeltaTile.ExposureTexelsPerCell), 0f, ExposureWidth - 1);
+        var texelMinY = (int)Math.Clamp(MathF.Floor((centreLatticeY - (dirtRadius / _horizontalScale)) * TerrainDeltaTile.ExposureTexelsPerCell), 0f, ExposureHeight - 1);
+        var texelMaxY = (int)Math.Clamp(MathF.Ceiling((centreLatticeY + (dirtRadius / _horizontalScale)) * TerrainDeltaTile.ExposureTexelsPerCell), 0f, ExposureHeight - 1);
+
+        // Rounding the centre keeps the edge noise stable for the same stamp location across applies.
+        var seed = unchecked(((uint)(int)MathF.Round(stamp.Center.X * 4f) * 73856093u) ^ ((uint)(int)MathF.Round(stamp.Center.Y * 4f) * 19349663u));
+        var exposureMinX = int.MaxValue;
+        var exposureMinY = int.MaxValue;
+        var exposureMaxX = int.MinValue;
+        var exposureMaxY = int.MinValue;
+
+        for (var ty = texelMinY; ty <= texelMaxY; ty++)
+        {
+            for (var tx = texelMinX; tx <= texelMaxX; tx++)
+            {
+                var latticeX = (tx + 0.5f) / TerrainDeltaTile.ExposureTexelsPerCell;
+                var latticeY = (ty + 0.5f) / TerrainDeltaTile.ExposureTexelsPerCell;
+                var worldX = (latticeX - _borderWidth) * _horizontalScale;
+                var worldY = (latticeY - _borderWidth) * _horizontalScale;
+                var dx = worldX - stamp.Center.X;
+                var dy = worldY - stamp.Center.Y;
+                var normalised = MathF.Sqrt((dx * dx) + (dy * dy)) / dirtRadius;
+
+                if (normalised >= 1f)
+                {
+                    continue;
+                }
+
+                var noise = TerrainNoise.ValueNoise(worldX / ExposureNoiseWavelength, worldY / ExposureNoiseWavelength, seed);
+                var edgeStart = ExposureEdgeStartMean + (ExposureEdgeAmplitude * (noise - 0.5f));
+                var value = (byte)MathF.Round(255f * (1f - TerrainNoise.Smoothstep(edgeStart, edgeStart + ExposureFeather, normalised)));
+
+                if (value == 0)
+                {
+                    continue;
+                }
+
+                var tile = GetOrAllocateTile(tx / TerrainDeltaTile.ExposureTexelsPerCell, ty / TerrainDeltaTile.ExposureTexelsPerCell);
+                var mask = tile.GetOrAllocateExposure();
+                var index = ((ty % TerrainDeltaTile.ExposureTexelsPerAxis) * TerrainDeltaTile.ExposureTexelsPerAxis) + (tx % TerrainDeltaTile.ExposureTexelsPerAxis);
+
+                if (value <= mask[index])
+                {
+                    continue;
+                }
+
+                mask[index] = value;
+                exposureMinX = Math.Min(exposureMinX, tx);
+                exposureMinY = Math.Min(exposureMinY, ty);
+                exposureMaxX = Math.Max(exposureMaxX, tx);
+                exposureMaxY = Math.Max(exposureMaxY, ty);
+            }
+        }
+
+        if (exposureMinX == int.MaxValue)
+        {
+            return default;
+        }
+
+        return new Rectangle(
+            exposureMinX,
+            exposureMinY,
+            exposureMaxX - exposureMinX + 1,
+            exposureMaxY - exposureMinY + 1);
     }
 
     private (int Min, int Max) ClipAxis(float centre, float radius, int extent)
@@ -182,9 +326,20 @@ public sealed class TerrainDeformationLayer
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, _latticeHeight);
     }
 
+    private void ValidateExposureTexelIndex(int texelX, int texelY)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(texelX);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(texelX, ExposureWidth);
+        ArgumentOutOfRangeException.ThrowIfNegative(texelY);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(texelY, ExposureHeight);
+    }
+
     private static TerrainDeltaTileKey TileKey(int x, int y) =>
         new(x / TerrainDeltaTile.PointsPerAxis, y / TerrainDeltaTile.PointsPerAxis);
 
     private static int LocalIndex(int x, int y) =>
         ((y % TerrainDeltaTile.PointsPerAxis) * TerrainDeltaTile.PointsPerAxis) + (x % TerrainDeltaTile.PointsPerAxis);
+
+    private static int LocalTexelIndex(int texelX, int texelY) =>
+        ((texelY % TerrainDeltaTile.ExposureTexelsPerAxis) * TerrainDeltaTile.ExposureTexelsPerAxis) + (texelX % TerrainDeltaTile.ExposureTexelsPerAxis);
 }

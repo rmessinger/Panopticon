@@ -34,12 +34,12 @@ Out of scope, with the owning phase:
 
 | Item | Owner |
 |---|---|
-| Scorch and crater textures | [G11](g11-terrain-impact-decals.md); a crater texture is a new `TerrainDecalTemplate`, not a new pass. |
+| Scorch marks and other impact decals | [G11](g11-terrain-impact-decals.md). Crater dirt is an exposure mask in the deformation layer (section 5.3), not a decal. |
 | Passability from crater slope, placement blocking, structure footprints | F6 |
 | Physics terrain collider refresh | F4a |
 | Saving and loading deltas, replay capture | F7 |
 | Raised terrain (rims, berms, debris mounds) | Not planned; see section 3.2. |
-| Tile repainting of cratered cells | Not planned; no partial update path exists for the tile data texture. |
+| Tile repainting of cratered cells | Not planned; no partial update path exists for the tile data texture. Crater dirt uses the separate exposure mask texture (section 5.3). |
 | Structural destruction | F5 |
 
 ## 3. F1: deformation data model
@@ -64,7 +64,8 @@ Each vertex stores one delta. Applying a stamp sets `delta = min(delta, stampDel
 envelope of all stamps. This rule is commutative, associative, and idempotent, so the result does
 not depend on the order of impacts within a logic frame, and repeated hits on one spot converge on
 the deepest single crater instead of digging without bound. Raised terrain does not fit this rule
-and is excluded.
+and is excluded. Overlapping craters widen into a lumpy depression of bounded depth instead of
+deepening one spot.
 
 The composed height is always recomputed as `base + delta` from the stored base, never
 accumulated on the previous composed value, so quantization does not drift.
@@ -236,10 +237,43 @@ Overrides, in the order the content conventions require:
 
 The first F3 ticket records which stock Generals weapons qualify under the defaults.
 
+### 5.3 Crater dirt exposure mask
+
+Crater dirt is a per-texel exposure mask stored in the F1 deformation layer, not a decal. Each
+`TerrainDeltaTile` holds a lazily allocated 64 by 64 byte mask: 4 texels per lattice cell per
+axis, about 0.76 m per texel, 4 KB per touched tile. Only tiles the disc intersects allocate a
+tile or a mask. `TerrainDeformationLayer.Apply` writes a soft disc of radius `1.2 * stamp.Radius`
+with a noisy edge. The edge noise comes from `TerrainNoise` (value noise seeded by the stamp
+centre), so it is stable for a given impact point and uses no logic random draws. Texels compose
+by max: order independent and idempotent. A stamp that changes no height writes no exposure. The
+read API is `GetExposure(texelX, texelY)` and `CopyExposure(bounds, destination)`;
+`TerrainDeformationResult.ExposureTexelBounds` is the changed texel rectangle.
+
+`TerrainLogic` raises `ExposureChanged(Rectangle)` after `HeightsChanged`; `CraterApplied` stays
+as the stamp-level event. `Terrain` owns a whole-map R8 texture sized lattice width x 4 by
+lattice height x 4, zero-initialised, bound as the exposure mask in the terrain material set. On
+`ExposureChanged` only the changed rectangle is uploaded with a partial `UpdateTexture`. The
+texture is resident for the map lifetime and is not streamed; the known B4a streaming cost is
+`16 * latticeWidth * latticeHeight` bytes (about 4 MB on a 513 by 513 lattice, about 17 MB on
+1025 by 1025).
+
+`Terrain.frag` samples the mask at the lattice position and lerps the base albedo toward the dirt
+texture before lighting and macro texture. The dirt texture is the map's own: the first entry of
+`BlendTileData.Textures` whose name contains `dirt` (case-insensitive), else the stock
+`DirtType1` tile (`TXDirt01a.tga`) appended to the terrain texture array, sampled with the same
+lattice tiling as the base textures. `Road.frag` samples the same mask from the world position
+and fades the road alpha out where exposure is high, so roads break up inside craters and the
+dirt beneath shows through.
+
+Scorch marks remain G11 decals drawn on top. Craters add no `TerrainDecalStore` entries and do
+not count against the decal limit (`GraphicsSettings.TerrainDecalLimit`). Persisting the mask in
+saves is F7: the mask lives in the layer, so saving the deltas saves it. A per-map dirt texture
+override is deferred.
+
 ## 6. Decisions and source tickets
 
 Decisions are recorded in [open-questions.md](../open-questions.md) under "Terrain deformation
-model", "Terrain deformation rendering", and "Weapon craters".
+model", "Terrain deformation rendering", "Weapon craters", and "Crater dirt".
 
 | Phase | OpenProject | Ticket | Follows |
 |---|---|---|---|
@@ -250,6 +284,7 @@ model", "Terrain deformation rendering", and "Weapon craters".
 | F2 | 1171 | Shadow decal and road mesh refresh over changed bounds | 1169 |
 | F3 | 1172 | Crater parameters on `WeaponTemplate`, defaults, `WeaponRecord` and INI overrides, stock weapon table | 1167 |
 | F3 | 1173 | `CraterNugget`, guards, `Configuration.TerrainDeformation`, impact tests | 1172, 1168 |
+| F3 | 1174 | Crater dirt exposure mask: layer mask, whole-map exposure texture, terrain and road shader dirt, installed tests | 1168 |
 
 ## Architecture Diagrams
 
@@ -270,17 +305,22 @@ classDiagram
         <<F1>>
         +Rectangle LatticeBounds
         +int ChangedVertices
+        +Rectangle ExposureTexelBounds
     }
     class TerrainDeltaTile {
         <<F1>>
         +float[] BaseHeights
         +short[] DeltaCm
+        +byte[] Exposure
+        +ExposureTexelsPerCell int
     }
     class TerrainDeformationLayer {
         <<F1>>
         +Apply(TerrainDeformationStamp) TerrainDeformationResult
         +GetDelta(int x, int y) float
         +GetBaseHeight(int x, int y) float
+        +GetExposure(int texelX, int texelY) byte
+        +CopyExposure(Rectangle bounds, byte[] destination)
         +Tiles
         +Version int
     }
@@ -347,10 +387,14 @@ sequenceDiagram
             Layer->>HM: SetHeight(x, y, base + delta)
         end
     end
-    Layer-->>TL: TerrainDeformationResult
+    loop each exposure texel inside 1.2 x radius
+        Layer->>Tile: allocate mask on first touch, Exposure = max(Exposure, stampExposure)
+    end
+    Layer-->>TL: TerrainDeformationResult with ExposureTexelBounds
     opt ChangedVertices > 0
         TL->>HM: RefreshNormalsInBoundedArea(bounds)
         TL-->>Caller: HeightsChanged(latticeBounds) to subscribers
+        TL-->>Caller: ExposureChanged(texelBounds) to subscribers
     end
     Caller->>HM: GetHeight(x, y)
     HM-->>Caller: deformed height
@@ -495,6 +539,16 @@ classDiagram
     }
     class TerrainLogic {
         +ApplyDeformation(TerrainDeformationStamp)
+        +CraterApplied event +new
+        +ExposureChanged event +new
+    }
+    class Terrain {
+        ~OnExposureChanged(Rectangle) +new
+        +Texture ExposureMask +new
+    }
+    class TerrainDeformationLayer {
+        <<F1>>
+        +CopyExposure(Rectangle bounds, byte[] destination)
     }
 
     WeaponEffectNugget <|-- DamageNugget
@@ -508,6 +562,8 @@ classDiagram
     CraterNugget ..> TerrainDeformationSettings : Resolve
     CraterNugget ..> Configuration
     CraterNugget ..> TerrainLogic : ApplyDeformation
+    TerrainLogic ..> Terrain : ExposureChanged
+    Terrain ..> TerrainDeformationLayer : CopyExposure
 ```
 
 ### F3 sequence: projectile impact to crater
@@ -521,6 +577,7 @@ sequenceDiagram
     participant CN as CraterNugget
     participant S as TerrainDeformationSettings
     participant TL as TerrainLogic
+    participant T as Terrain
 
     B->>B: CheckForHit, Detonate
     B->>W: FireWarhead: SetTarget, Fire
@@ -531,6 +588,8 @@ sequenceDiagram
     CN->>S: Resolve(template)
     alt crater resolved and guards pass
         CN->>TL: ApplyDeformation(stamp at blast centre)
+        TL-->>T: ExposureChanged(texel rect)
+        T->>T: UpdateTexture(exposure mask rect)
     else no crater
         Note over CN: non-explosive type, radius below one cell, air burst, bridge, water, or flag off
     end
@@ -563,6 +622,7 @@ Paths are under `src/Panopticon.Simulation` unless stated. Line numbers are from
 | Physics terrain chunk API | `src/Panopticon.Physics/IPhysicsWorld.cs:6`; [terrain colliders](../plans/physics-seam.md#terrain-colliders) |
 | Nugget base and firing loop skip rule | `Logic/Object/Weapon/WeaponEffects/WeaponEffectNugget.cs:5`; `Logic/Object/Weapon/WeaponStates/FiringWeaponState.cs:43` |
 | Blast centre rule | `Logic/Object/Weapon/WeaponEffects/DamageNugget.cs:126`, `:168` |
+| Exposure event and mask upload | `Terrain/TerrainLogic.cs` (`ExposureChanged`), `Terrain/Terrain.cs` (`OnExposureChanged`), `Terrain/Deformation/TerrainDeformationLayer.cs` (`Apply` exposure disc), `Terrain/Deformation/TerrainNoise.cs` |
 | Ground hit, warhead fire | `Logic/Object/Behaviors/BezierProjectileBehavior.cs:146` (`CheckForHit`), `:297` (`FireWarhead`) |
 | Weapon template, engine-only field precedent | `Logic/Object/Weapon/WeaponTemplate.cs:13`, `:294` (`MeasuresRangeOnGround`) |
 | Weapon record | `Content/Importing/Units/WeaponRecord.cs:9` |
