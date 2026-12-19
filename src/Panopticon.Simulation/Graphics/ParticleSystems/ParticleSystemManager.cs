@@ -54,7 +54,8 @@ internal sealed class ParticleSystemManager : DisposableBase, IPersistableObject
 
     public ParticleSystem Create(
         FXParticleSystemTemplate template,
-        in Matrix4x4 worldMatrix)
+        in Matrix4x4 worldMatrix,
+        float burstScale = 1f)
     {
         ParticleSystem result;
 
@@ -63,12 +64,16 @@ internal sealed class ParticleSystemManager : DisposableBase, IPersistableObject
                 result = new ParticleSystem(
                     template,
                     _loadContext,
-                    worldMatrix)));
+                    worldMatrix,
+                    burstScale)));
 
         _renderBucket.AddObject(result);
 
         return result;
     }
+
+    /// <summary>Read-only view of the live particle systems, for tests.</summary>
+    internal IReadOnlyList<ParticleSystem> Systems => _particleSystems;
 
     public void Remove(ParticleSystem particleSystem)
     {
