@@ -134,16 +134,18 @@ public class TerrainPatchStreamer<TPatch> : IDisposable where TPatch : class
 
             if (_resident.TryGetValue(selected.Node, out var existing))
             {
-                if (existing.Signature == signature)
+                if (!existing.Stale && existing.Signature == signature)
                 {
                     continue;
                 }
 
+                // The replacement is built before the stale patch is retired, so the node stays drawn throughout.
+                var rebuiltPatch = _createPatch(selected, band);
+                CreatedTotal++;
+
                 _releasePatch(existing.Patch);
                 ReleasedTotal++;
 
-                var rebuiltPatch = _createPatch(selected, band);
-                CreatedTotal++;
                 _resident[selected.Node] = new ResidentEntry(rebuiltPatch, key, signature);
             }
             else
@@ -177,35 +179,38 @@ public class TerrainPatchStreamer<TPatch> : IDisposable where TPatch : class
         }
     }
 
-    public void ForgetIntersecting(Rectangle latticeBounds, int latticeWidth, int latticeHeight)
+    /// <summary>
+    /// Flags resident nodes at any level whose footprint intersects the lattice bounds. Flagged patches stay
+    /// resident and drawn until <see cref="Update"/> builds their replacement.
+    /// </summary>
+    public void MarkStaleIntersecting(Rectangle latticeBounds, int latticeWidth, int latticeHeight)
     {
-        List<CdlodNode>? forgotten = null;
-        foreach (var (node, _) in _resident)
+        List<CdlodNode>? stale = null;
+        foreach (var (node, entry) in _resident)
         {
-            var extent = node.ClippedExtent(latticeWidth, latticeHeight);
-            if (extent.Left < latticeBounds.Right &&
-                latticeBounds.Left < extent.Right &&
-                extent.Top < latticeBounds.Bottom &&
-                latticeBounds.Top < extent.Bottom)
+            if (!entry.Stale && Overlaps(node.ClippedExtent(latticeWidth, latticeHeight), latticeBounds))
             {
-                forgotten ??= new List<CdlodNode>();
-                forgotten.Add(node);
+                stale ??= new List<CdlodNode>();
+                stale.Add(node);
             }
         }
 
-        if (forgotten == null)
+        if (stale == null)
         {
             return;
         }
 
-        for (var i = 0; i < forgotten.Count; i++)
+        for (var i = 0; i < stale.Count; i++)
         {
-            var entry = _resident[forgotten[i]];
-            _resident.Remove(forgotten[i]);
-            _releasePatch(entry.Patch);
-            ReleasedTotal++;
+            _resident[stale[i]] = _resident[stale[i]] with { Stale = true };
         }
     }
+
+    private static bool Overlaps(Rectangle extent, Rectangle bounds) =>
+        extent.Left < bounds.Right &&
+        bounds.Left < extent.Right &&
+        extent.Top < bounds.Bottom &&
+        bounds.Top < extent.Bottom;
 
     public void Dispose()
     {
@@ -224,5 +229,5 @@ public class TerrainPatchStreamer<TPatch> : IDisposable where TPatch : class
         _resident.Clear();
     }
 
-    private readonly record struct ResidentEntry(TPatch Patch, TerrainPatchKey Key, PatchGeometrySignature Signature);
+    private readonly record struct ResidentEntry(TPatch Patch, TerrainPatchKey Key, PatchGeometrySignature Signature, bool Stale = false);
 }

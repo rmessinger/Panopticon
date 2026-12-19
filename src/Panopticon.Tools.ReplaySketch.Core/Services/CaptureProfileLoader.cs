@@ -153,6 +153,14 @@ public static class CaptureProfileLoader
             scorch.Radius *= MetersPerLegacyUnit;
         }
 
+        foreach (var crater in profile.Craters)
+        {
+            crater.X *= MetersPerLegacyUnit;
+            crater.Y *= MetersPerLegacyUnit;
+            crater.Radius *= MetersPerLegacyUnit;
+            crater.Depth *= MetersPerLegacyUnit;
+        }
+
         foreach (var actor in profile.Actors)
         {
             actor.X *= MetersPerLegacyUnit;

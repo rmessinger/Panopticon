@@ -261,6 +261,13 @@ expectation. Playback defaults to real time (each PNG held for the logic frames 
 generic annotator crops and scales like the engagement one but draws no engagement-specific
 overlays; `--labels` adds a static actor legend.
 
+Terrain deformation: a profile `Craters` list (`Frame`, `X`, `Y`, `Radius`, `Depth`) applies
+`TerrainLogic.ApplyDeformation` stamps before the given capture frame. Reference profile:
+`capture-terrain-crater.json` (grazing camera; craters on the railroad, under a scorch, and on
+the asphalt road). A crater under the explicit camera `LookAt` moves the camera, because the
+height is relative to the ground there. Diff the same frame of a run without `Craters`;
+consecutive frames are not pixel-stable.
+
 Projectile-orientation profiles can use a `ProjectileOrientation` expectation to require a
 minimum local `+X` versus sampled-travel dot product and optional ascent or descent samples.
 Pass `--projectile-orientation` to draw travel in white and local `+X` in cyan. Reference
