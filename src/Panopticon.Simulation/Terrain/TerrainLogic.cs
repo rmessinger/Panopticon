@@ -151,6 +151,37 @@ public sealed class TerrainLogic : IPersistableObject
     public void SetHeightMapData(HeightMapData heightMapData)
     {
         HeightMap = new HeightMap(heightMapData);
+        Deformation = new TerrainDeformationLayer(
+            HeightMap,
+            HeightMap.Width,
+            HeightMap.Height,
+            HeightMap.HorizontalScale,
+            HeightMap.BorderWidth);
+    }
+
+    public TerrainDeformationLayer Deformation { get; private set; }
+
+    /// <summary>
+    /// Raised with the lattice bounds of changed vertices after each <see cref="ApplyDeformation"/> that changes a height.
+    /// </summary>
+    public event Action<Rectangle> HeightsChanged;
+
+    /// <summary>
+    /// Applies a crater stamp to the heightmap, refreshes normals once over the changed area, and raises
+    /// <see cref="HeightsChanged"/> only when at least one vertex changed.
+    /// </summary>
+    public void ApplyDeformation(in TerrainDeformationStamp stamp)
+    {
+        var result = Deformation.Apply(stamp);
+
+        if (result.ChangedVertices == 0)
+        {
+            return;
+        }
+
+        var bounds = result.LatticeBounds;
+        HeightMap.RefreshNormalsInBoundedArea(bounds.Left, bounds.Top, bounds.Right - 1, bounds.Bottom - 1);
+        HeightsChanged?.Invoke(bounds);
     }
 
     // TODO(Port): Implement this.
