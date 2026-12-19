@@ -23,6 +23,12 @@ public sealed record WeaponRecord : SourceRecord
 
     public Authored<Quantity> MinimumAttackRange { get; init; }
 
+    /// <summary>Crater radius override; omitted applies the engine default rule, zero disables the crater.</summary>
+    public Authored<Quantity> CraterRadius { get; init; }
+
+    /// <summary>Crater depth override; omitted applies the engine default rule, zero disables the crater.</summary>
+    public Authored<Quantity> CraterDepth { get; init; }
+
     /// <summary>Time between shots.</summary>
     public Authored<Quantity> ReloadTime { get; init; }
 
@@ -58,6 +64,8 @@ public sealed record WeaponRecord : SourceRecord
             DamageType = Authored<string>.Inherit(DamageType.WithOrigin(Id), p?.DamageType ?? default),
             AttackRange = Authored<Quantity>.Inherit(AttackRange.WithOrigin(Id), p?.AttackRange ?? default),
             MinimumAttackRange = Authored<Quantity>.Inherit(MinimumAttackRange.WithOrigin(Id), p?.MinimumAttackRange ?? default),
+            CraterRadius = Authored<Quantity>.Inherit(CraterRadius.WithOrigin(Id), p?.CraterRadius ?? default),
+            CraterDepth = Authored<Quantity>.Inherit(CraterDepth.WithOrigin(Id), p?.CraterDepth ?? default),
             ReloadTime = Authored<Quantity>.Inherit(ReloadTime.WithOrigin(Id), p?.ReloadTime ?? default),
             PreAttackDelay = Authored<Quantity>.Inherit(PreAttackDelay.WithOrigin(Id), p?.PreAttackDelay ?? default),
             ClipSize = Authored<int>.Inherit(ClipSize.WithOrigin(Id), p?.ClipSize ?? default),

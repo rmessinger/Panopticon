@@ -893,7 +893,8 @@
   [deep dive](deep-dives/f1-f3-terrain-deformation.md#4-f2-runtime-mesh-and-rendering-update).
 - Weapon craters. Decision (2026-12-13): F3 applies craters from a weapon effect nugget that runs
   once per fire, not from `DamageModule`, which never sees impact position or victimless blasts.
-  Explosive damage types crater by default, sized from the primary damage radius, with optional
-  per-weapon overrides on `WeaponTemplate`, `WeaponRecord`, and the INI parse table. Deformation
-  stays behind `Configuration.TerrainDeformation`, default off until F6. Scorch marks remain G11.
+  Explosive damage types crater by default, sized from the largest damage ring, with optional
+  per-weapon overrides on `WeaponTemplate`, `WeaponRecord`, and the INI parse table.
+  `Configuration.TerrainDeformation` gates craters and defaults on (2026-12-15); navigation and the
+  physics collider ignore crater slopes until F6 and F4a. Scorch marks remain G11.
   See the [deep dive](deep-dives/f1-f3-terrain-deformation.md#5-f3-weapon-driven-deformation).

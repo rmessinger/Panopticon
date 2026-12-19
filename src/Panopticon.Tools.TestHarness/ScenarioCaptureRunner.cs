@@ -168,7 +168,7 @@ public static class ScenarioCaptureRunner
         using var game = new Game(
             installation,
             settings.Renderer,
-            new Configuration { NoAudio = true, SkipStartingBuildings = true, FullHud = settings.FullHud },
+            new Configuration { NoAudio = true, SkipStartingBuildings = true, FullHud = settings.FullHud, TerrainDeformation = profile.TerrainDeformation },
             null,
             settings.GraphicsSettings);
 
@@ -330,7 +330,7 @@ public static class ScenarioCaptureRunner
             cameraSubjects.Add(new Vector3(point.X, point.Y, z));
         }
 
-        var cameraOutcome = SetupCamera(game, profile.Camera, cameraSubjects, actors.Values.Select(a => a.Object), viewportWidth, viewportHeight);
+        var cameraOutcome = SetupCamera(game, profile.Camera, cameraSubjects, actors.Values.Where(a => a.Spec.Tracked).Select(a => a.Object), viewportWidth, viewportHeight);
         reporter.Info(cameraOutcome.Message);
         if (!cameraOutcome.Success)
         {

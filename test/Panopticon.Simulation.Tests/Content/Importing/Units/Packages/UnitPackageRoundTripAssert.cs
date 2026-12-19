@@ -128,6 +128,8 @@ public static class UnitPackageRoundTripAssert
     {
         AuthoredQuantityEquals("PrimaryDamage", expected.PrimaryDamage, actual.PrimaryDamage);
         AuthoredQuantityEquals("PrimaryDamageRadius", expected.PrimaryDamageRadius, actual.PrimaryDamageRadius);
+        AuthoredQuantityEquals("CraterRadius", expected.CraterRadius, actual.CraterRadius);
+        AuthoredQuantityEquals("CraterDepth", expected.CraterDepth, actual.CraterDepth);
         AuthoredStringEquals("DamageType", expected.DamageType, actual.DamageType);
         AuthoredQuantityEquals("AttackRange", expected.AttackRange, actual.AttackRange);
         AuthoredQuantityEquals("MinimumAttackRange", expected.MinimumAttackRange, actual.MinimumAttackRange);

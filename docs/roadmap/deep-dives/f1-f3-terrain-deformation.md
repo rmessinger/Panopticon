@@ -193,8 +193,8 @@ The blast centre follows the `DamageNugget` rule: the direct target position, el
 position, else the target position. The nugget calls `TerrainLogic.ApplyDeformation` when all
 guards pass:
 
-- `Configuration.TerrainDeformation` is true. The default is false until F6 lands, which keeps the
-  `UnitValidationGround` baselines and same-seed tests unchanged.
+- `Configuration.TerrainDeformation` is true (the default). Navigation and the physics terrain
+  collider ignore crater slopes until F6 and F4a.
 - The centre is within half the crater radius above the terrain height. Air bursts and hits on
   aircraft leave no crater.
 - The centre is not on a bridge layer and not under water.
@@ -213,13 +213,17 @@ Engine defaults, in `TerrainDeformationSettings`, apply to unmodified content:
 | Rule | Default |
 |---|---|
 | Explosive damage types | `Explosion`, `InfantryMissile`, `JetMissiles`, `StealthjetMissiles`, `AuroraBomb`, `LandMine` |
-| Crater radius | `0.5 * PrimaryDamageRadius`, at most 15 m |
-| Minimum crater radius | 3.048 m (one lattice cell); smaller results give no crater |
+| Crater radius | `0.5 * LargestRingRadius`, at most 15 m. `LargestRingRadius` is the largest `DamageNugget` radius on the weapon, primary or secondary. |
+| Minimum crater radius | 3.048 m (one lattice cell); a smaller default radius gives no crater |
 | Crater depth | `0.25 * radius`, at most `MaxDepth` = 3 m |
 
 With depth at a quarter of the radius the lip slope is 0.5, about 27 degrees, below the 45 degree
 impassable threshold used by the offline mask generator. Small arms, flame, poison, radiation,
 armour piercing, and beam weapons never deform.
+
+`TerrainDeformationSettings.Resolve(WeaponTemplate)` returns `CraterSize?` (radius and depth in
+metres, null for no crater). The explosive type check uses the primary damage ring. An explicit
+override is used as written and bypasses `MinRadius`.
 
 Overrides, in the order the content conventions require:
 
@@ -472,7 +476,7 @@ classDiagram
         +MinRadius
         +MaxRadius
         +MaxDepth
-        +Resolve(WeaponTemplate) TerrainDeformationStamp?
+        +Resolve(WeaponTemplate) CraterSize?
     }
     class WeaponRecord {
         +CraterRadius Authored +new

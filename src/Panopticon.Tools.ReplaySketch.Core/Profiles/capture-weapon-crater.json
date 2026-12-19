@@ -1,0 +1,37 @@
+{
+  // F3 evidence: a GLA Scud Launcher fires its explosive missile at a BattleMaster. The ground
+  // burst leaves the default crater for the weapon (15 m radius, 3 m deep). The grazing camera
+  // frames the target only; the untracked launcher stays off screen. Run with:
+  //   dotnet run --project src/Panopticon.Tools.TestHarness -- --headless \
+  //     --built-in-scenario ScenarioCapture --scenario capture-weapon-crater.json
+  "UnitSchema": "metric-v1",
+  "Name": "weapon-crater",
+  "MapPath": "maps/alpine assault/alpine assault.map",
+  "DurationFrames": 420,
+  "SettleFrames": 5,
+  "CaptureStride": 3,
+  "HideHud": true,
+  "Players": [
+    { "Id": "gla", "Side": "FactionGLA", "Name": "GLA" },
+    { "Id": "china", "Side": "FactionChina", "Name": "China" }
+  ],
+  "Actors": [
+    { "Id": "launcher", "Definition": "GLAVehicleScudLauncher", "Owner": "gla", "X": 137, "Y": 183, "FacingDegrees": 0, "Tracked": false },
+    { "Id": "target", "Definition": "ChinaTankBattleMaster", "Owner": "china", "X": 222.5, "Y": 183, "FacingDegrees": 180, "Role": "subject" }
+  ],
+  "Camera": {
+    "Mode": "Explicit",
+    "AngleDegrees": 0,
+    "LookAt": { "X": 222, "Y": 193, "Z": 0 },
+    "Height": 45,
+    "PitchDegrees": 25
+  },
+  "Commands": [
+    { "Type": "Attack", "Frame": 0, "SourceActorId": "launcher", "TargetActorId": "target" }
+  ],
+  "Expectations": [
+    { "Type": "ProjectileObserved" },
+    { "Type": "ActorDamaged", "ActorId": "target" }
+  ],
+  "StopWhenActorDestroyed": null
+}

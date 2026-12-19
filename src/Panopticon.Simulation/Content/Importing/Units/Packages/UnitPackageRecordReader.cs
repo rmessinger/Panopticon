@@ -424,6 +424,8 @@ public static class UnitPackageRecordReader
             Unclassified = unclassified,
             PrimaryDamage = ReadQuantity(root, "primaryDamage", id, provenance, source, diagnostics),
             PrimaryDamageRadius = ReadQuantity(root, "primaryDamageRadius", id, provenance, source, diagnostics),
+            CraterRadius = ReadQuantity(root, "craterRadius", id, provenance, source, diagnostics),
+            CraterDepth = ReadQuantity(root, "craterDepth", id, provenance, source, diagnostics),
             DamageType = root.TryGetProperty("damageType", out var dt) ? UnitPackageAuthoredHelper.ParseString(dt, source) : default,
             AttackRange = ReadQuantity(root, "attackRange", id, provenance, source, diagnostics),
             MinimumAttackRange = ReadQuantity(root, "minimumAttackRange", id, provenance, source, diagnostics),

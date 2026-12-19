@@ -70,6 +70,15 @@ public class CaptureProfileTests
         Assert.Empty(CaptureProfileValidator.Validate(profile));
     }
 
+    [Fact]
+    public void WeaponCraterScene_IsValidWithCratersOnByDefault()
+    {
+        var profile = CaptureProfileLoader.LoadEmbeddedCapture("capture-weapon-crater.json");
+        Assert.True(profile.TerrainDeformation);
+        Assert.False(profile.Actors.Single(a => a.Id == "launcher").Tracked);
+        Assert.Empty(CaptureProfileValidator.Validate(profile));
+    }
+
     private static readonly JsonSerializerOptions RoundTripOptions = new()
     {
         WriteIndented = true,

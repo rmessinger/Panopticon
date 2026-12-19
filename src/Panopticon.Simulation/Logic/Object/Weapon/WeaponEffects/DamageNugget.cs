@@ -166,8 +166,7 @@ public class DamageNugget : WeaponEffectNugget
             return;
         }
 
-        // Object hits center the blast on the victim; ground hits and orphaned missiles use the impact position.
-        var position = directTarget?.Translation ?? (source.IsProjectile ? source.Translation : target.TargetPosition);
+        var position = GetBlastCentre(source, target);
         var victims = context.GameEngine.Game.PartitionCellManager
             .QueryObjects(null, position, Radius, new PartitionQueries.TrueQuery())
             .Distinct()
@@ -194,6 +193,15 @@ public class DamageNugget : WeaponEffectNugget
                 victim.AttemptDamage(splashInput);
             }
         }
+    }
+
+    /// <summary>
+    /// Object hits centre the blast on the victim; ground hits and orphaned missiles use the impact position.
+    /// </summary>
+    internal static Vector3 GetBlastCentre(GameObject source, WeaponTarget target)
+    {
+        var directTarget = target.TargetType == WeaponTargetType.Object ? target.GetTargetObject() : null;
+        return directTarget?.Translation ?? (source.IsProjectile ? source.Translation : target.TargetPosition);
     }
 
     private static bool AffectsSplashTarget(GameObject victim, GameObject source, ObjectFilter filter)
