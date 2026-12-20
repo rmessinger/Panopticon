@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -48,8 +49,9 @@ public static class SoldierCostProbe
           --hold-seconds <f>      Sleep after warm-up before measured frames, printing the process id (default 0)
           --attack-move-at <n>    Enable attack-move on every unit before measured frame n (0-based); -1 never (default -1)
           --state-hash <path>     Append one line per measured frame: first 16 hex chars of SHA-256 per logic chunk,
-                                  then random and host sections. Adds per-frame serialization cost: frame timings
-                                  in this run are not valid for performance.
+                                  then random and host sections. The skirmish settings tail of the game-state map chunk
+                                  is digested separately as skirmishSettings because lobby code rewrites it at runtime.
+                                  Adds per-frame serialization cost: frame timings in this run are not valid for performance.
           --state-dump <dir>      Write raw bytes of every chunk, random and host section per frame in --dump-frames
                                   as frame-<n>-<name>.bin. Implies the per-frame hashing path.
           --dump-frames <a>-<b>   Inclusive host frame range for --state-dump (default: every measured frame)
@@ -69,6 +71,10 @@ public static class SoldierCostProbe
     private const long RequiredBaseBytes = 17 * GiB;
 
     private const long RequiredBytesPerSoldier = MiB / 4;
+
+    private const string GameStateMapChunk = "CHUNK_GameStateMap";
+
+    private const string SkirmishSettingsName = "skirmishSettings";
 
     private const string FirstUnitDefinition = "AmericaInfantryRanger";
 
@@ -610,11 +616,104 @@ public static class SoldierCostProbe
         builder.Append("frame=").Append(frame);
         foreach (var section in sections)
         {
-            var hash = Convert.ToHexString(SHA256.HashData(section.Value)).ToLowerInvariant();
-            builder.Append(' ').Append(section.Key).Append('=').Append(hash, 0, 16);
+            if (section.Key == GameStateMapChunk)
+            {
+                var settingsStart = LocateSkirmishSettings(section.Value);
+                AppendDigest(builder, section.Key, section.Value.AsSpan(0, settingsStart));
+                AppendDigest(builder, SkirmishSettingsName, section.Value.AsSpan(settingsStart));
+                continue;
+            }
+
+            AppendDigest(builder, section.Key, section.Value);
         }
 
         return builder.ToString();
+    }
+
+    private static void AppendDigest(StringBuilder builder, string name, ReadOnlySpan<byte> bytes)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        builder.Append(' ').Append(name).Append('=').Append(hash, 0, 16);
+    }
+
+    /// <summary>
+    /// Offset of the skirmish settings record inside a persisted GameStateMap chunk. Layout: chunk
+    /// header (byte-prefixed name, uint32 chunk size), version byte, two byte-prefixed ASCII map paths,
+    /// uint32 game type, uint32 map length L, L map bytes, uint32 NextObjectId, uint32 NextDrawableId,
+    /// then the settings record (first byte: version 4).
+    /// </summary>
+    private static int LocateSkirmishSettings(byte[] bytes)
+    {
+        var length = bytes.Length;
+        if (length < 1)
+        {
+            throw new InvalidOperationException("GameStateMap chunk is empty; cannot locate skirmish settings.");
+        }
+
+        var nameLength = bytes[0];
+        if (1 + nameLength + 4 >= length)
+        {
+            throw new InvalidOperationException($"GameStateMap chunk header name length {nameLength} overruns chunk length {length}.");
+        }
+
+        var name = Encoding.ASCII.GetString(bytes, 1, nameLength);
+        if (name != GameStateMapChunk)
+        {
+            throw new InvalidOperationException($"Chunk header name '{name}' is not {GameStateMapChunk}.");
+        }
+
+        var position = 1 + nameLength + 4;
+        var version = bytes[position];
+        if (version > 3)
+        {
+            throw new InvalidOperationException($"GameStateMap version byte {version} is above 3; layout assumption violated.");
+        }
+
+        position++;
+        for (var path = 1; path <= 2; path++)
+        {
+            if (position >= length)
+            {
+                throw new InvalidOperationException($"GameStateMap map path {path} length byte is outside the chunk (length {length}).");
+            }
+
+            var pathLength = bytes[position];
+            if (position + 1 + pathLength > length)
+            {
+                throw new InvalidOperationException(
+                    $"GameStateMap map path {path} length {pathLength} at offset {position} overruns the chunk (length {length}).");
+            }
+
+            position += 1 + pathLength;
+        }
+
+        if (position + 4 + 4 > length)
+        {
+            throw new InvalidOperationException($"GameStateMap header ends at offset {position}, beyond chunk length {length}.");
+        }
+
+        position += 4;
+        var mapLength = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(position, 4));
+        position += 4;
+        if (mapLength == 0)
+        {
+            throw new InvalidOperationException($"GameStateMap map length is 0 at offset {position - 4}; layout assumption violated.");
+        }
+
+        var settingsStart = (long)position + mapLength + 8;
+        if (settingsStart <= 0 || settingsStart >= length)
+        {
+            throw new InvalidOperationException(
+                $"GameStateMap settingsStart {settingsStart} (map offset {position}, L {mapLength}) is outside chunk length {length}.");
+        }
+
+        if (bytes[settingsStart] != 4)
+        {
+            throw new InvalidOperationException(
+                $"GameStateMap byte at settingsStart {settingsStart} is {bytes[settingsStart]}, expected settings version 4 (map length {mapLength}, chunk length {length}).");
+        }
+
+        return (int)settingsStart;
     }
 
     private static string? OpenStateDumpDirectory(string? path)
@@ -634,6 +733,13 @@ public static class SoldierCostProbe
         foreach (var section in sections)
         {
             File.WriteAllBytes(Path.Combine(directory, $"frame-{frame}-{section.Key}.bin"), section.Value);
+            if (section.Key == GameStateMapChunk)
+            {
+                var settingsStart = LocateSkirmishSettings(section.Value);
+                File.WriteAllBytes(
+                    Path.Combine(directory, $"frame-{frame}-{SkirmishSettingsName}.bin"),
+                    section.Value.AsSpan(settingsStart).ToArray());
+            }
         }
     }
 
