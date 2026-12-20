@@ -29,6 +29,17 @@ public sealed class Quadtree<T> : IQuadtree<T> where T : class, ICollidable
         return !collider.Intersects(Bounds) ? [] : _rootNode.Find(collider, obj, true, false, candidateFilter);
     }
 
+    public void FindNearbyInto(T obj, Transform transform, float radius, Predicate<T> candidateFilter, List<T> results)
+    {
+        var collider = new SphereCollider(transform, radius);
+        if (!collider.Intersects(Bounds))
+        {
+            return;
+        }
+
+        _rootNode.FindInto(collider, obj, true, false, candidateFilter, results);
+    }
+
     public IEnumerable<T> FindIntersecting(in RectangleF bounds) => FindIntersecting(new BoxCollider(bounds));
 
     public IEnumerable<T> FindIntersecting(T searcher) => Find(searcher.RoughCollider, searcher);
