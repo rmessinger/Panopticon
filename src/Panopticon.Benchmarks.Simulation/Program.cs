@@ -16,6 +16,11 @@ public static class Program
             return RunExperiment(args);
         }
 
+        if (args.Length > 0 && args[0] == "--soldier-cost")
+        {
+            return SoldierCostProbe.Run(args[1..]);
+        }
+
         SimulationBenchmarkPlan? plan;
         try
         {

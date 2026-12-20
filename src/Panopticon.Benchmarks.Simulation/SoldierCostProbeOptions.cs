@@ -1,0 +1,35 @@
+namespace Panopticon.Benchmarks.Simulation;
+
+/// <summary>Parsed `--soldier-cost` options; defaults match the #883 stationary-soldier probe.</summary>
+public sealed record SoldierCostProbeOptions
+{
+    public int Count { get; init; } = 10000;
+
+    public float Range { get; init; } = 1200f;
+
+    public float Extent { get; init; } = 1f;
+
+    public uint Seed { get; init; } = 1;
+
+    public int WarmupFrames { get; init; } = 5;
+
+    public int MeasuredFrames { get; init; } = 30;
+
+    public int ScanSamples { get; init; } = 64;
+
+    public bool AttackMove { get; init; }
+
+    public double HoldSeconds { get; init; }
+
+    public string? JsonPath { get; init; }
+
+    public int AttackMoveAt { get; init; } = -1;
+
+    public string? StateHashPath { get; init; }
+
+    public bool MoveProbe { get; init; }
+
+    public string? StateDumpPath { get; init; }
+
+    public (uint First, uint Last)? DumpFrames { get; init; }
+}
