@@ -108,6 +108,21 @@ invent status names. Lifecycle mapping:
 | Implementation complete on an open branch | `Developed` | completion comment per [Recording results](#recording-results) |
 | Merged to main, acceptance complete and approved | `Closed` | comment citing the merged PR or merge commit and the acceptance evidence |
 
+To opt into automatic closure, end the PR description with two standalone lines:
+
+```text
+Closes OP: 123, 456
+OP acceptance: <specific test results and evidence for every listed ticket>
+```
+
+Use this only when merging will approve the cited evidence. Leave out tickets
+that still need review or post-merge checks. The action matches the `main` push
+to its merged PR, runs its own tests, and processes Developed Panopticon tickets
+whose workflow allows closure. It does not wait for other Actions workflows.
+For failures, check **Close accepted OpenProject tickets** and verify the ticket
+before retrying. Already Closed tickets are skipped. The `openproject-closure`
+environment supplies `OPENPROJECT_TOKEN` only on `main`.
+
 - A ticket is startable when its status is open (not `Closed`, not `Rejected`, not `On hold`) and
   every `follows` prerequisite is `Closed`. A prerequisite that is `Developed` on an open branch
   counts only when it belongs to the same planned stack, its dependency is declared, and its
