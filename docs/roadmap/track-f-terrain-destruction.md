@@ -50,6 +50,8 @@ the physics adoption plan; other later F-phase designs are yet to be written.
 
 Hard dependencies are in the phase table above; these are the coordination notes:
 
+- F5 and F6 cover generated map buildings as well as INI structures. [Track R](track-r-real-world-maps.md#generated-buildings)
+  supplies the damageable objects, per-building mesh ranges, and structure data.
 - F2 patch-mesh regeneration reuses the [B4a-4](deep-dives/b4a-larger-maps.md) CDLOD streaming
   path and the existing bounded height-change hook rather than a parallel pipeline; B5 supplies
   only the frame anchor.
