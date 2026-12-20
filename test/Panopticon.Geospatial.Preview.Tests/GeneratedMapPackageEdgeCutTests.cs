@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
 using Panopticon.Geospatial.Interchange;
@@ -111,6 +112,233 @@ public sealed class GeneratedMapPackageEdgeCutTests
             () => Assert.DoesNotContain("edgeCut", payloadJson, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void BuildingCrossingTheEdge_IsOmittedWithNotice()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var attributes = BuildingAttributes(hauteur: 12d, usage: "residential");
+        var features = new List<GeneratedFeature>
+        {
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-cut", "bat-cut#0", GameSquare(0d, 100d, 60d, 160d), attributes, edgeCut: true),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-kept", "bat-kept#0", GameSquare(300d, 100d, 360d, 160d), attributes),
+        };
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var building = Assert.Single(result.Model!.Buildings!.Buildings);
+        Assert.Equal("bat-kept", building.FeatureId);
+
+        var omission = Assert.Single(NoticesWithCode(result, BuildingEdgeCutOmittedCode));
+        Assert.Equal(new[] { "bat-cut/bat-cut#0" }, omission.SourceStableIds);
+        Assert.Equal(
+            "Omitted building 'vectors/bat-cut': 1 of 1 part(s) cross the map edge; structures cut by the map edge are not drawn.",
+            omission.Message);
+
+        var summary = Assert.Single(DiagnosticsWithCode(result, GeneratedMapPackageDiagnosticCodes.BuildingGenerated));
+        Assert.StartsWith("GEO-PKG-013: Generated 1 buildings from 1 source parts (", summary, StringComparison.Ordinal);
+        Assert.EndsWith("; omitted: 1 edge-cut building(s) from 1 source parts).", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MultiPartBuildingWithOneCutPart_IsOmittedWhole()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var attributes = BuildingAttributes(hauteur: 12d, usage: "residential");
+        var features = new List<GeneratedFeature>
+        {
+            BuildingRegion(GeneratedFeatureKind.Annotation, "multi-0", "multi-0#0", GameSquare(100d, 100d, 160d, 160d), attributes),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "multi-0", "multi-0#1", GameSquare(0d, 300d, 60d, 360d), attributes, edgeCut: true),
+        };
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        Assert.Null(result.Model!.Buildings);
+
+        var omission = Assert.Single(NoticesWithCode(result, BuildingEdgeCutOmittedCode));
+        Assert.Equal(new[] { "multi-0/multi-0#0", "multi-0/multi-0#1" }, omission.SourceStableIds);
+        Assert.Equal(
+            "Omitted building 'vectors/multi-0': 1 of 2 part(s) cross the map edge; structures cut by the map edge are not drawn.",
+            omission.Message);
+
+        var summary = Assert.Single(DiagnosticsWithCode(result, GeneratedMapPackageDiagnosticCodes.BuildingGenerated));
+        Assert.StartsWith("GEO-PKG-013: Generated 0 buildings from 0 source parts (", summary, StringComparison.Ordinal);
+        Assert.EndsWith("; omitted: 1 edge-cut building(s) from 2 source parts).", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildingTouchingTheEdge_IsKept()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var features = new List<GeneratedFeature>
+        {
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-touch", "bat-touch#0", GameSquare(0d, 100d, 60d, 160d), BuildingAttributes(hauteur: 12d, usage: "residential")),
+        };
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        Assert.Single(result.Model!.Buildings!.Buildings);
+        Assert.Empty(NoticesWithCode(result, BuildingEdgeCutOmittedCode));
+        var summary = Assert.Single(DiagnosticsWithCode(result, GeneratedMapPackageDiagnosticCodes.BuildingGenerated));
+        Assert.DoesNotContain("omitted", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BridgeLineCrossingTheEdge_IsOmittedWithNotice()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var features = new List<GeneratedFeature>
+        {
+            BridgeSpan("bridge-cut", 0d, 640d, 700d, 640d, edgeCut: true),
+            BridgeSpan("bridge-kept", 1200d, 500d, 1800d, 700d, edgeCut: false),
+        };
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+        var rules = new[] { new BridgeRule("vectors") };
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap(), bridgeRules: rules);
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var omission = Assert.Single(NoticesWithCode(result, BridgeEdgeCutOmittedCode));
+        Assert.Equal(new[] { "bridge-cut/bridge-cut#0" }, omission.SourceStableIds);
+        Assert.Equal(
+            "Omitted bridge 'bridge-cut/bridge-cut#0': its source line crosses the map edge; structures cut by the map edge are not drawn.",
+            omission.Message);
+        Assert.Equal(
+            new[] { "GEO-PKG-019: Emitted 1 bridge pair(s) (2 placed objects) from the bridge rules; omitted 1 edge-cut bridge line(s)." },
+            DiagnosticsWithCode(result, GeneratedMapPackageDiagnosticCodes.BridgePairsEmitted));
+        Assert.Empty(DiagnosticsWithCode(result, GeneratedMapPackageDiagnosticCodes.BridgeFeaturesSkipped));
+
+        var objects = new PackageReader(target).Read().Objects!.Objects;
+        Assert.Equal(2, objects.Count);
+        Assert.Equal("Bridge_1_Start", objects[0].StableId);
+        Assert.Equal("Bridge_1_End", objects[1].StableId);
+        Assert.Equal(1200d, objects[0].X.Value);
+        Assert.Equal(500d, objects[0].Y.Value);
+        Assert.Equal(1800d, objects[1].X.Value);
+        Assert.Equal(700d, objects[1].Y.Value);
+    }
+
+    [Fact]
+    public void CutBridgeLine_AloneLeavesLandingTerrainUntouched()
+    {
+        // One payload per conversion, following the builder tests: a payload directory is opened once.
+        using var plainScratch = new PreviewPayloadFixture.ScratchRoot();
+        using var bridgedScratch = new PreviewPayloadFixture.ScratchRoot();
+        PreviewPayloadFixture.CreatePayload(plainScratch.Root, features: [BridgeSpan("bridge-cut", 0d, 640d, 700d, 640d, edgeCut: true)]);
+        PreviewPayloadFixture.CreatePayload(bridgedScratch.Root, features: [BridgeSpan("bridge-cut", 0d, 640d, 700d, 640d, edgeCut: true)]);
+        var plainTarget = Path.Combine(plainScratch.Root, "package");
+        var bridgedTarget = Path.Combine(bridgedScratch.Root, "package");
+
+        using (var plainReader = PreviewPayloadFixture.OpenPayload(plainScratch.Root))
+        {
+            var plain = GeneratedMapPackageConverter.Convert(plainReader, MapName, plainTarget, PreviewPayloadFixture.DefaultTextureMap());
+            Assert.True(plain.Success, string.Join("; ", plain.Diagnostics));
+        }
+
+        using (var bridgedReader = PreviewPayloadFixture.OpenPayload(bridgedScratch.Root))
+        {
+            var bridged = GeneratedMapPackageConverter.Convert(
+                bridgedReader,
+                MapName,
+                bridgedTarget,
+                PreviewPayloadFixture.DefaultTextureMap(),
+                bridgeRules: new[] { new BridgeRule("vectors") });
+
+            Assert.True(bridged.Success, string.Join("; ", bridged.Diagnostics));
+            Assert.Single(NoticesWithCode(bridged, BridgeEdgeCutOmittedCode));
+            Assert.Equal(
+                new[] { "GEO-PKG-019: Emitted 0 bridge pair(s) (0 placed objects) from the bridge rules; omitted 1 edge-cut bridge line(s)." },
+                DiagnosticsWithCode(bridged, GeneratedMapPackageDiagnosticCodes.BridgePairsEmitted));
+            Assert.Empty(DiagnosticsWithCode(bridged, GeneratedMapPackageDiagnosticCodes.BridgeLandingGrading));
+        }
+
+        // Grading never ran for the omitted line, so the landing heights match the rule-free package.
+        var plainHeights = HeightDigests(plainTarget);
+        Assert.NotEmpty(plainHeights);
+        Assert.Equal(plainHeights, HeightDigests(bridgedTarget));
+
+        foreach (var target in new[] { plainTarget, bridgedTarget })
+        {
+            var model = new PackageReader(target).Read();
+            Assert.True(model.Objects is null || model.Objects.Objects.Count == 0, target);
+        }
+    }
+
+    [Fact]
+    public void OmittedBuildings_DoNotContributeToHeightFallbackMedians()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var features = new List<GeneratedFeature>
+        {
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-cut", "bat-cut#0", GameSquare(0d, 100d, 60d, 160d), BuildingAttributes(hauteur: 30d, usage: "solo"), edgeCut: true),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-global", "bat-global#0", GameSquare(300d, 100d, 360d, 160d), BuildingAttributes(hauteur: null, usage: "solo")),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-attr", "bat-attr#0", GameSquare(500d, 100d, 560d, 160d), BuildingAttributes(hauteur: 10d, usage: "other")),
+        };
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var buildings = result.Model!.Buildings!.Buildings.ToDictionary(building => building.FeatureId, StringComparer.Ordinal);
+        Assert.Equal(2, buildings.Count);
+        Assert.False(buildings.ContainsKey("bat-cut"));
+
+        // The omitted building's 30 m height must not seed the "solo" usage bucket, so
+        // bat-global falls back to the global median of the remaining heights alone.
+        Assert.Equal("GlobalMedian", buildings["bat-global"].HeightSource);
+        Assert.Equal(10d, buildings["bat-global"].HeightMeters);
+        Assert.Equal("SourceAttribute", buildings["bat-attr"].HeightSource);
+        Assert.Equal(10d, buildings["bat-attr"].HeightMeters);
+    }
+
+    private const string BuildingEdgeCutOmittedCode = "GEO-PKG-046";
+
+    private const string BridgeEdgeCutOmittedCode = "GEO-PKG-047";
+
+    private static GeneratedFeature BridgeSpan(string featureId, double x0, double y0, double x1, double y1, bool edgeCut)
+    {
+        return new GeneratedFeature(
+            GeneratedFeatureKind.Annotation,
+            BridgeLine(x0, y0, x1, y1),
+            "vectors",
+            featureId,
+            featureId + "#0",
+            -1,
+            edgeCut: edgeCut);
+    }
+
+    private static IReadOnlyList<GeneratedMapPackageNotice> NoticesWithCode(GeneratedMapPackageResult result, string code)
+    {
+        return result.Notices.Where(notice => notice.Code == code).ToArray();
+    }
+
+    private static IReadOnlyList<string> DiagnosticsWithCode(GeneratedMapPackageResult result, string code)
+    {
+        return result.Diagnostics.Where(diagnostic => diagnostic.StartsWith(code + ":", StringComparison.Ordinal)).ToArray();
+    }
+
+    private static IReadOnlyList<string> HeightDigests(string packageRoot)
+    {
+        return PackageFileDigests(packageRoot)
+            .Where(entry => entry.StartsWith("layers/heights_", StringComparison.Ordinal))
+            .ToArray();
+    }
+
     private static string Sha256Hex(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
 
     /// <summary>
@@ -180,11 +408,12 @@ public sealed class GeneratedMapPackageEdgeCutTests
         string partId,
         GeoPolygon polygon,
         IReadOnlyDictionary<string, string> attributes,
-        int ruleIndex = 0) => kind switch
+        int ruleIndex = 0,
+        bool edgeCut = false) => kind switch
         {
-            GeneratedFeatureKind.Passability => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, passable: false),
-            GeneratedFeatureKind.Buildability => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, buildable: false),
-            _ => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes),
+            GeneratedFeatureKind.Passability => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, passable: false, edgeCut: edgeCut),
+            GeneratedFeatureKind.Buildability => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, buildable: false, edgeCut: edgeCut),
+            _ => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, edgeCut: edgeCut),
         };
 
     /// <summary>One "relative path sha256" line per file under the package root, ordered by path for stable comparison.</summary>
