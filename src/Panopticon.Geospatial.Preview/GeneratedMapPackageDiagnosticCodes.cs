@@ -121,4 +121,10 @@ public static class GeneratedMapPackageDiagnosticCodes
 
     /// <summary>Fatal: a road feature's width-scale attribute is not a finite number inside the allowed range; no package is written.</summary>
     public const string RoadWidthScaleInvalid = "GEO-PKG-045";
+
+    /// <summary>Informational: a building omitted because one of its parts crosses the map rectangle edge; structures cut by the map edge are not drawn.</summary>
+    public const string BuildingEdgeCutOmitted = "GEO-PKG-046";
+
+    /// <summary>Informational: a bridge span omitted because its source line crosses the map rectangle edge; structures cut by the map edge are not drawn.</summary>
+    public const string BridgeEdgeCutOmitted = "GEO-PKG-047";
 }

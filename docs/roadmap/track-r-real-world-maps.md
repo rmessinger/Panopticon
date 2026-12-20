@@ -57,7 +57,7 @@ bathymetry, or scanned historical maps) take the next phase number.
 
 R6 was split from R5 on 2026-12-09. Groups merged before the split carry “R5 group 6” to “R5 group 15” PR titles; new R6 groups number from group 1.
 
-R6 OpenProject tickets: #1072, #1073, #1074, #1075, #1076, #1080, #1081, #1082, #1096, #1097, #1143, #1146, #1147, #1149, #1150, #1151. R6 is phase #1152; R7 is phase #1153.
+R6 OpenProject tickets: #1072, #1073, #1074, #1075, #1076, #1080, #1081, #1082, #1096, #1097, #1143, #1146, #1147, #1149, #1150, #1151, #1191. R6 is phase #1152; R7 is phase #1153.
 
 ## Generated buildings
 
