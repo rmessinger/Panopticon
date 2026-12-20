@@ -103,6 +103,44 @@ public sealed class UnitPackageWriterTests : IDisposable
     }
 
     [Fact]
+    public void WriteThenReadRoundTripsCraterOverridesAndKeepsOmittedCraterAbsent()
+    {
+        var source = ContentSource.Generals;
+        var provenance = new Provenance("generals", "Data/INI/Crater.ini", 2);
+        var craterShell = new WeaponRecord(new ContentId(source, ContentKind.Weapon, "CraterShell"), provenance)
+        {
+            PrimaryDamage = Authored.Of(new Quantity(100, QuantityUnit.HitPoints)),
+            PrimaryDamageRadius = Authored.Of(new Quantity(20, QuantityUnit.Meters)),
+            CraterRadius = Authored.Of(new Quantity(4, QuantityUnit.Meters)),
+            CraterDepth = Authored.Of(new Quantity(0.5, QuantityUnit.Meters)),
+        };
+        var plainShell = new WeaponRecord(new ContentId(source, ContentKind.Weapon, "PlainShell"), provenance)
+        {
+            PrimaryDamage = Authored.Of(new Quantity(100, QuantityUnit.HitPoints)),
+            PrimaryDamageRadius = Authored.Of(new Quantity(20, QuantityUnit.Meters)),
+        };
+        var unit = new UnitRecord(new ContentId(source, ContentKind.Unit, "CraterUnit"), provenance)
+        {
+            DisplayName = Authored.Of("Crater"),
+            MaxHealth = Authored.Of(new Quantity(42, QuantityUnit.HitPoints)),
+            Weapons = ListOverride<ContentId>.Replace([craterShell.Id, plainShell.Id]),
+        };
+        var resolution = new UnitImportResolution(source, [unit.Id], [unit, craterShell, plainShell], []);
+
+        var target = Path.Combine(_rootDir, "crater");
+        Assert.True(H4UnitPackageWriter.Write(target, resolution, options: new UnitPackageWriteOptions(new UnitPackageProvenance("generals", "crater"))).Success);
+
+        var set = new H4UnitPackageReader(target).Read([]);
+        var craterRead = set.Records.OfType<WeaponRecord>().Single(record => record.Id.Name == "CraterShell");
+        var plainRead = set.Records.OfType<WeaponRecord>().Single(record => record.Id.Name == "PlainShell");
+
+        Assert.Equal(new Quantity(4, QuantityUnit.Meters), craterRead.CraterRadius.Value);
+        Assert.Equal(new Quantity(0.5, QuantityUnit.Meters), craterRead.CraterDepth.Value);
+        Assert.False(plainRead.CraterRadius.IsPresent);
+        Assert.False(plainRead.CraterDepth.IsPresent);
+    }
+
+    [Fact]
     public void WriteThenReadRoundTripsListEditModesAndModuleOperations()
     {
         var source = ContentSource.Generals;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Panopticon.Content.Loaders;
 using Panopticon.Graphics.Rendering;
+using Panopticon.Mathematics;
 using Panopticon.Rendering;
 
 namespace Panopticon.Terrain.Roads;
@@ -62,6 +63,20 @@ public sealed class RoadCollection : DisposableBase, IReadOnlyList<Road>
     public Road this[int index] => _roads[index];
 
     public int Count => _roads.Count;
+
+    /// <summary>
+    /// Rebuilds each road whose footprint intersects a changed world-XY bound. Roads outside every bound keep their mesh.
+    /// </summary>
+    internal void RebuildIntersecting(IReadOnlyList<RectangleF> changedBounds)
+    {
+        foreach (var road in _roads)
+        {
+            if (road.Intersects(changedBounds))
+            {
+                road.Rebuild();
+            }
+        }
+    }
 
     public IEnumerator<Road> GetEnumerator() => _roads.GetEnumerator();
 

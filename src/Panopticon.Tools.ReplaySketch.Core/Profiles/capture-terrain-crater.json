@@ -1,0 +1,37 @@
+{
+  // F2 evidence: crater stamps applied mid-capture through TerrainLogic.ApplyDeformation.
+  // Affected terrain patches, scorch and shadow decals, and roads must follow the new surface.
+  // Run with:
+  //   dotnet run --project src/Panopticon.Tools.TestHarness -- --headless \
+  //     --built-in-scenario ScenarioCapture --scenario capture-terrain-crater.json
+  "UnitSchema": "metric-v1",
+  "Name": "terrain-crater",
+  "MapPath": "maps/alpine assault/alpine assault.map",
+  "DurationFrames": 40,
+  "SettleFrames": 15,
+  "CaptureStride": 1,
+  "HideHud": true,
+  "Players": [
+    { "Id": "usa", "Side": "FactionAmerica", "Name": "USA" }
+  ],
+  "Actors": [
+    { "Id": "ranger", "Definition": "AmericaInfantryRanger", "Owner": "usa", "X": 200, "Y": 190, "FacingDegrees": 0 },
+    { "Id": "humvee", "Definition": "AmericaVehicleHumvee", "Owner": "usa", "X": 230, "Y": 190, "FacingDegrees": 90 }
+  ],
+  "Scorches": [
+    { "X": 232, "Y": 190, "Radius": 10, "Type": "Scorch1" }
+  ],
+  "Craters": [
+    { "Frame": 10, "X": 200, "Y": 195, "Radius": 15, "Depth": 3 },
+    { "Frame": 20, "X": 232, "Y": 190, "Radius": 15, "Depth": 3 },
+    { "Frame": 30, "X": 245, "Y": 175, "Radius": 15, "Depth": 3 }
+  ],
+  "Camera": {
+    "Mode": "Explicit",
+    "LookAt": { "X": 222, "Y": 200, "Z": 0 },
+    "Height": 45,
+    "PitchDegrees": 25
+  },
+  "Commands": [],
+  "Expectations": []
+}

@@ -8,6 +8,7 @@ using Panopticon.Content.Loaders;
 using Panopticon.Content.Util;
 using Panopticon.Data.Map;
 using Panopticon.DataStructures;
+using Panopticon.FX;
 using Panopticon.Graphics.Cameras;
 using Panopticon.Graphics.ParticleSystems;
 using Panopticon.Graphics.ProjectileStreams;
@@ -352,6 +353,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
         if (changedVertices > 0)
         {
             Terrain.OnHeightMapChanged(clearanceBounds);
+            Terrain.FlushDirtyRegions();
         }
 
         roads = AddDisposable(new RoadCollection(roadTopology, loadContext, heightMap, RenderScene));
@@ -441,6 +443,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
             (maxCorner.X - minCorner.X) + (2f * HeightMap.HorizontalScale),
             (maxCorner.Y - minCorner.Y) + (2f * HeightMap.HorizontalScale));
         Terrain.OnHeightMapChanged(bounds);
+        Terrain.FlushDirtyRegions();
     }
 
     internal Scene3D(
@@ -480,7 +483,8 @@ public sealed class Scene3D : DisposableBase, IScene3D
         if (mapFile != null)
         {
             MapFile = mapFile;
-            Terrain = AddDisposable(new Terrain.Terrain(mapFile, game.TerrainLogic.HeightMap, game.AssetStore.LoadContext, RenderScene));
+            Terrain = AddDisposable(new Terrain.Terrain(mapFile, game.TerrainLogic, game.AssetStore.LoadContext, RenderScene));
+            Terrain.RoadBoundsRefresh += changed => Roads?.RebuildIntersecting(changed);
             Terrain.ImpassabilityOverride = maskFeed;
             WaterAreas = AddDisposable(new WaterAreaCollection(mapFile.PolygonTriggers, mapFile.StandingWaterAreas, mapFile.StandingWaveAreas, game.AssetStore.LoadContext));
             Navigation = maskFeed != null
@@ -496,6 +500,14 @@ public sealed class Scene3D : DisposableBase, IScene3D
         }
 
         ParticleSystemManager = AddDisposable(new ParticleSystemManager(this, game.AssetStore.LoadContext));
+
+        AddDisposable(new CraterEjectaBurst(
+            game.TerrainLogic,
+            game.AssetStore.FXParticleSystemTemplates.GetByName,
+            (template, position, scale) => ParticleSystemManager.Create(
+                template,
+                Matrix4x4.CreateTranslation(position),
+                scale)));
 
         TracerManager = AddDisposable(new TracerManager(this, game.AssetStore.LoadContext));
 

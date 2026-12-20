@@ -42,6 +42,10 @@ public sealed class Terrain : DisposableBase
     private readonly AssetLoadContext _loadContext;
     private readonly GraphicsDevice _graphicsDevice;
 
+    private readonly TerrainDeformationLayer _deformation;
+
+    private readonly Texture _exposureMask;
+
     private readonly ConstantBuffer<TerrainShaderResources.TerrainMaterialConstants> _materialConstantsBuffer;
 
     /// <summary>Inputs captured from material-set creation, for world-sampler rebuilds.</summary>
@@ -52,7 +56,8 @@ public sealed class Terrain : DisposableBase
         DeviceBuffer TextureDetailsBuffer,
         Texture TextureArray,
         Texture MacroTexture,
-        Texture CausticsTextures);
+        Texture CausticsTextures,
+        Texture ExposureMask);
 
     private readonly TerrainMaterialSetSources? _materialSetSources;
 
@@ -62,6 +67,7 @@ public sealed class Terrain : DisposableBase
     private readonly RenderBucket _renderBucket;
 
     private readonly List<TerrainPatch> _patches = new();
+    private int _patchColumns;
 
     internal const int PatchSize = 17;
 
@@ -79,6 +85,31 @@ public sealed class Terrain : DisposableBase
     public readonly MapFile Map;
 
     public HeightMap HeightMap { get; }
+
+    private const int MaxPendingRoadBounds = 64;
+
+    private const string FallbackDirtTextureName = "DirtType1";
+
+    private readonly TerrainDirtyRegionQueue _dirtyRegions;
+    private readonly List<RectangleF> _pendingRoadBounds = new();
+
+    internal int DirtyRegionCount => _dirtyRegions.Count;
+
+    internal int PatchRebuildCount { get; private set; }
+
+    internal int ExposureUploadCount { get; private set; }
+
+    internal IReadOnlyList<TerrainPatch> Patches => _patches;
+
+    internal int StreamedPatchesCreated => _streaming ? _streamer.CreatedTotal : 0;
+
+    internal int ShadowDecalMeshBuildCount => _shadowDecalRenderer.MeshBuildCount;
+
+    /// <summary>
+    /// Raised from <see cref="Update"/> with the world bounds of patches whose heights changed since the
+    /// last drain, so roads and other height-derived meshes rebuild outside the logic tick.
+    /// </summary>
+    internal event Action<IReadOnlyList<RectangleF>> RoadBoundsRefresh;
 
     internal bool[,] ImpassabilityOverride { get; set; }
 
@@ -101,18 +132,27 @@ public sealed class Terrain : DisposableBase
 
     internal RadiusCursorDecals RadiusCursorDecals => _loadContext.ShaderResources.Global.RadiusCursorDecals;
 
-    internal Terrain(MapFile mapFile, HeightMap heightMap, AssetLoadContext loadContext, RenderScene scene)
+    internal Terrain(MapFile mapFile, TerrainLogic terrainLogic, AssetLoadContext loadContext, RenderScene scene)
     {
         Map = mapFile;
         AddDisposeAction(Decals.Clear);
         AddDisposeAction(() => ShadowDecals.Clear());
 
-        HeightMap = heightMap;
+        HeightMap = terrainLogic.HeightMap;
+        _dirtyRegions = CreateDirtyRegionQueue(HeightMap);
+        terrainLogic.HeightsChanged += OnHeightsChanged;
+        AddDisposeAction(() => terrainLogic.HeightsChanged -= OnHeightsChanged);
+        terrainLogic.ExposureChanged += OnExposureChanged;
+        AddDisposeAction(() => terrainLogic.ExposureChanged -= OnExposureChanged);
+        _deformation = terrainLogic.Deformation;
 
         _renderBucket = scene.CreateRenderBucket("Terrain", 0);
 
         _loadContext = loadContext;
         _graphicsDevice = loadContext.GraphicsDevice;
+
+        _exposureMask = AddDisposable(CreateExposureMask(loadContext.GraphicsDevice, _deformation));
+        loadContext.ShaderResources.Road.SetExposureMask(_exposureMask, ExposureMaskTransform(HeightMap, _deformation));
 
         _indexBufferCache = AddDisposable(new TerrainPatchIndexBufferCache(loadContext.GraphicsDevice));
 
@@ -129,7 +169,8 @@ public sealed class Terrain : DisposableBase
             loadContext,
             mapFile.BlendTileData,
             out var textureArray,
-            out var textureDetails);
+            out var textureDetails,
+            out var dirtTextureIndex);
 
         var textureDetailsBuffer = AddDisposable(loadContext.GraphicsDevice.CreateStaticStructuredBuffer(textureDetails));
 
@@ -140,7 +181,10 @@ public sealed class Terrain : DisposableBase
         {
             MapBorderWidth = new Vector2(mapFile.HeightMapData.BorderWidth, mapFile.HeightMapData.BorderWidth) * HeightMap.HorizontalScale,
             MapSize = new Vector2(mapFile.HeightMapData.Width, mapFile.HeightMapData.Height) * HeightMap.HorizontalScale,
-            IsMacroTextureStretched = mapFile.EnvironmentData?.IsMacroTextureStretched ?? false
+            IsMacroTextureStretched = mapFile.EnvironmentData?.IsMacroTextureStretched ?? false,
+            MaskSize = new Vector2(_deformation.ExposureWidth, _deformation.ExposureHeight),
+            DirtTextureIndex = (uint)dirtTextureIndex,
+            DirtCellSize = textureDetails[dirtTextureIndex].CellSize
         };
         _materialConstantsBuffer.Update(loadContext.GraphicsDevice);
 
@@ -159,7 +203,8 @@ public sealed class Terrain : DisposableBase
             textureArray,
             macroTexture,
             casuticsTextures,
-            loadContext.StandardGraphicsResources.WorldAnisoSampler));
+            loadContext.StandardGraphicsResources.WorldAnisoSampler,
+            _exposureMask));
 
         _materialSetSources = new TerrainMaterialSetSources(
             _materialConstantsBuffer.Buffer,
@@ -168,7 +213,8 @@ public sealed class Terrain : DisposableBase
             textureDetailsBuffer,
             textureArray,
             macroTexture,
-            casuticsTextures);
+            casuticsTextures,
+            _exposureMask);
 
         _material = AddDisposable(
             new Material(
@@ -181,7 +227,7 @@ public sealed class Terrain : DisposableBase
             mapFile.EnvironmentData?.CloudTexture ?? "tscloudmed.dds",
             OnDemandTextureLoader.DataRole);
 
-        _decalRenderer = AddDisposable(new TerrainDecalRenderer(loadContext, heightMap, Decals, scene));
+        _decalRenderer = AddDisposable(new TerrainDecalRenderer(loadContext, HeightMap, Decals, scene));
         _overlayRenderer = AddDisposable(new TerrainOverlayRenderer(
             loadContext,
             HeightMap,
@@ -192,7 +238,7 @@ public sealed class Terrain : DisposableBase
             mapFile.EnvironmentData?.IsMacroTextureStretched ?? false,
             mapFile.TerrainOverlays?.Overlays,
             scene));
-        _shadowDecalRenderer = AddDisposable(new ShadowDecalRenderer(loadContext, heightMap, ShadowDecals, scene));
+        _shadowDecalRenderer = AddDisposable(new ShadowDecalRenderer(loadContext, HeightMap, ShadowDecals, scene));
 
         _streaming = RequiresStreaming(HeightMap);
         if (_streaming)
@@ -249,7 +295,8 @@ public sealed class Terrain : DisposableBase
                 sources.TextureArray,
                 sources.MacroTexture,
                 sources.CausticsTextures,
-                worldSampler)));
+                worldSampler,
+                sources.ExposureMask)));
 
         RemoveAndDispose(ref oldSet);
     }
@@ -342,6 +389,11 @@ public sealed class Terrain : DisposableBase
     {
         // set terrain underneath geometry
         var aaBounds = collider.AxisAlignedBoundingArea;
+        var changed = false;
+        var minX = int.MaxValue;
+        var minY = int.MaxValue;
+        var maxX = int.MinValue;
+        var maxY = int.MinValue;
 
         // this seems like the easiest (read: laziest) way to pick up all the coordinates within the bounds?
         for (var x = (int)aaBounds.Left; x < aaBounds.Right; x++)
@@ -360,13 +412,28 @@ public sealed class Terrain : DisposableBase
                     continue; // area is outside map bounds
                 }
 
-                // set tile height
                 var (tileX, tileY) = tilePosition.Value;
-                HeightMap.LowerHeight(tileX, tileY, newHeight);
+                var ceiling = Math.Max(0, (int)(newHeight / HeightMap.VerticalScale));
+                if (HeightMap.GetElevation(tileX, tileY) <= ceiling)
+                {
+                    continue;
+                }
+
+                HeightMap.SetElevation(tileX, tileY, ceiling);
+                changed = true;
+                minX = Math.Min(minX, tileX);
+                minY = Math.Min(minY, tileY);
+                maxX = Math.Max(maxX, tileX);
+                maxY = Math.Max(maxY, tileY);
             }
 
-        // update terrain patches in affected area
-        OnHeightMapChanged(collider.AxisAlignedBoundingArea);
+        if (!changed)
+        {
+            return;
+        }
+
+        HeightMap.RefreshNormalsInBoundedArea(minX, minY, maxX, maxY);
+        OnHeightsChanged(new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1));
     }
 
     /// <summary>
@@ -376,40 +443,77 @@ public sealed class Terrain : DisposableBase
     /// </summary>
     internal void OnHeightMapChanged(in RectangleF bounds)
     {
-        _decalRenderer?.Invalidate(bounds);
-        _overlayRenderer?.Invalidate(bounds);
+        InvalidateAndEnqueue(bounds, ToLatticeBounds(bounds));
+    }
+
+    internal void OnHeightsChanged(Rectangle latticeBounds)
+    {
+        var worldBounds = ToWorldBounds(latticeBounds);
+        InvalidateAndEnqueue(worldBounds, latticeBounds);
+        AddPendingRoadBounds(worldBounds);
+    }
+
+    /// <summary>
+    /// Keeps the exact changed bounds for road refresh. Past <see cref="MaxPendingRoadBounds"/> entries the
+    /// list collapses to one union, so headless hosts that never drain stay bounded.
+    /// </summary>
+    private void AddPendingRoadBounds(RectangleF worldBounds)
+    {
+        if (_pendingRoadBounds.Count >= MaxPendingRoadBounds)
+        {
+            var union = _pendingRoadBounds[0];
+            foreach (var pending in _pendingRoadBounds)
+            {
+                union = Union(union, pending);
+            }
+
+            _pendingRoadBounds.Clear();
+            _pendingRoadBounds.Add(union);
+        }
+
+        _pendingRoadBounds.Add(worldBounds);
+    }
+
+    private static RectangleF Union(RectangleF a, RectangleF b)
+    {
+        var left = MathF.Min(a.Left, b.Left);
+        var top = MathF.Min(a.Top, b.Top);
+        var right = MathF.Max(a.Right, b.Right);
+        var bottom = MathF.Max(a.Bottom, b.Bottom);
+
+        return new RectangleF(left, top, right - left, bottom - top);
+    }
+
+    private void InvalidateAndEnqueue(in RectangleF worldBounds, Rectangle latticeBounds)
+    {
+        _decalRenderer.Invalidate(worldBounds);
+        _overlayRenderer?.Invalidate(worldBounds);
+        _shadowDecalRenderer.Invalidate(worldBounds);
         if (_streaming)
         {
-            var latticeBounds = ToLatticeBounds(bounds);
             _heightRangeProvider.Invalidate(latticeBounds);
-            _streamer.ForgetIntersecting(latticeBounds, HeightMap.Width, HeightMap.Height);
-            return;
         }
 
-        for (var i = 0; i < _patches.Count; i++)
-        {
-            var patch = _patches[i];
+        _dirtyRegions.Enqueue(latticeBounds);
+    }
 
-            if (patch.BoundingBox.Intersects(bounds))
-            {
-                var newPatch = new TerrainPatch(HeightMap, patch.Bounds, _graphicsDevice,
-                    _indexBufferCache, patch.MaterialPass.ForwardPass);
-                patch.Dispose();
-                RemoveToDispose(patch);
-
-                _renderBucket.RemoveObject(patch);
-
-                _renderBucket.AddObject(newPatch);
-
-                _patches[i] = newPatch;
-            }
-        }
+    /// <summary>
+    /// Rebuilds the queued patches without a budget. Load-time writers call this so the first frame
+    /// shows the final heights; tests call it to observe rebuilt patches.
+    /// </summary>
+    internal void FlushDirtyRegions()
+    {
+        DrainDirtyRegions(Vector3.Zero, int.MaxValue);
+        RefreshRoadBounds();
     }
 
     internal void OnHeightMapChanged()
     {
         _decalRenderer?.Invalidate();
         _overlayRenderer?.Invalidate();
+        _shadowDecalRenderer.Invalidate();
+        _dirtyRegions.Clear();
+        _pendingRoadBounds.Clear();
         if (_streaming)
         {
             _heightRangeProvider.Clear();
@@ -449,6 +553,8 @@ public sealed class Terrain : DisposableBase
             numPatchesY += 1;
         }
 
+        _patchColumns = numPatchesX;
+
         for (var y = 0; y < numPatchesY; y++)
         {
             for (var x = 0; x < numPatchesX; x++)
@@ -477,6 +583,9 @@ public sealed class Terrain : DisposableBase
         }
     }
 
+    private static TerrainDirtyRegionQueue CreateDirtyRegionQueue(HeightMap heightMap) =>
+        new(heightMap.Width, heightMap.Height, HeightMap.HorizontalScale, heightMap.BorderWidth);
+
     private Rectangle ToLatticeBounds(in RectangleF worldBounds)
     {
         var border = (int)Map.HeightMapData.BorderWidth;
@@ -488,6 +597,66 @@ public sealed class Terrain : DisposableBase
         var bottom = Math.Min(HeightMap.Height - 1, (int)MathF.Ceiling(worldBounds.Bottom / scale) + border + 1);
 
         return new Rectangle(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
+    }
+
+    private RectangleF ToWorldBounds(Rectangle latticeBounds)
+    {
+        var scale = HeightMap.HorizontalScale;
+        var border = HeightMap.BorderWidth;
+
+        return new RectangleF(
+            (latticeBounds.X - border) * scale,
+            (latticeBounds.Y - border) * scale,
+            latticeBounds.Width * scale,
+            latticeBounds.Height * scale);
+    }
+
+    private void DrainDirtyRegions(Vector3 cameraPosition, int budget)
+    {
+        foreach (var coordinate in _dirtyRegions.Drain(cameraPosition, budget))
+        {
+            RebuildDirtyPatch(coordinate);
+        }
+    }
+
+    private void RebuildDirtyPatch(TerrainPatchCoordinate coordinate)
+    {
+        if (_streaming)
+        {
+            _streamer.MarkStaleIntersecting(_dirtyRegions.LatticeBounds(coordinate), HeightMap.Width, HeightMap.Height);
+            return;
+        }
+
+        RebuildResidentPatch(coordinate);
+    }
+
+    private void RebuildResidentPatch(TerrainPatchCoordinate coordinate)
+    {
+        var index = (coordinate.Y * _patchColumns) + coordinate.X;
+        var patch = _patches[index];
+
+        var replacement = AddDisposable(new TerrainPatch(HeightMap, patch.Bounds, _graphicsDevice,
+            _indexBufferCache, patch.MaterialPass.ForwardPass));
+        PatchRebuildCount++;
+
+        _renderBucket.RemoveObject(patch);
+        _renderBucket.AddObject(replacement);
+        _patches[index] = replacement;
+
+        RemoveToDispose(patch);
+        _graphicsDevice.DisposeWhenIdle(patch);
+    }
+
+    private void RefreshRoadBounds()
+    {
+        if (_pendingRoadBounds.Count == 0)
+        {
+            return;
+        }
+
+        var changed = _pendingRoadBounds.ToArray();
+        _pendingRoadBounds.Clear();
+        RoadBoundsRefresh?.Invoke(changed);
     }
 
     private void UpdateStreamedPatches(Camera camera)
@@ -660,16 +829,85 @@ public sealed class Terrain : DisposableBase
             : null;
     }
 
+    /// <summary>Creates the whole-map dirt exposure mask; it stays resident for the map lifetime and is not streamed (B4a cost).</summary>
+    private static Texture CreateExposureMask(GraphicsDevice graphicsDevice, TerrainDeformationLayer deformation)
+    {
+        var width = (uint)deformation.ExposureWidth;
+        var height = (uint)deformation.ExposureHeight;
+
+        var texture = graphicsDevice.ResourceFactory.CreateTexture(
+            TextureDescription.Texture2D(
+                width,
+                height,
+                1,
+                1,
+                PixelFormat.R8_UNorm,
+                TextureUsage.Sampled));
+        texture.Name = "TerrainExposureMask";
+
+        graphicsDevice.UpdateTexture(texture, new byte[width * height], 0, 0, 0, width, height, 1, 0, 0);
+
+        return texture;
+    }
+
+    private void OnExposureChanged(Rectangle texelBounds)
+    {
+        var data = new byte[texelBounds.Width * texelBounds.Height];
+        _deformation.CopyExposure(texelBounds, data);
+        _graphicsDevice.UpdateTexture(_exposureMask, data, (uint)texelBounds.X, (uint)texelBounds.Y, 0, (uint)texelBounds.Width, (uint)texelBounds.Height, 1, 0, 0);
+        ExposureUploadCount++;
+    }
+
+    private static Vector4 ExposureMaskTransform(HeightMap heightMap, TerrainDeformationLayer deformation) =>
+        new(
+            4f / (HeightMap.HorizontalScale * deformation.ExposureWidth),
+            4f / (HeightMap.HorizontalScale * deformation.ExposureHeight),
+            (heightMap.BorderWidth * TerrainDeltaTile.ExposureTexelsPerCell) / (float)deformation.ExposureWidth,
+            (heightMap.BorderWidth * TerrainDeltaTile.ExposureTexelsPerCell) / (float)deformation.ExposureHeight);
+
     private void CreateTextures(
         AssetLoadContext loadContext,
         BlendTileData blendTileData,
         out Texture textureArray,
-        out TerrainShaderResources.TextureInfo[] textureDetails)
+        out TerrainShaderResources.TextureInfo[] textureDetails,
+        out int dirtTextureIndex)
     {
         var graphicsDevice = loadContext.GraphicsDevice;
         var linearColourSpace = loadContext.ShaderResources.LinearColourSpace;
 
-        var numTextures = (uint)blendTileData.Textures.Length;
+        dirtTextureIndex = Array.FindIndex(blendTileData.Textures, texture => texture.Name.Contains("dirt", StringComparison.OrdinalIgnoreCase));
+
+        var combinedTextures = new List<(string Name, uint CellSize)>();
+        foreach (var mapTexture in blendTileData.Textures)
+        {
+            combinedTextures.Add((mapTexture.Name, mapTexture.CellSize));
+        }
+
+        if (dirtTextureIndex >= 0)
+        {
+            Logger.Info($"Terrain dirt: map texture {blendTileData.Textures[dirtTextureIndex].Name}.");
+        }
+        else if (blendTileData.Textures.Length > 0)
+        {
+            var fallback = loadContext.AssetStore.TerrainTextures.GetByName(FallbackDirtTextureName);
+            if (fallback != null)
+            {
+                dirtTextureIndex = combinedTextures.Count;
+                combinedTextures.Add((FallbackDirtTextureName, blendTileData.Textures[0].CellSize));
+                Logger.Info($"Terrain dirt: fallback {FallbackDirtTextureName} ({fallback.Texture}).");
+            }
+            else
+            {
+                dirtTextureIndex = 0;
+                Logger.Warn("Terrain dirt: no dirt texture available; craters show no dirt.");
+            }
+        }
+        else
+        {
+            dirtTextureIndex = 0;
+        }
+
+        var numTextures = (uint)combinedTextures.Count;
 
         var textureInfo = new (uint size, FileSystemEntry entry)[numTextures];
         var largestTextureSize = uint.MinValue;
@@ -678,9 +916,7 @@ public sealed class Terrain : DisposableBase
 
         for (var i = 0; i < numTextures; i++)
         {
-            var mapTexture = blendTileData.Textures[i];
-
-            var terrainType = loadContext.AssetStore.TerrainTextures.GetByName(mapTexture.Name);
+            var terrainType = loadContext.AssetStore.TerrainTextures.GetByName(combinedTextures[i].Name);
             var texturePath = Path.Combine("Art", "Terrain", terrainType.Texture);
             var entry = loadContext.FileSystem.GetFile(texturePath);
 
@@ -696,7 +932,7 @@ public sealed class Terrain : DisposableBase
             textureDetails[i] = new TerrainShaderResources.TextureInfo
             {
                 TextureIndex = (uint)i,
-                CellSize = mapTexture.CellSize * 2
+                CellSize = combinedTextures[i].CellSize * 2
             };
         }
 
@@ -906,6 +1142,9 @@ public sealed class Terrain : DisposableBase
 
     internal void Update(WaterSettings waterSettings, in TimeInterval time, GraphicsSettings settings, Camera camera = null, bool gameDataShadowDecals = true)
     {
+        DrainDirtyRegions(camera?.Position ?? Vector3.Zero, _dirtyRegions.MaxRebuildsPerFrame);
+        RefreshRoadBounds();
+
         _decalRenderer.Update(settings);
         _overlayRenderer.Update();
         _shadowDecalRenderer.Update(settings, gameDataShadowDecals);

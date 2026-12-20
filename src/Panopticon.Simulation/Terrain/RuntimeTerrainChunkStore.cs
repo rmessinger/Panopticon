@@ -11,7 +11,7 @@ namespace Panopticon.Terrain;
 /// Bounded chunk residency over an <see cref="ITerrainChunkSource"/>. Eviction removes the least recently
 /// used clean chunk and never discards dirty data. Access order uses a monotonic counter, not wall time.
 /// </summary>
-public sealed class RuntimeTerrainChunkStore
+public sealed class RuntimeTerrainChunkStore : ITerrainHeightTarget
 {
     private const int IntervalsPerChunkAxis = MapChunkGeometry.IntervalsPerChunkAxis;
 

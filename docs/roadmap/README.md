@@ -223,6 +223,7 @@ human-readable problem/design/approach sections and agent-context file and test 
 | [`deep-dives/c12-total-war-shogun2-models.md`](deep-dives/c12-total-war-shogun2-models.md) | Track C phases C12a-C12c - Total War: SHOGUN 2 `PFHs` packs with LZ4, RMV2 v0-v2 and `VMPF` parts, version 1 animation, and `.unit_variant` soldiers. |
 | [`deep-dives/d1-d2-tech-tree-era-progression.md`](deep-dives/d1-d2-tech-tree-era-progression.md) | Track D phases D1/D2 - Tech-tree/prerequisite-graph generalization and era/age progression. |
 | [`deep-dives/e1-e2-naval-warfare.md`](deep-dives/e1-e2-naval-warfare.md) | Track E phases E1/E2 - Water/ground terrain passability and ship combat. |
+| [`deep-dives/f1-f3-terrain-deformation.md`](deep-dives/f1-f3-terrain-deformation.md) | Track F phases F1/F2/F3 - Crater height deltas, budgeted terrain patch rebuild, and the weapon crater hook. |
 | [`deep-dives/g1-high-dpi-resolution.md`](deep-dives/g1-high-dpi-resolution.md) | Track G phase G1 - High-DPI drawable & resolution correctness (logical points versus physical pixels across window, panel, viewport and GUI). |
 | [`deep-dives/g2-graphics-settings-presets.md`](deep-dives/g2-graphics-settings-presets.md) | Track G phase G2 - Graphics settings layer and `Legacy`/`Enhanced` fidelity presets. |
 | [`deep-dives/g3-visual-regression-harness.md`](deep-dives/g3-visual-regression-harness.md) | Track G phase G3 - Headless golden-frame gate per preset with sharpness and edge-aliasing metrics. |
@@ -344,8 +345,8 @@ track document.
   body mode. It still needs neither Track C nor ModCollector. B4a should coordinate terrain
   streaming with E1's water-depth data once both land.
 - Track F's F1 (terrain deformation data model) depends on B4a-5 (chunked terrain storage) and
-  F2 (rendering update) coordinates with B5 - deformation should build on the chunked
-  representation and shared rendering-at-scale infrastructure rather than a parallel one.
+  F2 (rendering update) builds on B4a-4 terrain streaming - deformation should build on the
+  chunked representation and the existing streaming path rather than a parallel one.
 - Track F's F4a classifies every instantiated object but creates Bepu bodies only for physical
   roles. It coordinates with B2/B4 over solid-contact ownership, gates B6's RTS shards and B7's
   reduced-fidelity bodies, supplies E2 ship physics, and defines H4's engine-level physics

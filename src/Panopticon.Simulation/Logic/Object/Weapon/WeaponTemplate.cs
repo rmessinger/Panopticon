@@ -14,9 +14,11 @@ public sealed class WeaponTemplate : BaseAsset
 {
     internal static WeaponTemplate Parse(IniParser parser)
     {
-        return parser.ParseNamedBlock(
+        var template = parser.ParseNamedBlock(
             (x, name) => x.SetNameAndInstanceId("Weapon", name),
             FieldParseTable);
+        template.EnsureCraterNugget();
+        return template;
     }
 
     private static readonly IniParseTable<WeaponTemplate> FieldParseTable = new IniParseTable<WeaponTemplate>
@@ -85,6 +87,8 @@ public sealed class WeaponTemplate : BaseAsset
         { "ScatterTarget", (parser, x) => x.ScatterTargets.Add(parser.ParseDistanceVector2()) },
         { "LeechRangeWeapon", (parser, x) => x.LeechRangeWeapon = parser.ParseBoolean() },
         { "AttackRange", (parser, x) => x.AttackRange = parser.ParseDistanceFloat() },
+        { "CraterRadius", (parser, x) => x.CraterRadius = parser.ParseDistanceFloat() },
+        { "CraterDepth", (parser, x) => x.CraterDepth = parser.ParseDistanceFloat() },
         { "MinimumAttackRange", (parser, x) => x.MinimumAttackRange = parser.ParseDistanceFloat() },
         { "MinTargetPitch", (parser, x) => x.MinTargetPitch = parser.ParseInteger() },
         { "MaxTargetPitch", (parser, x) => x.MaxTargetPitch = parser.ParseInteger() },
@@ -215,6 +219,20 @@ public sealed class WeaponTemplate : BaseAsset
         { "ClearNuggets", (parser, x) => x.Nuggets.Clear() },
     };
 
+    /// <summary>
+    /// Appends a <see cref="CraterNugget"/> once when the crater resolves. Call after the template's
+    /// nuggets and crater overrides are final.
+    /// </summary>
+    internal void EnsureCraterNugget()
+    {
+        if (Nuggets.OfType<CraterNugget>().Any() || TerrainDeformationSettings.Default.Resolve(this) is null)
+        {
+            return;
+        }
+
+        Nuggets.Add(new CraterNugget());
+    }
+
     private static string ParseVeterancyAssetReference(IniParser parser)
     {
         var tokenPosition = parser.CurrentPosition;
@@ -285,6 +303,16 @@ public sealed class WeaponTemplate : BaseAsset
     public List<Vector2> ScatterTargets { get; } = new List<Vector2>();
     public bool LeechRangeWeapon { get; private set; }
     public float AttackRange { get; internal set; }
+
+    /// <summary>
+    /// Crater radius in metres. Null applies <see cref="TerrainDeformationSettings"/>; zero disables the crater.
+    /// </summary>
+    public float? CraterRadius { get; internal set; }
+
+    /// <summary>
+    /// Crater depth in metres. Null applies <see cref="TerrainDeformationSettings"/>; zero disables the crater.
+    /// </summary>
+    public float? CraterDepth { get; internal set; }
     public float MinimumAttackRange { get; internal set; }
 
     /// <summary>

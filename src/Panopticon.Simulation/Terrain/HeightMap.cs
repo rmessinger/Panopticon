@@ -7,7 +7,7 @@ using Panopticon.Mathematics;
 
 namespace Panopticon.Terrain;
 
-public sealed class HeightMap : ITerrainLatticeSampler
+public sealed class HeightMap : ITerrainLatticeSampler, ITerrainHeightTarget
 {
     // Corresponds to MAP_XY_FACTOR in ZH
     internal const int LegacyHorizontalScale = 10;
@@ -70,6 +70,18 @@ public sealed class HeightMap : ITerrainLatticeSampler
         ArgumentOutOfRangeException.ThrowIfGreaterThan(elevation, ushort.MaxValue);
 
         _heightMapData.Elevations[x, y] = (ushort)elevation;
+    }
+
+    /// <summary>
+    /// Stores the nearest elevation step to <paramref name="value"/>, clamped to the range of the map's bit depth.
+    /// Normals are not refreshed; callers refresh once over the changed area.
+    /// </summary>
+    public void SetHeight(int x, int y, float value)
+    {
+        var maxElevation = _heightMapData.ElevationsAre16Bit ? ushort.MaxValue : byte.MaxValue;
+        var elevation = Math.Clamp((int)MathF.Round(value / _verticalScale), 0, maxElevation);
+
+        SetElevation(x, y, elevation);
     }
 
     public float GetUpperHeight(float x, float y)

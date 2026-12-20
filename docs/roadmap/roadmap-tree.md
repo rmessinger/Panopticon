@@ -256,9 +256,9 @@ mindmap
       E3 Naval production
       E4 Reference naval scenario
     F. Object physics terrain and destruction
-      F1 Deformation data model
-      F2 Runtime mesh and rendering update
-      F3 Weapon-driven terrain deformation
+      F1 Deformation data model ⮕
+      F2 Runtime mesh and rendering update ⮕
+      F3 Weapon-driven terrain deformation ⮕
       F4 Physics engine integration ⮕
       F4a Game-object physics adoption ⮕
         PS-2 Participation lifecycle and contacts
@@ -771,7 +771,7 @@ flowchart LR
   D2 --> D4
   D3 --> D4
   F1 --> F2
-  B5 --> F2
+  B4A --> F2
   F1 --> F3
   F4 --> F4A
   P6B --> F4A

@@ -1179,14 +1179,48 @@ physics fidelity. Every instantiated object receives an explicit physics partici
 non-physical objects do not receive bodies.
 
 - [ ] F1 Terrain deformation data model (deltas layered on the chunked heightmap).
-  - AC: TBD, a deformation delta applies to and is queryable from a chunked heightmap region in
-    isolation from rendering.
+  - AC: with no renderer, a crater stamp applied through `TerrainDeformationLayer` lowers heights
+    read back from both `RuntimeTerrainChunkStore` and `HeightMap` to the paraboloid profile within
+    one elevation step; repeated stamps on one spot deepen it by the `CompositionExponent` rule
+    (1.41 and 1.73 times the single depth for the default 2) up to `MaxExcavation`;
+    untouched tiles allocate nothing; `TerrainLogic.ApplyDeformation` raises one bounded
+    `HeightsChanged` per changed stamp. See the
+    [deep dive](deep-dives/f1-f3-terrain-deformation.md#3-f1-deformation-data-model).
 - [ ] F2 Runtime mesh & rendering update for deformed regions.
-  - AC: TBD, a runtime deformation is visible within one frame budget, rebuilding only affected
-    `TerrainPatch`es.
-- [ ] F3 Weapon/combat-driven terrain deformation (explosive weapons via `DamageModule`).
-  - AC: TBD, an explosive weapon impact produces a crater of the expected radius/depth; non-
-    explosive weapons are unaffected.
+  - AC: after one crater, only `TerrainPatch`es intersecting the changed bounds are rebuilt, on
+    the first `Terrain.Update` after the change, in resident and streamed modes with no missing
+    patch in any frame; a burst touching more patches than `MaxRebuildsPerFrame` (default 8)
+    rebuilds at most that many per frame and completes in order of camera distance; no patch
+    rebuild runs inside the logic tick. See the
+    [deep dive](deep-dives/f1-f3-terrain-deformation.md#4-f2-runtime-mesh-and-rendering-update).
+- [ ] F3 Weapon/combat-driven terrain deformation (explosive weapons via a weapon effect nugget).
+  - AC: with `Configuration.TerrainDeformation` on (the default), a ground burst from an explosive-type weapon
+    lowers the terrain once per impact to radius `0.5 * LargestRingRadius` (the largest damage ring
+    on the weapon, at most 15 m) and
+    depth a quarter of that radius (at most 3 m), or to the weapon's `CraterRadius` and
+    `CraterDepth` overrides; non-explosive damage types, craters under one lattice cell, air
+    bursts, and bridge or water impacts change no height; with the flag off no height changes. See
+    the [deep dive](deep-dives/f1-f3-terrain-deformation.md#5-f3-weapon-driven-deformation).
+  - AC: each crater that changes a height writes a dirt exposure disc into the deformation layer
+    (radius 1.2 times the stamp radius, stable noisy edge, per-texel max, order independent,
+    idempotent; only intersecting tiles allocate a mask) and uploads the changed texel rectangle
+    to the whole-map exposure texture; terrain inside craters shows the map's dirt texture and
+    roads fade out over the mask; craters add no decal, and a repeated stamp that changes no
+    height changes nothing. See the
+    [deep dive](deep-dives/f1-f3-terrain-deformation.md#53-crater-dirt-exposure-mask).
+  - AC: the volume a crater removes, times `EjectaFactor` (default 1.0), is deposited as rim and
+    ejecta between 0.85 and 2.5 times the radius with an exact integer centimetre balance in the
+    layer; ejecta is not deposited on structure footprints, generated bridge decks, or water (its
+    share goes to the remaining vertices) and its share beyond the map edge is dropped; dirt
+    exposure covers ejecta by thickness; units are not moved. See the
+    [deep dive](deep-dives/f1-f3-terrain-deformation.md#54-excavation-and-ejecta).
+  - AC: each crater that changes a height plays the stock `MortarDebris` and `MortarDust` particle
+    systems once at the crater centre on the deformed surface; the burst scales by
+    `clamp(1.0 * radius / 15 m, 0.35, 1.5)` on particle size, size growth, and emission velocity with the
+    stock burst count; a missing template creates no system and raises no exception; headless and
+    mocked hosts create no system; the burst holds no simulation state and draws no logic random
+    numbers, so same-seed runs are unchanged. See the
+    [deep dive](deep-dives/f1-f3-terrain-deformation.md#55-crater-ejecta-burst).
 - [ ] F4 Physics engine integration (pluggable rigid-body seam, headless-capable).
   - AC: a falling/stacking scene runs windowed and headless within the same authored bounds, and
     the B1 harness reports `Timestep` cost at 100/1k/10k bodies.

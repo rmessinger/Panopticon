@@ -818,9 +818,9 @@
   Terrain comes first, terrain PBR second, model textures after an investigation. See the
   [deep dive](deep-dives/g12-open-material-packs.md#2-constraints).
 - Terrain impact decals. Decision (2026-10-26): persistent scorch marks are Track G phase G11, not
-  Track F; F keeps crater geometry and heightmap deformation and reuses G11's decal store for
-  crater textures. Decals are a terrain overlay mesh following the original height-map grid, not
-  per-pixel projected decals like `RadiusCursorDecals`, so hundreds of marks cost one draw.
+  Track F; F keeps crater geometry and heightmap deformation, and crater dirt is the 2026-12-15
+  exposure mask decision below. Decals are a terrain overlay mesh following the original height-map
+  grid, not per-pixel projected decals like `RadiusCursorDecals`, so hundreds of marks cost one draw.
   Runtime decals are not saved, matching the original. See the
   [deep dive](deep-dives/g11-terrain-impact-decals.md#3-design).
 - Navigation deadlocks. Decision (2026-10-26): deadlock work extends Track N as N6 to N10 rather
@@ -877,3 +877,42 @@
   nearest section cell. Layers without structure keep writing versions 1 and 2. Runtime consumption
   (damage, collapse, rendering by section) is deferred. Model and validation:
   [deep dive](deep-dives/h1-h2-map-storage.md#generated-building-layer).
+- Terrain deformation model. Decision (2026-12-13): F1 stores crater deltas in its own sparse
+  runtime layer of 16 by 16 point tiles (stored base height plus integer centimetre delta) and
+  writes composed heights through to the resident `HeightMap` or the B4a-5 chunk store, so existing
+  height readers need no change. Stamps are paraboloid bowls composed by lower envelope: order
+  independent, idempotent, and bounded in depth, at the cost of no raised terrain (superseded by
+  "Crater excavation and ejecta", 2026-12-16). B4a region
+  deltas remain the editor undo contract and are not reused at runtime. Passability is deferred to
+  F6, the physics terrain collider to F4a, and persistence to F7. See the
+  [deep dive](deep-dives/f1-f3-terrain-deformation.md#3-f1-deformation-data-model).
+- Terrain deformation rendering. Decision (2026-12-13): F2 keeps the existing bounded
+  height-change hook and adds a dirty patch queue drained in `Terrain.Update` under a per-frame
+  patch budget, so no patch rebuild runs in the logic tick. Only vertex data is rebuilt; tile and
+  blend data are not. Streamed patches are replaced in place instead of forgotten. F2 depends on
+  B4a-4 terrain streaming, not B5. See the
+  [deep dive](deep-dives/f1-f3-terrain-deformation.md#4-f2-runtime-mesh-and-rendering-update).
+- Weapon craters. Decision (2026-12-13): F3 applies craters from a weapon effect nugget that runs
+  once per fire, not from `DamageModule`, which never sees impact position or victimless blasts.
+  Explosive damage types crater by default, sized from the largest damage ring, with optional
+  per-weapon overrides on `WeaponTemplate`, `WeaponRecord`, and the INI parse table.
+  `Configuration.TerrainDeformation` gates craters and defaults on (2026-12-15); navigation and the
+  physics collider ignore crater slopes until F6 and F4a. Scorch marks remain G11.
+  See the [deep dive](deep-dives/f1-f3-terrain-deformation.md#5-f3-weapon-driven-deformation).
+- Crater dirt. Decision (2026-12-15): crater dirt is a per-texel exposure mask in the F1
+  deformation layer (4 texels per lattice cell, per-texel max, order independent, idempotent),
+  drawn by the terrain and road shaders from a whole-map R8 texture with partial uploads, not a
+  decal. This supersedes the 2026-10-26 plan to reuse G11's decal store for crater textures.
+  Craters add no decals and do not count against the decal limit; scorch stays a G11 decal.
+  Terrain lerps toward the map's own dirt texture with the stock `DirtType1` fallback, and roads
+  fade out over the mask. A per-map dirt texture override is deferred. Saving the mask is F7. See
+  the [deep dive](deep-dives/f1-f3-terrain-deformation.md#53-crater-dirt-exposure-mask).
+- Crater excavation and ejecta. Decision (2026-12-16): craters displace earth instead of erasing
+  it. Each vertex accumulates excavation below its base as `(E^k + p^k)^(1/k)` with `k = 2`
+  (repeat hits deepen with diminishing returns, glancing overlaps add little) up to 7.5 m,
+  replacing the 2026-12-13 lower envelope. The volume actually removed, times a tunable
+  `EjectaFactor` (default 1.0), is deposited as rim and ejecta out to 2.5 times the radius, not on
+  structures, bridge decks, or water; ejecta beyond the map edge is dropped. The surface now
+  depends on impact order, which is fixed per logic frame. Units are not moved to the new surface;
+  knock-back scaled to weapon strength is a follow-up outside Track F. See the
+  [deep dive](deep-dives/f1-f3-terrain-deformation.md#54-excavation-and-ejecta).

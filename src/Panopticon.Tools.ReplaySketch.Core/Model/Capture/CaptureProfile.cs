@@ -19,6 +19,9 @@ public class CaptureProfile
     public const string MetricSchemaMarker = "metric-v1";
 
     public List<CaptureTerrainScorch> Scorches { get; set; } = [];
+
+    /// <summary>Terrain craters applied during capture, each before its <see cref="CaptureTerrainCrater.Frame"/>.</summary>
+    public List<CaptureTerrainCrater> Craters { get; set; } = [];
     /// <summary>
     /// Unit schema marker of the source JSON, always <see cref="MetricSchemaMarker"/> after a
     /// load; serialization writes it so every saved profile carries the marker explicitly.
@@ -83,6 +86,9 @@ public class CaptureProfile
     /// </summary>
     public string? PhysicsBackend { get; set; } = null;
 
+    /// <summary>Weapon craters for the run (<c>Configuration.TerrainDeformation</c>). Default on.</summary>
+    public bool TerrainDeformation { get; set; } = true;
+
     /// <summary>
     /// Owner ID reserved for the scene's civilian player; actors with this owner never
     /// retaliate through player AI. Cannot be declared as a player slot ID.
@@ -146,7 +152,10 @@ public class CaptureActor
     /// <summary>Role recorded in the manifest (e.g. <c>attacker</c>, <c>target</c>). Optional.</summary>
     public string? Role { get; set; } = null;
 
-    /// <summary>Include the actor in the manifest's per-frame records. Default true.</summary>
+    /// <summary>
+    /// Include the actor in the manifest's per-frame records and in the explicit camera's
+    /// on-screen check. Default true.
+    /// </summary>
     public bool Tracked { get; set; } = true;
 
     /// <summary>Max health forced onto the actor; 0 keeps the definition's value.</summary>

@@ -151,6 +151,53 @@ public sealed class TerrainLogic : IPersistableObject
     public void SetHeightMapData(HeightMapData heightMapData)
     {
         HeightMap = new HeightMap(heightMapData);
+        Deformation = new TerrainDeformationLayer(
+            HeightMap,
+            HeightMap.Width,
+            HeightMap.Height,
+            HeightMap.HorizontalScale,
+            HeightMap.BorderWidth,
+            TerrainExcavationRules.Default);
+    }
+
+    public TerrainDeformationLayer Deformation { get; private set; }
+
+    /// <summary>
+    /// Raised with the lattice bounds covering the ejecta extent after each <see cref="ApplyDeformation"/> that changes a height.
+    /// </summary>
+    public event Action<Rectangle> HeightsChanged;
+
+    /// <summary>Raised with the stamp after <see cref="HeightsChanged"/> when <see cref="ApplyDeformation"/> changes a height.</summary>
+    public event Action<TerrainDeformationStamp> CraterApplied;
+
+    /// <summary>Raised with the changed texel rectangle (whole-map exposure texel coordinates, see <see cref="TerrainDeformationResult.ExposureTexelBounds"/>) after <see cref="HeightsChanged"/> by each <see cref="ApplyDeformation"/> that changes a height.</summary>
+    public event Action<Rectangle> ExposureChanged;
+
+    /// <summary>
+    /// Applies a crater stamp to the heightmap, refreshes normals once over the changed area (the bounds cover the
+    /// ejecta extent), and raises <see cref="HeightsChanged"/>, then <see cref="ExposureChanged"/> when the apply
+    /// exposed dirt, only when at least one vertex changed. The optional <paramref name="filter"/> rejects vertices
+    /// from receiving ejecta.
+    /// </summary>
+    public void ApplyDeformation(in TerrainDeformationStamp stamp, ITerrainDepositFilter filter = null)
+    {
+        var result = Deformation.Apply(stamp, filter);
+
+        if (result.ChangedVertices == 0)
+        {
+            return;
+        }
+
+        var bounds = result.LatticeBounds;
+        HeightMap.RefreshNormalsInBoundedArea(bounds.Left, bounds.Top, bounds.Right - 1, bounds.Bottom - 1);
+        HeightsChanged?.Invoke(bounds);
+
+        if (result.ExposureTexelBounds.Width > 0)
+        {
+            ExposureChanged?.Invoke(result.ExposureTexelBounds);
+        }
+
+        CraterApplied?.Invoke(stamp);
     }
 
     // TODO(Port): Implement this.

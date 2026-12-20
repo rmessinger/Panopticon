@@ -1,0 +1,35 @@
+{
+  // F3 group 6 evidence: repeat hits on one spot. The same 15 m stamp lands at frames 12, 22, and
+  // 32, so the bowl deepens 1, 1.41, and 1.73 times the single depth and the rim grows.
+  // Run with:
+  //   dotnet run --project src/Panopticon.Tools.TestHarness -- --headless \
+  //     --built-in-scenario ScenarioCapture --scenario capture-crater-repeat.json
+  "UnitSchema": "metric-v1",
+  "Name": "crater-repeat",
+  "MapPath": "maps/alpine assault/alpine assault.map",
+  "DurationFrames": 40,
+  "SettleFrames": 15,
+  "CaptureStride": 1,
+  "HideHud": true,
+  "Players": [
+    { "Id": "usa", "Side": "FactionAmerica", "Name": "USA" }
+  ],
+  "Actors": [
+    { "Id": "ranger", "Definition": "AmericaInfantryRanger", "Owner": "usa", "X": 212, "Y": 146, "FacingDegrees": 0 },
+    { "Id": "humvee", "Definition": "AmericaVehicleHumvee", "Owner": "usa", "X": 198, "Y": 144, "FacingDegrees": 90 }
+  ],
+  "Scorches": [],
+  "Craters": [
+    { "Frame": 12, "X": 205, "Y": 190, "Radius": 15, "Depth": 3 },
+    { "Frame": 22, "X": 205, "Y": 190, "Radius": 15, "Depth": 3 },
+    { "Frame": 32, "X": 205, "Y": 190, "Radius": 15, "Depth": 3 }
+  ],
+  "Camera": {
+    "Mode": "Explicit",
+    "LookAt": { "X": 205, "Y": 150, "Z": 0 },
+    "Height": 34,
+    "PitchDegrees": 10
+  },
+  "Commands": [],
+  "Expectations": []
+}
