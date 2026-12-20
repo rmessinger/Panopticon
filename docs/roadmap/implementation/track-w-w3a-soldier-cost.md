@@ -34,16 +34,16 @@ Figures are wall time per logic frame on the logic thread.
 | horde query | 10,000 | 38.6 (0.5) | 35.2 | 36.0 | 2.48 | 1.43 | 57,100 |
 | horde query | 40,000 | 182.7 (0.4) | 156.9 | 175.4 | 7.80 | 16.0 | 56,827 |
 | horde query | 160,000 | 1,265 | 644 | 1,240 | 29.70 | 255 | 56,717 |
-| final | 10,000 | 40.0 (0.1) | 34.9 | 38.1 | 2.47 | 0.36 | 57,097 |
+| final | 10,000 | 40.0 (0.1), see note | 34.9 | 38.1 | 2.47 | 0.36 | 57,097 |
 | final | 40,000 | 177.7 (0.1) | 155.8 | 170.6 | 7.79 | 0.56 | 56,827 |
 | final | 160,000 | 1,200 | 645 | 1,175 | 29.68 | 1.45 | 56,717 |
 
-Each 30-frame window holds one `HordeUpdate` pass frame, which is the maximum frame: 1.5 s at
-40k and 32.3 s at 160k on the baseline, 0.8 s and 17.4 s on the final build. GC pause time in
-measured frames is at most 1.1 ms per frame on the baseline and 1.8 ms on the final build. The
-10k mean of the final build includes a one-time cost of its first pass frame (174 ms against
-80 ms in later passes); with 100 warm-up frames the final build measures 39.1 ms per frame and its
-pass frames stay below 80 ms.
+Each 30-frame window holds one `HordeUpdate` pass frame, which is the maximum frame: 1.5 s at 40k
+and 32.3 s at 160k on the baseline, 0.8 s and 17.4 s on the final build. GC pause time in measured
+frames is at most 1.1 ms per frame on the baseline and 1.8 ms on the final build. The 10k mean of
+the final build includes a one-time cost of its first pass frame (174 ms against 80 ms in later
+passes); with 100 warm-up frames the final build measures 39.1 ms per frame against 39.3 ms on the
+HordeUpdate build, and its pass frames stay below 80 ms.
 
 ## Where game-logic time goes
 
@@ -77,11 +77,11 @@ held, with no shroud gate. One forced search at 1,200 units:
 | 160,000 | 1.0 | 49.6 | 58.4 | 67.9 | 64/64 | 245,705 | 119,105 | 108,428 |
 
 `--extent` compresses the layout about the map center, so 0.5 is four times the density and 0.25
-sixteen times. Visited, passed and returned counts include the duplicate quadtree entries of the
-stale-entry defect below. The search code is unchanged by the commits; the final build measures
-12.5 ms at 40k and 51.2 ms at 160k. With attack-move from spawn at 10k, the first 10 frames average
-3.2 s each (about 1,000 searches per frame) and the next 30 average 2.7 s. Search frequency and
-cost, not the stationary frame, bound combat at scale.
+sixteen times. Visited, passed and returned counts are inflated by the duplicate quadtree entries of
+the stale-entry defect (OP #1228, tracked separately). The search code is unchanged by the commits;
+the final build measures 12.5 ms at 40k and 51.2 ms at 160k. With attack-move from spawn at 10k, the
+first 10 frames average 3.2 s each (about 1,000 searches per frame) and the next 30 average 2.7 s.
+Search frequency and cost, not the stationary frame, bound combat at scale.
 
 ## Changes
 
@@ -100,14 +100,15 @@ cost, not the stationary frame, bound combat at scale.
 | horde query | 2.9 days | 13.7 days | 95 days |
 | final | 3.0 days | 13.3 days | 90 days |
 
-The 160,000-soldier run stays 6.4 times over budget. Combat cost is not in these figures; attack-move frames at 10k already cost 40 to 80 times the stationary frame.
+The 160,000-soldier run stays 6.4 times over budget. Combat cost is not in these figures;
+attack-move frames at 10k already cost 40 to 80 times the stationary frame.
 
 ## Remaining bottlenecks and follow-ups
 
 - `HordeUpdate` pass: every Red Guard on one frame every 31 frames, about 45% of long-run frame time at 160k after the changes. The cost is per-candidate collider tests and `FindBehavior` lookups. Spreading the passes across frames changes behavior timing and needs a decision.
 - Update loop body: about 15 no-op update modules per infantry object wake every frame, about 45% of long-run frame time at 160k. Longer sleeps or merging helper modules change update timing and need a decision.
 - Attack-move acquisition: one search visits every object in the touched quadtree nodes, 1.9 ms at 10k and 50 ms at 160k, every 10 frames per searching unit. `FindNearbyInto` can replace the iterator path; a range-bounded index or early-exit nearest search needs a design.
-- Quadtree stale entries: `GameLogic.CreateObject` inserts each object before it is positioned and `Quadtree.Update` removes by current bounds, so every object keeps a second entry near the map origin. Entries are exactly twice the object count (21,086 against 10,553 at 10k). A fix changes query results; tracked separately.
+- Quadtree stale entries: `GameLogic.CreateObject` inserts each object before it is positioned and `Quadtree.Update` removes by current bounds, so every object keeps a second entry near the map origin. Entries are exactly twice the object count (21,086 against 10,553 at 10k). A fix changes query results; tracked as OP #1228.
 - Spawn and teardown at scale: 160,000 soldiers take about 185 s to spawn and two minutes to dispose. `GameLogic` calls `_objects.Contains` on every `SetWakeFrame`, a linear scan.
 - `GameObject.LogicTick` boxes an enumerator per object per frame (`ActiveWeaponSet.Weapons.Any`).
 - Weapon state transitions log one Info line each through NLog; a 10k combat run writes about 27 MB of log.
@@ -115,16 +116,23 @@ The 160,000-soldier run stays 6.4 times over budget. Combat cost is not in these
 
 ## Pre-existing defects
 
-- Checkpoint bytes embed lobby state. The skirmish settings record inside `CHUNK_GameStateMap` changes once per run at a frame that varies (observed 15 at 10k; 42 to 51 at 1k): the `_state` field of all 8 slot records goes from 0 to an undefined value such as 113 or 115. It happens in an empty network namespace. Simulation chunks are unaffected. `SkirmishSlot.Deserialize` casts a raw packet byte to the enum without validation (SkirmishSlot.cs:152).
-- The rule-based skirmish AI iterates `Player.OwnedObjects` and `Player.Enemies`, reference-hashed sets, in an order-dependent way: `RuleBasedAIDecisionPolicy.cs:231`, `:286`, `:293`, `:343`, `:467` to `:481`. Two same-seed games can pick different units or buildings.
+- Checkpoint bytes embed lobby state. The skirmish settings record inside `CHUNK_GameStateMap` changes once per run at a frame that varies (observed 15 at 10k; 42 to 51 at 1k): the `_state` field of all 8 slot records goes from 0 to an undefined value such as 113 or 115. It happens in an empty network namespace. Simulation chunks are unaffected. `SkirmishSlot.Deserialize` casts a raw packet byte to the enum without validation (SkirmishSlot.cs:152). Tracked as OP #1230.
+- The rule-based skirmish AI iterates `Player.OwnedObjects` and `Player.Enemies`, reference-hashed sets, in an order-dependent way: `RuleBasedAIDecisionPolicy.cs:231`, `:286`, `:293`, `:343`, `:467` to `:481`. Two same-seed games can pick different units or buildings. Tracked as OP #1229.
 
 ---
 
 ## Agent context
 
-Equivalence evidence: `--state-hash` with seed 7 at 10,000 soldiers, 300 measured frames, attack-move enabled at measured frame 150. The baseline engine, the sleepy-heap build, the HordeUpdate build and the final build produce identical digests on every frame for `CHUNK_GameLogic`, `CHUNK_Partition`, the other eight logic chunks, the deterministic part of `CHUNK_GameStateMap`, and the random and host sections. The lobby record is digested separately as `skirmishSettings` and is the only part that differs between any two runs.
+Equivalence evidence: `--state-hash` with seed 7 at 10,000 soldiers, 300 measured frames,
+attack-move enabled at measured frame 150. The baseline engine, the sleepy-heap build, the
+HordeUpdate build and the final build produce identical digests on every frame for
+`CHUNK_GameLogic`, `CHUNK_Partition`, the other eight logic chunks, the deterministic part of
+`CHUNK_GameStateMap`, and the random and host sections. The lobby record is digested separately as
+`skirmishSettings` and is the only part that differs between any two runs.
 
-Tests: `SleepyUpdateListTests` compares the new heap with a copy of the original under random operations; `QuadtreeFindIntoTests` compares `FindNearbyInto` with `FindNearby` over a random churned tree.
+Tests: `SleepyUpdateListTests` compares the new heap with a copy of the original under random
+operations; `QuadtreeFindIntoTests` compares `FindNearbyInto` with `FindNearby` over a random
+churned tree.
 
 Validation commands:
 
