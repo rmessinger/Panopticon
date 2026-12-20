@@ -1712,8 +1712,8 @@ public sealed class GeneratedBuildingObjectSedanProbe
     {
         const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var sleepy = typeof(GameLogic).GetField("_sleepyUpdates", Flags)!.GetValue(logic)!;
-        var inner = (System.Collections.IList)sleepy.GetType().GetField("_inner", Flags)!.GetValue(sleepy)!;
-        return inner.Count;
+        var count = sleepy.GetType().GetProperty("Count")!.GetValue(sleepy)!;
+        return (int)count;
     }
 
     private static double Mean(double[] values) => values.Average();

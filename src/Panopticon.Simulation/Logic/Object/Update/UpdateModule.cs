@@ -31,7 +31,9 @@ public abstract class UpdateModule : BehaviorModule, IUpdateModule
     }
 
     internal UpdateOrder NextCallPhase => _nextUpdateFrame.UpdateOrder;
-    internal int IndexInLogic = -1;
+    internal SleepyUpdateList SleepyList;
+    internal int SleepySlot = -1;
+    internal int IndexInLogic => SleepySlot < 0 ? -1 : SleepyList.IndexAt(SleepySlot);
     internal GameObject ParentGameObject => GameObject;
 
     public virtual BitArray<DisabledType> DisabledTypesToProcess { get; } = new BitArray<DisabledType>();
