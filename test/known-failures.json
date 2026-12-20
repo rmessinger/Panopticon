@@ -52,11 +52,5 @@
     "since": "82b280417f53f039914611930c1aa039d2fd9b3d",
     "reason": "Missing heavyfire-preview map prerequisite (broken corpus symlink); System.IO.FileNotFoundException : Could not find file '/home/rmessinger/dev/Command and Conquer Generals/maps/heavyfire-preview/heavyfire-preview.map'.",
     "tracking": "TF-09"
-  },
-  {
-    "test": "Panopticon, Tests, Tools, ReplaySketch, P6cSpecialPowerTests, HijackerUpdate HijacksEnemyVehicleOnContact",
-    "since": "82b280417f53f039914611930c1aa039d2fd9b3d",
-    "reason": "Assert.Equal() Failure: Values differ",
-    "tracking": "TF-10"
   }
 ]
