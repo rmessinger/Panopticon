@@ -1,6 +1,6 @@
 #nullable enable
 
-using System.Linq;
+using System.Collections.Generic;
 using ImGuiNET;
 using Panopticon.Data.Ini;
 using Panopticon.Mathematics;
@@ -13,6 +13,10 @@ public sealed class HordeUpdate : UpdateModule
 
     private bool _isInHorde;
 
+    // Reused per update; cleared at the start of each query so no per-frame allocation occurs.
+    private readonly List<GameObject> _nearby = new();
+    private readonly List<HordeUpdate> _nearbyInConstraints = new();
+
     internal HordeUpdate(GameObject gameObject, IGameEngine gameEngine, HordeUpdateModuleData moduleData)
         : base(gameObject, gameEngine)
     {
@@ -21,12 +25,21 @@ public sealed class HordeUpdate : UpdateModule
 
     public override UpdateSleepTime Update()
     {
-        var nearby = GameEngine.Scene3D.Quadtree.FindNearby(GameObject, GameObject.Transform, _moduleData.Radius);
-        var nearbyInConstraints = nearby.Where(MatchesAlliance).Where(MatchesType).Select(o => o.FindBehavior<HordeUpdate>()).ToList();
+        _nearby.Clear();
+        GameEngine.Scene3D.Quadtree.FindNearbyInto(GameObject, GameObject.Transform, _moduleData.Radius, null, _nearby);
 
-        if (nearbyInConstraints.Count >= _moduleData.Count - 1) // this list doesn't include us, but count does
+        _nearbyInConstraints.Clear();
+        foreach (var candidate in _nearby)
         {
-            foreach (var nearbyItem in nearbyInConstraints)
+            if (MatchesAlliance(candidate) && MatchesType(candidate))
+            {
+                _nearbyInConstraints.Add(candidate.FindBehavior<HordeUpdate>());
+            }
+        }
+
+        if (_nearbyInConstraints.Count >= _moduleData.Count - 1) // this list doesn't include us, but count does
+        {
+            foreach (var nearbyItem in _nearbyInConstraints)
             {
                 // enable horde mode iff count succeeds
                 nearbyItem.AddToHorde();
@@ -38,8 +51,17 @@ public sealed class HordeUpdate : UpdateModule
         {
             // check if there are others who are in a horde near us
             // I don't think this behavior is strictly correct, but it seems the simplest way to implement this logic in the spirit of the data names and descriptions
-            var nearbyRubOff = GameEngine.Scene3D.Quadtree.FindNearby(GameObject, GameObject.Transform, _moduleData.RubOffRadius);
-            var nearbyRubOffInConstraints = nearbyRubOff.Where(MatchesAlliance).Where(MatchesType).Count(o => o.FindBehavior<HordeUpdate>() is { _isInHorde: true });
+            _nearby.Clear();
+            GameEngine.Scene3D.Quadtree.FindNearbyInto(GameObject, GameObject.Transform, _moduleData.RubOffRadius, null, _nearby);
+            var nearbyRubOffInConstraints = 0;
+            foreach (var candidate in _nearby)
+            {
+                if (MatchesAlliance(candidate) && MatchesType(candidate) && candidate.FindBehavior<HordeUpdate>() is { _isInHorde: true })
+                {
+                    nearbyRubOffInConstraints++;
+                }
+            }
+
             if (nearbyRubOffInConstraints < _moduleData.Count - 1) // this list doesn't include us, but count does
             {
                 RemoveFromHorde();
