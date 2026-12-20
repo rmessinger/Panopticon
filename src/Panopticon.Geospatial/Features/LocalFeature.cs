@@ -21,4 +21,9 @@ namespace Panopticon.Geospatial.Features;
 /// SourceId/FeatureId#PartIndex, indexed from 0 in deterministic clipped order. An
 /// unsplit feature keeps part index 0.
 /// </param>
-public sealed record LocalFeature(GeoGeometry Geometry, GeospatialFeature SourceFeature, string PartId);
+/// <param name="EdgeCut">
+/// True when clipping removed geometry from the source child geometry: a line with a
+/// positive-length portion outside the map rectangle, or a polygon with a vertex strictly
+/// outside it. A part that only touches the boundary is not cut.
+/// </param>
+public sealed record LocalFeature(GeoGeometry Geometry, GeospatialFeature SourceFeature, string PartId, bool EdgeCut = false);

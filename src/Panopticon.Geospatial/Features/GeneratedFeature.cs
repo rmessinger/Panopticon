@@ -29,8 +29,9 @@ public sealed record GeneratedFeature
         GeneratedObjectPlacement? objectPlacement = null,
         bool? passable = null,
         bool? buildable = null,
-        ManifestMaskCoverage? coverage = null)
-        : this(kind, geometry, sourceId, featureId, partId, ruleIndex, attributes, position, objectPlacement, passable, buildable, coverage, copyAttributes: true)
+        ManifestMaskCoverage? coverage = null,
+        bool edgeCut = false)
+        : this(kind, geometry, sourceId, featureId, partId, ruleIndex, attributes, position, objectPlacement, passable, buildable, coverage, edgeCut, copyAttributes: true)
     {
     }
 
@@ -51,8 +52,9 @@ public sealed record GeneratedFeature
         GeneratedObjectPlacement? objectPlacement,
         bool? passable,
         bool? buildable,
-        ManifestMaskCoverage? coverage = null) =>
-        new(kind, geometry, sourceId, featureId, partId, ruleIndex, attributes, position, objectPlacement, passable, buildable, coverage, copyAttributes: false);
+        ManifestMaskCoverage? coverage = null,
+        bool edgeCut = false) =>
+        new(kind, geometry, sourceId, featureId, partId, ruleIndex, attributes, position, objectPlacement, passable, buildable, coverage, edgeCut, copyAttributes: false);
 
     private GeneratedFeature(
         GeneratedFeatureKind kind,
@@ -67,6 +69,7 @@ public sealed record GeneratedFeature
         bool? passable,
         bool? buildable,
         ManifestMaskCoverage? coverage,
+        bool edgeCut,
         bool copyAttributes)
     {
         if (!Enum.IsDefined(kind))
@@ -94,6 +97,11 @@ public sealed record GeneratedFeature
         if (!isPoint && position is not null)
         {
             throw new ArgumentException("Only point geometry carries a game position.", nameof(position));
+        }
+
+        if (edgeCut && isPoint)
+        {
+            throw new ArgumentException("Point geometry is never edge-cut.", nameof(edgeCut));
         }
 
         if (kind == GeneratedFeatureKind.ObjectCandidate && objectPlacement is null)
@@ -148,6 +156,7 @@ public sealed record GeneratedFeature
         Passable = passable;
         Buildable = buildable;
         Coverage = coverage;
+        EdgeCut = edgeCut;
     }
 
     public GeneratedFeatureKind Kind { get; }
@@ -182,6 +191,12 @@ public sealed record GeneratedFeature
 
     /// <summary>Coverage policy carried by the matching rule; passability and buildability regions only.</summary>
     public ManifestMaskCoverage? Coverage { get; }
+
+    /// <summary>
+    /// True when clipping removed geometry from the source (see <see cref="LocalFeature.EdgeCut"/>).
+    /// Lines and polygons only; point geometry is never edge-cut.
+    /// </summary>
+    public bool EdgeCut { get; }
 
     private static IReadOnlyDictionary<string, string> CopyAttributes(IReadOnlyDictionary<string, string>? attributes)
     {

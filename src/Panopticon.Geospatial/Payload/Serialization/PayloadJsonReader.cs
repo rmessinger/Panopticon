@@ -710,6 +710,7 @@ internal static class PayloadJsonReader
         double? orientationDegrees = null;
         bool? passable = null;
         bool? buildable = null;
+        bool? edgeCut = null;
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         while (NextMember(ref reader, seen, out var name))
@@ -749,6 +750,9 @@ internal static class PayloadJsonReader
                 case "buildable":
                     buildable = BoolValue(ref reader);
                     break;
+                case "edgeCut":
+                    edgeCut = BoolValue(ref reader);
+                    break;
                 default:
                     throw UnknownMember(name, "a feature");
             }
@@ -768,7 +772,8 @@ internal static class PayloadJsonReader
             objectDefinition,
             orientationDegrees,
             passable,
-            buildable);
+            buildable,
+            edgeCut);
     }
 
     private static PayloadGeometryDto ParseGeometry(ref PayloadJsonTokenReader reader, PayloadParseContext context, int depth)
