@@ -2,6 +2,7 @@
 
 using System.Collections.Generic;
 using ImGuiNET;
+using Panopticon.Content;
 using Panopticon.Data.Ini;
 using Panopticon.Mathematics;
 
@@ -86,7 +87,17 @@ public sealed class HordeUpdate : UpdateModule
     }
 
     // todo: should this be hardcoded?
-    private UpgradeTemplate? NationalismUpgrade => GameEngine.AssetLoadContext.AssetStore.Upgrades.GetLazyAssetReferenceByName("Upgrade_Nationalism")?.Value;
+    // The id is the hash GetByName computes for this name. The asset is not cached because asset scopes pop at runtime.
+    private static readonly uint NationalismUpgradeId = AssetHash.GetHash("Upgrade_Nationalism");
+
+    private UpgradeTemplate? NationalismUpgrade
+    {
+        get
+        {
+            var upgrades = GameEngine.AssetLoadContext.AssetStore.Upgrades;
+            return upgrades.GetByInstanceId(NationalismUpgradeId) ?? upgrades.GetByName("Upgrade_Nationalism");
+        }
+    }
 
     private bool HasNationalism => NationalismUpgrade != null && GameObject.Owner.HasUpgrade(NationalismUpgrade);
 
