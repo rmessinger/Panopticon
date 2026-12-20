@@ -352,7 +352,8 @@ internal static class PayloadMetadataJson
             position,
             placement,
             feature.Passable,
-            feature.Buildable);
+            feature.Buildable,
+            edgeCut: feature.EdgeCut ?? false);
     }
 
     private static List<PayloadSourceProvenance> BuildProvenance(List<PayloadSourceProvenanceDto> provenance)
@@ -786,6 +787,12 @@ internal static class PayloadMetadataJson
         if (feature.Buildable is { } buildable)
         {
             writer.WriteBoolean("buildable", buildable);
+        }
+
+        // Last member and written only when true, so uncut features keep their pre-edge-cut bytes.
+        if (feature.EdgeCut)
+        {
+            writer.WriteBoolean("edgeCut", true);
         }
 
         writer.WriteEndObject();

@@ -101,6 +101,9 @@ public static class FeatureClipper
 
         private readonly List<GeoGeometry> _parts = [];
 
+        // Parallel to _parts: whether the child geometry that produced each part was edge cut.
+        private readonly List<bool> _partEdgeCuts = [];
+
         private readonly Dictionary<(double X, double Y), double> _polygonAltitudes = [];
 
         private readonly GeometryFactory _factory = GeometryFactory.Default;
@@ -155,6 +158,7 @@ public static class FeatureClipper
         public void ClipFeature(GeospatialFeature feature)
         {
             _parts.Clear();
+            _partEdgeCuts.Clear();
             _currentFeatureId = feature.FeatureId;
             _featureErrored = false;
             _featureTouched = false;
@@ -447,7 +451,7 @@ public static class FeatureClipper
             {
                 if (ContainsInclusive(point.Position.Coordinate))
                 {
-                    _parts.Add(point);
+                    AddPart(point, edgeCut: false);
                 }
 
                 return true;
@@ -477,6 +481,12 @@ public static class FeatureClipper
             return true;
         }
 
+        private void AddPart(GeoGeometry part, bool edgeCut)
+        {
+            _parts.Add(part);
+            _partEdgeCuts.Add(edgeCut);
+        }
+
         private bool ContainsInclusive(Vector2d coordinate)
         {
             return coordinate.X >= 0d
@@ -485,16 +495,65 @@ public static class FeatureClipper
                 && coordinate.Y <= MapHeightGameUnits;
         }
 
+        // Only segments with distinct endpoints count: a repeated point outside the map has no
+        // positive-length portion to cut away.
+        private bool LineLeavesMap(IReadOnlyList<GeoPosition> positions)
+        {
+            for (var i = 0; i + 1 < positions.Count; i++)
+            {
+                var a = positions[i].Coordinate;
+                var b = positions[i + 1].Coordinate;
+                if (a != b && (!ContainsInclusive(a) || !ContainsInclusive(b)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool PolygonLeavesMap(GeoPolygon polygon)
+        {
+            if (RingLeavesMap(polygon.OuterRing))
+            {
+                return true;
+            }
+
+            for (var i = 0; i < polygon.InnerRings.Count; i++)
+            {
+                if (RingLeavesMap(polygon.InnerRings[i]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool RingLeavesMap(GeoRing ring)
+        {
+            for (var i = 0; i < ring.Positions.Count; i++)
+            {
+                if (!ContainsInclusive(ring.Positions[i].Coordinate))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private bool ClipLine(GeoLineString line)
         {
             var positions = line.Positions;
+            var edgeCut = LineLeavesMap(positions);
             List<GeoPosition>? run = null;
 
             void Flush()
             {
                 if (run is { Count: >= 2 })
                 {
-                    _parts.Add(new GeoLineString(run));
+                    AddPart(new GeoLineString(run), edgeCut);
                 }
 
                 run = null;
@@ -688,9 +747,10 @@ public static class FeatureClipper
             // Sorting here and in the hole list keeps the output independent of the
             // overlay engine's traversal order.
             parts.Sort(CompareCanonicalPolygons);
+            var edgeCut = PolygonLeavesMap(polygon);
             foreach (var part in parts)
             {
-                _parts.Add(part);
+                AddPart(part, edgeCut);
             }
 
             return true;
@@ -1036,7 +1096,8 @@ public static class FeatureClipper
                     new LocalFeature(
                         _parts[i],
                         feature,
-                        feature.SourceId + "/" + feature.FeatureId + "#" + i.ToString(CultureInfo.InvariantCulture)));
+                        feature.SourceId + "/" + feature.FeatureId + "#" + i.ToString(CultureInfo.InvariantCulture),
+                        _partEdgeCuts[i]));
             }
         }
 
