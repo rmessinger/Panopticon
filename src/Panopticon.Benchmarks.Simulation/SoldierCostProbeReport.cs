@@ -142,6 +142,34 @@ public sealed class SoldierCostProbeReport
     /// <summary>Raw current weapon target ObjectId per unit in <see cref="OutcomeUnitIds"/>; 0 for none or a non-object target.</summary>
     public uint[]? OutcomeTargetIds { get; set; }
 
+    /// <summary>Whether `--awareness-timing` was set.</summary>
+    public bool AwarenessTiming { get; set; }
+
+    // Scan sums cover the initial soldiers, counted as deltas over the measured frames only.
+
+    /// <summary>Command-triggered attack-move scans during the measured frames.</summary>
+    public long AttackMoveCommandScans { get; set; }
+
+    /// <summary>Awareness-triggered attack-move scans during the measured frames.</summary>
+    public long AttackMoveAwarenessScans { get; set; }
+
+    /// <summary>Fallback attack-move scans during the measured frames.</summary>
+    public long AttackMoveFallbackScans { get; set; }
+
+    // Awareness timing fields are null unless --awareness-timing is set; AwarenessMoveNs also needs --move-probe.
+
+    /// <summary>Awareness polls per measured frame.</summary>
+    public double? AwarenessPollsPerFrame { get; set; }
+
+    /// <summary>Awareness poll time per measured frame, in milliseconds.</summary>
+    public double? AwarenessPollMsPerFrame { get; set; }
+
+    /// <summary>Mean awareness poll time, in nanoseconds per poll.</summary>
+    public double? AwarenessPollNs { get; set; }
+
+    /// <summary>Mean awareness grid move time, in nanoseconds per object move, during the move probe.</summary>
+    public double? AwarenessMoveNs { get; set; }
+
     public int ScanN { get; set; }
 
     public double? ScanMeanMs { get; set; }

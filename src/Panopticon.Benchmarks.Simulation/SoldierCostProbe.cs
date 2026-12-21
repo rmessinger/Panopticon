@@ -12,6 +12,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using Panopticon.Data.Sav;
+using Panopticon.Logic;
 using Panopticon.Logic.Object;
 using Panopticon.Recording;
 
@@ -55,6 +56,7 @@ public static class SoldierCostProbe
           --dump-frames <a>-<b>   Inclusive host frame range for --state-dump (default: every measured frame)
           --move-probe            After all timing, move every unit by (+3, +3, 0) and print quadtree stage=moved
           --outcomes              After measured frames and before forced scans, record survival and raw weapon targets
+          --awareness-timing      Time awareness polls and grid moves (adds clock-read overhead to those calls)
           --json <path>           JSON report destination
           --help                  Print this usage
         """;
@@ -177,6 +179,12 @@ public static class SoldierCostProbe
             if (option == "--outcomes")
             {
                 options = options with { Outcomes = true };
+                continue;
+            }
+
+            if (option == "--awareness-timing")
+            {
+                options = options with { AwarenessTiming = true };
                 continue;
             }
 
@@ -313,6 +321,7 @@ public static class SoldierCostProbe
             ScanSamples = options.ScanSamples,
             AttackMove = options.AttackMove,
             HoldSeconds = options.HoldSeconds,
+            AwarenessTiming = options.AwarenessTiming,
         };
 
         Line($"soldier-cost count={options.Count} range={options.Range} extent={options.Extent} seed={options.Seed} "
@@ -381,6 +390,16 @@ public static class SoldierCostProbe
         host.Run(options.WarmupFrames);
         var afterWarmup = Capture();
 
+        if (options.AwarenessTiming)
+        {
+            AttackAwarenessGrid.TimingEnabled = true;
+        }
+
+        var scansBeforeMeasured = SumAttackMoveScans(units);
+        var pollGridBefore = game.GameEngine.GameLogic.AttackAwareness;
+        var pollsBefore = pollGridBefore?.PollCount ?? 0L;
+        var pollTicksBefore = pollGridBefore?.PollTicks ?? 0L;
+
         if (options.HoldSeconds > 0d)
         {
             Line($"hold pid={Environment.ProcessId} seconds={options.HoldSeconds}");
@@ -447,8 +466,17 @@ public static class SoldierCostProbe
         host.TickComplete += OnTickComplete;
         host.LogicSystemSpan += OnLogicSystemSpan;
         previousTimestamp = Stopwatch.GetTimestamp();
-        host.Run(options.MeasuredFrames);
-        var afterMeasured = Capture();
+        ProbeCounters afterMeasured;
+        try
+        {
+            host.Run(options.MeasuredFrames);
+            afterMeasured = Capture();
+        }
+        finally
+        {
+            AttackAwarenessGrid.TimingEnabled = false;
+        }
+
         // Captured before MeasureAcquisition, whose forced scans change weapon targets.
         if (options.Outcomes)
         {
@@ -459,6 +487,27 @@ public static class SoldierCostProbe
         host.TickComplete -= OnTickComplete;
         host.LogicSystemSpan -= OnLogicSystemSpan;
         report.AttackMoveAtFrame = attackMoveFired;
+
+        var scansAfterMeasured = SumAttackMoveScans(units);
+        report.AttackMoveCommandScans = scansAfterMeasured.Command - scansBeforeMeasured.Command;
+        report.AttackMoveAwarenessScans = scansAfterMeasured.Awareness - scansBeforeMeasured.Awareness;
+        report.AttackMoveFallbackScans = scansAfterMeasured.Fallback - scansBeforeMeasured.Fallback;
+        Line($"attack-move scans command={report.AttackMoveCommandScans} awareness={report.AttackMoveAwarenessScans} "
+            + $"fallback={report.AttackMoveFallbackScans}");
+
+        if (options.AwarenessTiming)
+        {
+            var pollGridAfter = game.GameEngine.GameLogic.AttackAwareness;
+            var polls = (pollGridAfter?.PollCount ?? 0L) - pollsBefore;
+            var pollTicks = (pollGridAfter?.PollTicks ?? 0L) - pollTicksBefore;
+            var pollsPerFrame = (double)polls / options.MeasuredFrames;
+            var pollMsPerFrame = pollTicks / (double)Stopwatch.Frequency * 1000.0 / options.MeasuredFrames;
+            var pollNs = polls > 0 ? pollTicks / (double)Stopwatch.Frequency * 1e9 / polls : 0d;
+            report.AwarenessPollsPerFrame = pollsPerFrame;
+            report.AwarenessPollMsPerFrame = pollMsPerFrame;
+            report.AwarenessPollNs = pollNs;
+            Line($"awareness pollsPerFrame={pollsPerFrame:F1} pollMsPerFrame={pollMsPerFrame:F4} pollNs={pollNs:F1}");
+        }
 
         var frames = frameMs.ToArray();
         report.FrameCount = frames.Length;
@@ -514,10 +563,35 @@ public static class SoldierCostProbe
 
         if (options.MoveProbe && units.Count > 0)
         {
-            foreach (var unit in units)
+            var moveGridBefore = game.GameEngine.GameLogic.AttackAwareness;
+            var movesBefore = moveGridBefore?.MoveCount ?? 0L;
+            var moveTicksBefore = moveGridBefore?.MoveTicks ?? 0L;
+            if (options.AwarenessTiming)
             {
-                unit.UpdateTransform(unit.Transform.Translation + new Vector3(3f, 3f, 0f), unit.Transform.Rotation);
-                unit.UpdateColliders();
+                AttackAwarenessGrid.TimingEnabled = true;
+            }
+
+            try
+            {
+                foreach (var unit in units)
+                {
+                    unit.UpdateTransform(unit.Transform.Translation + new Vector3(3f, 3f, 0f), unit.Transform.Rotation);
+                    unit.UpdateColliders();
+                }
+            }
+            finally
+            {
+                AttackAwarenessGrid.TimingEnabled = false;
+            }
+
+            if (options.AwarenessTiming)
+            {
+                var moveGridAfter = game.GameEngine.GameLogic.AttackAwareness;
+                var moves = (moveGridAfter?.MoveCount ?? 0L) - movesBefore;
+                var moveTicks = (moveGridAfter?.MoveTicks ?? 0L) - moveTicksBefore;
+                var moveNs = moves > 0 ? moveTicks / (double)Stopwatch.Frequency * 1e9 / moves : 0d;
+                report.AwarenessMoveNs = moveNs;
+                Line($"awareness moves={moves} moveNs={moveNs:F1}");
             }
 
             ReportQuadtree(report, "moved", CountQuadtree(game, units[0]));
@@ -535,6 +609,27 @@ public static class SoldierCostProbe
             File.WriteAllText(fullPath, JsonSerializer.Serialize(report, JsonOptions));
             Line($"json path={fullPath}");
         }
+    }
+
+    private static (long Command, long Awareness, long Fallback) SumAttackMoveScans(IReadOnlyList<GameObject> units)
+    {
+        long command = 0;
+        long awareness = 0;
+        long fallback = 0;
+        foreach (var unit in units)
+        {
+            var ai = unit.AIUpdate;
+            if (ai is null)
+            {
+                continue;
+            }
+
+            command += ai.AttackMoveScans.Command;
+            awareness += ai.AttackMoveScans.Awareness;
+            fallback += ai.AttackMoveScans.Fallback;
+        }
+
+        return (command, awareness, fallback);
     }
 
     private static QuadtreeCounts CountQuadtree(Game game, GameObject unit)
