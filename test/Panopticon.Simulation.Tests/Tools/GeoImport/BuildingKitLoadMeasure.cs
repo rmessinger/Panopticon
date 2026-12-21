@@ -25,7 +25,7 @@ namespace Panopticon.Tests.Tools.GeoImport;
 /// renderer counters and frame times at two fixed cameras. Writes one JSON sample; a later
 /// aggregation script compares kit-off and kit-on medians and spread.
 /// </summary>
-internal static class BuildingKitLoadMeasure
+internal static partial class BuildingKitLoadMeasure
 {
     private const int FrameSize = 1600;
 
@@ -515,7 +515,7 @@ internal static class BuildingKitLoadMeasure
         return Math.Clamp(index, 0, count - 1);
     }
 
-    private sealed record LoadCamera(string Name, double Height, double? Pitch, Vector2 LookAt);
+    internal sealed record LoadCamera(string Name, double Height, double? Pitch, Vector2 LookAt);
 
     private sealed record StaticSample(
         long PackageBytes,
