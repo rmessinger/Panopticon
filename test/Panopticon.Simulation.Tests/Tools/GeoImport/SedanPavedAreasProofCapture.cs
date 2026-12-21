@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
 using System.Text.Json.Serialization;
 using System.Threading;
 using Panopticon.Content.Importing.Maps;
@@ -72,14 +73,34 @@ internal static partial class SedanPavedAreasProofFlow
     private static readonly CameraShot WestRowShot = new("west-row", 450f, null, new Vector2(150f, 1230f), null, false, false, true);
 
     /// <summary>The overlay-fill shots of the WP1249 gate: two controls with the old gates, then the two judged west shots.</summary>
+    private static readonly CameraShot CloseCrossingShot = new("close-crossing", 60f, null, new Vector2(285f, 2790f), null, false, false, true);
+    private static readonly CameraShot CloseNwShot = new("close-nw", 60f, null, new Vector2(215f, 2700f), null, false, false, true);
+    private static readonly CameraShot FarObliqueShot = new("far-oblique", 900f, null, new Vector2(140f, 2900f), null, false, false, true);
+
+    /// <summary>The overlay-fill shots: two controls, the judged west shots, then the no-regression close and far shots.</summary>
     internal static IReadOnlyList<CameraShot> BuildFillShots() =>
-        [ParkingCloseupShot, AerialShot, WestBlockExactShot, WestRowShot];
+        [ParkingCloseupShot, AerialShot, WestBlockExactShot, WestRowShot, CloseCrossingShot, CloseNwShot, FarObliqueShot];
 
     /// <summary>Overlay pixels of one shot and how the road and water masks remove them from the fill denominator.</summary>
     /// <summary>FillDenominator and FillNumerator are overlay pixels off water and those filled by the roads-hidden pair.</summary>
     internal sealed record OverlayBreakdown(long Overlay, long OnRoad, long OnWater, long Eligible, long WaterFrame, long FillDenominator, long FillNumerator);
 
-    internal sealed record FillShotResult(string Name, float Height, Vector2 LookAt, string OnFrame, ShotMetrics Metrics, IReadOnlyList<string> Failures, OverlayBreakdown Breakdown, bool LocalFillJudged, int WaterMinimumDelta);
+    /// <summary>
+    /// Format of the 3D scene depth buffer, read test-only from the private RenderPipeline field. Reports
+    /// "unavailable" when the field or its format cannot be read.
+    /// </summary>
+    private static string SceneDepthFormat(Game game)
+    {
+        var field = typeof(RenderPipeline).GetField("_intermediateDepthBuffer", BindingFlags.Instance | BindingFlags.NonPublic);
+        var texture = field?.GetValue(game.Graphics.RenderPipeline);
+        var format = texture?.GetType().GetProperty("Format")?.GetValue(texture);
+        return format?.ToString() ?? "unavailable";
+    }
+
+    /// <summary>Camera clip planes in runtime meters and the depth format the framebuffer reports.</summary>
+    internal sealed record CameraPlanes(float Near, float Far, string DepthFormat);
+
+    internal sealed record FillShotResult(string Name, float Height, Vector2 LookAt, string OnFrame, ShotMetrics Metrics, IReadOnlyList<string> Failures, OverlayBreakdown Breakdown, bool LocalFillJudged, int WaterMinimumDelta, CameraPlanes Planes);
 
     /// <summary>Judged shots use the high water threshold; controls keep the channel-delta rule of the installed proof.</summary>
     private static int WaterThreshold(CameraShot shot) => shot.LocalFillJudged ? WaterMaskMinimumDelta : ChangedChannelDelta;
@@ -1130,6 +1151,12 @@ internal static partial class SedanPavedAreasProofFlow
                 containment = result.Metrics.OnMaskShare,
                 localFillJudged = result.LocalFillJudged,
                 waterMinimumDelta = result.WaterMinimumDelta,
+                camera = new
+                {
+                    nearPlane = result.Planes.Near,
+                    farPlane = result.Planes.Far,
+                    depthFormat = result.Planes.DepthFormat,
+                },
                 lotFills = result.Metrics.LotFills.Select(lot => new { id = lot.Id, eligiblePixels = lot.EligiblePixels, fill = lot.Fill }),
                 breakdown = new
                 {
@@ -1275,7 +1302,11 @@ internal static partial class SedanPavedAreasProofFlow
             }
 
             var breakdown = new OverlayBreakdown(overlayPixels, onRoad, onWater, eligible, waterFrame, fillDenominator, fillNumerator);
-            results.Add(new FillShotResult(shot.Name, shot.Height, shot.LookAt, onPair.Normal.Path, analysis.Metrics, analysis.Failures, breakdown, shot.LocalFillJudged, WaterThreshold(shot)));
+            var planes = new CameraPlanes(
+                game.Scene3D.Camera.NearPlaneDistance,
+                game.Scene3D.Camera.FarPlaneDistance,
+                SceneDepthFormat(game));
+            results.Add(new FillShotResult(shot.Name, shot.Height, shot.LookAt, onPair.Normal.Path, analysis.Metrics, analysis.Failures, breakdown, shot.LocalFillJudged, WaterThreshold(shot), planes));
         }
 
         return results;
