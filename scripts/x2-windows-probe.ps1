@@ -93,6 +93,17 @@
 
     The GC heap column is omitted: it is not cheaply reachable from this script.
 
+    Windows handoff:
+      1. Install the prerequisites above and set CNC_GENERALS_PATH, or pass -GamePath.
+      2. Run from the repository root:
+             pwsh -File scripts\x2-windows-probe.ps1 -GamePath '<install dir>'
+      3. Copy the entire output directory (default ./x2-02-windows-<yyyyMMdd-HHmmss>) to the
+         results share:
+             \\duchessa\share\Network Storage\Transfer\panopticon\x2-windows-probe\<yyyyMMdd-HHmmss>-<shortsha>\
+         <shortsha> is the short git SHA from git_rev in summary.txt. Copy all files, including
+         alloc.nettrace, memory-samples.csv, probe-report.json, summary.txt, and the logs.
+         On Linux the same folder is /mnt/pit2/Network Storage/Transfer/panopticon/x2-windows-probe/<yyyyMMdd-HHmmss>-<shortsha>/.
+
 .EXAMPLE
     pwsh -File scripts\x2-windows-probe.ps1 -GamePath 'C:\Games\Command and Conquer Generals Zero Hour'
 

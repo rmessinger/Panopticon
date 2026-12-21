@@ -28,9 +28,15 @@ Code, regression tests, and the Linux/Vulkan probe comparison are recorded in th
 
 ## X2-02 reconciliation
 
-Still Draft. Do not mark Ready.
+Card status is set by the coordinator; this section does not set it.
 
-Owner identification on the reporting platform still requires the combined Windows D3D11 run. Operator command: `pwsh -File scripts/x2-windows-probe.ps1 -GamePath <install directory>` (defaults to `$env:CNC_GENERALS_PATH`). It produces the X2-01 native memory samples and the X2-02 allocation stacks in one session, with a 9000-frame budget. Screenshots are taken only after the measured interval.
+Operator decisions:
+
+1. The Linux, backend-independent owner evidence below satisfies the owner identification required by the Draft gate. The Windows D3D11 run is now native-memory evidence plus confirmation only, not a gate.
+2. The Windows run will be done later by an agent on Windows. Results go to `\\duchessa\share\Network Storage\Transfer\panopticon\x2-windows-probe\<yyyyMMdd-HHmmss>-<shortsha>\` (Linux: `/mnt/pit2/Network Storage/Transfer/panopticon/x2-windows-probe/<yyyyMMdd-HHmmss>-<shortsha>/`). See the `.NOTES` section of `scripts/x2-windows-probe.ps1`.
+3. Projectile drawable resource reuse is fixed in WI-X2-02 ([OP #950](https://projects.reid-corp.com/work_packages/950)) and is not split into a separate card.
+
+Windows follow-up command: `pwsh -File scripts/x2-windows-probe.ps1 -GamePath <install directory>` (defaults to `$env:CNC_GENERALS_PATH`). It produces the X2-01 native memory samples and the X2-02 allocation stacks in one session, with a 9000-frame budget. Screenshots are taken only after the measured interval.
 
 Linux orientation (post-X2-01 main 43821f2c3, Vulkan, Debug, 900 measured frames, deepdivide, 2000 units; temporary local counters, not committed). Managed allocation churn is approximately 11.1 MB per median tick (17.5 GB over 900 frames).
 
