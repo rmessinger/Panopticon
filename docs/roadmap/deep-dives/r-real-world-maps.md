@@ -189,6 +189,10 @@ Import uses this sequence:
 `ICoordinateTransformer` transforms coordinates only; it never creates an intermediate warped
 raster. This single inverse-warp rule avoids two rounds of interpolation.
 
+Edge extension ([§5.5](#55-edge-extension-for-large-buildings-wp1231)) can widen the lattice past
+the rectangle from step 2. The payload then records the final `grid.latticeWidth` and
+`grid.latticeHeight`.
+
 Geographic `Vector2d` coordinates use X longitude and Y latitude. An extent source must contain
 exactly one polygon unless `extentFeatureId` selects a polygon explicitly. Ambiguous extents fail.
 
@@ -416,7 +420,8 @@ generator. A feature with no authoring or region match remains an annotation.
 Generated points sample terrain Z after terrain creation. Lines and polygons are clipped to the
 selected extent before rasterization. Clipping records an edge-cut flag on each part whose source
 geometry crosses the map rectangle; a part that only touches the boundary is not cut. The flag
-travels in the payload and is written only when set. Stable source IDs and attributes remain
+travels in the payload and is written only when set. Buildings kept whole by edge extension also
+carry `retainClipped` ([§5.5](#55-edge-extension-for-large-buildings-wp1231)). Stable source IDs and attributes remain
 attached to generated authoring records for diagnostics.
 
 Generation order: terrain, clipped and mapped features, then materials and masks. Water sets both
@@ -455,8 +460,9 @@ bridge model between the endpoints. Polyline, multi-segment, and non-line featur
 skipped with a diagnostic; zero-length lines fail the conversion. Placement is visual only:
 the engine traversal layers are stubbed, so bridges carry no passability or pathfinding.
 
-Structures cut by the map edge are omitted rather than clipped. A building is omitted when any of its
-parts is edge cut, and a bridge span when its line is edge cut. Each omission is reported (GEO-PKG-046,
+Structures cut by the map edge are omitted rather than clipped, except buildings marked by edge
+extension ([§5.5](#55-edge-extension-for-large-buildings-wp1231)). An unmarked building is omitted
+when any of its parts is edge cut, and a bridge span when its line is edge cut. Each omission is reported (GEO-PKG-046,
 GEO-PKG-047) and counted in the building summary and the bridge notice. Terrain, water, roads,
 sidewalks, paved overlays, and material layers keep clipping.
 
@@ -580,6 +586,35 @@ The ambientCG zip SHA-256 values are recorded in prototype root `materials/LICEN
   importer behaviour required. The generator docstring's axis claim is superseded by the scenario's
   measured contract.
 - glTF base-color textures only. Normal and roughness maps are extracted but not bound.
+
+### 5.5 Edge extension for large buildings (WP1231)
+
+Opt-in at import: `GeoImportOptions.EdgeExtension`, CLI `--extend-large-building-edges`. Extent is
+decided at import because a package cannot regenerate terrain, imagery, or vector layers later.
+
+Very large building: an unclipped projected source footprint of at least 1,000 m2 (named option),
+grouped by SourceId and FeatureId, with a non-empty cleabs. Holes are subtracted before the area
+test.
+
+Per map edge, chosen independently: the smallest sample-lattice offset up to 150 m whose infinite
+line no very large source polygon straddles. Every candidate is rechecked against the full
+very large set, so buildings met by a wider extension are also considered. Touching is not a cut.
+If no candidate is valid, the original edge is kept and final-cut very large buildings are
+retained clipped.
+
+Payload:
+
+- `grid.latticeWidth` and `grid.latticeHeight` are written only when they differ from the default.
+- Feature `retainClipped` is written only when true.
+- Chunk storage stays full fixed-size and can extend past the actual edges. Raster coverage must
+  span every full chunk, including the apron.
+- All consumers use the final lattice dimensions and the extended playable area.
+
+Package: marked buildings stay whole across parts and emit GEO-PKG-048. Other edge-cut buildings
+keep the omission in [§5.4](#54-real-world-structures). Bridges are unchanged.
+
+Defaults: the new fields and diagnostics are omitted, and payload and package outputs stay
+byte-identical. No package flag exists; the payload carries the decision.
 
 ## 6. H2/H3 and WorldBuilder boundary
 
