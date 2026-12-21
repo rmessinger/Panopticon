@@ -173,6 +173,75 @@ public class ImageryChunkGeneratorTests
     }
 
     [Fact]
+    public void ComputeKeyForExistingFixtureRemainsPinned()
+    {
+        // Pinned before the block-hashing change; cache keys for ordinary rasters must not move.
+        var grid = CreateGrid();
+        var imagery = LatticeImagery(3, southUp: true);
+
+        Assert.Equal(
+            "ae5a95ea4183ad284e3269adeb9ef5e94e36eace9cd22c5a1b543e4de02a1115",
+            ImageryChunkCache.ComputeKey(grid!, imagery, new SamplingOptions(), 1, 0, 0));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(999)]
+    [InlineData(1000)]
+    [InlineData(1024)]
+    public void HashSamplesMatchesOneShotSha256AcrossBlockBoundaries(int blockSamples)
+    {
+        // 1000 samples with block sizes 7 and 999 leave a non-integral final block.
+        var samples = new double[1000];
+
+        for (var i = 0; i < samples.Length; i++)
+        {
+            samples[i] = (i * 0.37d) - 100d + (i % 3 == 0 ? 0.5d : 0d);
+        }
+
+        samples[0] = -0d;
+        samples[^1] = 1.0e-300d;
+
+        Assert.Equal(
+            OneShotLittleEndianSha256(samples),
+            ImageryChunkCache.HashSamples(samples, blockSamples));
+    }
+
+    [Fact]
+    public void HashSamplesOfEmptySpanMatchesOneShotSha256()
+    {
+        Assert.Equal(
+            OneShotLittleEndianSha256(Array.Empty<double>()),
+            ImageryChunkCache.HashSamples(ReadOnlySpan<double>.Empty, blockSamples: 3));
+    }
+
+    [Fact]
+    public void HashSamplesDefaultBlockingMatchesOneShotSha256()
+    {
+        var samples = new double[2500];
+
+        for (var i = 0; i < samples.Length; i++)
+        {
+            samples[i] = i * 1.25d;
+        }
+
+        Assert.Equal(OneShotLittleEndianSha256(samples), ImageryChunkCache.HashSamples(samples));
+    }
+
+    private static string OneShotLittleEndianSha256(double[] samples)
+    {
+        var bytes = new byte[samples.Length * sizeof(double)];
+
+        for (var i = 0; i < samples.Length; i++)
+        {
+            BinaryPrimitives.WriteDoubleLittleEndian(bytes.AsSpan(i * sizeof(double), sizeof(double)), samples[i]);
+        }
+
+        return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    }
+
+    [Fact]
     public void FourBandSourcesStoreTheStraightAlphaChannel()
     {
         var grid = CreateGrid();
