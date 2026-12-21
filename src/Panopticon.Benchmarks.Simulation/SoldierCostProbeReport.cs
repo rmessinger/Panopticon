@@ -116,6 +116,32 @@ public sealed class SoldierCostProbeReport
 
     public double RetainedPerSoldierBytes { get; set; }
 
+    // Outcome fields are null unless --outcomes is set. Captured after the last measured frame and before forced scans.
+
+    /// <summary>Measured frames stepped before the outcome capture.</summary>
+    public int? OutcomeMeasuredFrames { get; set; }
+
+    /// <summary>Host frame at the outcome capture.</summary>
+    public uint? OutcomeHostFrame { get; set; }
+
+    /// <summary>Logic frame at the outcome capture.</summary>
+    public uint? OutcomeLogicFrame { get; set; }
+
+    /// <summary>Initial soldiers neither effectively dead nor destroyed at the capture.</summary>
+    public int? OutcomeSurvivors { get; set; }
+
+    /// <summary>Initial soldiers effectively dead or destroyed at the capture.</summary>
+    public int? OutcomeCasualties { get; set; }
+
+    /// <summary>Living initial soldiers whose current weapon reports a valid target in range.</summary>
+    public int? OutcomeEngagedSurvivors { get; set; }
+
+    /// <summary>Initial soldier ObjectIds, sorted ascending. Aligned index-wise with <see cref="OutcomeTargetIds"/>.</summary>
+    public uint[]? OutcomeUnitIds { get; set; }
+
+    /// <summary>Raw current weapon target ObjectId per unit in <see cref="OutcomeUnitIds"/>; 0 for none or a non-object target.</summary>
+    public uint[]? OutcomeTargetIds { get; set; }
+
     public int ScanN { get; set; }
 
     public double? ScanMeanMs { get; set; }
