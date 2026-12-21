@@ -355,9 +355,9 @@ Verification of the numbers in this section:
 python3 -I ~/log/wp1232/final-doc/verify-final.py
 ```
 
-### Proposal B: event-driven acquisition (not implemented)
+### Proposal B: event-driven acquisition
 
-No implementation is authorized here. A ticket for this work requires operator approval.
+Implemented under OP #1235; see the OP #1235 section below.
 
 Design: replace periodic acquisition scans with awareness events.
 
@@ -373,3 +373,141 @@ measured. Attack-move mean at 10k remains 769 ms under Acquisition A.
 
 Risks: missed events and stale awareness; event-order nondeterminism; target-timing divergence; realism of the
 awareness sources; checkpoint compatibility.
+
+## OP #1235 event-driven acquisition
+
+Code head: `041b255f1`. Commits: `52eb36cd9` (awareness core), `c16d64bef` (probe counters), `306fae4a1` (acquisition tests), `b998a37b5` (save and load tests), `48306e2b9` (reaction time), `041b255f1` (reaction time tests). Raw JSON, logs, sample traces and hash files: `~/log/wp1235`.
+
+### Design as implemented
+
+- An attack-moving unit without a valid target asks `AttackAwarenessGrid` on each AI tick whether an attackable enemy
+  is within weapon range: 2D center distance minus the target's bounding radius, then the unchanged
+  `IsAttackMoveCandidate` and `IsObjectInRange`. On a hit it runs the unchanged full-range scan, so the target rule
+  stays nearest with ties to the lower ObjectId.
+- The order's near scan (300) runs on the command tick and arms nothing.
+- Reaction time (operator decision after the first divergence report): the first sight of an attackable enemy, or the
+  loss of a target, arms a scan due `ObjectId % 10` frames later. A unit holding a target has no pending reaction. A
+  stimulus that leaves before the reaction is due drops it. A scan that finds nothing waits another reaction time.
+  Ten frames is 0.33 s at 30 Hz, the widest spread in the approved 6 to 10 range, and the modulus of Acquisition A's
+  near scans.
+- The 10-frame near cadence is gone. The 60-frame phased full scan stays as the fallback and runs only when nothing
+  is in awareness.
+- Spawn, move, teleport, death, ownership change and range change need no event queue. The grid holds current
+  positions and owners: objects register on creation, move in `OnEntityMoved`, drop out when effectively dead or
+  destroyed, and change player bit on an owner change. The poll reads the current weapon range and enemy set every
+  tick, and each unit reacts in its own AI tick.
+- Persisted state: `AIUpdate` save version 5 adds the pending reaction frame (four bytes). Version 4 checkpoints load
+  with none pending. The grid is derived state and is rebuilt on load.
+
+### Timing passes
+
+Release, interleaved A then B, three repeats, load average 0.8 to 5.3 during the runs. A is `ea4395760`.
+
+| Build | Soldiers | Mode | Repeat means (ms) | Repeat mean (ms) | Mean of medians (ms) | Per-run max (ms) |
+|---|---|---|---|---|---|---|
+| A | 10,000 | attack-move | 686.648, 788.753, 760.515 | 745.305 | 566.709 | 3909.216, 4468.368, 4352.666 |
+| B | 10,000 | attack-move | 1404.525, 1243.802, 1392.391 | 1346.906 | 549.034 | 8487.523, 7569.421, 8512.929 |
+| A | 40,000 | stationary | 73.117, 71.537, 73.801 | 72.818 | 51.143 | 660.038, 665.306, 678.490 |
+| B | 40,000 | stationary | 72.214, 78.290, 74.296 | 74.933 | 51.927 | 677.833, 693.529, 701.709 |
+
+Stationary 40k: B's repeat mean is 74.933 ms, below the 77 ms limit and level with A's 75.938 ms in OP #1232.
+
+Attack-move scans in the 30 measured frames: A runs 1,000 near and 167 full scans per frame by design. B runs 5,204
+awareness scans and no fallback scan (the same count in all three repeats). The 10k mean and max rise because B
+engages every unit with an enemy in range within ten frames of the order, so its first aim, fire and impact cycle
+lands inside the first 17 measured frames, while A spreads far acquisition over sixty frames. That cycle is weapon
+logic, not acquisition (next section). After it B's frames fall to the stationary cost, 16 to 24 ms. Over 120 frames
+(one interleaved pair): A mean 4852.838 ms, median 3559.800 ms, max 49931.846 ms; B mean 5388.293 ms, median
+2579.965 ms, max 47793.391 ms.
+
+### Where the time goes
+
+Share of thread time in a sample profile of the 10k attack-move run:
+
+| Frame | A | B without reaction time | B |
+|---|---|---|---|
+| `WeaponStateMachine.Update` | 61.15% | 67.54% | 70.01% |
+| `AIUpdate.AcquireAttackMoveTarget` | 13.83% | 15.39% | 11.80% |
+| `GameLogic.CreateObject` | 10.85% | 7.79% | 7.89% |
+
+Weapon logic bounds the attack-move frame in both builds. Acquisition was already a minor share under A. B pays one
+full-range scan per unit, once.
+
+### Awareness bookkeeping
+
+`--awareness-timing` adds two clock reads per timed call, so each figure is an upper bound. 10k attack-move: 714.8
+polls per frame, 0.2579 ms per frame, 360.8 ns per poll. 40k stationary: no polls and no scans. Move hook at the
+`--move-probe` stage: 107.1 ns per move at 10k and 134.3 ns at 40k, against the quadtree remove and insert in the same
+call.
+
+### Divergence and outcome evidence
+
+10,000 soldiers, seed 7, 300 measured frames, attack-move fired at frame 156. Canonical comparison drops
+`skirmishSettings`.
+
+| Comparison | Result |
+|---|---|
+| B against its own second run | 0 raw and 0 canonical differences over 300 frames |
+| A against B | `CHUNK_GameLogic` differs from frame 6 because of the save layout; `random` first differs at frame 158; 148 of 300 lines differ outside `CHUNK_GameLogic` |
+
+Outcome at logic frame 305:
+
+| Build | Casualties | Survivors | Engaged survivors | Distinct targets | Target differences against A |
+|---|---|---|---|---|---|
+| A | 600 | 9400 | 9202 | 723 | |
+| B without reaction time | 223 | 9777 | 9777 | 207 | 5635: 575 acquired, 0 lost, 5060 retargeted |
+| B | 498 | 9502 | 9364 | 500 | 3932: 278 acquired, 116 lost, 3538 retargeted |
+
+Each build's two runs produce identical target maps and counts. The unit set is identical in all three. Without a reaction time every unit picks the nearest living
+enemy on the same tick, so fire concentrates on 207 targets and overkill leaves casualties at 223. The reaction time
+spreads first sight and reacquisition over ten frames. It closes 73% of the casualties gap and 57% of the distinct
+target gap between the no-reaction build and A; casualties end 17% below A, distinct targets 31% below, and engaged
+survivors 1.8% above.
+
+### Latency bounds
+
+Panopticon.Simulation.Tests, `AttackMoveAwarenessTests` and `AttackMoveAwarenessSaveLoadTests`:
+
+- Order tick: a near target is acquired on the command frame.
+- Reaction time: a far target present at the order is acquired five passes after the command tick for offset 4, on
+  the next tick for offset 0, and after nine frames for offset 9.
+- Enemy spawn, enemy move, unit move, ownership change and range increase: acquired `ObjectId % 10` frames after the
+  first sight.
+- Lost target: the nearest living enemy replaces it after the reaction time; with no replacement no scan runs.
+- A stimulus that leaves before the reaction is due is dropped, and its return starts a new reaction time.
+- Fallback: an enemy removed from the index is recovered on the 60-frame phase frame, 1 to 60 frames after the order.
+  A reaction pending on the phase frame suppresses the fallback scan. A scan that finds nothing repeats once per
+  reaction time: 5 scans in 30 frames at offset 5.
+- Without enemies a unit runs the command scan and then one fallback scan per 60 frames.
+- Save and load: the index is rebuilt (entries equal live objects, per-object bytes equal at restore), the schedule
+  is kept (one fallback per 60 frames in both runs), an engaged unit reacquires after its reaction time, a pending
+  reaction survives a checkpoint (both runs acquire on the same pass), and the fallback still recovers a missed event.
+- Same-seed fixtures produce identical target sequences.
+
+### Validation at `041b255f1`
+
+| Command or log | Result |
+|---|---|
+| `Panopticon.Simulation.Tests`, Release, `Category!=Interactive` (`final-simulation-tests.log`) | 4784 passed, 9 failed, 11 skipped |
+| Failing tests | Exactly TF-01 to TF-09 in `test/known-failures.json` |
+| `Panopticon.Tools.ReplaySketch.Tests`, Release, `Category!=Interactive` (`final-replaysketch-tests.log`) | 540 passed, 0 failed |
+| Targeted: AttackMoveAwareness, AttackMoveAwarenessSaveLoad, CheckpointCoverage, PermanentIdleSleep filter | 35 passed, 0 failed |
+| Targeted: Interactive `AttackMove_AcquiresAfterItsReactionTime_AndReacquiresWithoutNewOrders` | 1 passed, 0 failed |
+| `dotnet format --verify-no-changes` on the three touched projects, and `scripts/check_brace_newline.py .` | Exit 0 for each |
+| MCP `start_test_run` | `20261221T193443Z-041b255f` at `041b255f1`: 7208 passed, 9 failed, 13 skipped, no new failures |
+
+Verification of the numbers in this section:
+
+```sh
+python3 -I ~/log/wp1235/verify-doc.py
+```
+
+### Findings and remaining options
+
+- Fire spread is closer to A but not within it: casualties 17% and distinct targets 31% below A at frame 305. The
+  modulus is capped at 10 by the decision; a longer first acquisition after an order would need a new decision.
+- The first engagement cycle after a mass order is still tighter than under A (per-run max 8.2 s against 4.2 s at
+  10k) because every unit with an enemy in range reacts within ten frames instead of sixty. Phasing the first
+  acquisition over the 60-frame phase would restore A's spread at the cost of up to 59 frames of latency.
+- Weapon logic is 61% to 70% of thread time in both builds. Per-shot cost, not acquisition, now bounds the
+  attack-move frame.
