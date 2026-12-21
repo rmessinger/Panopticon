@@ -4,6 +4,7 @@ using System.Diagnostics;
 using ImGuiNET;
 using Panopticon;
 using Panopticon.Content;
+using Panopticon.DataStructures;
 using Panopticon.Logic.Map;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
@@ -15,6 +16,9 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
 {
     private readonly IGame _game;
     private readonly ObjectDefinitionLookupTable _objectDefinitionLookupTable;
+
+    /// <summary>Coarse enemy-position index for attack-move awareness. Not persisted: object creation, movement and ownership rebuild it.</summary>
+    internal AttackAwarenessGrid AttackAwareness { get; private set; }
 
     private readonly List<GameObject> _objects = new();
     private readonly List<GameObject> _objectsForLogicTick = new();
@@ -154,6 +158,9 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
             _game.Scene3D.Radar?.AddGameObject(gameObject);
         }
 
+        AttackAwareness ??= new AttackAwarenessGrid((_game.Scene3D?.Quadtree as Quadtree<GameObject>)?.Bounds ?? AttackAwarenessGrid.DefaultBounds);
+        AttackAwareness.Register(gameObject);
+
         _game.PartitionCellManager?.OnObjectAdded(gameObject);
 
         gameObject.Owner?.AddOwnedObject(gameObject);
@@ -222,6 +229,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
         }
 
         _game.Scene3D?.Quadtree.Remove(gameObject);
+        AttackAwareness?.Unregister(gameObject);
         _game.Scene3D?.Radar.RemoveGameObject(gameObject);
         gameObject.PartitionObject?.Remove();
 
@@ -297,6 +305,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
     public void Reset()
     {
         DestroyAllObjectsNow();
+        AttackAwareness = null;
 
         NextObjectId = 1;
     }

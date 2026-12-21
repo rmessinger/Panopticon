@@ -38,15 +38,16 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
 
     private Vector3? _targetDirection;
     private bool _ignoreWeaponTargetForMovement;
-    internal const uint AttackMoveSearchIntervalFrames = 10;
-
-    /// <summary>Full weapon-range scans occur on frames congruent to the ObjectId phase modulo this interval.</summary>
+    /// <summary>Fallback full-range scans run on frames congruent to the ObjectId phase modulo this interval.</summary>
     internal const uint AttackMoveFarIntervalFrames = 60;
 
-    /// <summary>Radius of the repeat scans between full-range opportunities.</summary>
+    /// <summary>Radius of the scan run on the frame an attack-move order is received.</summary>
     internal const float AttackMoveNearRange = 300f;
     private readonly Predicate<GameObject> _attackMoveCandidateFilter;
-    private uint _nextAttackMoveSearchFrame;
+    private bool _attackMoveCommandScanPending;
+
+    /// <summary>Scans triggered per source since construction; sampling counters for tests and the soldier-cost probe.</summary>
+    internal (int Command, int Awareness, int Fallback) AttackMoveScans { get; private set; }
 
     private uint _priorWaypointId;
     private uint _currentWaypointId;
@@ -346,7 +347,7 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
     {
         // Aircraft retain their specialized taxi, takeoff, and attack movement.
         _isAttackPath = enabled && this is not JetAIUpdate;
-        _nextAttackMoveSearchFrame = 0;
+        _attackMoveCommandScanPending = _isAttackPath;
         _ignoreWeaponTargetForMovement = !enabled;
     }
 
@@ -377,29 +378,56 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
             return;
         }
 
-        var frame = GameEngine.GameLogic.CurrentFrame.Value;
-        if (frame < _nextAttackMoveSearchFrame)
-        {
-            return;
-        }
-
-        // Align repeat scans to a stable per-object phase instead of synchronizing the army.
-        var phase = GameObject.Id.Index % AttackMoveSearchIntervalFrames;
-        _nextAttackMoveSearchFrame = frame + AttackMoveSearchIntervalFrames
-            - (frame + AttackMoveSearchIntervalFrames - phase) % AttackMoveSearchIntervalFrames;
-
         if (GameObject.Owner?.Enemies == null)
         {
             return;
         }
 
-        // Full-range phases are a subset of the 10-frame phase because 60 is a multiple of 10. A full
-        // scan therefore replaces the near scan due on that frame and never adds a second query.
-        var fullRange = frame % AttackMoveFarIntervalFrames == GameObject.Id.Index % AttackMoveFarIntervalFrames;
-        var searchRange = fullRange
-            ? weapon.Template.AttackRange
-            : MathF.Min(AttackMoveNearRange, weapon.Template.AttackRange);
-        SearchAttackMoveTarget(weapon, searchRange);
+        // At most one scan per call: the order's near scan, then an awareness hit, then the phase fallback.
+        var scans = AttackMoveScans;
+        if (_attackMoveCommandScanPending)
+        {
+            _attackMoveCommandScanPending = false;
+            SearchAttackMoveTarget(weapon, MathF.Min(AttackMoveNearRange, weapon.Template.AttackRange));
+            AttackMoveScans = (scans.Command + 1, scans.Awareness, scans.Fallback);
+            return;
+        }
+
+        if (IsEnemyInAwareness(weapon))
+        {
+            SearchAttackMoveTarget(weapon, weapon.Template.AttackRange);
+            AttackMoveScans = (scans.Command, scans.Awareness + 1, scans.Fallback);
+            return;
+        }
+
+        var frame = GameEngine.GameLogic.CurrentFrame.Value;
+        if (frame % AttackMoveFarIntervalFrames == GameObject.Id.Index % AttackMoveFarIntervalFrames)
+        {
+            SearchAttackMoveTarget(weapon, weapon.Template.AttackRange);
+            AttackMoveScans = (scans.Command, scans.Awareness, scans.Fallback + 1);
+        }
+    }
+
+    /// <summary>
+    /// Asks the awareness grid whether an attackable enemy is within weapon range. Returns false when the grid
+    /// is unavailable or the owner has no enemies, so the caller falls back to the phase scan.
+    /// </summary>
+    private bool IsEnemyInAwareness(Weapon weapon)
+    {
+        var grid = GameEngine.GameLogic.AttackAwareness;
+        if (grid == null)
+        {
+            return false;
+        }
+
+        var enemyMask = AttackAwarenessGrid.EnemyMaskOf(GameObject.Owner);
+        if (enemyMask == 0)
+        {
+            return false;
+        }
+
+        var query = new AwarenessTargetQuery(this, weapon);
+        return grid.AnyEnemyInRange(GameObject.Translation, weapon.Template.AttackRange, enemyMask, ref query);
     }
 
     /// <summary>
@@ -441,6 +469,11 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         && candidate.Owner != null
         && GameObject.Owner?.Enemies.Contains(candidate.Owner) == true
         && GameObject.CurrentWeapon.Template.AntiMask.CanAttackObject(candidate);
+
+    private readonly struct AwarenessTargetQuery(AIUpdate ai, Weapon weapon) : AttackAwarenessGrid.IQuery
+    {
+        public bool Accept(GameObject candidate) => ai.IsAttackMoveCandidate(candidate) && weapon.IsObjectInRange(candidate);
+    }
 
     internal void FollowWaypoints(IEnumerable<Vector3> waypoints)
     {

@@ -227,7 +227,21 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
     {
         _objectMoved = true;
         PartitionObject?.SetDirty();
+        AwarenessGrid?.Move(this);
     }
+
+    private int _awarenessCellIndex = -1;
+
+    /// <summary>Cell held in <see cref="AwarenessGrid"/>; -1 when unregistered. Not persisted.</summary>
+    internal int AwarenessCellIndex
+    {
+        get => _awarenessCellIndex;
+        set => _awarenessCellIndex = value;
+    }
+
+    internal int AwarenessSlot { get; set; }
+
+    internal AttackAwarenessGrid AwarenessGrid { get; set; }
 
     // Doing this with a field and a property instead of an auto-property allows us to have a read-only public interface,
     // while simultaneously supporting fast (non-allocating) iteration when accessing the list within the class.
@@ -272,6 +286,11 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
                 //{
                 //    _gameEngine.Radar.RemoveGameObject(this);
                 //}
+                AwarenessGrid?.Unregister(this);
+            }
+            else if (AwarenessCellIndex < 0)
+            {
+                _gameEngine?.GameLogic?.AttackAwareness?.Register(this);
             }
         }
     }
@@ -327,6 +346,7 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
             var wasTracked = oldOwner != null && oldOwner.OwnedObjects.Contains(this);
 
             _owner = value;
+            AwarenessGrid?.SetOwner(this, value);
 
             if (wasTracked)
             {
