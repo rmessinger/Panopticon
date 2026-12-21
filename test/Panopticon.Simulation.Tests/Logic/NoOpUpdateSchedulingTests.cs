@@ -170,7 +170,7 @@ public sealed class NoOpUpdateSchedulingTests : MockedGameTest
     }
 
     [Fact]
-    public void IdleHelpers_WakeEveryFrame_IncludingDisabledParent()
+    public void IdleHelpers_SleepForever_AfterFirstPass_IncludingDisabledParent()
     {
         var game = ZeroHour;
         var logic = game.GameLogic;
@@ -180,12 +180,20 @@ public sealed class NoOpUpdateSchedulingTests : MockedGameTest
 
         obj.SetDisabled(DisabledType.Held);
 
+        // Created objects first wake at frame 1: run through it, so the first pass parks the helpers.
+        logic.Update();
+        logic.Update();
+        foreach (var helper in helpers)
+        {
+            Assert.Equal(UpdateSleepTime.SleepForever, helper.NextCallFrame.Value);
+        }
+
         for (var step = 0; step < 6; step++)
         {
             logic.Update();
             foreach (var helper in helpers)
             {
-                Assert.Equal(logic.CurrentFrame, helper.NextCallFrame);
+                Assert.Equal(UpdateSleepTime.SleepForever, helper.NextCallFrame.Value);
             }
         }
 
@@ -212,7 +220,7 @@ public sealed class NoOpUpdateSchedulingTests : MockedGameTest
     }
 
     [Fact]
-    public void IdleHelpers_PastLoadedWakeFrame_RunsOnNextUpdate()
+    public void IdleHelpers_PastLoadedWakeFrame_RunsOnceThenParks()
     {
         var logic = ZeroHour.GameLogic;
         var obj = logic.CreateObject(new ObjectDefinition("Shooter"), null!);
@@ -229,11 +237,18 @@ public sealed class NoOpUpdateSchedulingTests : MockedGameTest
         }
 
         InvokeRemake(logic);
-        logic.Update();
 
+        // The stale wake runs once on the next update, then the helper parks again.
+        logic.Update();
         foreach (var helper in helpers)
         {
-            Assert.Equal(logic.CurrentFrame, helper.NextCallFrame);
+            Assert.Equal(UpdateSleepTime.SleepForever, helper.NextCallFrame.Value);
+        }
+
+        logic.Update();
+        foreach (var helper in helpers)
+        {
+            Assert.Equal(UpdateSleepTime.SleepForever, helper.NextCallFrame.Value);
         }
     }
 

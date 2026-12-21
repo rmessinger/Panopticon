@@ -8,6 +8,8 @@ internal abstract class ObjectHelperModule : UpdateModule
 
     internal override bool IsPureIdleNoOp => true;
 
+    internal override UpdateSleepTime IdleWakeDelay => UpdateSleepTime.Forever;
+
     internal override void Load(StatePersister reader)
     {
         reader.PersistVersion(1);
