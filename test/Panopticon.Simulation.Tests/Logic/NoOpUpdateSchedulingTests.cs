@@ -143,22 +143,30 @@ public sealed class NoOpUpdateSchedulingTests : MockedGameTest
     }
 
     [Fact]
-    public void IdleMarker_OverriddenOnlyByIdleHelperBases()
+    public void IdleMarker_OverriddenOnlyByAccountedTypes()
     {
         var getter = typeof(UpdateModule).GetProperty("IsPureIdleNoOp", BindingFlags.NonPublic | BindingFlags.Instance)!.GetGetMethod(true)!;
-        var allowed = new HashSet<Type> { typeof(UpdateModule), typeof(ObjectHelperModule), typeof(ObjectFiringTrackerHelper) };
+        var expected = new HashSet<Type>
+        {
+            typeof(ObjectHelperModule),
+            typeof(ObjectFiringTrackerHelper),
+            typeof(CommandButtonHuntUpdate),
+            typeof(PoisonedBehavior),
+            typeof(SpecialAbilityUpdate),
+            typeof(SlowDeathBehavior),
+            typeof(ProductionUpdate),
+        };
 
         var overriders = typeof(UpdateModule).Assembly.GetTypes()
             .Where(t => t.IsSubclassOf(typeof(UpdateModule)))
             .Select(t => t.GetProperty("IsPureIdleNoOp", BindingFlags.NonPublic | BindingFlags.Instance)!.GetGetMethod(true)!.DeclaringType!)
             .Where(declaring => declaring != typeof(UpdateModule))
             .Distinct()
-            .ToList();
+            .ToHashSet();
 
         Assert.NotNull(getter);
-        Assert.Contains(typeof(ObjectHelperModule), overriders);
-        Assert.Contains(typeof(ObjectFiringTrackerHelper), overriders);
-        Assert.All(overriders, t => Assert.Contains(t, allowed));
+        Assert.True(expected.SetEquals(overriders),
+            $"marker overrides differ: unexpected [{string.Join(", ", overriders.Except(expected).Select(t => t.Name))}], missing [{string.Join(", ", expected.Except(overriders).Select(t => t.Name))}]");
     }
 
     [Fact]

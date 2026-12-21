@@ -109,6 +109,9 @@ public class SlowDeathBehavior : UpdateModule, IDieModule
         // TODO: Weapon
     }
 
+    // Exact type only: Jet and Helicopter subtypes have their own Update() states.
+    internal override bool IsPureIdleNoOp => GetType() == typeof(SlowDeathBehavior) && !_isDying;
+
     public override UpdateSleepTime Update()
     {
         if (!_isDying)
