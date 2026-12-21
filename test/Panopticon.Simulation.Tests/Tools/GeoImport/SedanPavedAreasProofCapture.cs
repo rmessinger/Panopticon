@@ -68,7 +68,27 @@ internal static partial class SedanPavedAreasProofFlow
 
     internal static string TopDownName(string id) => "topdown-" + id;
 
-    internal sealed record CameraShot(string Name, float Height, float? Pitch, Vector2 LookAt, string[]? TopDownOverlays = null, bool MinorAxisUp = false, bool EdgeJudged = false);
+    private static readonly CameraShot WestBlockExactShot = new("west-block-exact", 300f, null, new Vector2(140f, 2900f), null, false, false, true);
+    private static readonly CameraShot WestRowShot = new("west-row", 450f, null, new Vector2(150f, 1230f), null, false, false, true);
+
+    /// <summary>The overlay-fill shots of the WP1249 gate: two controls with the old gates, then the two judged west shots.</summary>
+    internal static IReadOnlyList<CameraShot> BuildFillShots() =>
+        [ParkingCloseupShot, AerialShot, WestBlockExactShot, WestRowShot];
+
+    /// <summary>Overlay pixels of one shot and how the road and water masks remove them from the fill denominator.</summary>
+    /// <summary>FillDenominator and FillNumerator are overlay pixels off water and those filled by the roads-hidden pair.</summary>
+    internal sealed record OverlayBreakdown(long Overlay, long OnRoad, long OnWater, long Eligible, long WaterFrame, long FillDenominator, long FillNumerator);
+
+    internal sealed record FillShotResult(string Name, float Height, Vector2 LookAt, string OnFrame, ShotMetrics Metrics, IReadOnlyList<string> Failures, OverlayBreakdown Breakdown, bool LocalFillJudged, int WaterMinimumDelta);
+
+    /// <summary>Judged shots use the high water threshold; controls keep the channel-delta rule of the installed proof.</summary>
+    private static int WaterThreshold(CameraShot shot) => shot.LocalFillJudged ? WaterMaskMinimumDelta : ChangedChannelDelta;
+
+    /// <summary>
+    /// A camera shot. <see cref="LocalFillJudged"/> enables gates D and E and the high-threshold water footprint;
+    /// the other shots keep the old gates.
+    /// </summary>
+    internal sealed record CameraShot(string Name, float Height, float? Pitch, Vector2 LookAt, string[]? TopDownOverlays = null, bool MinorAxisUp = false, bool EdgeJudged = false, bool LocalFillJudged = false);
 
     internal sealed record CaptureInputs(
         IReadOnlyList<TerrainOverlay> Overlays,
@@ -1054,6 +1074,211 @@ internal static partial class SedanPavedAreasProofFlow
             args.RenderList.Opaque.RenderItems.Clear();
             args.RenderList.Shadow.RenderItems.Clear();
         }
+    }
+
+    /// <summary>
+    /// WP1249 entry. Captures the fill shots of an already-built paved-off and paved-on package pair and runs the
+    /// per-shot pixel gates. Writes only into the fresh run directory. Skips the noise, repeatability and
+    /// building passes of <see cref="CaptureInstalled"/>.
+    /// </summary>
+    internal static void RunOverlayFillProof()
+    {
+        var run = Environment.GetEnvironmentVariable(SedanOverlayFillProofFactAttribute.OutputVariable)!.Trim();
+        Assert.False(Directory.Exists(run) && Directory.EnumerateFileSystemEntries(run).Any(), $"Refusing to reuse a non-empty run directory: {run}");
+        var receipts = Path.Combine(run, "receipts");
+        Directory.CreateDirectory(receipts);
+        Directory.CreateDirectory(Path.Combine(run, "frames"));
+
+        var packages = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["paved-off"] = Path.Combine(SedanOverlayFillProofFactAttribute.PackagesRoot, "package-paved-off"),
+            ["paved-on"] = Path.Combine(SedanOverlayFillProofFactAttribute.PackagesRoot, "package-paved-on"),
+        };
+        var geo = ReadGeo(Path.Combine(packages["paved-on"], "manifest.json"));
+        var overlays = new PackageReader(packages["paved-on"]).Read().TerrainOverlays?.Overlays
+            ?? throw new InvalidDataException("paved-on package carries no terrain overlays.");
+        var results = CaptureOverlayFill(run, packages, overlays, geo, BuildFillShots());
+        var failures = results.SelectMany(result => result.Failures).ToArray();
+
+        WriteJson(Path.Combine(receipts, "overlay-fill.json"), new
+        {
+            version = 1,
+            packages = new { off = Path.GetFullPath(packages["paved-off"]), on = Path.GetFullPath(packages["paved-on"]) },
+            gates = new
+            {
+                minimumFillShare = MinimumFillShare,
+                minimumLotFillPixels = MinimumLotFillPixels,
+                minimumLotFillShare = MinimumLotFillShare,
+                localBlockPixels = LocalBlockPixels,
+                minimumBlockCoverage = MinimumBlockCoverage,
+                minimumBlockChangedShare = MinimumBlockChangedShare,
+                maximumFailingBlockShare = MaximumFailingBlockShare,
+            },
+            shots = results.Select(result => new
+            {
+                shot = result.Name,
+                height = result.Height,
+                lookAt = new[] { result.LookAt.X, result.LookAt.Y },
+                onFrame = Path.GetFullPath(result.OnFrame),
+                overlayMaskPixels = result.Metrics.OverlayMaskPixels,
+                fillShare = result.Metrics.FillShare,
+                lotFillMin = result.Metrics.LotFillMin,
+                lotFillMinId = result.Metrics.LotFillMinId,
+                localBlocksEvaluated = result.Metrics.LocalBlocksEvaluated,
+                localBlocksFailed = result.Metrics.LocalBlocksFailed,
+                localFailingShare = result.Metrics.LocalBlocksEvaluated == 0 ? 0d : (double)result.Metrics.LocalBlocksFailed / result.Metrics.LocalBlocksEvaluated,
+                containment = result.Metrics.OnMaskShare,
+                localFillJudged = result.LocalFillJudged,
+                waterMinimumDelta = result.WaterMinimumDelta,
+                lotFills = result.Metrics.LotFills.Select(lot => new { id = lot.Id, eligiblePixels = lot.EligiblePixels, fill = lot.Fill }),
+                breakdown = new
+                {
+                    overlayPixels = result.Breakdown.Overlay,
+                    onRoad = result.Breakdown.OnRoad,
+                    onWater = result.Breakdown.OnWater,
+                    eligible = result.Breakdown.Eligible,
+                    waterFramePixels = result.Breakdown.WaterFrame,
+                },
+                roadsHiddenFill = new
+                {
+                    denominator = result.Breakdown.FillDenominator,
+                    filled = result.Breakdown.FillNumerator,
+                    share = result.Breakdown.FillDenominator == 0 ? 0d : (double)result.Breakdown.FillNumerator / result.Breakdown.FillDenominator,
+                    changedChannelDelta = result.LocalFillJudged ? FillChangedChannelDelta : (int?)null,
+                },
+                failures = result.Failures,
+                passed = result.Failures.Count == 0,
+            }),
+            passed = failures.Length == 0,
+        });
+        Assert.True(failures.Length == 0,
+            "Overlay fill gates failed:" + Environment.NewLine + string.Join(Environment.NewLine, failures));
+    }
+
+    private static IReadOnlyList<FillShotResult> CaptureOverlayFill(
+        string run, IReadOnlyDictionary<string, string> packages, IReadOnlyList<TerrainOverlay> overlays, Geo geo, IReadOnlyList<CameraShot> shots)
+    {
+        var frames = Path.Combine(run, "frames");
+        var user = Path.Combine(run, "user");
+        Directory.CreateDirectory(user);
+        var overlayById = overlays.ToDictionary(overlay => overlay.Id, StringComparer.Ordinal);
+        using var game = new Game(
+            InstalledFilesTestData.GetInstallation(SageGame.CncGenerals),
+            preferredBackend: null,
+            new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = user },
+            window: null);
+        var gate = new BuildingGate();
+
+        // Off pass: no overlays rendered, then the normal, bare and hidden-geometry frames of every shot.
+        LoadPackage(game, gate, packages["paved-off"]);
+        var offRuntime = Prime(game);
+        Assert.True(offRuntime.RenderedCount == 0, $"paved-off: RenderedTerrainOverlayCount {offRuntime.RenderedCount}, expected 0.");
+        var offPairs = new Dictionary<string, ShotPair>(StringComparer.Ordinal);
+        var offSeeds = new Dictionary<string, MaskSeed>(StringComparer.Ordinal);
+        foreach (var shot in shots)
+        {
+            var pair = CapturePair(game, shot, frames, "off", overlayById, gate);
+            var roadsHidden = Shoot(game, shot, Path.Combine(frames, $"{shot.Name}-bare-off-roads-hidden.png"), CaptureMode.BareRoadsHidden, overlayById, gate);
+            var waterHidden = Shoot(game, shot, Path.Combine(frames, $"{shot.Name}-bare-off-water-hidden.png"), CaptureMode.BareWaterHidden, overlayById, gate);
+            offPairs[shot.Name] = pair;
+            var roadRaw = DiffMask(pair.Bare.Pixels, roadsHidden.Pixels);
+            var waterRaw = DiffMaskAtLeast(pair.Bare.Pixels, waterHidden.Pixels, WaterThreshold(shot));
+            var water = Dilate(waterRaw, WaterMaskDilationPixels);
+            var roadOff = Subtract(roadRaw, water, out _);
+            offSeeds[shot.Name] = new MaskSeed(roadOff, water, CountAnd(roadRaw, water), CountOf(waterRaw), roadsHidden, waterHidden);
+        }
+
+        // On pass: every overlay rendered, then each shot is analysed while its camera is set.
+        LoadPackage(game, gate, packages["paved-on"]);
+        var onRuntime = Prime(game);
+        Assert.True(onRuntime.RenderedCount == overlays.Count, $"paved-on: RenderedTerrainOverlayCount {onRuntime.RenderedCount}, expected {overlays.Count}.");
+        var runtimeOverlays = RuntimeBridge.MaterializeTerrainOverlays(new TerrainOverlayLayerSet(overlays))!.Overlays
+            .ToDictionary(overlay => overlay.Id, StringComparer.Ordinal);
+        var meshes = overlays.ToDictionary(
+            overlay => overlay.Id,
+            overlay => TerrainOverlayMesher.Build(game.Scene3D.Terrain.HeightMap, runtimeOverlays[overlay.Id]),
+            StringComparer.Ordinal);
+        var results = new List<FillShotResult>();
+        foreach (var shot in shots)
+        {
+            var onPair = CapturePair(game, shot, frames, "on", overlayById, gate);
+            var onRoadsHidden = Shoot(game, shot, Path.Combine(frames, $"{shot.Name}-bare-on-roads-hidden.png"), CaptureMode.BareRoadsHidden, overlayById, gate);
+            var off = offPairs[shot.Name];
+            var seed = offSeeds[shot.Name];
+            var roadOn = Subtract(DiffMask(onPair.Bare.Pixels, onRoadsHidden.Pixels), seed.Water, out _);
+            // Judged fill: the two roads-hidden frames, which carry no roads, trees or buildings.
+            var filled = shot.LocalFillJudged
+                ? DiffMaskAtLeast(seed.RoadsHidden.Pixels, onRoadsHidden.Pixels, FillChangedChannelDelta)
+                : null;
+            var analysis = AnalyseShot(
+                game,
+                shot,
+                new ShotCaptures(off.Normal, off.Bare, onPair.Normal, onPair.Bare),
+                overlays,
+                meshes,
+                new ShotMasks(seed.RoadOff, roadOn, seed.Water, filled),
+                geo.MetersPerGameUnit,
+                Path.Combine(frames, $"{shot.Name}-gate-masks.png"),
+                shot.EdgeJudged);
+            // Diagnostic breakdown of the overlay mask: how many overlay pixels the road and water masks take away.
+            var overlayMask = OverlayMask(game.Scene3D.Camera, meshes.Values);
+            SaveMask(Path.Combine(frames, $"{shot.Name}-overlay-mask.png"), overlayMask);
+            long overlayPixels = 0;
+            long onRoad = 0;
+            long onWater = 0;
+            long eligible = 0;
+            long waterFrame = 0;
+            for (var pixel = 0; pixel < overlayMask.Length; pixel++)
+            {
+                if (seed.Water[pixel])
+                {
+                    waterFrame++;
+                }
+
+                if (!overlayMask[pixel])
+                {
+                    continue;
+                }
+
+                overlayPixels++;
+                if (roadOn[pixel])
+                {
+                    onRoad++;
+                }
+
+                if (seed.Water[pixel])
+                {
+                    onWater++;
+                }
+
+                if (!roadOn[pixel] && !seed.Water[pixel])
+                {
+                    eligible++;
+                }
+            }
+
+            // Roads-hidden fill aggregate over overlay pixels off water: the denominator is the overlay minus water.
+            long fillDenominator = 0;
+            long fillNumerator = 0;
+            for (var pixel = 0; pixel < overlayMask.Length; pixel++)
+            {
+                if (!overlayMask[pixel] || seed.Water[pixel])
+                {
+                    continue;
+                }
+
+                fillDenominator++;
+                if (filled is not null && filled[pixel])
+                {
+                    fillNumerator++;
+                }
+            }
+
+            var breakdown = new OverlayBreakdown(overlayPixels, onRoad, onWater, eligible, waterFrame, fillDenominator, fillNumerator);
+            results.Add(new FillShotResult(shot.Name, shot.Height, shot.LookAt, onPair.Normal.Path, analysis.Metrics, analysis.Failures, breakdown, shot.LocalFillJudged, WaterThreshold(shot)));
+        }
+
+        return results;
     }
 
     private static void LoadPackage(Game game, BuildingGate gate, string package)
