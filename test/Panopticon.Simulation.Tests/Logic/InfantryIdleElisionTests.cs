@@ -129,7 +129,7 @@ public sealed class InfantryIdleElisionTests : MockedGameTest
             foreach (var module in modules)
             {
                 Assert.True(module.IndexInLogic >= 0);
-                if (module is SlowDeathBehavior or ProductionUpdate)
+                if (module is ProductionUpdate)
                 {
                     Assert.Equal(ZeroHour.GameLogic.CurrentFrame, module.NextCallFrame);
                 }

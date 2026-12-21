@@ -67,15 +67,15 @@ public sealed class PermanentIdleSleepTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void DynamicMarkers_SlowDeathAndProduction_WakeEveryFrame()
+    public void DynamicMarkers_Production_WakeEveryFrame()
     {
         using var game = StartGame();
         var logic = game.GameLogic;
         var obj = CreateStaticAndDynamicInfantry(game);
         var dynamic = obj.BehaviorModules.OfType<UpdateModule>()
-            .Where(m => m is SlowDeathBehavior || m is ProductionUpdate)
+            .Where(m => m is ProductionUpdate)
             .ToList();
-        Assert.Equal(2, dynamic.Count);
+        Assert.Single(dynamic);
 
         RunThroughCreationWake(logic, obj.BehaviorModules.OfType<UpdateModule>().ToList());
         for (var step = 0; step < 5; step++)
@@ -117,7 +117,6 @@ public sealed class PermanentIdleSleepTests
         }
 
         Assert.Contains(records, r => r.Static);
-        Assert.Contains(records, r => !r.Static);
         Assert.All(records.Where(r => r.Static), r => Assert.Equal(UpdateSleepTime.SleepForever, r.Wake));
 
         var bytes = Save(game);
@@ -334,6 +333,7 @@ public sealed class PermanentIdleSleepTests
             CommandButtonHuntUpdate => true,
             PoisonedBehavior => true,
             SpecialAbilityUpdate special => special.GetType() == typeof(SpecialAbilityUpdate),
+            SlowDeathBehavior slowDeath => slowDeath.GetType() == typeof(SlowDeathBehavior),
             _ => false,
         };
     }

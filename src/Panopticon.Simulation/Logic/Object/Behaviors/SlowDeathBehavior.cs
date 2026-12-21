@@ -74,6 +74,9 @@ public class SlowDeathBehavior : UpdateModule, IDieModule
         // TODO: Decay
         // TODO: Fling
 
+        // Wakes a parked module for the next logic tick. Times above are absolute, so the per-frame Update() adds no drift.
+        SetWakeFrame(UpdateSleepTime.None);
+
         ExecutePhaseActions(SlowDeathPhase.Initial);
     }
 
@@ -111,6 +114,9 @@ public class SlowDeathBehavior : UpdateModule, IDieModule
 
     // Exact type only: Jet and Helicopter subtypes have their own Update() states.
     internal override bool IsPureIdleNoOp => GetType() == typeof(SlowDeathBehavior) && !_isDying;
+
+    // OnDie wakes the parked module for the next logic tick.
+    internal override UpdateSleepTime IdleWakeDelay => UpdateSleepTime.Forever;
 
     public override UpdateSleepTime Update()
     {
