@@ -6,6 +6,8 @@ internal abstract class ObjectHelperModule : UpdateModule
     {
     }
 
+    internal override bool IsPureIdleNoOp => true;
+
     internal override void Load(StatePersister reader)
     {
         reader.PersistVersion(1);

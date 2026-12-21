@@ -11,6 +11,8 @@ internal sealed class ObjectFiringTrackerHelper : UpdateModule
     {
     }
 
+    internal override bool IsPureIdleNoOp => true;
+
     public override UpdateSleepTime Update()
     {
         // TODO(Port): Use correct value.
