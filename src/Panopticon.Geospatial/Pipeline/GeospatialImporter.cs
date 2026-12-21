@@ -90,7 +90,7 @@ public static class GeospatialImporter
                 return ImportRunOutcome.Failed;
             }
 
-            var plan = ImportGenerationPlan.Create(sources, diagnostics, options.Limits, cancellationToken);
+            var plan = ImportGenerationPlan.Create(sources, diagnostics, options.Limits, cancellationToken, options.EdgeExtension);
 
             if (plan is null)
             {

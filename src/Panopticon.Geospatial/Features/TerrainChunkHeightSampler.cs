@@ -8,9 +8,10 @@ namespace Panopticon.Geospatial.Features;
 /// <summary>
 /// Bilinear terrain height sampler over generated chunks (B4b deep dive section 5.1a).
 /// Each query resolves at most one chunk through the lazy resolver, so callers may stage
-/// a bounded chunk cache instead of holding every chunk; the chunk-count constructor also
-/// serves payload readers that have counts but no grid. The map rectangle is closed: the
-/// east and north edges sample inclusively.
+/// a bounded chunk cache instead of holding every chunk; the chunk-count constructor keeps
+/// the chunk-rounded edges, and the lattice-aware constructor serves payload readers that
+/// carry actual dimensions. The map rectangle is closed: the east and north edges sample
+/// inclusively.
 /// </summary>
 public sealed class TerrainChunkHeightSampler : ITerrainHeightSampler
 {
@@ -27,16 +28,36 @@ public sealed class TerrainChunkHeightSampler : ITerrainHeightSampler
     public TerrainChunkHeightSampler(LocalMapGrid grid, Func<int, int, TerrainChunk?> resolver)
     {
         ArgumentNullException.ThrowIfNull(grid);
-        _resolver = Validate(grid.ChunksX, grid.ChunksY, resolver, out _maxSampleX, out _maxSampleY);
-        _widthGameUnits = grid.ChunksX * (double)ChunkLayout.ChunkSpanGameUnits;
-        _heightGameUnits = grid.ChunksY * (double)ChunkLayout.ChunkSpanGameUnits;
+        _resolver = Validate(grid.ChunksX, grid.ChunksY, grid.LatticeWidth, grid.LatticeHeight, resolver, out _maxSampleX, out _maxSampleY);
+        _widthGameUnits = (grid.LatticeWidth - 1) * (double)ChunkLayout.SampleSpacingGameUnits;
+        _heightGameUnits = (grid.LatticeHeight - 1) * (double)ChunkLayout.SampleSpacingGameUnits;
     }
 
     public TerrainChunkHeightSampler(int chunksX, int chunksY, Func<int, int, TerrainChunk?> resolver)
     {
-        _resolver = Validate(chunksX, chunksY, resolver, out _maxSampleX, out _maxSampleY);
+        ValidateCounts(chunksX, chunksY);
+        var latticeWidth = checked((chunksX * ChunkLayout.IntervalsPerChunk) + 1);
+        var latticeHeight = checked((chunksY * ChunkLayout.IntervalsPerChunk) + 1);
+        _resolver = Validate(chunksX, chunksY, latticeWidth, latticeHeight, resolver, out _maxSampleX, out _maxSampleY);
         _widthGameUnits = chunksX * (double)ChunkLayout.ChunkSpanGameUnits;
         _heightGameUnits = chunksY * (double)ChunkLayout.ChunkSpanGameUnits;
+    }
+
+    /// <summary>
+    /// Lattice-aware constructor for payload readers whose grid carries actual dimensions:
+    /// the far edge stops at the lattice dimension minus one interval, not at the
+    /// chunk-padded edge.
+    /// </summary>
+    public TerrainChunkHeightSampler(
+        int chunksX,
+        int chunksY,
+        int latticeWidth,
+        int latticeHeight,
+        Func<int, int, TerrainChunk?> resolver)
+    {
+        _resolver = Validate(chunksX, chunksY, latticeWidth, latticeHeight, resolver, out _maxSampleX, out _maxSampleY);
+        _widthGameUnits = (latticeWidth - 1) * (double)ChunkLayout.SampleSpacingGameUnits;
+        _heightGameUnits = (latticeHeight - 1) * (double)ChunkLayout.SampleSpacingGameUnits;
     }
 
     public bool TrySample(double gameX, double gameY, out double gameZ)
@@ -104,11 +125,23 @@ public sealed class TerrainChunkHeightSampler : ITerrainHeightSampler
     private static Func<int, int, TerrainChunk?> Validate(
         int chunksX,
         int chunksY,
+        int latticeWidth,
+        int latticeHeight,
         Func<int, int, TerrainChunk?>? resolver,
         out int maxSampleX,
         out int maxSampleY)
     {
         ArgumentNullException.ThrowIfNull(resolver);
+        ValidateCounts(chunksX, chunksY);
+        ValidateLatticeDimension(latticeWidth, chunksX);
+        ValidateLatticeDimension(latticeHeight, chunksY);
+        maxSampleX = latticeWidth - 1;
+        maxSampleY = latticeHeight - 1;
+        return resolver;
+    }
+
+    private static void ValidateCounts(int chunksX, int chunksY)
+    {
         ArgumentOutOfRangeException.ThrowIfLessThan(chunksX, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(chunksY, 1);
 
@@ -122,9 +155,19 @@ public sealed class TerrainChunkHeightSampler : ITerrainHeightSampler
                 $"{chunksX.ToString(CultureInfo.InvariantCulture)} x {chunksY.ToString(CultureInfo.InvariantCulture)}",
                 "The chunk counts overflow the int32 lattice index range.");
         }
+    }
 
-        maxSampleX = checked(chunksX * ChunkLayout.IntervalsPerChunk);
-        maxSampleY = checked(chunksY * ChunkLayout.IntervalsPerChunk);
-        return resolver;
+    private static void ValidateLatticeDimension(int latticeDimension, int chunks)
+    {
+        var minimum = ((chunks - 1) * ChunkLayout.IntervalsPerChunk) + 2;
+        var maximum = (chunks * ChunkLayout.IntervalsPerChunk) + 1;
+
+        if (latticeDimension < minimum || latticeDimension > maximum)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(latticeDimension),
+                latticeDimension,
+                $"The lattice dimension must cover the {chunks.ToString(CultureInfo.InvariantCulture)}-chunk axis minimally: between {minimum.ToString(CultureInfo.InvariantCulture)} and {maximum.ToString(CultureInfo.InvariantCulture)} sample points; found {latticeDimension.ToString(CultureInfo.InvariantCulture)}.");
+        }
     }
 }

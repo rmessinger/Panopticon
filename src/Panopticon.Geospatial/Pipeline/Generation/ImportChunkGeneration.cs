@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using Panopticon.Geospatial.Features;
 using Panopticon.Geospatial.Generation;
+using Panopticon.Geospatial.Grid;
 using Panopticon.Geospatial.Payload.Models;
 using Panopticon.Geospatial.Payload.Storage;
 using Panopticon.Geospatial.Pipeline.GenerationPlanning;
@@ -180,7 +181,14 @@ internal static class ImportChunkGeneration
 
         // Clip and map features; point Z resolves through the staged terrain cache,
         // never a full payload reader.
-        var localFeatures = FeatureClipper.Clip(sources.VectorFeatures, grid, plan.Transformer, diagnostics, limits, cancellationToken);
+        var localFeatures = FeatureClipper.Clip(
+            sources.VectorFeatures,
+            grid,
+            plan.Transformer,
+            diagnostics,
+            limits,
+            cancellationToken,
+            plan.EdgeExtension?.FinalCutBuildingKeys);
 
         if (diagnostics.HasErrors)
         {
@@ -188,7 +196,7 @@ internal static class ImportChunkGeneration
         }
 
         var terrainCache = new StagedTerrainChunkCache(stageDirectory, grid.ChunksX, grid.ChunksY, terrainReferences, diagnostics, cancellationToken);
-        var heightSampler = new TerrainChunkHeightSampler(grid.ChunksX, grid.ChunksY, terrainCache.Resolve);
+        var heightSampler = CreateHeightSampler(grid, terrainCache.Resolve);
         var generatedFeatures = FeatureMapper.Map(localFeatures, manifest.FeatureMappings, heightSampler, diagnostics, limits, cancellationToken);
 
         if (diagnostics.HasErrors)
@@ -322,6 +330,15 @@ internal static class ImportChunkGeneration
             classificationStats,
             descriptors,
             diagnostics);
+    }
+
+    /// <summary>
+    /// Point-height sampler for the import: bounded by the grid's actual lattice, so the chunk-padded
+    /// tail beyond an extended map edge is never sampled.
+    /// </summary>
+    internal static ITerrainHeightSampler CreateHeightSampler(LocalMapGrid grid, Func<int, int, TerrainChunk?> resolver)
+    {
+        return new TerrainChunkHeightSampler(grid, resolver);
     }
 
     private static ImportGenerationOutput? BuildOutput(

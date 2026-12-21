@@ -37,12 +37,24 @@ public sealed class LocalMapGrid
 
     private readonly double _sampleSpacingMeters;
 
-    private LocalMapGrid(GeospatialMapTransform transform, GeoPolygon playableArea, int chunksX, int chunksY)
+    private LocalMapGrid(
+        GeospatialMapTransform transform,
+        GeoPolygon playableArea,
+        int chunksX,
+        int chunksY,
+        int latticeWidth,
+        int latticeHeight)
     {
         Transform = transform;
         PlayableArea = playableArea;
         ChunksX = chunksX;
         ChunksY = chunksY;
+        LatticeWidth = latticeWidth;
+        LatticeHeight = latticeHeight;
+
+        // Sample addressing covers the full chunk-rounded storage rectangle plus apron, so
+        // generation reaches every fixed-size chunk sample even when the actual lattice
+        // stops short of the covering edge.
         _maxSampleX = checked(chunksX * ChunkLayout.IntervalsPerChunk);
         _maxSampleY = checked(chunksY * ChunkLayout.IntervalsPerChunk);
         _sampleSpacingMeters = ChunkLayout.SampleSpacingGameUnits * transform.MetersPerGameUnit;
@@ -60,6 +72,25 @@ public sealed class LocalMapGrid
     public int ChunksX { get; }
 
     public int ChunksY { get; }
+
+    /// <summary>
+    /// Actual sample points across the whole map including the far-edge point: the chunk
+    /// interval count plus one. Defaults to the chunk-rounded count; an extended grid grows
+    /// it by the extension offsets without growing the opposite edge.
+    /// </summary>
+    public int LatticeWidth { get; }
+
+    /// <summary>Actual sample points vertically, including the far-edge point.</summary>
+    public int LatticeHeight { get; }
+
+    /// <summary>Projected meters between neighbouring lattice samples.</summary>
+    public double SampleSpacingMeters => _sampleSpacingMeters;
+
+    /// <summary>Map extent in game units, from the actual lattice dimensions.</summary>
+    public double MapWidthGameUnits => (LatticeWidth - 1) * (double)ChunkLayout.SampleSpacingGameUnits;
+
+    /// <summary>Map extent in game units, from the actual lattice dimensions.</summary>
+    public double MapHeightGameUnits => (LatticeHeight - 1) * (double)ChunkLayout.SampleSpacingGameUnits;
 
     public CoordinateSystemId ProjectedCoordinateSystem => Transform.ProjectedCoordinateSystem;
 
@@ -181,12 +212,12 @@ public sealed class LocalMapGrid
         }
 
         var sampleSpacingMeters = ChunkLayout.SampleSpacingGameUnits * manifest.MetersPerGameUnit;
-        var maxSampleX = (chunksX * ChunkLayout.IntervalsPerChunk) + ChunkLayout.ApronSamplesPerSide;
-        var maxSampleY = (chunksY * ChunkLayout.IntervalsPerChunk) + ChunkLayout.ApronSamplesPerSide;
+        var latticeWidth = (chunksX * ChunkLayout.IntervalsPerChunk) + ChunkLayout.ApronSamplesPerSide;
+        var latticeHeight = (chunksY * ChunkLayout.IntervalsPerChunk) + ChunkLayout.ApronSamplesPerSide;
         if (!double.IsFinite(minEasting - sampleSpacingMeters)
-            || !double.IsFinite(minEasting + (maxSampleX * sampleSpacingMeters))
+            || !double.IsFinite(minEasting + (latticeWidth * sampleSpacingMeters))
             || !double.IsFinite(minNorthing - sampleSpacingMeters)
-            || !double.IsFinite(minNorthing + (maxSampleY * sampleSpacingMeters)))
+            || !double.IsFinite(minNorthing + (latticeHeight * sampleSpacingMeters)))
         {
             AddError(
                 diagnostics,
@@ -215,14 +246,121 @@ public sealed class LocalMapGrid
             verticalPolicy.OriginMeters,
             verticalPolicy.Exaggeration);
 
-        return new LocalMapGrid(mapTransform, playableArea, chunksX, chunksY);
+        return new LocalMapGrid(mapTransform, playableArea, chunksX, chunksY, latticeWidth, latticeHeight);
+    }
+
+    /// <summary>
+    /// Extends the map on the sample lattice: each edge moves outward by exactly its offset
+    /// in sample steps while the opposite edges stay fixed. The origin shifts west/south by
+    /// the west/south steps, the chunk counts grow to cover the new actual intervals, and the
+    /// playable outer rectangle becomes the original projected playable bounding box shifted
+    /// by the same offsets with the holes preserved. Every other transform value carries over.
+    /// Returns null after adding an error diagnostic when the extension overflows projected
+    /// coordinates, exceeds the per-axis chunk maximum, or exceeds the maxChunkCount limit.
+    /// </summary>
+    public LocalMapGrid? Extend(
+        int westSteps,
+        int eastSteps,
+        int southSteps,
+        int northSteps,
+        GeoDiagnosticBag diagnostics,
+        GeospatialImportLimits? limits = null)
+    {
+        ArgumentNullException.ThrowIfNull(diagnostics);
+        ArgumentOutOfRangeException.ThrowIfNegative(westSteps);
+        ArgumentOutOfRangeException.ThrowIfNegative(eastSteps);
+        ArgumentOutOfRangeException.ThrowIfNegative(southSteps);
+        ArgumentOutOfRangeException.ThrowIfNegative(northSteps);
+        limits ??= new GeospatialImportLimits();
+
+        var origin = Transform.OriginEastingNorthing;
+        var spacing = _sampleSpacingMeters;
+        var shiftedOrigin = new Vector2d(
+            origin.X - (westSteps * spacing),
+            origin.Y - (southSteps * spacing));
+
+        var actualIntervalsX = ((long)ChunksX * ChunkLayout.IntervalsPerChunk) + westSteps + eastSteps;
+        var actualIntervalsY = ((long)ChunksY * ChunkLayout.IntervalsPerChunk) + southSteps + northSteps;
+        var chunksX = (actualIntervalsX + ChunkLayout.IntervalsPerChunk - 1) / ChunkLayout.IntervalsPerChunk;
+        var chunksY = (actualIntervalsY + ChunkLayout.IntervalsPerChunk - 1) / ChunkLayout.IntervalsPerChunk;
+
+        if (chunksX > MaxChunksPerAxis || chunksY > MaxChunksPerAxis)
+        {
+            AddError(
+                diagnostics,
+                GeoDiagnosticCodes.CoordinatesExtentOverflow,
+                $"The extended map spans {Format(actualIntervalsX)} sample intervals horizontally and {Format(actualIntervalsY)} vertically, beyond the supported maximum of {MaxChunksPerAxis} chunks per axis.");
+            return null;
+        }
+
+        // Checked before any consumer allocates for the extended lattice.
+        if (chunksX * chunksY > limits.MaxChunkCount)
+        {
+            AddError(
+                diagnostics,
+                GeoDiagnosticCodes.GenerateFailure,
+                $"The extended map requires {chunksX} x {chunksY} = {chunksX * chunksY} chunks, exceeding the maxChunkCount limit {limits.MaxChunkCount}.",
+                stage: GeoStage.Generate);
+            return null;
+        }
+
+        // The extreme apron samples of the full covering chunk rectangle must stay
+        // projectable: generation addresses the covering tail even when the actual edge is
+        // partial, so the guard uses the covering chunk counts, not the actual intervals.
+        var coveringApronX = (chunksX * ChunkLayout.IntervalsPerChunk) + ChunkLayout.ApronSamplesPerSide;
+        var coveringApronY = (chunksY * ChunkLayout.IntervalsPerChunk) + ChunkLayout.ApronSamplesPerSide;
+        if (!double.IsFinite(shiftedOrigin.X - spacing)
+            || !double.IsFinite(shiftedOrigin.X + (coveringApronX * spacing))
+            || !double.IsFinite(shiftedOrigin.Y - spacing)
+            || !double.IsFinite(shiftedOrigin.Y + (coveringApronY * spacing)))
+        {
+            AddError(
+                diagnostics,
+                GeoDiagnosticCodes.CoordinatesExtentOverflow,
+                "The extended grid corners are not finite: the offsets or metersPerGameUnit are too large for projected coordinates.");
+            return null;
+        }
+
+        var extendedTransform = new GeospatialMapTransform(
+            Transform.SourceCoordinateSystems,
+            Transform.ProjectedCoordinateSystem,
+            shiftedOrigin,
+            Transform.MetersPerGameUnit,
+            Transform.VerticalDatum,
+            Transform.VerticalOriginMeters,
+            Transform.VerticalExaggeration);
+
+        // The playable outer rectangle is rebuilt from the original bounding box shifted by
+        // the same offsets; the projected holes carry over unchanged.
+        var (minEasting, maxEasting, minNorthing, maxNorthing) = ProjectedBounds(PlayableArea.OuterRing);
+        var playableArea = new GeoPolygon(
+            new GeoRing(
+            [
+                new GeoPosition(new Vector2d(minEasting - (westSteps * spacing), minNorthing - (southSteps * spacing))),
+                new GeoPosition(new Vector2d(maxEasting + (eastSteps * spacing), minNorthing - (southSteps * spacing))),
+                new GeoPosition(new Vector2d(maxEasting + (eastSteps * spacing), maxNorthing + (northSteps * spacing))),
+                new GeoPosition(new Vector2d(minEasting - (westSteps * spacing), maxNorthing + (northSteps * spacing))),
+                new GeoPosition(new Vector2d(minEasting - (westSteps * spacing), minNorthing - (southSteps * spacing))),
+            ]),
+            PlayableArea.InnerRings);
+
+        return new LocalMapGrid(
+            extendedTransform,
+            playableArea,
+            (int)chunksX,
+            (int)chunksY,
+            (int)actualIntervalsX + 1,
+            (int)actualIntervalsY + 1);
     }
 
     /// <summary>
     /// Projected position of global lattice sample (x, y). Indices count samples from the
-    /// southwest origin across all chunks and cover the one-sample apron on each side:
-    /// -<see cref="ChunkLayout.ApronSamplesPerSide"/> through
-    /// chunks * <see cref="ChunkLayout.IntervalsPerChunk"/> + apron inclusive.
+    /// southwest origin and cover the full chunk-rounded storage rectangle plus its
+    /// one-sample apron: -<see cref="ChunkLayout.ApronSamplesPerSide"/> through
+    /// chunks * <see cref="ChunkLayout.IntervalsPerChunk"/> + apron inclusive, even when
+    /// the actual lattice edges (<see cref="LatticeWidth"/> - 1 intervals) stop earlier.
+    /// Terrain generation addresses every stored chunk sample through these bounds; the
+    /// actual map edges are <see cref="LatticeWidth"/> and <see cref="LatticeHeight"/>.
     /// </summary>
     public Vector2d SampleToProjected(int x, int y)
     {

@@ -50,11 +50,11 @@ internal sealed class PayloadImagerySampler
         }
 
         _pixelsPerChunkAxis = checked(ChunkLayout.IntervalsPerChunk * pixelsPerSample);
-        _totalPixelsX = checked((long)grid.ChunksX * _pixelsPerChunkAxis);
-        _totalPixelsY = checked((long)grid.ChunksY * _pixelsPerChunkAxis);
+        _totalPixelsX = checked((long)(grid.LatticeWidth - 1) * pixelsPerSample);
+        _totalPixelsY = checked((long)(grid.LatticeHeight - 1) * pixelsPerSample);
         _pixelSpacingGameUnits = ChunkLayout.SampleSpacingGameUnits / (double)pixelsPerSample;
-        _mapWidthGameUnits = grid.ChunksX * (double)ChunkLayout.ChunkSpanGameUnits;
-        _mapHeightGameUnits = grid.ChunksY * (double)ChunkLayout.ChunkSpanGameUnits;
+        _mapWidthGameUnits = grid.MapWidthGameUnits;
+        _mapHeightGameUnits = grid.MapHeightGameUnits;
         _resolveChunk = resolveChunk;
     }
 
