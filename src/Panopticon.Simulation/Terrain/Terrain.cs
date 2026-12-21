@@ -678,6 +678,30 @@ public sealed class Terrain : DisposableBase
         }
 
         _streamer.Update(selection);
+        _lastStreamedSelectionView = camera.View;
+        _lastStreamedSelectionPosition = camera.Position;
+        _hasStreamedSelectionCamera = true;
+    }
+
+    private Matrix4x4 _lastStreamedSelectionView;
+    private Vector3 _lastStreamedSelectionPosition;
+    private bool _hasStreamedSelectionCamera;
+
+    internal void RefreshStreamedPatches(Camera camera)
+    {
+        if (!_streaming)
+        {
+            return;
+        }
+
+        if (_hasStreamedSelectionCamera
+            && _lastStreamedSelectionView == camera.View
+            && _lastStreamedSelectionPosition == camera.Position)
+        {
+            return;
+        }
+
+        UpdateStreamedPatches(camera);
     }
 
     private TerrainPatch CreateStreamedPatch(CdlodSelectedNode selected, int band)

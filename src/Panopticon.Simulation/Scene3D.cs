@@ -610,6 +610,11 @@ public sealed class Scene3D : DisposableBase, IScene3D
 
     public void BuildRenderList(RenderList renderList, Camera camera, in TimeInterval gameTime)
     {
+        if (Terrain != null && ReferenceEquals(camera, Camera))
+        {
+            Terrain.RefreshStreamedPatches(camera);
+        }
+
         if (Terrain != null)
         {
             Terrain.BeginShadowDecalSync();
