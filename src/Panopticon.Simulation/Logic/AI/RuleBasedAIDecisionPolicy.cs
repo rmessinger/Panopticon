@@ -228,7 +228,7 @@ public sealed class RuleBasedAIDecisionPolicy : IAIDecisionPolicy
 
         var assignments = 0;
 
-        foreach (var unit in owner.OwnedObjects)
+        foreach (var unit in owner.OwnedObjects.OrderBy(x => x.Id.Index))
         {
             if (unit.IsStructure || !unit.Definition.KindOf.Get(ObjectKinds.Harvester))
             {
@@ -262,12 +262,12 @@ public sealed class RuleBasedAIDecisionPolicy : IAIDecisionPolicy
 
     private static GameObject? FindPreferredSupplyPoint(Player owner, AISkirmishBuildList buildList)
     {
-        foreach (var objectInWorld in owner.Game.GameLogic.Objects)
+        var worldSupplySource = owner.Game.GameLogic.Objects
+            .Where(x => x.Definition.KindOf.Get(ObjectKinds.SupplySource))
+            .MinBy(x => x.Id.Index);
+        if (worldSupplySource != null)
         {
-            if (objectInWorld.Definition.KindOf.Get(ObjectKinds.SupplySource))
-            {
-                return objectInWorld;
-            }
+            return worldSupplySource;
         }
 
         foreach (var structure in buildList.Structures)
@@ -283,15 +283,18 @@ public sealed class RuleBasedAIDecisionPolicy : IAIDecisionPolicy
                 continue;
             }
 
-            var ownedSupply = owner.OwnedObjects.FirstOrDefault(x => x.Definition == definition);
+            var ownedSupply = owner.OwnedObjects
+                .Where(x => x.Definition == definition)
+                .MinBy(x => x.Id.Index);
             if (ownedSupply != null)
             {
                 return ownedSupply;
             }
         }
 
-        return owner.OwnedObjects.FirstOrDefault(
-            x => x.IsStructure && x.Definition.KindOf.Get(ObjectKinds.SupplyGatheringCenter));
+        return owner.OwnedObjects
+            .Where(x => x.IsStructure && x.Definition.KindOf.Get(ObjectKinds.SupplyGatheringCenter))
+            .MinBy(x => x.Id.Index);
     }
 
     internal static ObjectDefinition? ResolveObjectDefinition(IGame game, BuildListInfo structure)
@@ -340,7 +343,7 @@ public sealed class RuleBasedAIDecisionPolicy : IAIDecisionPolicy
 
     internal static Order? TryCreateUnitProductionOrder(Player owner, int ownerPlayerIndex)
     {
-        foreach (var producer in owner.OwnedObjects)
+        foreach (var producer in owner.OwnedObjects.OrderBy(x => x.Id.Index))
         {
             if (!producer.IsStructure)
             {
@@ -464,9 +467,11 @@ public sealed class RuleBasedAIDecisionPolicy : IAIDecisionPolicy
             return null;
         }
 
-        foreach (var enemy in owner.Enemies)
+        foreach (var enemy in owner.Enemies.OrderBy(x => x.Id))
         {
-            var attacker = enemy.OwnedObjects.FirstOrDefault(x => !x.IsStructure && x.CanAttack);
+            var attacker = enemy.OwnedObjects
+                .Where(x => !x.IsStructure && x.CanAttack)
+                .MinBy(x => x.Id.Index);
             if (attacker != null)
             {
                 return attacker;
@@ -478,9 +483,11 @@ public sealed class RuleBasedAIDecisionPolicy : IAIDecisionPolicy
 
     internal static GameObject? FindOffensiveTargetStructure(Player owner)
     {
-        foreach (var enemy in owner.Enemies)
+        foreach (var enemy in owner.Enemies.OrderBy(x => x.Id))
         {
-            var targetStructure = enemy.OwnedObjects.FirstOrDefault(x => x.IsStructure);
+            var targetStructure = enemy.OwnedObjects
+                .Where(x => x.IsStructure)
+                .MinBy(x => x.Id.Index);
             if (targetStructure != null)
             {
                 return targetStructure;
@@ -493,6 +500,7 @@ public sealed class RuleBasedAIDecisionPolicy : IAIDecisionPolicy
     internal static List<Order> CreateAttackOrders(int ownerPlayerIndex, IReadOnlyList<GameObject> force, GameObject target)
     {
         var objectIds = force
+            .OrderBy(x => x.Id.Index)
             .Select(x => x.Id)
             .ToList();
 
