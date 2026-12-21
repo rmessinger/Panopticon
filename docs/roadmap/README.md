@@ -382,7 +382,7 @@ track document.
 | Phase | Progress | Items |
 |---|---|---|
 | X1 - Imported-unit hit feedback | `██████████` | 7 / 7 |
-| X2 - Capacity-probe graphics resource fixes | `█████░░░░░` | 1 / 2 |
+| X2 - Capacity-probe graphics resource fixes | `██████████` | 2 / 2 |
 | X3 - Cursor modernization | `░░░░░░░░░░` | 0 / 1 |
 | X4 - ReplaySketch TabControl shell | `░░░░░░░░░░` | 0 / 1 |
 | X5 - Render culling dispatch | `░░░░░░░░░░` | 0 / 1 |
