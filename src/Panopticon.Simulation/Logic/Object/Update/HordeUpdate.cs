@@ -24,21 +24,6 @@ public sealed class HordeUpdate : UpdateModule
         _moduleData = moduleData;
     }
 
-    /// <summary>
-    /// Delays the initial wake by a fixed per-object phase so units created together do not share one pass.
-    /// Called by <see cref="GameLogic.CreateObject"/> after the object ID is assigned and before the sleepy heap Add.
-    /// </summary>
-    internal void ScheduleInitialWake()
-    {
-        var rate = _moduleData.UpdateRate.Value;
-        if (rate == 0)
-        {
-            return;
-        }
-
-        NextCallFrame += new LogicFrameSpan(GameObject.Id.Index % rate);
-    }
-
     public override UpdateSleepTime Update()
     {
         _nearby.Clear();
