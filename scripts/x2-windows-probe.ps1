@@ -17,10 +17,11 @@
         and look for ModelInstance, ModelMeshInstance, ModelMeshPartInstance,
         ConstantBuffer`1, ResourceSet, and ParticleSystem.
 
-    The probe runs with a 9000-frame budget by default. The probe report is written to
-    probe-report.json in the output directory.
+    The probe runs with a 9000-frame budget by default. The probe uses the default
+    capacity-probe profile embedded beside the TestHarness DLL. The probe report is written
+    to probe-report.json in the output directory.
 
-.PARAMETER GeneratorsPath
+.PARAMETER GamePath
     Generals install directory. Exported to the child as CNC_GENERALS_PATH. Defaults to
     $env:CNC_GENERALS_PATH. Required.
 
@@ -47,20 +48,11 @@
     The probe captures it only after the measured interval ends, because capture calls
     WaitForIdle and can mask the defect. No capture happens during sampling.
 
-.PARAMETER ProfileScale
-    Factor applied to the committed capacity-probe profile to produce profile-metric.json.
-    Default 0.3048 (feet to metres). The committed profile uses legacy feet coordinates;
-    on current main (after the H2b metric-core cutover) the probe fails to deploy units
-    ("airfield anchor ... is outside the map", 0 units spawned) with the unscaled profile.
-    Set 1 to disable scaling. Drop this parameter once the committed profile is fixed.
-    Scaled fields: each side's zone x/y/width/height, each airfieldAnchors x/y,
-    capacity.minPitch, and reachability.arrivalRadius.
-
 .INPUTS
     None.
 
 .OUTPUTS
-    None. The script exits with the probe's exit code.
+    None. The script exits with the probe's exit code (see Exit codes).
 
 .NOTES
     Prerequisites:
@@ -69,28 +61,32 @@
             dotnet tool install --global dotnet-trace
       - dotnet-gcdump is optional and not used.
       - Windows with a D3D11 GPU. PowerShell 7 or Windows PowerShell 5.1.
-      - Generals install with CNC_GENERALS_PATH or -GeneratorsPath.
+      - Generals install with CNC_GENERALS_PATH or -GamePath.
 
     Outputs (in OutputDir):
       - testharness-config.json      config passed to the probe via --config
-      - profile-metric.json          scaled capacity-probe profile (see -ProfileScale)
       - probe-report.json            probe report (MassBattleCapacityProbeReportPath)
       - alloc.nettrace               allocation trace (omitted with -SkipTrace)
       - memory-samples.csv           X2-01 native memory samples
       - probe-stdout.log / probe-stderr.log
-      - summary.txt                  exit code, peak and final memory, git rev, environment
+      - summary.txt                  exit code and its source, peak and final memory, git rev,
+                                     environment
       - screenshot (only with -ScreenshotPath)
 
     Exit codes: the probe's exit code. Exit 5 comes from the pre-existing "no aircraft
     completed a second sortie" check. It is expected on Linux and is treated as a
-    recorded result, not a script failure. The script records the launcher's exit code
-    (dotnet-trace when tracing).
+    recorded result, not a script failure.
 
-    Known issue: the committed profile src/Panopticon.Tools.TestHarness/mass-battle-deepdivide-capacity-probe.json
-    uses legacy feet coordinates. On current main (after the H2b metric-core cutover) the
-    probe fails to deploy ("airfield anchor ... is outside the map", 0 units spawned). This
-    script handles it by writing profile-metric.json scaled by -ProfileScale and pointing
-    MassBattleCapacityProbeProfilePath at it. The profile itself needs a separate fix.
+    Exit code source:
+      - Without tracing: the launcher's exit code, which is the TestHarness process itself
+        (summary.txt: exit_code_source: launcher).
+      - With tracing: the exit code of the TestHarness child started by dotnet-trace. The
+        script holds the child's Process object while sampling, so ExitCode stays readable
+        after exit. dotnet-trace's own exit code is not used (summary.txt:
+        exit_code_source: harness-process).
+      - If the child's exit code cannot be read, summary.txt records exit_code: unknown and
+        the script exits 1 (summary.txt: exit_code_source: unknown).
+      The launcher's exit code is always recorded as launcher_exit_code in summary.txt.
 
     Screenshot note: -ScreenshotPath is captured after the measured interval ends.
     Capture calls WaitForIdle and can mask the defect, so it is never taken during sampling.
@@ -98,22 +94,21 @@
     The GC heap column is omitted: it is not cheaply reachable from this script.
 
 .EXAMPLE
-    pwsh -File scripts\x2-windows-probe.ps1 -GeneratorsPath 'C:\Games\Command and Conquer Generals Zero Hour'
+    pwsh -File scripts\x2-windows-probe.ps1 -GamePath 'C:\Games\Command and Conquer Generals Zero Hour'
 
 .EXAMPLE
-    pwsh -File scripts\x2-windows-probe.ps1 -GeneratorsPath $env:CNC_GENERALS_PATH -SkipTrace -ScreenshotPath .\probe.png
+    pwsh -File scripts\x2-windows-probe.ps1 -GamePath $env:CNC_GENERALS_PATH -SkipTrace -ScreenshotPath .\probe.png
 #>
 [CmdletBinding()]
 param(
-    [string]$GeneratorsPath = $env:CNC_GENERALS_PATH,
+    [string]$GamePath = $env:CNC_GENERALS_PATH,
     [string]$OutputDir,
     [int]$FrameBudget = 9000,
     [int]$SampleIntervalSeconds = 5,
     [string]$Configuration = 'Release',
     [switch]$SkipBuild,
     [switch]$SkipTrace,
-    [string]$ScreenshotPath,
-    [double]$ProfileScale = 0.3048
+    [string]$ScreenshotPath
 )
 
 Set-StrictMode -Version Latest
@@ -131,13 +126,13 @@ function Format-ProcessArgument([string]$Value) {
 
 # ---- Required inputs -------------------------------------------------------
 
-if ([string]::IsNullOrWhiteSpace($GeneratorsPath)) {
-    throw 'GeneratorsPath is required. Pass -GeneratorsPath or set CNC_GENERALS_PATH.'
+if ([string]::IsNullOrWhiteSpace($GamePath)) {
+    throw 'GamePath is required. Pass -GamePath or set CNC_GENERALS_PATH.'
 }
-if (-not (Test-Path -LiteralPath $GeneratorsPath -PathType Container)) {
-    throw "GeneratorsPath does not exist or is not a directory: $GeneratorsPath"
+if (-not (Test-Path -LiteralPath $GamePath -PathType Container)) {
+    throw "GamePath does not exist or is not a directory: $GamePath"
 }
-$GeneratorsPath = (Resolve-Path -LiteralPath $GeneratorsPath).Path
+$GamePath = (Resolve-Path -LiteralPath $GamePath).Path
 
 # ---- Tools -----------------------------------------------------------------
 
@@ -200,32 +195,6 @@ if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
     throw "Built TestHarness not found: $dll"
 }
 
-# ---- Metric profile (see -ProfileScale) -----------------------------------
-
-$dllDir = Split-Path -Parent $dll
-$profileSource = Join-Path $dllDir 'mass-battle-deepdivide-capacity-probe.json'
-if (-not (Test-Path -LiteralPath $profileSource -PathType Leaf)) {
-    $profileSource = Join-Path $repoRoot 'src/Panopticon.Tools.TestHarness/mass-battle-deepdivide-capacity-probe.json'
-}
-
-$profile = Get-Content -Raw -LiteralPath $profileSource | ConvertFrom-Json
-$scale = $ProfileScale
-foreach ($side in $profile.sides) {
-    $side.zone.x = [double]$side.zone.x * $scale
-    $side.zone.y = [double]$side.zone.y * $scale
-    $side.zone.width = [double]$side.zone.width * $scale
-    $side.zone.height = [double]$side.zone.height * $scale
-    foreach ($anchor in $side.airfieldAnchors) {
-        $anchor.x = [double]$anchor.x * $scale
-        $anchor.y = [double]$anchor.y * $scale
-    }
-}
-$profile.capacity.minPitch = [double]$profile.capacity.minPitch * $scale
-$profile.reachability.arrivalRadius = [double]$profile.reachability.arrivalRadius * $scale
-
-$profilePath = Join-Path $OutputDir 'profile-metric.json'
-[System.IO.File]::WriteAllText($profilePath, ($profile | ConvertTo-Json -Depth 32), $utf8NoBom)
-
 # ---- Config ----------------------------------------------------------------
 
 $reportPath = Join-Path $OutputDir 'probe-report.json'
@@ -236,7 +205,6 @@ $config = [ordered]@{
     Headless                           = $true
     MassBattleCapacityProbeFrameBudget = $FrameBudget
     MassBattleCapacityProbeReportPath  = $reportPath
-    MassBattleCapacityProbeProfilePath = $profilePath
 }
 
 $screenshotFull = $null
@@ -251,7 +219,7 @@ if (-not [string]::IsNullOrWhiteSpace($ScreenshotPath)) {
 
 # ---- Launch ----------------------------------------------------------------
 
-$env:CNC_GENERALS_PATH = $GeneratorsPath
+$env:CNC_GENERALS_PATH = $GamePath
 
 $harnessArgs = @('--headless', '--built-in-scenario', 'MassBattleCapacityProbe', '--config', $configPath)
 $stdoutPath = Join-Path $OutputDir 'probe-stdout.log'
@@ -305,6 +273,7 @@ $peakWorkingSet = [long]0
 $peakPrivate = [long]0
 $finalWorkingSet = $null
 $finalPrivate = $null
+$harnessProcess = $null
 $sampler = [System.Diagnostics.Stopwatch]::StartNew()
 
 if ($targetPid) {
@@ -317,6 +286,15 @@ if ($targetPid) {
         }
         if ($null -eq $proc) {
             break
+        }
+
+        # Reading Handle opens the process handle now, so ExitCode is still readable after the
+        # process exits. Keep the last Process object that succeeded for the exit code.
+        try {
+            $null = $proc.Handle
+            $harnessProcess = $proc
+        } catch {
+            # Process exited between Get-Process and Handle; the previous object is kept.
         }
 
         $ws = [long]$proc.WorkingSet64
@@ -370,9 +348,28 @@ if ($targetPid) {
 # ---- Wait for the probe and record its exit code ----------------------------
 
 $launcher.WaitForExit()
-$exitCode = [int]$launcher.ExitCode
+$launcherExitCode = [int]$launcher.ExitCode
 
-if ($exitCode -eq 5) {
+$exitCode = $null
+$exitCodeSource = 'unknown'
+if ($SkipTrace) {
+    $exitCode = $launcherExitCode
+    $exitCodeSource = 'launcher'
+} elseif ($harnessProcess) {
+    # dotnet-trace's exit code is not the probe's, so the TestHarness child's code is used.
+    try {
+        $harnessProcess.WaitForExit()
+        $exitCode = [int]$harnessProcess.ExitCode
+        $exitCodeSource = 'harness-process'
+    } catch {
+        $exitCode = $null
+        $exitCodeSource = 'unknown'
+    }
+}
+
+if ($null -eq $exitCode) {
+    Write-Warning 'The probe exit code could not be read. summary.txt records exit_code: unknown; the script exits 1.'
+} elseif ($exitCode -eq 5) {
     Write-Host 'Probe exited with code 5 (pre-existing sortie check; environmental on Linux). Recorded, not treated as a script failure.'
 }
 
@@ -399,13 +396,16 @@ try {
     $osDescription = [System.Environment]::OSVersion.VersionString
 }
 
+$exitCodeText = if ($null -ne $exitCode) { [string]$exitCode } else { 'unknown' }
 $reportExists = Test-Path -LiteralPath $reportPath -PathType Leaf
 $artifacts = @(Get-ChildItem -LiteralPath $OutputDir -File | Sort-Object Name | ForEach-Object { $_.Name })
 
 $summaryLines = @(
     'X2-02 Windows probe summary',
     "generated: $((Get-Date).ToString('o'))",
-    "exit_code: $exitCode",
+    "exit_code: $exitCodeText",
+    "exit_code_source: $exitCodeSource",
+    "launcher_exit_code: $launcherExitCode",
     ('peak_working_set_mb: {0}' -f ([math]::Round($peakWorkingSet / 1MB, 1)).ToString($invariant)),
     ('final_working_set_mb: {0}' -f $(if ($null -ne $finalWorkingSet) { ([math]::Round($finalWorkingSet / 1MB, 1)).ToString($invariant) } else { 'n/a' })),
     ('peak_private_bytes_mb: {0}' -f ([math]::Round($peakPrivate / 1MB, 1)).ToString($invariant)),
@@ -417,7 +417,6 @@ $summaryLines = @(
     "os: $osDescription",
     "configuration: $Configuration",
     "frame_budget: $FrameBudget",
-    "profile_scale: $ProfileScale",
     "trace: $(if ($SkipTrace) { 'skipped' } else { 'alloc.nettrace' })",
     "probe_report: $reportPath (present: $reportExists)",
     'artifacts:'
@@ -430,4 +429,7 @@ if ($screenshotFull) {
 [System.IO.File]::WriteAllLines((Join-Path $OutputDir 'summary.txt'), [string[]]$summaryLines, $utf8NoBom)
 $summaryLines | ForEach-Object { Write-Host $_ }
 
+if ($null -eq $exitCode) {
+    exit 1
+}
 exit $exitCode

@@ -30,7 +30,7 @@ Code, regression tests, and the Linux/Vulkan probe comparison are recorded in th
 
 Still Draft. Do not mark Ready.
 
-Owner identification on the reporting platform still requires the combined Windows D3D11 run. Operator command: `scripts/x2-windows-probe.ps1`. It produces the X2-01 native memory samples and the X2-02 allocation stacks in one session, with a 9000-frame budget. Screenshots are taken only after the measured interval.
+Owner identification on the reporting platform still requires the combined Windows D3D11 run. Operator command: `pwsh -File scripts/x2-windows-probe.ps1 -GamePath <install directory>` (defaults to `$env:CNC_GENERALS_PATH`). It produces the X2-01 native memory samples and the X2-02 allocation stacks in one session, with a 9000-frame budget. Screenshots are taken only after the measured interval.
 
 Linux orientation (post-X2-01 main 43821f2c3, Vulkan, Debug, 900 measured frames, deepdivide, 2000 units; temporary local counters, not committed). Managed allocation churn is approximately 11.1 MB per median tick (17.5 GB over 900 frames).
 
@@ -51,7 +51,7 @@ Interpretation:
 - The dominant recreation is per-projectile drawable construction. A reuse fix would target projectile drawables and their model instances, including per-part constant buffers and resource sets. Particle systems are a separate candidate.
 - This is orientation only. Stack evidence from D3D11 is still required.
 
-Probe finding: on current main the committed probe profile uses legacy feet coordinates. After the H2b metric cutover it deploys no units and stops with "sideA eliminated after 1 frames". The Linux run used a copy scaled by 0.3048, and the operator script generates the same scaled profile. The profile itself needs a separate fix outside X2-02.
+Probe profile: the committed capacity-probe profile used legacy feet coordinates and deployed no units after the H2b metric cutover. It was converted to meters under OP #1238. The Linux orientation run used a locally scaled copy of the old profile (factor 0.3048). The operator script uses the committed profile directly and takes the install path as `-GamePath`.
 
 The 900-frame run on current main is not comparable to the X2-01 run. It destroyed 174 units on side B and 17 on side A. The X2-01 run destroyed 36.
 
