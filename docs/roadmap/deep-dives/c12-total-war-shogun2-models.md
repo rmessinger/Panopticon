@@ -353,6 +353,8 @@ normal of each triangle (cross product of edges 1 to 0 and 2 to 0) agrees in sig
 stored normal of its first vertex in 100% of triangles of `barrel_lod01` (1,094 triangles),
 `bits_lod01` (4,080), and the left wheel (528).
 
+Import census (WI-C12b-03). `Shogun2Rmv2Tests` reads all 3,317 `.rigid_model_v2` entries (versions 0, 1, and 2: 65, 562, and 2,690) and imports LOD 0 of each with `Rmv2ModelImporter`. 3,140 files import, and 665 of them skip meshes: 1,720 with no geometry, 306 with an unsupported vertex layout, and 67 duplicates. 177 files fail: 22 with no LODs and 155 with no importable LOD 0 mesh (grass with stride 28 and id 3, empty decals, bow waves with stride 24, and declared-only meshes with stride 0 and id 26). The largest imported mesh has 56,019 vertices. Stored-normal agreement over the imported triangles is 98.91% for stride 32, 99.87% for stride 40, and 99.85% for stride 44. For stride 52, the half3 vectors agree in 66.97% of 646,107 triangles when read in stored order (x, y, z) and in 53.55% when reversed (z, y, x), so the stored order is used. A 400-mesh scratch sample gave 66.15% and 52.80%. Neither order reaches the 95% level met by the other strides, so the stride 52 normal orientation is not established.
+
 
 
 ## 4. Soldier parts and textures

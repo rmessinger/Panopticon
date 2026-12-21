@@ -2,6 +2,7 @@
 
 using System;
 using Panopticon.Content.Importing.Gltf;
+using Panopticon.Content.Importing.Shogun2;
 
 namespace Panopticon.Content.Importing;
 
@@ -18,9 +19,18 @@ internal static class ExternalFormatFactory
         GltfImportDiagnostics? diagnostics,
         out IModelImporter? importer)
     {
-        importer = IsGltf(formatId)
-            ? new GltfModelImporter(options, diagnostics)
-            : null;
+        if (IsGltf(formatId))
+        {
+            importer = new GltfModelImporter(options, diagnostics);
+        }
+        else if (formatId == Rmv2ModelImporter.FormatId)
+        {
+            importer = new Rmv2ModelImporter();
+        }
+        else
+        {
+            importer = null;
+        }
 
         return importer is not null;
     }

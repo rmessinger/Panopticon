@@ -33,6 +33,7 @@
     <ProjectReference Include="..\Panopticon.FileFormats.Granny\Panopticon.FileFormats.Granny.csproj" />
     <ProjectReference Include="..\Panopticon.FileFormats.RefPack\Panopticon.FileFormats.RefPack.csproj" />
     <ProjectReference Include="..\Panopticon.FileFormats.Nif\Panopticon.FileFormats.Nif.csproj" />
+    <ProjectReference Include="..\Panopticon.FileFormats.Shogun2\Panopticon.FileFormats.Shogun2.csproj" />
     <ProjectReference Include="..\Panopticon.FileFormats.W3d\Panopticon.FileFormats.W3d.csproj" />
     <ProjectReference Include="..\Panopticon.Simulation.CodeGen\Panopticon.Simulation.CodeGen.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Panopticon.IO\Panopticon.IO.csproj" />
