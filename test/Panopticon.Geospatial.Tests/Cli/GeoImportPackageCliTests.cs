@@ -658,24 +658,11 @@ public class GeoImportPackageCliTests
 
         for (var index = 0; index < objects.Count; index += 2)
         {
-            Assert.Equal((uint)RoadType.Start, objects[index].RoadType & (uint)RoadType.PrimaryType);
-            Assert.Equal((uint)RoadType.End, objects[index + 1].RoadType & (uint)RoadType.PrimaryType);
+            Assert.Equal((uint)RoadType.Start, objects[index].RoadType);
+            Assert.Equal((uint)RoadType.End, objects[index + 1].RoadType);
             Assert.Equal(objects[index].Type.Name, objects[index + 1].Type.Name);
             Assert.Equal(0d, objects[index].Z.Value);
         }
-
-        // road-main has two segments (first Start and last End carry EndCap); road-path is one segment, so both ends carry it.
-        Assert.Equal(
-            new[]
-            {
-                (uint)(RoadType.Start | RoadType.EndCap),
-                (uint)RoadType.End,
-                (uint)RoadType.Start,
-                (uint)(RoadType.End | RoadType.EndCap),
-                (uint)(RoadType.Start | RoadType.EndCap),
-                (uint)(RoadType.End | RoadType.EndCap),
-            },
-            objects.Select(placed => placed.RoadType).ToArray());
 
         Assert.Equal(["TwoLaneDarkDotted", "TwoLaneDarkDotted", "DirtPath1"], objects.Where((_, index) => index % 2 == 0).Select(placed => placed.Type.Name));
         Assert.Equal((40d, 40d), (objects[1].X.Value, objects[1].Y.Value));

@@ -269,7 +269,7 @@ internal static partial class SedanSidewalksProofFlow
 
         var appended = after.Skip(before.Count).ToArray();
         Assert.All(appended, placed => Assert.Equal(SidewalkTemplate, placed.Type.Name));
-        Assert.All(appended, placed => Assert.True((placed.RoadType & (uint)RoadType.PrimaryType) is (uint)RoadType.Start or (uint)RoadType.End));
+        Assert.All(appended, placed => Assert.True(placed.RoadType is (uint)RoadType.Start or (uint)RoadType.End));
         return appended;
     }
 
@@ -286,22 +286,20 @@ internal static partial class SedanSidewalksProofFlow
     private static Segment[] Segments(IReadOnlyList<PlacedObject> objects)
     {
         var segments = new List<Segment>();
-        var runs = new List<(string Line, bool StartCap, bool EndCap)>();
         for (var index = 0; index < objects.Count; index++)
         {
-            if ((objects[index].RoadType & (uint)RoadType.PrimaryType) != (uint)RoadType.Start)
+            if (objects[index].RoadType != (uint)RoadType.Start)
             {
-                Assert.NotEqual((uint)RoadType.End, objects[index].RoadType & (uint)RoadType.PrimaryType);
+                Assert.NotEqual((uint)RoadType.End, objects[index].RoadType);
                 continue;
             }
 
             var start = objects[index];
             var end = objects[++index];
-            Assert.Equal((uint)RoadType.End, end.RoadType & (uint)RoadType.PrimaryType);
+            Assert.Equal((uint)RoadType.End, end.RoadType);
             Assert.Equal(start.Type.Name, end.Type.Name);
             Assert.Equal(0d, start.Z.Value);
             Assert.Equal(0d, end.Z.Value);
-            runs.Add((RoadLineKey(start.StableId), (start.RoadType & (uint)RoadType.EndCap) != 0, (end.RoadType & (uint)RoadType.EndCap) != 0));
             segments.Add(new Segment(
                 start.Type.Name,
                 start.StableId,
@@ -309,26 +307,7 @@ internal static partial class SedanSidewalksProofFlow
                 new Vector2((float)end.X.Value, (float)end.Y.Value)));
         }
 
-        AssertEndCapOnLineTerminals(runs);
         return segments.ToArray();
-    }
-
-    /// <summary>EndCap marks only the first Start and the last End of each line, including map-edge cuts.</summary>
-    private static void AssertEndCapOnLineTerminals(IReadOnlyList<(string Line, bool StartCap, bool EndCap)> runs)
-    {
-        for (var index = 0; index < runs.Count; index++)
-        {
-            var run = runs[index];
-            Assert.Equal(index == 0 || runs[index - 1].Line != run.Line, run.StartCap);
-            Assert.Equal(index == runs.Count - 1 || runs[index + 1].Line != run.Line, run.EndCap);
-        }
-    }
-
-    /// <summary>Line identity: the StableId without its trailing <c>_{index}_{Start|End}</c>.</summary>
-    private static string RoadLineKey(string stableId)
-    {
-        var withoutEnd = stableId[..stableId.LastIndexOf('_')];
-        return withoutEnd[..withoutEnd.LastIndexOf('_')];
     }
 
     private static Dictionary<string, int> CountByTemplate(Segment[] segments) =>

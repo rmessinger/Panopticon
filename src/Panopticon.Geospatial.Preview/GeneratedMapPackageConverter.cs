@@ -1791,9 +1791,6 @@ public static class GeneratedMapPackageConverter
                 var (endX, endY) = points[index];
                 var orientation = MathF.Atan2(endY - startY, endX - startX);
                 var name = $"Road_{StableIdOf(feature)}_{index.ToString(CultureInfo.InvariantCulture)}";
-                // Only the line's terminals carry EndCap; the runtime joins interior and shared vertices.
-                var startType = (uint)Panopticon.Data.Map.RoadType.Start | (index == 1 ? (uint)Panopticon.Data.Map.RoadType.EndCap : 0u);
-                var endType = (uint)Panopticon.Data.Map.RoadType.End | (index == points.Count - 1 ? (uint)Panopticon.Data.Map.RoadType.EndCap : 0u);
 
                 objects.Add(new PlacedObject(
                     $"{name}_Start",
@@ -1802,7 +1799,7 @@ public static class GeneratedMapPackageConverter
                     GameZ(0d),
                     orientation,
                     new AssetReference(LegacyAssetScope, template),
-                    startType,
+                    (uint)Panopticon.Data.Map.RoadType.Start,
                     RoadProperties(widthScale)));
                 objects.Add(new PlacedObject(
                     $"{name}_End",
@@ -1811,7 +1808,7 @@ public static class GeneratedMapPackageConverter
                     GameZ(0d),
                     orientation,
                     new AssetReference(LegacyAssetScope, template),
-                    endType,
+                    (uint)Panopticon.Data.Map.RoadType.End,
                     RoadProperties(widthScale)));
             }
 
