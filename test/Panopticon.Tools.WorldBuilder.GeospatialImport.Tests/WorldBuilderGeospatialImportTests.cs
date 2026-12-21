@@ -45,12 +45,14 @@ public sealed class WorldBuilderGeospatialImportTests : IDisposable
     [Fact]
     public void Import_ReturnsDirtyUnsavedPackageDocument_MatchingOpenPackageOfSamePackage()
     {
-        var before = TempImportRoots();
+        var tempRoot = Path.Combine(_scratchRoot, "temp-dirty-unsaved");
 
-        var result = WorldBuilderGeospatialImporter.Run(new(_fixture.ManifestPath, "WbImport", TestTextureMap.Default));
+        var result = WorldBuilderGeospatialImporter.Run(
+            new(_fixture.ManifestPath, "WbImport", TestTextureMap.Default),
+            tempRoot,
+            EditorMap.OpenPackageAsUnsaved);
 
-        // The serial collection guarantees no other test in this project creates a default temp root concurrently.
-        Assert.Equal(before, TempImportRoots());
+        Assert.False(Directory.Exists(tempRoot));
         Assert.True(result.Success, Format(result.Diagnostics));
         Assert.NotNull(result.Document);
         Assert.True(result.Document.IsDirty);
@@ -376,11 +378,6 @@ public sealed class WorldBuilderGeospatialImportTests : IDisposable
 
     private static string Format(IReadOnlyList<GeoDiagnostic> diagnostics) =>
         string.Join(Environment.NewLine, diagnostics.Select(diagnostic => $"{diagnostic.Code}: {diagnostic.Message}"));
-
-    private static string[] TempImportRoots() =>
-        Directory.GetDirectories(Path.GetTempPath(), "panopticon-worldbuilder-import-*")
-            .OrderBy(path => path, StringComparer.Ordinal)
-            .ToArray();
 
     private static byte[] CreateCorruptDemBytes()
     {
