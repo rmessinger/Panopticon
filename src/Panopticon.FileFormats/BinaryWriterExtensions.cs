@@ -228,15 +228,48 @@ public static class BinaryWriterExtensions
     public static void WriteEnumAsUInt32<TEnum>(this BinaryWriter writer, TEnum value)
         where TEnum : struct
     {
-        var uintValue = Unsafe.As<TEnum, uint>(ref value);
-        writer.Write(uintValue);
+        writer.Write((uint)GetEnumBits(value));
     }
 
     public static void WriteEnumAsUInt16<TEnum>(this BinaryWriter writer, TEnum value)
         where TEnum : struct
     {
-        var ushortValue = Unsafe.As<TEnum, ushort>(ref value);
-        writer.Write(ushortValue);
+        writer.Write((ushort)GetEnumBits(value));
+    }
+
+    // Reads exactly the enum's underlying width so no bytes past its storage are touched.
+    // Signed underlying types are sign-extended before the caller truncates to the wire width.
+    private static ulong GetEnumBits<TEnum>(TEnum value)
+        where TEnum : struct
+    {
+        var isSigned = EnumSignedness<TEnum>.IsSigned;
+        switch (Unsafe.SizeOf<TEnum>())
+        {
+            case 1:
+                var byteBits = Unsafe.As<TEnum, byte>(ref value);
+                return isSigned ? (ulong)(long)(sbyte)byteBits : byteBits;
+
+            case 2:
+                var shortBits = Unsafe.As<TEnum, ushort>(ref value);
+                return isSigned ? (ulong)(long)(short)shortBits : shortBits;
+
+            case 4:
+                var intBits = Unsafe.As<TEnum, uint>(ref value);
+                return isSigned ? (ulong)(long)(int)intBits : intBits;
+
+            case 8:
+                return Unsafe.As<TEnum, ulong>(ref value);
+
+            default:
+                throw new NotSupportedException($"Unsupported enum storage size for {typeof(TEnum).Name}.");
+        }
+    }
+
+    private static class EnumSignedness<TEnum>
+        where TEnum : struct
+    {
+        public static readonly bool IsSigned = Type.GetTypeCode(Enum.GetUnderlyingType(typeof(TEnum))) is
+            TypeCode.SByte or TypeCode.Int16 or TypeCode.Int32 or TypeCode.Int64;
     }
 
     public static void WriteEnumAsByte<TEnum>(this BinaryWriter writer, TEnum value)
