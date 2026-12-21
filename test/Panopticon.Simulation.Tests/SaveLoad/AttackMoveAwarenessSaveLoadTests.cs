@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -71,18 +72,28 @@ public sealed class AttackMoveAwarenessSaveLoadTests
         Assert.Equal(0, unitB.AIUpdate!.AttackMoveScans.Awareness - scansBeforeB.Awareness);
         Assert.Null(unitA.CurrentWeapon!.CurrentTarget);
         Assert.Null(unitB.CurrentWeapon!.CurrentTarget);
+        var spawnFrame = CurrentFrame(gameA);
         var enemyA = CreateUnit(gameA, unitA.Translation + new Vector3(500f, 0f, 0f), playerIndex: 1);
         var enemyB = CreateUnit(gameB, unitB.Translation + new Vector3(500f, 0f, 0f), playerIndex: 1);
 
-        Step(gameA, 1);
-        Step(gameB, 1);
+        var steps = 0;
+        while (!unitA.CurrentWeapon!.HasValidTarget && steps < 10)
+        {
+            Step(gameA, 1);
+            Step(gameB, 1);
+            steps++;
+        }
 
-        Assert.Equal(enemyA.Id, unitA.CurrentWeapon!.CurrentTarget!.TargetObjectId);
-        Assert.Equal(enemyB.Id, unitB.CurrentWeapon!.CurrentTarget!.TargetObjectId);
+        Assert.True(unitA.CurrentWeapon.HasValidTarget, $"Unit A did not acquire within 10 frames; frame {CurrentFrame(gameA)}.");
+        Assert.True(unitB.CurrentWeapon!.HasValidTarget, $"Unit B did not acquire within {steps} frames; frame {CurrentFrame(gameB)}.");
+        Assert.Equal(enemyA.Id, unitA.CurrentWeapon.CurrentTarget!.TargetObjectId);
+        Assert.Equal(enemyB.Id, unitB.CurrentWeapon.CurrentTarget!.TargetObjectId);
+        Assert.Equal(spawnFrame + (uint)steps, CurrentFrame(gameA));
+        Assert.Equal(CurrentFrame(gameA), CurrentFrame(gameB));
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void Restore_EngagedUnit_ReacquiresOnTheFirstTickAfterLoad()
+    public void Restore_EngagedUnit_ReacquiresAfterItsReactionTime()
     {
         using var gameA = StartGame();
         var unitA = CreateUnit(gameA, UnitPosition, playerIndex: 0);
@@ -98,12 +109,62 @@ public sealed class AttackMoveAwarenessSaveLoadTests
         var unitB = gameB.GameLogic.GetObjectById(unitA.Id)!;
         Assert.Null(unitB.CurrentWeapon!.CurrentTarget);
 
+        var offset = unitB.Id.Index % AIUpdate.AttackMoveReactionFrames;
+        var steps = offset == 0 ? 1u : offset + 1u;
+        if (steps > 1)
+        {
+            Step(gameB, (int)steps - 1);
+            Assert.Null(unitB.CurrentWeapon!.CurrentTarget);
+        }
+
         Step(gameB, 1);
 
         var enemyB = gameB.GameLogic.GetObjectById(enemyA.Id);
         Assert.NotNull(enemyB);
-        Assert.True(unitB.CurrentWeapon!.HasValidTarget, $"Restored unit has no target after its first tick; scans {unitB.AIUpdate!.AttackMoveScans}, frame {CurrentFrame(gameB)}.");
+        Assert.True(unitB.CurrentWeapon!.HasValidTarget, $"Restored unit has no target after {steps} ticks; scans {unitB.AIUpdate!.AttackMoveScans}, frame {CurrentFrame(gameB)}.");
         Assert.Equal(enemyB.Id, unitB.CurrentWeapon!.CurrentTarget!.TargetObjectId);
+        Assert.Equal((0, 1, 0), unitB.AIUpdate!.AttackMoveScans);
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void Restore_PendingReaction_SurvivesSaveAndLoad()
+    {
+        using var gameA = StartGame();
+        var unitA = CreateUnitWithReaction(gameA, UnitPosition, playerIndex: 0, wantedOffset: 5);
+        StartAttackMove(unitA.AIUpdate!);
+        gameA.Update([]);
+        Step(gameA, 2);
+
+        var enemyA = CreateUnit(gameA, UnitPosition + new Vector3(500f, 0f, 0f), playerIndex: 1);
+        gameA.Update([]);
+
+        Assert.False(unitA.CurrentWeapon!.HasValidTarget);
+        Assert.Equal((1, 0, 0), unitA.AIUpdate!.AttackMoveScans);
+
+        using var gameB = Restore(Checkpoint(gameA));
+        var unitB = gameB.GameLogic.GetObjectById(unitA.Id)!;
+        Assert.Null(unitB.CurrentWeapon!.CurrentTarget);
+
+        Step(gameA, 3);
+        Step(gameB, 3);
+        Assert.False(unitA.CurrentWeapon.HasValidTarget);
+        Assert.False(unitB.CurrentWeapon!.HasValidTarget);
+
+        var steps = 0;
+        while (!unitA.CurrentWeapon.HasValidTarget && steps < 3)
+        {
+            Step(gameA, 1);
+            Step(gameB, 1);
+            steps++;
+        }
+
+        Assert.True(unitA.CurrentWeapon.HasValidTarget, "Unit A did not acquire its pending-reaction enemy.");
+        Assert.True(unitB.CurrentWeapon!.HasValidTarget, $"Restored unit did not acquire after {steps} lockstep frames; scans {unitB.AIUpdate!.AttackMoveScans}.");
+        Assert.Equal(enemyA.Id, unitA.CurrentWeapon.CurrentTarget!.TargetObjectId);
+        var enemyB = gameB.GameLogic.GetObjectById(enemyA.Id);
+        Assert.NotNull(enemyB);
+        Assert.Equal(enemyB.Id, unitB.CurrentWeapon.CurrentTarget!.TargetObjectId);
+        Assert.Equal((1, 1, 0), unitA.AIUpdate!.AttackMoveScans);
         Assert.Equal((0, 1, 0), unitB.AIUpdate!.AttackMoveScans);
     }
 
@@ -233,6 +294,17 @@ public sealed class AttackMoveAwarenessSaveLoadTests
         unit.UpdateColliders();
         unit.CurrentWeapon!.Template.AttackRange = LongRange;
         return unit;
+    }
+
+    /// <summary>Steers the next ObjectId so the unit's reaction offset is exact.</summary>
+    private static GameObject CreateUnitWithReaction(Game game, Vector3 position, int playerIndex, uint wantedOffset)
+    {
+        while (game.GameLogic.NextObjectId % AIUpdate.AttackMoveReactionFrames != wantedOffset)
+        {
+            CreateUnit(game, new Vector3(-150f, 500f, 0f), playerIndex);
+        }
+
+        return CreateUnit(game, position, playerIndex);
     }
 
     private static Game StartGame()

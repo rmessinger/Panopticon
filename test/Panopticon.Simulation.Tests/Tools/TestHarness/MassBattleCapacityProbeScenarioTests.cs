@@ -35,7 +35,7 @@ public class MassBattleCapacityProbeScenarioTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void AttackMove_AcquiresOnTheTickAfterAnEnemyAppears_AndReacquiresWithoutNewOrders()
+    public void AttackMove_AcquiresAfterItsReactionTime_AndReacquiresWithoutNewOrders()
     {
         Platform.Start();
         try
@@ -58,6 +58,9 @@ public class MassBattleCapacityProbeScenarioTests
                 player.DisableAI();
             }
 
+            // Frame 0 is a sentinel wake frame, so units created there would first run on frame 1.
+            game.Update([]);
+
             var scene = game.Scene3D;
             var definition = game.AssetStore.ObjectDefinitions.GetByName("AmericaInfantryRanger");
             var units = Enumerable.Range(0, 2).Select(index =>
@@ -67,6 +70,8 @@ public class MassBattleCapacityProbeScenarioTests
                 unit.UpdateColliders();
                 return unit;
             }).ToArray();
+            // Keeps the units in weapon range while they walk, so the probe isolates the reaction timing.
+            units[0].CurrentWeapon!.Template.AttackRange = 300f;
             foreach (var unit in units)
             {
                 unit.AIUpdate!.SetTargetPoint(unit.Translation + new Vector3(0f, 300f, 0f));
@@ -80,27 +85,59 @@ public class MassBattleCapacityProbeScenarioTests
             enemy.UpdateTransform(new Vector3(615f, 623f, 0f), null);
             enemy.UpdateColliders();
             enemy.BodyModule.SetMaxHealth(10000f, MaxHealthChangeType.FullyHeal);
-            foreach (var unit in units)
+            var enemyFrame = game.GameEngine.GameLogic.CurrentFrame.Value;
+            var acquiredFrames = new uint?[units.Length];
+            for (var pass = 0; pass < 10 && acquiredFrames.Any(frame => frame == null); pass++)
             {
-                unit.AIUpdate!.Update();
-                Assert.Equal(enemy.Id, unit.CurrentWeapon!.CurrentTarget.TargetObjectId);
+                var passFrame = game.GameEngine.GameLogic.CurrentFrame.Value;
+                game.Update([]);
+                for (var index = 0; index < units.Length; index++)
+                {
+                    if (acquiredFrames[index] == null && units[index].CurrentWeapon!.HasValidTarget)
+                    {
+                        acquiredFrames[index] = passFrame;
+                    }
+                }
+            }
+
+            for (var index = 0; index < units.Length; index++)
+            {
+                Assert.True(acquiredFrames[index].HasValue, $"Unit {index} did not acquire the enemy within 10 frames.");
+                Assert.Equal(enemy.Id, units[index].CurrentWeapon!.CurrentTarget!.TargetObjectId);
+                Assert.Equal(enemyFrame + units[index].Id.Index % AIUpdate.AttackMoveReactionFrames, acquiredFrames[index]!.Value);
             }
 
             enemy.Kill();
             Assert.True(enemy.IsEffectivelyDead);
+            game.Update([]);
             foreach (var unit in units)
             {
-                unit.AIUpdate!.Update();
                 Assert.Null(unit.CurrentWeapon!.CurrentTarget);
             }
 
             var replacement = scene.GameObjects.CreateObject(definition, scene.Players[3]);
             replacement.UpdateTransform(new Vector3(615f, 623f, 0f), null);
             replacement.UpdateColliders();
-            foreach (var unit in units)
+            var replaceFrame = game.GameEngine.GameLogic.CurrentFrame.Value;
+            var replacedFrames = new uint?[units.Length];
+            for (var pass = 0; pass < 10 && replacedFrames.Any(frame => frame == null); pass++)
             {
-                unit.AIUpdate!.Update();
-                Assert.Equal(replacement.Id, unit.CurrentWeapon!.CurrentTarget.TargetObjectId);
+                var passFrame = game.GameEngine.GameLogic.CurrentFrame.Value;
+                game.Update([]);
+                for (var index = 0; index < units.Length; index++)
+                {
+                    if (replacedFrames[index] == null && units[index].CurrentWeapon!.HasValidTarget)
+                    {
+                        replacedFrames[index] = passFrame;
+                    }
+                }
+            }
+
+            for (var index = 0; index < units.Length; index++)
+            {
+                Assert.True(replacedFrames[index].HasValue, $"Unit {index} did not reacquire within 10 frames.");
+                Assert.Equal(replacement.Id, units[index].CurrentWeapon!.CurrentTarget!.TargetObjectId);
+                Assert.Equal(replaceFrame + units[index].Id.Index % AIUpdate.AttackMoveReactionFrames, replacedFrames[index]!.Value);
             }
         }
         finally

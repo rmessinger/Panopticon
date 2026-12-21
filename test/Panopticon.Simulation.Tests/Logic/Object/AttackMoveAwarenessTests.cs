@@ -54,10 +54,10 @@ public sealed class AttackMoveAwarenessTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void FarTargetAtCommand_IsAcquiredOnTheNextAiTick_NotOnTheCommandFrame()
+    public void FarTargetAtCommand_WaitsTheSoldierReactionTime()
     {
         using var game = StartGame();
-        var unit = CreateUnit(game, UnitPosition, playerIndex: 0);
+        var unit = CreateUnitWithReaction(game, UnitPosition, playerIndex: 0, wantedOffset: 4);
         var enemy = CreateUnit(game, UnitPosition + new Vector3(500f, 0f, 0f), playerIndex: 1);
         var ai = unit.AIUpdate!;
 
@@ -67,14 +67,69 @@ public sealed class AttackMoveAwarenessTests
 
         Assert.False(unit.CurrentWeapon!.HasValidTarget);
         Assert.Equal((1, 0, 0), ai.AttackMoveScans);
-        Assert.Equal(commandFrame + 1, CurrentFrame(game));
+
+        for (var step = 0; step < 4; step++)
+        {
+            game.Update([]);
+        }
+
+        Assert.False(unit.CurrentWeapon.HasValidTarget);
+        Assert.Equal((1, 0, 0), ai.AttackMoveScans);
 
         game.Update([]);
 
         Assert.True(unit.CurrentWeapon.HasValidTarget);
         Assert.Equal(enemy.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
         Assert.Equal((1, 1, 0), ai.AttackMoveScans);
+        Assert.Equal(commandFrame + 6, CurrentFrame(game));
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void ZeroReactionOffset_ReactsOnTheNextAiTick()
+    {
+        using var game = StartGame();
+        var unit = CreateUnitWithReaction(game, UnitPosition, playerIndex: 0, wantedOffset: 0);
+        var enemy = CreateUnit(game, UnitPosition + new Vector3(500f, 0f, 0f), playerIndex: 1);
+        var ai = unit.AIUpdate!;
+
+        var commandFrame = CurrentFrame(game);
+        StartAttackMove(ai);
+        game.Update([]);
+
+        Assert.Equal((1, 0, 0), ai.AttackMoveScans);
+
+        game.Update([]);
+
+        Assert.True(unit.CurrentWeapon!.HasValidTarget);
+        Assert.Equal(enemy.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
+        Assert.Equal((1, 1, 0), ai.AttackMoveScans);
         Assert.Equal(commandFrame + 2, CurrentFrame(game));
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void MaximumReactionOffset_WaitsNineFrames()
+    {
+        using var game = StartGame();
+        var unit = CreateUnitWithReaction(game, UnitPosition, playerIndex: 0, wantedOffset: 9);
+        var enemy = CreateUnit(game, UnitPosition + new Vector3(500f, 0f, 0f), playerIndex: 1);
+        var ai = unit.AIUpdate!;
+
+        StartAttackMove(ai);
+        game.Update([]);
+
+        for (var step = 0; step < 9; step++)
+        {
+            game.Update([]);
+        }
+
+        Assert.False(unit.CurrentWeapon!.HasValidTarget);
+        Assert.Equal((1, 0, 0), ai.AttackMoveScans);
+
+        game.Update([]);
+
+        Assert.True(unit.CurrentWeapon.HasValidTarget);
+        Assert.Equal(enemy.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
+        Assert.Equal((1, 1, 0), ai.AttackMoveScans);
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -106,30 +161,38 @@ public sealed class AttackMoveAwarenessTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void EnemySpawn_WithinAwareness_IsAcquiredOnTheNextAiTick()
+    public void EnemySpawn_WithinAwareness_WaitsTheReactionTime()
     {
         using var game = StartGame();
-        var unit = CreateUnit(game, UnitPosition, playerIndex: 0);
+        var unit = CreateUnitWithReaction(game, UnitPosition, playerIndex: 0, wantedOffset: 4);
         var ai = unit.AIUpdate!;
 
         StartAttackMove(ai);
         game.Update([]);
 
         var enemy = CreateUnit(game, UnitPosition + new Vector3(500f, 0f, 0f), playerIndex: 1);
-        var frame = CurrentFrame(game);
+        var spawnFrame = CurrentFrame(game);
+        for (var step = 0; step < 4; step++)
+        {
+            game.Update([]);
+        }
+
+        Assert.False(unit.CurrentWeapon!.HasValidTarget);
+        Assert.Equal((1, 0, 0), ai.AttackMoveScans);
+
         game.Update([]);
 
-        Assert.True(unit.CurrentWeapon!.HasValidTarget);
+        Assert.True(unit.CurrentWeapon.HasValidTarget);
         Assert.Equal(enemy.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
         Assert.Equal((1, 1, 0), ai.AttackMoveScans);
-        Assert.Equal(frame + 1, CurrentFrame(game));
+        Assert.Equal(spawnFrame + 5, CurrentFrame(game));
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void EnemyMove_IntoAwareness_IsAcquiredOnTheNextAiTick()
+    public void EnemyMove_IntoAwareness_WaitsTheReactionTime()
     {
         using var game = StartGame();
-        var unit = CreateUnit(game, FarUnitPosition, playerIndex: 0);
+        var unit = CreateUnitWithReaction(game, FarUnitPosition, playerIndex: 0, wantedOffset: 4);
         var enemy = CreateUnit(game, FarEnemyPosition, playerIndex: 1);
         var ai = unit.AIUpdate!;
 
@@ -142,6 +205,13 @@ public sealed class AttackMoveAwarenessTests
 
         enemy.UpdateTransform(unit.Translation + new Vector3(500f, 0f, 0f), null);
         enemy.UpdateColliders();
+        for (var step = 0; step < 4; step++)
+        {
+            game.Update([]);
+        }
+
+        Assert.False(unit.CurrentWeapon.HasValidTarget);
+
         game.Update([]);
 
         Assert.True(unit.CurrentWeapon.HasValidTarget);
@@ -150,10 +220,10 @@ public sealed class AttackMoveAwarenessTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void UnitMove_TowardStationaryEnemy_IsAcquiredOnTheNextAiTick()
+    public void UnitMove_TowardStationaryEnemy_WaitsTheReactionTime()
     {
         using var game = StartGame();
-        var unit = CreateUnit(game, FarUnitPosition, playerIndex: 0);
+        var unit = CreateUnitWithReaction(game, FarUnitPosition, playerIndex: 0, wantedOffset: 4);
         var enemy = CreateUnit(game, FarEnemyPosition, playerIndex: 1);
         var ai = unit.AIUpdate!;
 
@@ -166,6 +236,13 @@ public sealed class AttackMoveAwarenessTests
 
         unit.UpdateTransform(unit.Translation + new Vector3(500f, 500f, 0f), null);
         unit.UpdateColliders();
+        for (var step = 0; step < 4; step++)
+        {
+            game.Update([]);
+        }
+
+        Assert.False(unit.CurrentWeapon.HasValidTarget);
+
         game.Update([]);
 
         Assert.True(unit.CurrentWeapon.HasValidTarget);
@@ -174,10 +251,55 @@ public sealed class AttackMoveAwarenessTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void DeadTarget_IsReplacedInTheSameAiTick_ByTheNearestLivingEnemy()
+    public void Reaction_Restarts_WhenTheStimulusLeavesBeforeItIsDue()
     {
         using var game = StartGame();
-        var unit = CreateUnit(game, UnitPosition, playerIndex: 0);
+        var unit = CreateUnitWithReaction(game, UnitPosition, playerIndex: 0, wantedOffset: 4);
+        var ai = unit.AIUpdate!;
+
+        StartAttackMove(ai);
+        game.Update([]);
+
+        var enemy = CreateUnit(game, UnitPosition + new Vector3(500f, 0f, 0f), playerIndex: 1);
+        var spawnFrame = CurrentFrame(game);
+        game.Update([]);
+        game.Update([]);
+
+        Assert.False(unit.CurrentWeapon!.HasValidTarget);
+        Assert.Equal(spawnFrame + 2, CurrentFrame(game));
+
+        // Shrinking the range takes the enemy out of awareness before the reaction is due, so the pending reaction is dropped.
+        var template = unit.CurrentWeapon.Template;
+        template.AttackRange = 300f;
+        for (var step = 0; step < 10; step++)
+        {
+            game.Update([]);
+        }
+
+        Assert.False(unit.CurrentWeapon.HasValidTarget);
+        Assert.Equal(0, ai.AttackMoveScans.Awareness);
+
+        template.AttackRange = LongRange;
+        var backFrame = CurrentFrame(game);
+        for (var step = 0; step < 4; step++)
+        {
+            game.Update([]);
+        }
+
+        Assert.False(unit.CurrentWeapon.HasValidTarget);
+
+        game.Update([]);
+
+        Assert.True(unit.CurrentWeapon.HasValidTarget);
+        Assert.Equal(enemy.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
+        Assert.Equal(backFrame + 5, CurrentFrame(game));
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void DeadTarget_IsReplacedAfterTheReactionTime_ByTheNearestLivingEnemy()
+    {
+        using var game = StartGame();
+        var unit = CreateUnitWithReaction(game, UnitPosition, playerIndex: 0, wantedOffset: 3);
         var first = CreateUnit(game, UnitPosition + new Vector3(150f, 0f, 0f), playerIndex: 1);
         var second = CreateUnit(game, UnitPosition + new Vector3(500f, 0f, 0f), playerIndex: 1);
         var ai = unit.AIUpdate!;
@@ -191,13 +313,22 @@ public sealed class AttackMoveAwarenessTests
         game.Update([]);
 
         Assert.Equal(first.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
-        Assert.Equal((1, 0, 0), ai.AttackMoveScans);
 
         first.Kill();
+        var killFrame = CurrentFrame(game);
+        for (var step = 0; step < 3; step++)
+        {
+            game.Update([]);
+        }
+
+        Assert.Null(unit.CurrentWeapon.CurrentTarget);
+        Assert.Equal((1, 0, 0), ai.AttackMoveScans);
+
         game.Update([]);
 
         Assert.Equal(second.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
         Assert.Equal((1, 1, 0), ai.AttackMoveScans);
+        Assert.Equal(killFrame + 4, CurrentFrame(game));
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -221,10 +352,10 @@ public sealed class AttackMoveAwarenessTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void OwnershipChange_ToEnemy_IsAcquiredOnTheNextAiTick()
+    public void OwnershipChange_ToEnemy_WaitsTheReactionTime()
     {
         using var game = StartGame();
-        var unit = CreateUnit(game, UnitPosition, playerIndex: 0);
+        var unit = CreateUnitWithReaction(game, UnitPosition, playerIndex: 0, wantedOffset: 4);
         var other = CreateUnit(game, UnitPosition + new Vector3(150f, 0f, 0f), playerIndex: 0);
         var ai = unit.AIUpdate!;
 
@@ -235,18 +366,27 @@ public sealed class AttackMoveAwarenessTests
         Assert.Equal((1, 0, 0), ai.AttackMoveScans);
 
         other.Owner = game.Scene3D.Players[FirstSkirmishPlayer + 1];
+        var changeFrame = CurrentFrame(game);
+        for (var step = 0; step < 4; step++)
+        {
+            game.Update([]);
+        }
+
+        Assert.False(unit.CurrentWeapon.HasValidTarget);
+        Assert.Equal((1, 0, 0), ai.AttackMoveScans);
+
         game.Update([]);
 
         Assert.True(unit.CurrentWeapon.HasValidTarget);
         Assert.Equal(other.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
-        Assert.Equal((1, 1, 0), ai.AttackMoveScans);
+        Assert.Equal(changeFrame + 5, CurrentFrame(game));
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void RangeIncrease_IsAcquiredOnTheNextAiTick_WithoutMovement()
+    public void RangeIncrease_WaitsTheReactionTime_WithoutMovement()
     {
         using var game = StartGame();
-        var unit = CreateUnit(game, UnitPosition, playerIndex: 0);
+        var unit = CreateUnitWithReaction(game, UnitPosition, playerIndex: 0, wantedOffset: 4);
         var enemy = CreateUnit(game, UnitPosition + new Vector3(500f, 0f, 0f), playerIndex: 1);
         var ai = unit.AIUpdate!;
 
@@ -262,11 +402,20 @@ public sealed class AttackMoveAwarenessTests
         Assert.Equal((1, 0, 0), ai.AttackMoveScans);
 
         template.AttackRange = LongRange;
+        var changeFrame = CurrentFrame(game);
+        for (var step = 0; step < 4; step++)
+        {
+            game.Update([]);
+        }
+
+        Assert.False(unit.CurrentWeapon.HasValidTarget);
+
         game.Update([]);
 
         Assert.True(unit.CurrentWeapon.HasValidTarget);
         Assert.Equal(enemy.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
         Assert.Equal((1, 1, 0), ai.AttackMoveScans);
+        Assert.Equal(changeFrame + 5, CurrentFrame(game));
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -303,10 +452,10 @@ public sealed class AttackMoveAwarenessTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void AwarenessScan_OnTheFallbackFrame_RunsOnce()
+    public void AwarenessReaction_CoversTheFallbackFrame_WithoutAFallbackScan()
     {
         using var game = StartGame();
-        var unit = CreateUnit(game, UnitPosition, playerIndex: 0);
+        var unit = CreateUnitWithReaction(game, UnitPosition, playerIndex: 0, wantedOffset: 4);
         var ai = unit.AIUpdate!;
 
         StartAttackMove(ai);
@@ -326,11 +475,39 @@ public sealed class AttackMoveAwarenessTests
         Assert.Equal((1, 0, 0), ai.AttackMoveScans);
 
         var enemy = CreateUnit(game, UnitPosition + new Vector3(500f, 0f, 0f), playerIndex: 1);
-        game.Update([]);
+        for (var step = 0; step < 5; step++)
+        {
+            game.Update([]);
+        }
 
         Assert.True(unit.CurrentWeapon!.HasValidTarget);
         Assert.Equal(enemy.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
         Assert.Equal((1, 1, 0), ai.AttackMoveScans);
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void AwarenessScan_ThatFindsNothing_RepeatsOncePerReactionTime()
+    {
+        using var game = StartGame();
+        // x = 1100 lies outside the quadtree root (x up to roughly 945), so the quadtree never indexes the enemy
+        // while the awareness index still counts it within range.
+        var unit = CreateUnitWithReaction(game, new Vector3(500f, 500f, 0f), playerIndex: 0, wantedOffset: 5);
+        CreateUnit(game, new Vector3(1100f, 900f, 0f), playerIndex: 1);
+        var ai = unit.AIUpdate!;
+
+        StartAttackMove(ai);
+        game.Update([]);
+
+        Assert.Equal((1, 0, 0), ai.AttackMoveScans);
+
+        for (var step = 0; step < 30; step++)
+        {
+            game.Update([]);
+        }
+
+        // The first sight is the pass after the command frame, so five scans fall inside the thirty updates.
+        Assert.False(unit.CurrentWeapon!.HasValidTarget);
+        Assert.Equal((1, 5, 0), ai.AttackMoveScans);
     }
 
     [Fact]
@@ -485,6 +662,17 @@ public sealed class AttackMoveAwarenessTests
         unit.UpdateColliders();
         unit.CurrentWeapon!.Template.AttackRange = LongRange;
         return unit;
+    }
+
+    /// <summary>Steers the next ObjectId so the unit's reaction offset is exact.</summary>
+    private static GameObject CreateUnitWithReaction(Game game, Vector3 position, int playerIndex, uint wantedOffset)
+    {
+        while (game.GameLogic.NextObjectId % AIUpdate.AttackMoveReactionFrames != wantedOffset)
+        {
+            CreateUnit(game, new Vector3(-150f, 500f, 0f), playerIndex);
+        }
+
+        return CreateUnit(game, position, playerIndex);
     }
 
     private static T GetField<T>(object instance, string name)
