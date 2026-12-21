@@ -56,6 +56,7 @@ public static class SoldierCostProbe
                                   as frame-<n>-<name>.bin. Implies the per-frame hashing path.
           --dump-frames <a>-<b>   Inclusive host frame range for --state-dump (default: every measured frame)
           --move-probe            After all timing, move every unit by (+3, +3, 0) and print quadtree stage=moved
+          --outcomes              After measured frames and before forced scans, record survival and raw weapon targets
           --json <path>           JSON report destination
           --help                  Print this usage
         """;
@@ -89,6 +90,18 @@ public static class SoldierCostProbe
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     private static readonly Dictionary<Type, AttackMoveAccessors> AccessorCache = [];
+
+    private static readonly PropertyInfo WeaponCurrentTargetProperty = typeof(Weapon).GetProperty(
+        "CurrentTarget",
+        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!;
+
+    private static readonly FieldInfo WeaponTargetTypeField = WeaponCurrentTargetProperty.PropertyType.GetField(
+        "TargetType",
+        BindingFlags.Instance | BindingFlags.Public)!;
+
+    private static readonly FieldInfo WeaponTargetObjectIdField = WeaponCurrentTargetProperty.PropertyType.GetField(
+        "TargetObjectId",
+        BindingFlags.Instance | BindingFlags.Public)!;
 
     public static int Run(string[] args)
     {
@@ -160,6 +173,12 @@ public static class SoldierCostProbe
             if (option == "--move-probe")
             {
                 options = options with { MoveProbe = true };
+                continue;
+            }
+
+            if (option == "--outcomes")
+            {
+                options = options with { Outcomes = true };
                 continue;
             }
 
@@ -432,6 +451,12 @@ public static class SoldierCostProbe
         previousTimestamp = Stopwatch.GetTimestamp();
         host.Run(options.MeasuredFrames);
         var afterMeasured = Capture();
+        // Captured before MeasureAcquisition, whose forced scans change weapon targets.
+        if (options.Outcomes)
+        {
+            CaptureOutcome(report, game, host.Frame, options.MeasuredFrames, units);
+        }
+
         host.TickStarting -= OnTickStarting;
         host.TickComplete -= OnTickComplete;
         host.LogicSystemSpan -= OnLogicSystemSpan;
@@ -780,6 +805,72 @@ public static class SoldierCostProbe
             $"scan n={report.ScanN} meanMs={report.ScanMeanMs:F3} medianMs={report.ScanMedianMs:F3} "
             + $"maxMs={report.ScanMaxMs:F3} hits={report.ScanHits} visitedMean={report.VisitedMean:F2} "
             + $"passedMean={report.PassedMean:F2} returnedMean={report.ReturnedMean:F2}");
+    }
+
+    /// <summary>
+    /// Records initial soldiers at the end of the measured frames: survival, living units with a valid
+    /// target in range, and the raw current weapon target ObjectId (0 for none or a non-object target).
+    /// Arrays are sorted by ObjectId so two reports align unit-by-unit.
+    /// </summary>
+    private static void CaptureOutcome(
+        SoldierCostProbeReport report,
+        Game game,
+        uint hostFrame,
+        int measuredFrames,
+        IReadOnlyList<GameObject> units)
+    {
+        var ordered = units.OrderBy(unit => unit.Id.Index).ToArray();
+        var unitIds = new uint[ordered.Length];
+        var targetIds = new uint[ordered.Length];
+        var casualties = 0;
+        var engagedSurvivors = 0;
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            var unit = ordered[i];
+            unitIds[i] = unit.Id.Index;
+            targetIds[i] = CurrentTargetObjectId(unit);
+            if (unit.IsEffectivelyDead || unit.IsDestroyed)
+            {
+                casualties++;
+            }
+            else if (unit.CurrentWeapon?.HasValidTarget == true)
+            {
+                engagedSurvivors++;
+            }
+        }
+
+        var logicFrame = game.GameEngine.GameLogic.CurrentFrame.Value;
+        report.OutcomeMeasuredFrames = measuredFrames;
+        report.OutcomeHostFrame = hostFrame;
+        report.OutcomeLogicFrame = logicFrame;
+        report.OutcomeSurvivors = ordered.Length - casualties;
+        report.OutcomeCasualties = casualties;
+        report.OutcomeEngagedSurvivors = engagedSurvivors;
+        report.OutcomeUnitIds = unitIds;
+        report.OutcomeTargetIds = targetIds;
+        Line($"outcome measuredFrames={measuredFrames} hostFrame={hostFrame} logicFrame={logicFrame} "
+            + $"survivors={report.OutcomeSurvivors} casualties={casualties} engagedSurvivors={engagedSurvivors}");
+    }
+
+    /// <summary>
+    /// Returns the raw ObjectId of the unit's current weapon target, or 0 when there is none or the target is not an object.
+    /// </summary>
+    private static uint CurrentTargetObjectId(GameObject unit)
+    {
+        var weapon = unit.CurrentWeapon;
+        if (weapon is null)
+        {
+            return 0;
+        }
+
+        // WeaponTarget and WeaponTargetType are internal to Panopticon.Simulation, so they are read by name.
+        var target = WeaponCurrentTargetProperty.GetValue(weapon);
+        if (target is null || WeaponTargetTypeField.GetValue(target)?.ToString() != "Object")
+        {
+            return 0;
+        }
+
+        return ((ObjectId)WeaponTargetObjectIdField.GetValue(target)!).Index;
     }
 
     private static void MeasureAcquisition(Game game, IReadOnlyList<GameObject> units, int samples, SoldierCostProbeReport report)

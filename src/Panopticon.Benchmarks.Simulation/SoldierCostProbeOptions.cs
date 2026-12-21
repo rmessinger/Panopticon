@@ -29,6 +29,9 @@ public sealed record SoldierCostProbeOptions
 
     public bool MoveProbe { get; init; }
 
+    /// <summary>Captures per-unit survival and raw weapon targets after the measured frames.</summary>
+    public bool Outcomes { get; init; }
+
     public string? StateDumpPath { get; init; }
 
     public (uint First, uint Last)? DumpFrames { get; init; }
