@@ -119,6 +119,39 @@ public sealed class Camera
         UpdateViewProjection();
     }
 
+    /// <summary>
+    /// Grows the far plane when needed so aerial views of large maps are not clipped; retail maps remain unchanged.
+    /// </summary>
+    public void EnsureFarPlaneReaches(in AxisAlignedBoundingBox bounds, float margin = 1.05f)
+    {
+        if (bounds.Min.X > bounds.Max.X || bounds.Min.Y > bounds.Max.Y || bounds.Min.Z > bounds.Max.Z)
+        {
+            return;
+        }
+
+        var farthestDistanceSquared = 0.0f;
+        for (var x = 0; x < 2; x++)
+        {
+            for (var y = 0; y < 2; y++)
+            {
+                for (var z = 0; z < 2; z++)
+                {
+                    var corner = new Vector3(
+                        x == 0 ? bounds.Min.X : bounds.Max.X,
+                        y == 0 ? bounds.Min.Y : bounds.Max.Y,
+                        z == 0 ? bounds.Min.Z : bounds.Max.Z);
+                    farthestDistanceSquared = MathF.Max(farthestDistanceSquared, Vector3.DistanceSquared(Position, corner));
+                }
+            }
+        }
+
+        var requiredDistance = MathF.Sqrt(farthestDistanceSquared) * margin;
+        if (requiredDistance > FarPlaneDistance)
+        {
+            FarPlaneDistance = requiredDistance;
+        }
+    }
+
     private void UpdateViewProjection()
     {
         ViewProjection = View * _projection;
