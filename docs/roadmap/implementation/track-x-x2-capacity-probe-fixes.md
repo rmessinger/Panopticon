@@ -28,4 +28,31 @@ Code, regression tests, and the Linux/Vulkan probe comparison are recorded in th
 
 ## X2-02 reconciliation
 
-Still Draft. The Draft gate requires post-cleanup allocation stacks on the reporting platform (Windows/D3D11). Linux probe orientation only: managed allocation churn is approximately 11.1 MB per median tick (17.5 GB over 900 frames), which bounds the optimization surface but does not identify an owner. Owner identification must come from the D3D11 session that also produces the X2-01 native evidence; combine both into one Windows run.
+Still Draft. Do not mark Ready.
+
+Owner identification on the reporting platform still requires the combined Windows D3D11 run. Operator command: `scripts/x2-windows-probe.ps1`. It produces the X2-01 native memory samples and the X2-02 allocation stacks in one session, with a 9000-frame budget. Screenshots are taken only after the measured interval.
+
+Linux orientation (post-X2-01 main 43821f2c3, Vulkan, Debug, 900 measured frames, deepdivide, 2000 units; temporary local counters, not committed). Managed allocation churn is approximately 11.1 MB per median tick (17.5 GB over 900 frames).
+
+- Measured-interval construction counts: ModelInstance 868, ModelMeshInstance 1782, ModelMeshPartInstance 1795, ResourceSet 1866, ConstantBuffer<RenderItemConstantsPS> 2663, ParticleSystem 5322.
+- Setup and spawn: ModelInstance 2483, ResourceSet 13005, ParticleSystem 0.
+- Rates rise with combat. Once engagement starts, about 170 to 220 ModelInstance and 340 to 460 ModelMeshInstance are created per 100 frames. ParticleSystem rises to 1100 to 1370 per 100 frames.
+
+Top owners:
+
+- Projectile construction. ProjectileNugget.Execute, then GameLogic.CreateObject, the Drawable constructor, W3dModelDraw, and Model.CreateInstance account for 739 of 868 ModelInstances, 1470 of 1782 ModelMeshInstances, and about 1500 of 1866 ResourceSets. There is one set per mesh part. The run fired 731 Tomahawk missiles, one per shot.
+- Condition-state instances created lazily through Drawable.get_DrawModules (UpdateConditionState) for muzzle and launch bone lookups. Destroy accounts for about 16 per interval in total. Debris (SlowDeathBehavior CreateDebrisOCNugget) accounts for 54.
+- Particle spawning, not model recreation. BezierProjectileBehavior.FireWarhead FX 1854, DamageFX 998, CraterEjectaBurst 810, missile exhaust (MissileAIUpdate.StartExhaust) 731, and MissileAIUpdate FX 731.
+
+Interpretation:
+
+- All owners are logic-driven (GameLogic, Weapon, Projectile, and FX nuggets) and independent of the graphics backend. Vulkan and D3D11 differ only at the native allocation under ResourceSet and ConstantBuffer.
+- Muzzle visibility changes and model-condition swaps on persistent drawables were minor in this scenario, tens per run.
+- The dominant recreation is per-projectile drawable construction. A reuse fix would target projectile drawables and their model instances, including per-part constant buffers and resource sets. Particle systems are a separate candidate.
+- This is orientation only. Stack evidence from D3D11 is still required.
+
+Probe finding: on current main the committed probe profile uses legacy feet coordinates. After the H2b metric cutover it deploys no units and stops with "sideA eliminated after 1 frames". The Linux run used a copy scaled by 0.3048, and the operator script generates the same scaled profile. The profile itself needs a separate fix outside X2-02.
+
+The 900-frame run on current main is not comparable to the X2-01 run. It destroyed 174 units on side B and 17 on side A. The X2-01 run destroyed 36.
+
+Artifacts: ~/log/x2-02/ (x2-counts.json, linux-alloc.nettrace, instrumentation.patch, probe-report.json). The nettrace has not been post-processed.
