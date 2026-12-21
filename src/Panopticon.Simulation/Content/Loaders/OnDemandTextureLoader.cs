@@ -21,6 +21,14 @@ internal sealed class OnDemandTextureLoader : IVariantAwareAssetLoader<TextureAs
     public const string CutoutRole = "cutout";
 
     /// <summary>
+    /// Role key for opaque colour variants: textures sampled by materials that neither alpha-test
+    /// nor blend, where the authored alpha channel is unused data rather than coverage. Mips are
+    /// filtered in linear light with RGB independent of alpha, so an alpha of 0 does not zero RGB.
+    /// Only affects the Linear colour space; other modes keep the plain role.
+    /// </summary>
+    public const string OpaqueRole = "opaque";
+
+    /// <summary>
     /// Role key for data variants: attenuation and lookup maps sampled as authored
     /// encoded data (WI-G6-02); keeps authored mips and UNorm formats under every preset.
     /// </summary>
@@ -90,6 +98,10 @@ internal sealed class OnDemandTextureLoader : IVariantAwareAssetLoader<TextureAs
         else if (role == DataRole || !_srgbColour)
         {
             texture = LoadImpl(entry, context.FileSystem, context.GraphicsDevice);
+        }
+        else if (role == OpaqueRole)
+        {
+            texture = LoadColourImpl(entry, context.FileSystem, context.GraphicsDevice, premultiplyAlpha: false);
         }
         else if (role.Length == 0)
         {
@@ -282,7 +294,11 @@ internal sealed class OnDemandTextureLoader : IVariantAwareAssetLoader<TextureAs
     /// upload is sRGB so sampling decodes to linear. Authored DDS block data is decoded and
     /// re-filtered; data-ish DDS formats (DuDv, float) stay authored and UNorm.
     /// </summary>
-    private Texture LoadColourImpl(FileSystemEntry entry, FileSystem fileSystem, GraphicsDevice graphicsDevice)
+    private Texture LoadColourImpl(
+        FileSystemEntry entry,
+        FileSystem fileSystem,
+        GraphicsDevice graphicsDevice,
+        bool premultiplyAlpha = true)
     {
         switch (Path.GetExtension(entry.FilePath).ToLowerInvariant())
         {
@@ -293,7 +309,7 @@ internal sealed class OnDemandTextureLoader : IVariantAwareAssetLoader<TextureAs
                 }
 
                 var ddsFile = DdsFile.FromFileSystemEntry(entry);
-                return CreateColourTextureFromDds(ddsFile, _generateMipMaps, graphicsDevice);
+                return CreateColourTextureFromDds(ddsFile, _generateMipMaps, graphicsDevice, premultiplyAlpha);
 
             case ".tga":
                 var tgaFile = TgaFile.FromFileSystemEntry(entry);
@@ -303,13 +319,13 @@ internal sealed class OnDemandTextureLoader : IVariantAwareAssetLoader<TextureAs
                     tgaFile.Header.Width,
                     tgaFile.Header.Height))
                 {
-                    return CreateLinearColourTexture(tgaBase, _generateMipMaps, graphicsDevice);
+                    return CreateLinearColourTexture(tgaBase, _generateMipMaps, graphicsDevice, premultiplyAlpha);
                 }
 
             case ".jpg":
                 using (var jpgBase = LoadJpgBaseWithSidecarAlpha(entry, fileSystem))
                 {
-                    return CreateLinearColourTexture(jpgBase, _generateMipMaps, graphicsDevice);
+                    return CreateLinearColourTexture(jpgBase, _generateMipMaps, graphicsDevice, premultiplyAlpha);
                 }
 
             default:
@@ -321,7 +337,11 @@ internal sealed class OnDemandTextureLoader : IVariantAwareAssetLoader<TextureAs
     /// Decodes block-compressed DDS base mips for the linear colour path; uncompressed Rgba8
     /// repacks directly; DuDv and float formats are data and keep the authored upload.
     /// </summary>
-    internal static Texture CreateColourTextureFromDds(DdsFile ddsFile, bool generateMipmaps, GraphicsDevice graphicsDevice)
+    internal static Texture CreateColourTextureFromDds(
+        DdsFile ddsFile,
+        bool generateMipmaps,
+        GraphicsDevice graphicsDevice,
+        bool premultiplyAlpha = true)
     {
         var baseMip = ddsFile.MipMaps[0];
         switch (ddsFile.ImageFormat)
@@ -331,7 +351,7 @@ internal sealed class OnDemandTextureLoader : IVariantAwareAssetLoader<TextureAs
             case DdsImageFormat.Bc3:
                 using (var ddsBase = DdsBlockDecoder.DecodeBaseMip(baseMip, ddsFile.ImageFormat))
                 {
-                    return CreateLinearColourTexture(ddsBase, generateMipmaps, graphicsDevice);
+                    return CreateLinearColourTexture(ddsBase, generateMipmaps, graphicsDevice, premultiplyAlpha);
                 }
 
             case DdsImageFormat.Rgba8:
@@ -340,7 +360,7 @@ internal sealed class OnDemandTextureLoader : IVariantAwareAssetLoader<TextureAs
                     (int)baseMip.Width,
                     (int)baseMip.Height))
                 {
-                    return CreateLinearColourTexture(rgbaBase, generateMipmaps, graphicsDevice);
+                    return CreateLinearColourTexture(rgbaBase, generateMipmaps, graphicsDevice, premultiplyAlpha);
                 }
 
             default:
@@ -358,10 +378,14 @@ internal sealed class OnDemandTextureLoader : IVariantAwareAssetLoader<TextureAs
     /// Uploads an sRGB colour texture with a linear-light CPU mip chain, so sampling decodes
     /// to linear and minification no longer darkens (WI-G6-02). Alpha is never rescaled.
     /// </summary>
-    internal static Texture CreateLinearColourTexture(Image<Rgba32> baseImage, bool generateMipmaps, GraphicsDevice graphicsDevice)
+    internal static Texture CreateLinearColourTexture(
+        Image<Rgba32> baseImage,
+        bool generateMipmaps,
+        GraphicsDevice graphicsDevice,
+        bool premultiplyAlpha = true)
     {
         var imageSharpTexture = generateMipmaps
-            ? new ImageSharpTexture(LinearMipBuilder.GenerateLinearMipmaps(baseImage), srgb: true)
+            ? new ImageSharpTexture(LinearMipBuilder.GenerateLinearMipmaps(baseImage, premultiplyAlpha), srgb: true)
             : new ImageSharpTexture(baseImage, mipmap: false, srgb: true);
         return imageSharpTexture.CreateDeviceTexture(graphicsDevice, graphicsDevice.ResourceFactory);
     }

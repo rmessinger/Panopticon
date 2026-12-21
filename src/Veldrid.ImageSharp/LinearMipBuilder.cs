@@ -10,9 +10,15 @@ namespace Veldrid.ImageSharp;
 /// and re-encoded for sRGB storage afterwards, alpha is filtered raw. Counterpart of the
 /// encoded-space chain in <see cref="MipmapHelper"/> for the Linear colour space mode (G6).
 /// </summary>
+/// <remarks>
+/// The <c>premultiplyAlpha</c> parameter (default <c>true</c>, ImageSharp's resampler default)
+/// weights RGB by alpha during filtering. That is correct for coverage and blended textures,
+/// but for a texture whose authored alpha is unused data (alpha 0 everywhere) every mip level
+/// at or above 1 collapses to RGB (0,0,0). Pass <c>false</c> to filter RGB independently of alpha.
+/// </remarks>
 public static class LinearMipBuilder
 {
-    public static Image<Rgba32>[] GenerateLinearMipmaps(Image<Rgba32> baseImage)
+    public static Image<Rgba32>[] GenerateLinearMipmaps(Image<Rgba32> baseImage, bool premultiplyAlpha = true)
     {
         var mipLevels = new Image<Rgba32>[MipmapHelper.ComputeMipLevels(baseImage.Width, baseImage.Height)];
         mipLevels[0] = baseImage;
@@ -26,7 +32,7 @@ public static class LinearMipBuilder
         {
             var newWidth = Math.Max(1, currentWidth / 2);
             var newHeight = Math.Max(1, currentHeight / 2);
-            mipLevels[i] = ResizeLinearLevel(linearBase, newWidth, newHeight);
+            mipLevels[i] = ResizeLinearLevel(linearBase, newWidth, newHeight, premultiplyAlpha);
 
             i++;
             currentWidth = newWidth;
@@ -36,11 +42,11 @@ public static class LinearMipBuilder
         return mipLevels;
     }
 
-    public static Image<Rgba32> ResizeLinear(Image<Rgba32> source, int width, int height)
+    public static Image<Rgba32> ResizeLinear(Image<Rgba32> source, int width, int height, bool premultiplyAlpha = true)
     {
         using var linearSource = CloneLinear(source);
 
-        return ResizeLinearLevel(linearSource, width, height);
+        return ResizeLinearLevel(linearSource, width, height, premultiplyAlpha);
     }
 
     internal static Image<RgbaVector> CloneLinear(Image<Rgba32> source)
@@ -66,9 +72,20 @@ public static class LinearMipBuilder
         return linear;
     }
 
-    internal static Image<Rgba32> ResizeLinearLevel(Image<RgbaVector> linearSource, int width, int height)
+    internal static Image<Rgba32> ResizeLinearLevel(
+        Image<RgbaVector> linearSource,
+        int width,
+        int height,
+        bool premultiplyAlpha = true)
     {
-        using var resized = linearSource.Clone(context => context.Resize(width, height, KnownResamplers.Lanczos3));
+        using var resized = premultiplyAlpha
+            ? linearSource.Clone(context => context.Resize(width, height, KnownResamplers.Lanczos3))
+            : linearSource.Clone(context => context.Resize(new ResizeOptions
+            {
+                Size = new Size(width, height),
+                Sampler = KnownResamplers.Lanczos3,
+                PremultiplyAlpha = false,
+            }));
 
         return EncodeToRgba32(resized);
     }
