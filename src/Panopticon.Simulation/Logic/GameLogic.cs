@@ -134,6 +134,11 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
                     updateModule.NextCallFrame = now;
                 }
 
+                if (updateModule is HordeUpdate hordeUpdate)
+                {
+                    hordeUpdate.ScheduleInitialWake();
+                }
+
                 DebugUtility.AssertCrash(updateModule.NextCallFrame >= now, $"You may not specify a zero initial sleep time for sleepy modules ({updateModule.NextCallFrame} {now})");
 
                 _sleepyUpdates.Add(updateModule);
