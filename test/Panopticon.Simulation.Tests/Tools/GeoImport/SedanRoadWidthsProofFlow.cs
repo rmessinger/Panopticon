@@ -267,7 +267,7 @@ internal static partial class SedanRoadWidthsProofFlow
             Assert.True(same, $"Roadway object {index} changed from {before.StableId} to {after.StableId}.");
             Assert.Equal(before.LegacyProperties, after.LegacyProperties.Where(pair => pair.Key != WidthScaleAttribute));
 
-            var isRoad = after.RoadType is (uint)RoadType.Start or (uint)RoadType.End;
+            var isRoad = (after.RoadType & (uint)RoadType.PrimaryType) is (uint)RoadType.Start or (uint)RoadType.End;
             if (isRoad && after.Type.Name == PavedTemplate)
             {
                 var cleabs = Cleabs(after.StableId);
@@ -299,18 +299,20 @@ internal static partial class SedanRoadWidthsProofFlow
     private static Segment[] Segments(IReadOnlyList<PlacedObject> objects)
     {
         var segments = new List<Segment>();
+        var runs = new List<(string Line, bool StartCap, bool EndCap)>();
         for (var index = 0; index < objects.Count; index++)
         {
-            if (objects[index].RoadType != (uint)RoadType.Start)
+            if ((objects[index].RoadType & (uint)RoadType.PrimaryType) != (uint)RoadType.Start)
             {
-                Assert.NotEqual((uint)RoadType.End, objects[index].RoadType);
+                Assert.NotEqual((uint)RoadType.End, objects[index].RoadType & (uint)RoadType.PrimaryType);
                 continue;
             }
 
             var start = objects[index];
             var end = objects[++index];
-            Assert.Equal((uint)RoadType.End, end.RoadType);
+            Assert.Equal((uint)RoadType.End, end.RoadType & (uint)RoadType.PrimaryType);
             Assert.Equal(start.Type.Name, end.Type.Name);
+            runs.Add((RoadLineKey(start.StableId), (start.RoadType & (uint)RoadType.EndCap) != 0, (end.RoadType & (uint)RoadType.EndCap) != 0));
             var scale = start.LegacyProperties.TryGetValue(WidthScaleAttribute, out var value)
                 ? ((MapPropertyValue.RealValue)value).Value
                 : 1f;
@@ -323,7 +325,26 @@ internal static partial class SedanRoadWidthsProofFlow
                 LegacyRoadWidths.Units[start.Type.Name] * scale * DrawnFraction[start.Type.Name]));
         }
 
+        AssertEndCapOnLineTerminals(runs);
         return segments.ToArray();
+    }
+
+    /// <summary>EndCap marks only the first Start and the last End of each line, including map-edge cuts.</summary>
+    private static void AssertEndCapOnLineTerminals(IReadOnlyList<(string Line, bool StartCap, bool EndCap)> runs)
+    {
+        for (var index = 0; index < runs.Count; index++)
+        {
+            var run = runs[index];
+            Assert.Equal(index == 0 || runs[index - 1].Line != run.Line, run.StartCap);
+            Assert.Equal(index == runs.Count - 1 || runs[index + 1].Line != run.Line, run.EndCap);
+        }
+    }
+
+    /// <summary>Line identity: the StableId without its trailing <c>_{index}_{Start|End}</c>.</summary>
+    private static string RoadLineKey(string stableId)
+    {
+        var withoutEnd = stableId[..stableId.LastIndexOf('_')];
+        return withoutEnd[..withoutEnd.LastIndexOf('_')];
     }
 
     private static Dictionary<string, int> CountByTemplate(Segment[] segments) =>
