@@ -15,6 +15,10 @@ internal sealed class ImageryChunkCache
 {
     private const string FormatVersion = "imagery-png-v1";
 
+    // Whole-span hashing overflows Int32 byte counts for large rasters, so samples are hashed in
+    // bounded blocks. The digest equals the one-shot SHA-256 of the concatenated bytes.
+    private const int HashBlockSamples = 1_048_576;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -33,7 +37,7 @@ internal sealed class ImageryChunkCache
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pixelsPerSample);
         _directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(_directory);
-        _rasterSha256 = Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(raster.Samples.Span))).ToLowerInvariant();
+        _rasterSha256 = HashSamples(raster.Samples.Span);
         Grid = grid;
         Raster = raster;
         Policy = policy;
@@ -114,8 +118,30 @@ internal sealed class ImageryChunkCache
         int cx,
         int cy)
     {
-        var rasterSha = Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(raster.Samples.Span))).ToLowerInvariant();
+        var rasterSha = HashSamples(raster.Samples.Span);
         return ComputeKey(grid, raster, policy, pixelsPerSample, rasterSha, cx, cy);
+    }
+
+    internal static string HashSamples(ReadOnlySpan<double> samples)
+    {
+        return HashSamples(samples, HashBlockSamples);
+    }
+
+    internal static string HashSamples(ReadOnlySpan<double> samples, int blockSamples)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(blockSamples);
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var remaining = samples;
+
+        while (!remaining.IsEmpty)
+        {
+            var count = Math.Min(remaining.Length, blockSamples);
+            hash.AppendData(MemoryMarshal.AsBytes(remaining[..count]));
+            remaining = remaining[count..];
+        }
+
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
 
     private static string ComputeKey(
