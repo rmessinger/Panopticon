@@ -115,15 +115,71 @@ public sealed class ImportedImageDecoderTests
     }
 
     [Fact]
-    public void DdsContent_IsExplicitlyUnsupported()
+    public void DdsSources_DecodeBaseMipToRgba8()
     {
-        var ddsBytes = Encoding.ASCII.GetBytes("DDS |fake block-compressed payload.......");
+        AssertDdsBaseMip(Encoding.ASCII.GetBytes("DXT1"), null, 40);
+        AssertDdsBaseMip(Encoding.ASCII.GetBytes("DXT5"), null, 80);
+        AssertDdsBaseMip(Encoding.ASCII.GetBytes("DX10"), 98, 80);
+    }
 
-        var exception = Assert.Throws<NotSupportedException>(() =>
+    [Fact]
+    public void ImportedDdsUnsupportedDxgiIncludesValueAndContext()
+    {
+        var bytes = CreateDds(Encoding.ASCII.GetBytes("DX10"), 74, 80);
+        var exception = Assert.Throws<InvalidDataException>(() =>
             ImportedImageDecoder.Decode(
-                ImportedImageSource.CreateEmbeddedBytes(ddsBytes, "image/vnd-ms.dds", "crate.dds"),
+                ImportedImageSource.CreateEmbeddedBytes(bytes, "image/vnd-ms.dds", "crate.dds"),
                 new MemoryFileSystem()));
-        Assert.Contains("DDS", exception.Message);
+        Assert.Contains("74", exception.Message);
+        Assert.Contains("could not be decoded", exception.Message);
+    }
+
+    private static void AssertDdsBaseMip(byte[] fourCcBytes, uint? dxgiFormat, int payloadLength)
+    {
+        var bytes = CreateDds(fourCcBytes, dxgiFormat, payloadLength);
+        Assert.Equal("DDS ", Encoding.ASCII.GetString(bytes, 0, 4));
+        var decoded = ImportedImageDecoder.Decode(
+            ImportedImageSource.CreateEmbeddedBytes(bytes, "image/vnd-ms.dds", "crate.dds"),
+            new MemoryFileSystem());
+        Assert.Equal(8, decoded.Width);
+        Assert.Equal(8, decoded.Height);
+        Assert.Equal(8 * 8 * 4, decoded.RgbaPixels.Length);
+    }
+
+    private static byte[] CreateDds(byte[] fourCcBytes, uint? dxgiFormat, int payloadLength)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, Encoding.ASCII, true);
+        writer.Write(Encoding.ASCII.GetBytes("DDS "));
+        writer.Write(124u);
+        writer.Write(0xa1007u);
+        writer.Write(8u);
+        writer.Write(8u);
+        writer.Write((uint)payloadLength);
+        writer.Write(0u);
+        writer.Write(2u);
+        for (var i = 0; i < 11; i++) writer.Write(0u);
+        writer.Write(32u);
+        writer.Write(4u);
+        writer.Write(BitConverter.ToUInt32(fourCcBytes));
+        writer.Write(0u);
+        for (var i = 0; i < 4; i++) writer.Write(0u);
+        writer.Write(0x401008u);
+        writer.Write(0u);
+        writer.Write(0u);
+        writer.Write(0u);
+        writer.Write(0u);
+        if (dxgiFormat.HasValue)
+        {
+            writer.Write(dxgiFormat.Value);
+            writer.Write(3u);
+            writer.Write(0u);
+            writer.Write(1u);
+            writer.Write(0u);
+        }
+
+        writer.Write(new byte[payloadLength]);
+        return stream.ToArray();
     }
 
     [Fact]

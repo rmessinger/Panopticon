@@ -16,6 +16,8 @@ public sealed class DdsFile
     public DdsImageFormat ImageFormat { get; private set; }
     public uint ArraySize { get; private set; }
     public uint MipMapCount { get; private set; }
+    public bool IsSrgb { get; private set; }
+    public uint AlphaMode { get; private set; }
     public TextureMipMapData[] MipMaps { get; private set; }
 
     public PixelFormat PixelFormat
@@ -80,7 +82,39 @@ public sealed class DdsFile
             var header = DdsHeader.Parse(reader);
 
             DdsImageFormat imageFormat;
-            if (header.PixelFormat.Flags.HasFlag(DdsPixelFormatFlags.FourCc))
+            var isSrgb = false;
+            uint alphaMode = 0;
+            if (header.PixelFormat.Flags.HasFlag(DdsPixelFormatFlags.FourCc)
+                && header.PixelFormat.FourCc.ToFourCcString() == "DX10")
+            {
+                var dxgiFormat = reader.ReadUInt32();
+                var resourceDimension = reader.ReadUInt32();
+                reader.ReadUInt32();
+                var dx10ArraySize = reader.ReadUInt32();
+                var miscFlags2 = reader.ReadUInt32();
+                if (resourceDimension != 3)
+                {
+                    throw new NotSupportedException($"Unsupported DX10 resource dimension: {resourceDimension}");
+                }
+
+                if (dx10ArraySize != 1)
+                {
+                    throw new NotSupportedException($"Unsupported DX10 array size: {dx10ArraySize}");
+                }
+
+                (imageFormat, isSrgb) = dxgiFormat switch
+                {
+                    71 => (DdsImageFormat.Bc1, false),
+                    72 => (DdsImageFormat.Bc1, true),
+                    77 => (DdsImageFormat.Bc3, false),
+                    78 => (DdsImageFormat.Bc3, true),
+                    98 => (DdsImageFormat.Bc7, false),
+                    99 => (DdsImageFormat.Bc7, true),
+                    _ => throw new NotSupportedException($"Unsupported DXGI format: {dxgiFormat}")
+                };
+                alphaMode = miscFlags2 & 3;
+            }
+            else if (header.PixelFormat.Flags.HasFlag(DdsPixelFormatFlags.FourCc))
             {
                 imageFormat = GetImageFormat(header.PixelFormat.FourCc);
             }
@@ -116,7 +150,8 @@ public sealed class DdsFile
 
             var isCompressed = imageFormat == DdsImageFormat.Bc1
                 || imageFormat == DdsImageFormat.Bc2
-                || imageFormat == DdsImageFormat.Bc3;
+                || imageFormat == DdsImageFormat.Bc3
+                || imageFormat == DdsImageFormat.Bc7;
 
             var mipMapCount = header.MipMapCount;
             if (mipMapCount == 0)
@@ -197,6 +232,8 @@ public sealed class DdsFile
                 ImageFormat = imageFormat,
                 ArraySize = arraySize,
                 MipMapCount = mipMapCount,
+                IsSrgb = isSrgb,
+                AlphaMode = alphaMode,
                 MipMaps = mipMaps
             };
         }
@@ -263,6 +300,7 @@ public sealed class DdsFile
 
             case DdsImageFormat.Bc2:
             case DdsImageFormat.Bc3:
+            case DdsImageFormat.Bc7:
                 blockSize = 16;
                 break;
 

@@ -18,8 +18,7 @@ namespace Panopticon.Content.Loaders;
 /// Engine-owned CPU image decoder for imported image sources. External sources open exactly the
 /// normalized virtual path (no SAGE texture-path resolution); embedded sources decode their
 /// private byte copy. PNG, JPEG, and TGA decode to RGBA8 without touching a GraphicsDevice.
-/// AoE3 DDT decodes its base mip only; mip regeneration stays in the materializer and stored
-/// mips are not uploaded. DDS stays on the W3D texture path.
+/// AoE3 DDT and DDS decode their base mip only; mip regeneration stays in the materializer.
 /// </summary>
 internal static class ImportedImageDecoder
 {
@@ -68,8 +67,8 @@ internal static class ImportedImageDecoder
 
         if (StartsWith(stream, DdsMagic))
         {
-            throw new NotSupportedException(
-                $"Imported image '{source.DiagnosticName}' is DDS-encoded; DDS remains on the W3D texture path.");
+            (rgbaPixels, width, height) = DecodeDds(stream, source);
+            return new DecodedImportedImage(width, height, rgbaPixels, generateMipmaps, source);
         }
 
         if (StartsWith(stream, PngMagic))
@@ -100,6 +99,26 @@ internal static class ImportedImageDecoder
         }
 
         return new DecodedImportedImage(width, height, rgbaPixels, generateMipmaps, source);
+    }
+
+    private static (byte[] Pixels, int Width, int Height) DecodeDds(
+        Stream stream,
+        ImportedImageSource source)
+    {
+        try
+        {
+            var dds = DdsFile.FromStream(stream);
+            using var image = DdsBlockDecoder.DecodeBaseMip(dds);
+            var pixels = new byte[image.Width * image.Height * 4];
+            image.CopyPixelDataTo(pixels);
+            return (pixels, image.Width, image.Height);
+        }
+        catch (Exception exception) when (
+            exception is InvalidDataException or NotSupportedException or IndexOutOfRangeException)
+        {
+            throw new InvalidDataException(
+                $"Imported DDS image '{source.DiagnosticName}' could not be decoded: {exception.Message}.", exception);
+        }
     }
 
     private static (byte[] Pixels, int Width, int Height) DecodeDdt(

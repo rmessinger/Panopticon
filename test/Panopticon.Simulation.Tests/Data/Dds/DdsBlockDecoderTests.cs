@@ -129,6 +129,25 @@ public class DdsBlockDecoderTests
             () => DdsBlockDecoder.DecodeBaseMip(mip, DdsImageFormat.Rgba16Float));
     }
 
+    [Fact]
+    public void Bc7SrgbAndUnormDecodeToTheSameBytes()
+    {
+        var block = new byte[16];
+        block[0] = 0x40;
+        var unorm = DdsFile.FromStream(new System.IO.MemoryStream(
+            SyntheticDdsBuilder.Build(4, 4, BitConverter.ToUInt32(System.Text.Encoding.ASCII.GetBytes("DX10")), block, 1, 98)));
+        var srgb = DdsFile.FromStream(new System.IO.MemoryStream(
+            SyntheticDdsBuilder.Build(4, 4, BitConverter.ToUInt32(System.Text.Encoding.ASCII.GetBytes("DX10")), block, 1, 99)));
+
+        using var unormImage = DdsBlockDecoder.DecodeBaseMip(unorm);
+        using var srgbImage = DdsBlockDecoder.DecodeBaseMip(srgb);
+        var first = new byte[64];
+        var second = new byte[64];
+        unormImage.CopyPixelDataTo(first);
+        srgbImage.CopyPixelDataTo(second);
+        Assert.Equal(first, second);
+    }
+
     private static byte[] BuildBc1Block(ushort c0, ushort c1, uint indices)
     {
         var data = new byte[8];
