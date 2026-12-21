@@ -541,3 +541,111 @@ frames outside its pass already cost about 225 ms, above the budget, and the amo
 new build is about 530 ms per frame. Closing the gap needs a lower per-frame cost outside `HordeUpdate` and a
 several-fold reduction of the horde pass cost, which grows with crowd density: one check costs about 285
 microseconds at this density against 33 microseconds at 40,000 soldiers.
+
+## OP #1242 results
+
+Target: lower attack-move target acquisition cost without changing stationary behaviour. Status: measured at branch HEAD. The outcome diverges from the baseline; realism judgement is pending operator review.
+Base: `3f6eb788f` (A). New: branch `perf-wp1242-squad-spotter` HEAD. Raw JSON, logs, profiles and hash files: `~/log/wp1242`.
+
+### Change
+
+Proposal C. Soldiers given an attack-move order are split into squads. The squad type is `AttackMoveSquad`, tracked in the registry `AttackMoveSquads` on `GameLogic`, independent of `SquadHierarchy`.
+
+- Spotter: the lowest living ObjectId in the squad. It is reassigned immediately on death, leave or arrival. The spotter runs the Proposal A scans unchanged: a 300 m near scan on command and every 10 frames, and a full `AttackRange` scan every 60 frames phased by ObjectId.
+- Other members scan only 100 m every 10 frames.
+- When the spotter acquires a target, each other member without a valid target reacts after `ObjectId % 10` frames by targeting the nearest enemy within 100 m of the spotted enemy.
+- Squads are formed by one helper at the `ConfigureAttackMove(true)` call sites: `OrderProcessor`, `SoldierCostProbe` and its scenario. `TestHarness` runners stay solo, as in A.
+- A soldier that receives a new order leaves its squad.
+- No RNG draws.
+- `AIUpdate` persist version 4 to 5 appends the squad id (Int64 = formation frame << 32 | lowest member index), the pending reaction flag, the due frame and the enemy id. Registry membership is rebuilt after `GameLogic` load. `_nextAttackMoveSearchFrame` stays non-persisted, as in A.
+
+### Parameters
+
+| Parameter | Value | Notes |
+|---|---|---|
+| `SquadSize` | 10 | Soldiers per squad |
+| `SquadCellSize` | 100 m | Ground X/Y cells. Squads are chunked per cell, in lexicographic cell order, then ObjectId |
+| `MemberNearRange` | 100 m | Member scan range, every 10 frames |
+| `ContactSearchRadius` | 100 m | Radius around the spotted enemy for member reactions |
+| Reaction delay | `ObjectId % 10` frames | Per member |
+
+Defaults, not tuned. No tuning sweep was run; the values are those given in the brief.
+
+### Final measurement
+
+Method conditions, Release, pinned to P-cores 2 to 7 (`taskset`), three repeats with build order alternating between runs (`p1-*.json`). The attack-move run covers the first 30 measured frames after the command (attack-move from frame 1). The 300-frame outcome run is separate (see below).
+
+| Scale | Build | Per-run mean ms | Repeat mean ms | Repeat SD ms | Mean of medians ms | Mean frame SD ms | Per-run max ms | Mean of per-run max ms |
+|---|---|---|---|---|---|---|---|---|
+| 40,000 stationary | A `3f6eb788f` | 69.464, 66.762, 67.375 | 67.867 | 1.417 | 63.630 | 18.599 | 115.321, 111.434, 112.352 | 113.036 |
+| 40,000 stationary | new | 68.764, 66.844, 66.947 | 67.519 | 1.080 | 62.643 | 18.562 | 113.119, 110.965, 110.678 | 111.587 |
+| 10,000 stationary | A `3f6eb788f` | 13.554, 13.675, 14.368 | 13.865 | 0.439 | 12.149 | 4.324 | 23.796, 24.133, 22.563 | 23.497 |
+| 10,000 stationary | new | 13.400, 13.353, 13.379 | 13.377 | 0.023 | 11.274 | 4.465 | 22.200, 24.330, 22.485 | 23.005 |
+| 10,000 attack-move | A `3f6eb788f` | 679.551, 679.207, 675.224 | 677.994 | 2.405 | 510.193 | 755.358 | 3935.409, 3972.132, 3972.503 | 3960.015 |
+| 10,000 attack-move | new | 481.969, 437.794, 435.429 | 451.731 | 26.214 | 326.930 | 638.113 | 3391.330, 3078.106, 3039.463 | 3169.633 |
+
+- 40,000 stationary: the repeat mean change is -0.5%, within noise.
+- 10,000 attack-move: the repeat mean is 33% lower and the median 36% lower.
+- Allocation: 29.20 MiB to 16.28 MiB per frame.
+- Collections (gen0/gen1): 58/26 to 33/12.
+- Peak RSS: 2.71 GiB to 2.65 GiB.
+
+### Profile
+
+Sampled thread time (`dotnet-trace`), 10,000 attack-move, 30 frames, pinned, same session (`prof-am10k-*`).
+
+| Measure | A | New | Change |
+|---|---|---|---|
+| Thread span | 37.5 s | 26.0 s | -31% |
+| `AIUpdate.AcquireAttackMoveTarget` inclusive | 3.59 s (9.57%) | 2.09 s (8.04%) | -42% absolute |
+| `WeaponSet.LogicTickFilledSlots` inclusive | 24.28 s (64.68%) | 14.50 s (55.70%) | |
+| `FiringWeaponState.OnEnterStateImpl` | 21.41 s (57.04%) | 12.66 s (48.61%) | |
+
+Acquisition is a smaller share of the profile and its absolute cost fell 42%. Most of the gain comes from the fall in weapon-state time. That fall follows from the different engagement pattern in the outcome run below, not from acquisition alone.
+
+### Outcome and divergence evidence
+
+Probe: seed 7, 10,000 soldiers, 300 measured frames, attack-move at frame 150, logic frame 305 at the end (`c2-hash-*`). Canonical comparison excludes `skirmishSettings`.
+
+| Comparison | Result |
+|---|---|
+| New run 1 against new run 2 | 0 raw and 0 canonical differences over 300 lines; identical target maps |
+| A against new | All 300 lines differ. First differing frame per section: `CHUNK_GameLogic` 6, `random` 157. All other sections are identical before frame 157. 156 lines differ only in `CHUNK_GameLogic`, 144 elsewhere |
+
+The `CHUNK_GameLogic` difference from frame 6 comes from the persisted version 5 `AIUpdate` fields, which differ from the start of the run.
+
+Outcome at the end of the run (logic frame 305):
+
+| Metric | A | New | Delta |
+|---|---|---|---|
+| Casualties | 600 | 749 | +149 |
+| Survivors | 9400 | 9251 | -149 |
+| Engaged survivors | 9202 | 8922 | -280 |
+| Distinct targets | 723 | 789 | +66 |
+| Units with a target | 9202 | 8922 | -280 |
+
+Target map changes between A and new: 157 acquired, 437 lost, 5181 retargeted, 5775 total.
+
+This is measured divergence, not a determinism failure. The realism of the new casualty and survivor pattern is pending operator review.
+
+### Validation
+
+MCP run `20261221T231751Z-5cf24690` at `5cf24690b`:
+
+- Totals: 7236 total, 7213 passed, 10 failed, 13 skipped.
+- Known failures: 9, the TF-01 to TF-09 set.
+- New failure: `WorldBuilderGeospatialImportTests.Import_ReturnsDirtyUnsavedPackageDocument_MatchingOpenPackageOfSamePackage`. It compares temp-directory paths, in code this branch does not touch. The same test failed in runs `20261221T202309Z-e574da0e` and `20261221T200204Z-636896f2` on other branches.
+- `suspected_deviation`: 0. Test host crash: none.
+
+| Command or log | Result |
+|---|---|
+| `Panopticon.Tools.ReplaySketch.Tests`, Release | 540 passed, 0 failed |
+| `SquadSpotterAttackMoveTests` | 15 passed, 0 failed |
+| `DistanceBandedAttackMoveTests` | 9 passed, 0 failed |
+| `dotnet format src/Panopticon.sln --verify-no-changes` | Clean |
+| `check_brace_newline` | Clean |
+
+Known gaps:
+
+- No test loads a version 4 `AIUpdate` checkpoint.
+- The checkpoint test covers squad state and reaction clearing, not target traces. A restored game does not reproduce a live soldier's targets even for solo soldiers, because `Weapon.Persist` omits `CurrentTarget` and restored quadtree and weapon state differ in the test fixture. This predates #1242.
