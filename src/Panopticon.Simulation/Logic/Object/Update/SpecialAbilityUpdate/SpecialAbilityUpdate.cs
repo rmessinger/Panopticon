@@ -28,6 +28,8 @@ public class SpecialAbilityUpdate : UpdateModule
     // Exact type only: derived classes may override Update().
     internal override bool IsPureIdleNoOp => GetType() == typeof(SpecialAbilityUpdate);
 
+    internal override UpdateSleepTime IdleWakeDelay => UpdateSleepTime.Forever;
+
     public override UpdateSleepTime Update()
     {
         // TODO(Port): Use correct value.

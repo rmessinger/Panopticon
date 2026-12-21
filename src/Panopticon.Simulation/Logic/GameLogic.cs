@@ -328,8 +328,8 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
 
             if (updateModule.IsPureIdleNoOp)
             {
-                // Same wake frame and heap position as calling Update() and getting UpdateSleepTime.None.
-                updateModule.NextCallFrame = now + UpdateSleepTime.None.FrameSpan;
+                // Same heap position as calling Update() and getting IdleWakeDelay.
+                updateModule.NextCallFrame = now + updateModule.IdleWakeDelay.FrameSpan;
                 _sleepyUpdates.RequeueDueRoot();
                 continue;
             }

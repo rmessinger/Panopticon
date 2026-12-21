@@ -13,6 +13,8 @@ public sealed class CommandButtonHuntUpdate : UpdateModule
     // Sealed, and Update() is unconditionally empty.
     internal override bool IsPureIdleNoOp => true;
 
+    internal override UpdateSleepTime IdleWakeDelay => UpdateSleepTime.Forever;
+
     public override UpdateSleepTime Update()
     {
         // TODO(Port): Use correct value.

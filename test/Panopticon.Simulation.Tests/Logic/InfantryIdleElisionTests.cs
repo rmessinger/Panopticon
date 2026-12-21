@@ -109,18 +109,34 @@ public sealed class InfantryIdleElisionTests : MockedGameTest
     }
 
     [Fact]
-    public void IdleInfantry_ElidedModules_WakeEveryFrameInHeap()
+    public void IdleInfantry_StaticModules_SleepForeverAfterFirstPass_AndStayInHeap()
     {
         var infantry = CreateInfantry();
         var modules = IdleCandidates(infantry);
+
+        // Created objects first wake at frame 1, so run through that frame and the first pass sleeps them.
+        ZeroHour.GameLogic.Update();
+        ZeroHour.GameLogic.Update();
+        foreach (var module in modules.Where(m => m.IdleWakeDelay.FrameSpan.Value == UpdateSleepTime.SleepForever))
+        {
+            Assert.Equal(UpdateSleepTime.SleepForever, module.NextCallFrame.Value);
+            Assert.True(module.IndexInLogic >= 0);
+        }
 
         for (var step = 0; step < 5; step++)
         {
             ZeroHour.GameLogic.Update();
             foreach (var module in modules)
             {
-                Assert.Equal(ZeroHour.GameLogic.CurrentFrame, module.NextCallFrame);
                 Assert.True(module.IndexInLogic >= 0);
+                if (module is SlowDeathBehavior or ProductionUpdate)
+                {
+                    Assert.Equal(ZeroHour.GameLogic.CurrentFrame, module.NextCallFrame);
+                }
+                else
+                {
+                    Assert.Equal(UpdateSleepTime.SleepForever, module.NextCallFrame.Value);
+                }
             }
         }
     }
