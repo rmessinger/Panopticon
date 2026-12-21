@@ -1,4 +1,6 @@
 import json
+import math
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -83,6 +85,119 @@ class ClassifyTests(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual(["hedge", "over-building", "roadside-ambiguous"], flags)
         self.assertEqual((None, []), self.classify(point(50, 54), roads=[road]))
+
+
+def old_merge_scales(points):
+    native = [p for p in points if p["scale"] == 1]
+    kept = list(native)
+    dropped = []
+    for point in points:
+        if point["scale"] == 1:
+            continue
+        px, py = point["pixel"]
+        if any(n["box"][0] <= px <= n["box"][2] and n["box"][1] <= py <= n["box"][3] for n in native):
+            dropped.append(point)
+        else:
+            kept.append(point)
+    return kept, dropped
+
+
+def old_dedupe(points, distance):
+    ordered = sorted(points, key=lambda p: (-p["score"], p["easting"], p["northing"]))
+    kept = []
+    dropped = []
+    for point in ordered:
+        if any(math.hypot(point["easting"] - k["easting"], point["northing"] - k["northing"]) < distance for k in kept):
+            dropped.append(point)
+        else:
+            kept.append(point)
+    return kept, dropped
+
+
+def random_box(rng, scale_choices):
+    x0 = rng.choice(scale_choices)
+    y0 = rng.choice(scale_choices)
+    kind = rng.random()
+    if kind < 0.1:
+        x1, y1 = x0, y0
+    elif kind < 0.2:
+        x1, y1 = x0 - rng.choice([1, 0.5, 64]), y0 + rng.choice([3, 0])
+    else:
+        x1 = x0 + rng.choice([0, 0.5, 4, 40, 64, 130, 300])
+        y1 = y0 + rng.choice([0, 0.25, 4, 40, 64, 130, 300])
+    return (x0, y0, x1, y1)
+
+
+class IndexEquivalenceTests(unittest.TestCase):
+    COORDS = [-1e4, -700.0, -128.0, -64.0, -63.75, -1.5, -0.5, 0.0, 0.25, 1.5, 3.0, 63.99, 64.0, 65.0,
+              127.5, 128.0, 500.0, 1234.5, 9999.0]
+
+    def test_merge_scales_matches_linear_scan(self):
+        rng = random.Random(20261221)
+        for _ in range(400):
+            points = []
+            for _ in range(rng.randint(0, 60)):
+                scale = rng.choice([1, 1, 2])
+                box = random_box(rng, self.COORDS)
+                px = rng.choice(self.COORDS + [rng.uniform(-2000, 2000)])
+                py = rng.choice(self.COORDS + [rng.uniform(-2000, 2000)])
+                if rng.random() < 0.3:
+                    px, py = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+                points.append({"easting": 0.0, "northing": 0.0, "score": 0.5, "scale": scale, "box": box,
+                               "pixel": (px, py)})
+            self.assertEqual(old_merge_scales(points), merge_scales(points))
+
+    def test_merge_scales_boundary_and_degenerate_boxes(self):
+        boxes = [(64, 64, 64, 64), (0, 0, 64, 64), (-64, -64, 0, 0), (-0.5, -0.5, 0.5, 0.5), (63.5, 0, 64.5, 1),
+                 (5, 5, 4, 9), (5, 5, 9, 4), (-128, 0, -64, 0)]
+        centres = [(64, 64), (0, 0), (-64, -64), (-0.5, 0.5), (63.9, 0.0), (64.0, 0.0), (-64.0, 0.0),
+                   (4.9, 7.0), (5.0, 5.0), (-128.0, 0.0), (-127.99, 0.0), (1e6, 1e6)]
+        points = [{"scale": 1, "box": box, "pixel": (0, 0), "score": 0.1, "easting": 0.0, "northing": 0.0}
+                  for box in boxes]
+        for cx, cy in centres:
+            points.append({"scale": 2, "box": (cx, cy, cx, cy), "pixel": (cx, cy), "score": 0.2,
+                           "easting": cx, "northing": cy})
+        self.assertEqual(old_merge_scales(points), merge_scales(points))
+
+    def test_merge_scales_nonfinite_values_keep_old_behaviour(self):
+        nan, inf = float("nan"), float("inf")
+        native = [
+            {"scale": 1, "box": (nan, 0, 10, 10), "pixel": (0, 0)},
+            {"scale": 1, "box": (-inf, -inf, inf, inf), "pixel": (0, 0)},
+            {"scale": 1, "box": (0, 0, 10, 10), "pixel": (0, 0)},
+        ]
+        fine = [{"scale": 2, "box": (0, 0, 0, 0), "pixel": (p, q)}
+                for p, q in [(5, 5), (nan, 5), (inf, 5), (-inf, -inf), (1e300, 5), (-3, 2)]]
+        points = native + fine
+        self.assertEqual(old_merge_scales(points), merge_scales(points))
+
+    def test_dedupe_matches_linear_scan(self):
+        rng = random.Random(7)
+        distances = [0.0, 1.5, 0.75, 2.0, 64.0]
+        for _ in range(400):
+            points = []
+            for _ in range(rng.randint(0, 60)):
+                e = rng.choice([-1e3, -1.5, -1.5, -0.75, 0.0, 0.75, 1.5, 3.0, 2.25, 1234.5]) + rng.choice([0, 0, 0.5])
+                n = rng.choice([-1e3, -1.5, -0.75, 0.0, 0.75, 1.5, 3.0, 2.25, -2.25]) + rng.choice([0, 0.25])
+                points.append({"easting": e, "northing": n, "score": rng.choice([0.3, 0.5, 0.5, 0.9]),
+                               "id": len(points)})
+            distance = rng.choice(distances)
+            self.assertEqual(old_dedupe(points, distance), dedupe(points, distance))
+
+    def test_dedupe_grid_boundary_and_negative_coordinates(self):
+        d = 1.5
+        xs = [-3.0, -1.5, -1.4999, -0.0, 0.0, 1.4999, 1.5, 2.9999, 3.0, -1.5000001]
+        points = [{"easting": x, "northing": y, "score": 0.5 + 0.001 * i, "id": i}
+                  for i, (x, y) in enumerate((x, y) for x in xs for y in xs)]
+        self.assertEqual(old_dedupe(points, d), dedupe(points, d))
+
+    def test_dedupe_nonfinite_and_degenerate_distance_match_linear_scan(self):
+        nan, inf = float("nan"), float("inf")
+        points = [{"easting": e, "northing": n, "score": s}
+                  for e, n, s in [(0.0, 0.0, 0.9), (nan, 0.0, 0.8), (inf, 1.0, 0.7), (0.5, 0.5, 0.6),
+                                  (-inf, -inf, 0.5), (0.0, 0.0, 0.4), (1e300, 1e300, 0.3), (1e300, 1e300, 0.2)]]
+        for distance in [1.5, 0.0, -1.0, nan, inf]:
+            self.assertEqual(old_dedupe(points, distance), dedupe(points, distance))
 
 
 class MergeTests(unittest.TestCase):

@@ -76,6 +76,19 @@ public static class GeoImportCli
 
     private static int RunImport(ImportOptions options, TextWriter standardOut, TextWriter errorOut, CancellationToken cancellationToken)
     {
+        if (options.MaxRasterDecodedBytes is <= 0)
+        {
+            errorOut.WriteLine(
+                NormalizeWhitespace(
+                    "usage: geoimport import --max-raster-decoded-bytes <bytes> (the value must be a positive integer)"));
+            return UsageExit;
+        }
+
+        // An explicit value replaces only the decoded-raster cap; every other limit keeps its default.
+        GeospatialImportLimits? limits = options.MaxRasterDecodedBytes is { } maxRasterDecodedBytes
+            ? new GeospatialImportLimits { MaxRasterDecodedBytes = maxRasterDecodedBytes }
+            : null;
+
         try
         {
             var result = GeospatialImporter.Run(
@@ -83,6 +96,7 @@ public static class GeoImportCli
                 options.OutputDirectory,
                 new GeoImportOptions(
                     force: options.Force,
+                    limits: limits,
                     imageryCacheDirectory: options.ImageryCacheDirectory,
                     edgeExtension: options.ExtendLargeBuildingEdges ? new EdgeExtensionOptions() : null),
                 cancellationToken);
@@ -848,6 +862,9 @@ public static class GeoImportCli
 
         [Option("extend-large-building-edges", HelpText = "Extends map edges outward so very-large buildings are not cut by the map edge; reports the edge decisions as diagnostics.")]
         public bool ExtendLargeBuildingEdges { get; set; }
+
+        [Option("max-raster-decoded-bytes", HelpText = "Import resource cap on decoded raster bytes, overriding the 4 GiB default. Must be a positive integer.")]
+        public long? MaxRasterDecodedBytes { get; set; }
     }
 
     [Verb("report", HelpText = "Prints a summary of one validated payload directory.")]

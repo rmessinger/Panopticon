@@ -6,13 +6,16 @@ rectangle (EPSG:32631 west/south/east/north), the eight BD TOPO WFS responses ke
 name (each with "features" and "pages"), and the bounded process seam run(argv, input_bytes=...).
 
 Stages, in dependency order:
-  1. OSM Overpass refetch over the superset (old r6-g2 elements keep precedence by type and id).
+  1. OSM refetch over the superset: Overpass by default, or four OSM API 0.6 quadrant calls with
+     use_osm_api=True (shared by the overlay and sidewalk stages). Old r6-g2 elements keep
+     precedence by type and id.
   2. Water: non-fictive "Ecoulement naturel" surfaces, clipped to the superset in OGR, levels from
      the pinned calibration by northing band (open-ended bands use the endpoint reach).
   3. Bridges: sedan_bridges_inputs over the expanded roads and water.
   4. Parking and pedestrian overlays: sedan_paved_areas_inputs over the superset, new ortho.
   5. Native roads: native_kml, bridge removal, lot clip, then annotate_roads for widths.
-  6. Sidewalks: OSM map.json refetch, sedan_sidewalks_inputs over the final width roads, with the
+  6. Sidewalks: OSM map.json (fetched here, or preloaded from the shared OSM API merge), then
+     sedan_sidewalks_inputs over the final width roads, with the
      module AOI and MAP_RECTANGLE bound to the superset for the stage only.
   7. Textures and the expanded vegetation response.
 
@@ -240,12 +243,18 @@ def _file_record(out, rel):
     return {"path": rel, "sha256": prep.sha256_file(path), "bytes": os.path.getsize(path)}
 
 
-def _target_rels():
+OVERPASS_TARGETS = ("derivation/raw/osm-overpass.json", "derivation/raw/osm-overpass.overpassql",
+                    "derivation/raw/overpass-receipt.json")
+OSM_API_TARGETS = ("derivation/raw/osm-api-overlays.json", "derivation/raw/osm-api-receipt.json")
+
+
+def _target_rels(use_osm_api=False):
     """Every path this stage set writes. The main preparer's own outputs are not listed here."""
     rels = [REL[key] for key in ("native", "clipped", "widths_roads", "widths_sidewalks", "water",
                                  "bridges", "parking", "pedestrian")]
-    rels += [VEGETATION_REL, "derivation/raw/osm-overpass.json", "derivation/raw/osm-overpass.overpassql",
-             "derivation/raw/overpass-receipt.json", "derivation/raw/osm-map.json",
+    rels += [VEGETATION_REL]
+    rels += list(OSM_API_TARGETS if use_osm_api else OVERPASS_TARGETS)
+    rels += ["derivation/raw/osm-map.json",
              "derivation/raw/osm-map-receipt.json", "derivation/water-receipt.json",
              "derivation/bridge-inventory.json", "derivation/paved-inventory.json",
              "textures-paved.json", "derivation/texture-selection.json",
@@ -254,11 +263,11 @@ def _target_rels():
     return rels
 
 
-def _preflight_targets(out):
+def _preflight_targets(out, use_osm_api=False):
     """Refuses before any write when out is not a directory or a target path already exists."""
     if os.path.lexists(out) and not os.path.isdir(out):
         prep.fail_guard(f"output path {out} exists and is not a directory")
-    for rel in _target_rels():
+    for rel in _target_rels(use_osm_api):
         if os.path.lexists(os.path.join(out, rel)):
             prep.fail_guard(f"refusing to overwrite existing {os.path.join(out, rel)}")
 
@@ -335,7 +344,7 @@ def _utm_layer(wfs, name):
 
 
 # ---------------------------------------------------------------------------
-# 1. OSM Overpass refetch and precedence.
+# 1. OSM refetch (Overpass or OSM API) and precedence.
 # ---------------------------------------------------------------------------
 
 
@@ -382,6 +391,155 @@ def merge_overpass_elements(old, new):
     check_relation_members(merged)
     return merged, {"oldElements": len(old), "newElements": len(new), "addedFromNew": len(added),
                     "sameKeyChanged": len(changed), "precedence": "old element kept for shared keys"}
+
+
+OSM_API_ENDPOINT = "https://api.openstreetmap.org/api/0.6/map.json"
+OSM_API_FILTER = ("amenity=parking", "highway=pedestrian", "place=square")
+
+
+def osm_api_quadrants(superset):
+    """Four map calls over the 2x2 split of the lon/lat superset bbox, in south-west, south-east,
+    north-west, north-east order."""
+    west, south, east, north = lonlat_bbox(superset)
+    mid_x, mid_y = (west + east) / 2, (south + north) / 2
+    boxes = [(west, south, mid_x, mid_y), (mid_x, south, east, mid_y),
+             (west, mid_y, mid_x, north), (mid_x, mid_y, east, north)]
+    quadrants = []
+    for index, (w, s, e, n) in enumerate(boxes):
+        url = sidewalks.OSM_MAP_URL.format(west=f"{w:.6f}", south=f"{s:.6f}", east=f"{e:.6f}", north=f"{n:.6f}")
+        quadrants.append({"index": index, "url": url, "bbox": [round(v, 6) for v in (w, s, e, n)]})
+    return quadrants
+
+
+def merge_map_responses(responses):
+    """Merges (index, elements) responses by (type, id). Identical duplicates dedupe; conflicting
+    duplicates fail instead of choosing one version."""
+    by_key, order = {}, []
+    requested = duplicates = 0
+    for index, elements in responses:
+        for element in elements:
+            requested += 1
+            key = (element.get("type"), element.get("id"))
+            canonical = json.dumps(element, sort_keys=True)
+            if key in by_key:
+                first_index, first_canonical, _ = by_key[key]
+                if first_canonical != canonical:
+                    prep.fail_state(f"conflicting duplicate {key[0]} {key[1]} in OSM API requests "
+                                    f"{first_index} and {index}")
+                duplicates += 1
+                continue
+            by_key[key] = (index, canonical, element)
+            order.append(key)
+    merged = [by_key[key][2] for key in order]
+    return merged, {"requestedElements": requested, "uniqueElements": len(merged),
+                    "identicalDuplicates": duplicates, "conflictingDuplicates": 0,
+                    "precedence": "identical duplicates deduplicated; conflicting duplicates fail"}
+
+
+def _osm_point(node):
+    if "lat" not in node or "lon" not in node:
+        prep.fail_state(f"node {node.get('id')} carries no coordinates in the response")
+    return {"lat": node["lat"], "lon": node["lon"]}
+
+
+def overlay_elements(elements):
+    """Tagged candidates in the inline-geometry shape paved.collect_candidates reads.
+
+    Nodes keep their coordinates, ways get geometry from their node ids, and way members of
+    relations get geometry from the resolved ways. Missing references fail.
+    """
+    nodes = {element["id"]: element for element in elements if element.get("type") == "node"}
+    ways = {element["id"]: element for element in elements if element.get("type") == "way"}
+
+    def way_geometry(way_id, context):
+        way = ways.get(way_id)
+        if way is None:
+            prep.fail_state(f"{context} references way {way_id} absent from the response")
+        points = []
+        for node_id in way.get("nodes", []):
+            node = nodes.get(node_id)
+            if node is None:
+                prep.fail_state(f"way {way_id} references node {node_id} absent from the response")
+            points.append(_osm_point(node))
+        return points
+
+    selected = []
+    for element in elements:
+        tags = element.get("tags") or {}
+        if not any(tags.get(key) == value for key, value in
+                   (("amenity", "parking"), ("highway", "pedestrian"), ("place", "square"))):
+            continue
+        kind, identifier = element.get("type"), element["id"]
+        if kind == "node":
+            selected.append({"type": "node", "id": identifier, "tags": tags, **_osm_point(element)})
+        elif kind == "way":
+            selected.append({"type": "way", "id": identifier, "tags": tags,
+                             "geometry": way_geometry(identifier, f"way {identifier}")})
+        elif kind == "relation":
+            members = []
+            for member in element.get("members") or []:
+                entry = {"type": member.get("type"), "ref": member.get("ref"), "role": member.get("role")}
+                if member.get("type") == "way":
+                    entry["geometry"] = way_geometry(member.get("ref"), f"relation {identifier} member")
+                members.append(entry)
+            selected.append({"type": "relation", "id": identifier, "tags": tags, "members": members})
+    return selected
+
+
+def refetch_osm_api(out, superset, fetch_osm_map, old_raw):
+    """Four sequential OSM API map calls over the 2x2 grid of the superset's lon/lat bbox.
+
+    Returns (record, bundle). bundle["overlayDocument"] holds the frozen old Overpass elements with
+    the new overlay elements merged in (old precedence). bundle["preloaded"] is the merged full map
+    for the sidewalk stage, so the sidewalk stage issues no request of its own.
+    """
+    requests, responses = [], []
+    for quadrant in osm_api_quadrants(superset):
+        payload, document = fetch_osm_map(quadrant["url"])
+        if not isinstance(document, dict) or not isinstance(document.get("elements"), list):
+            prep.fail_worker(f"OSM API request {quadrant['index']} returned no elements list")
+        elements = document["elements"]
+        requests.append({"index": quadrant["index"], "url": quadrant["url"], "bbox": quadrant["bbox"],
+                         "sha256": _sha(payload), "bytes": len(payload), "elements": len(elements),
+                         "summary": sidewalks.summarize_osm(elements)})
+        responses.append((quadrant["index"], elements))
+
+    full, full_merge = merge_map_responses(responses)
+    check_map_references(full)
+    overlay_new = overlay_elements(full)
+    merged_overlay, overlay_merge = merge_overpass_elements(old_raw["overpass"]["elements"], overlay_new)
+
+    overlay_payload = (json.dumps({"elements": overlay_new}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    full_payload = json.dumps({"elements": full}, ensure_ascii=False).encode("utf-8")
+    overlay_counts = {"elements": len(overlay_new),
+                      "nodes": sum(1 for e in overlay_new if e["type"] == "node"),
+                      "ways": sum(1 for e in overlay_new if e["type"] == "way"),
+                      "relations": sum(1 for e in overlay_new if e["type"] == "relation")}
+    write_new(out, "derivation/raw/osm-api-overlays.json", overlay_payload)
+    west, south, east, north = lonlat_bbox(superset)
+    receipt = {"name": "osm-api", "endpoint": OSM_API_ENDPOINT, "grid": "2x2 sequential",
+               "bbox": {"west": west, "south": south, "east": east, "north": north},
+               "requests": requests, "merge": full_merge,
+               "overlays": {"file": "raw/osm-api-overlays.json", "sha256": _sha(overlay_payload),
+                            "bytes": len(overlay_payload), "filter": list(OSM_API_FILTER),
+                            "counts": overlay_counts, "merge": overlay_merge,
+                            "precedence": "frozen r6-g2 Overpass elements keep precedence for shared keys"},
+               "sidewalkMap": {"file": "raw/osm-map.json", "sha256": _sha(full_payload),
+                               "bytes": len(full_payload), "elements": len(full)}}
+    _write_json(out, "derivation/raw/osm-api-receipt.json", receipt)
+    record = {"stage": "osm-api-refetch", "endpoint": OSM_API_ENDPOINT, "requests": requests,
+              "merge": full_merge, "overlayMerge": overlay_merge,
+              "files": [_file_record(out, "derivation/raw/osm-api-overlays.json"),
+                        _file_record(out, "derivation/raw/osm-api-receipt.json")],
+              "counts": {"requests": len(requests), "elements": len(full), "overlayElements": len(overlay_new)}}
+    bundle = {"overlayDocument": {"elements": merged_overlay},
+              "preloaded": {"payload": full_payload, "document": {"elements": full},
+                            "provenance": {
+                                "query": ("four OSM API map calls over the 2x2 grid of the lon/lat superset bbox, "
+                                          "merged by (type, id); see derivation/raw/osm-api-receipt.json"),
+                                "requests": [{"index": r["index"], "url": r["url"], "sha256": r["sha256"],
+                                              "bytes": r["bytes"]} for r in requests]}}}
+    return record, bundle
 
 
 def refetch_overpass(out, superset, fetch, old_raw):
@@ -756,15 +914,23 @@ def stage_bridges(out, wfs, original=None):
 # ---------------------------------------------------------------------------
 
 
-def stage_overlays(out, superset, wfs, overpass_doc, old_raw, read_ortho_fn):
+def stage_overlays(out, superset, wfs, overpass_doc, old_raw, read_ortho_fn, ortho_max_pixels=None):
+    """ortho_max_pixels None calls read_ortho_fn(path), as before. A cap is passed as the keyword
+    max_pixels and recorded in every overlay receipt as a reader limit."""
+    cap = paved.check_max_pixels(ortho_max_pixels)
     ortho_path = os.path.join(out, REL["ortho"])
     if not os.path.isfile(ortho_path):
         prep.fail_state(f"new ortho absent at {REL['ortho']}; the raster stage must run first")
-    ortho = read_ortho_fn(ortho_path)
+    ortho = read_ortho_fn(ortho_path) if cap is None else read_ortho_fn(ortho_path, max_pixels=cap)
     equipement = {"features": _utm_layer(wfs, WFS_EQUIPEMENT)}
     zone = {"features": _utm_layer(wfs, WFS_ZONE)}
     records, inventories = {}, {}
     ortho_record = {"path": REL["ortho"], "sha256": prep.sha256_file(ortho_path)}
+    if cap is not None:
+        ortho_record["readerMaxPixels"] = {
+            "maxPixels": cap,
+            "scope": "Pillow Image.MAX_IMAGE_PIXELS and an explicit pixel check, during open and decode of this file",
+            "isSourceProperty": False}
     with _bind(paved, AOI=_aoi_tuple(superset)):
         for cls in ("parking", "pedestrian"):
             old = paved.collect_candidates(cls, old_raw["equipement"], old_raw["zone"], old_raw["overpass"])
@@ -924,19 +1090,26 @@ def stage_native_and_widths(out, bridge_ids):
 # ---------------------------------------------------------------------------
 
 
-def stage_sidewalks(out, superset, fetch_osm_map):
+def stage_sidewalks(out, superset, fetch_osm_map=None, preloaded=None):
+    """Writes the sidewalks. preloaded, when given, is {"payload", "document", "provenance"} for the
+    merged map; no request is issued then."""
     west, south, east, north = lonlat_bbox(superset)
-    url = sidewalks.OSM_MAP_URL.format(west=f"{west:.6f}", south=f"{south:.6f}",
-                                       east=f"{east:.6f}", north=f"{north:.6f}")
-    payload, document = fetch_osm_map(url)
+    if preloaded is None:
+        url = sidewalks.OSM_MAP_URL.format(west=f"{west:.6f}", south=f"{south:.6f}",
+                                           east=f"{east:.6f}", north=f"{north:.6f}")
+        payload, document = fetch_osm_map(url)
+        provenance = {"url": url,
+                      "query": f"map call bbox {west:.6f},{south:.6f},{east:.6f},{north:.6f} (west,south,east,north)"}
+    else:
+        payload, document = preloaded["payload"], preloaded["document"]
+        provenance = preloaded["provenance"]
     if not isinstance(document, dict) or not isinstance(document.get("elements"), list):
         prep.fail_worker("OSM map response has no elements list")
     elements = document["elements"]
     check_map_references(elements)
     osm_rel = "derivation/raw/osm-map.json"
     write_new(out, osm_rel, payload)
-    osm_source = {"name": sidewalks.OSM_SOURCE, "file": "raw/osm-map.json", "url": url,
-                  "query": f"map call bbox {west:.6f},{south:.6f},{east:.6f},{north:.6f} (west,south,east,north)",
+    osm_source = {"name": sidewalks.OSM_SOURCE, "file": "raw/osm-map.json", **provenance,
                   "sha256": _sha(payload), "bytes": len(payload),
                   "oldBytesIdentityClaimed": False, "mergedWithFrozenResponse": False}
     osm_source.update(sidewalks.summarize_osm(elements))
@@ -1001,7 +1174,7 @@ def stage_sidewalks(out, superset, fetch_osm_map):
 
 
 def stage_vectors(out, superset, wfs, run, *, fetch_overpass=None, fetch_osm_map=None,
-                  read_ortho_fn=None, pins=None):
+                  read_ortho_fn=None, pins=None, use_osm_api=False, ortho_max_pixels=None):
     """Derives every vector stage under the new directory out.
 
     Returns {"stages": {name: record}, "auxiliary": {...}}. Each stage record has the primary
@@ -1010,25 +1183,45 @@ def stage_vectors(out, superset, wfs, run, *, fetch_overpass=None, fetch_osm_map
     Seams: fetch_overpass(query) -> (endpoint, bytes, document); fetch_osm_map(url) -> (bytes,
     document); read_ortho_fn(path) -> paved.Ortho; run(argv, input_bytes=...) for OGR.
     The defaults are the production fetchers and the pinned paths.
+
+    use_osm_api=True replaces the Overpass refetch with four OSM API map calls (see
+    refetch_osm_api). That mode makes no Overpass call and shares one merged map between the
+    overlay and sidewalk stages.
+
+    ortho_max_pixels None leaves the ortho read unchanged. A positive int is passed to the reader
+    as max_pixels (see paved.read_ortho) and recorded in the overlay receipts.
     """
     pins = dict(PINS if pins is None else pins)
     fetch_overpass = fetch_overpass or paved.fetch_overpass
     fetch_osm_map = fetch_osm_map or sidewalks.fetch_osm_map
     read_ortho_fn = read_ortho_fn or paved.read_ortho
+    try:
+        paved.check_max_pixels(ortho_max_pixels)
+    except ValueError as error:
+        prep.fail_guard(str(error))
     _check_superset(superset)
     _check_wfs(wfs)
-    _preflight_targets(out)
+    _preflight_targets(out, use_osm_api)
     for rel in (REL["roads_raw"], REL["buildings"], REL["ortho"]):
         if not os.path.isfile(os.path.join(out, rel)):
             prep.fail_state(f"main preparer output missing: {rel}")
 
     old_raw = load_old_paved_raw(pins["paved_inputs"])
-    overpass_record, overpass_doc = refetch_overpass(out, superset, fetch_overpass, old_raw)
+    if use_osm_api:
+        osm_record, osm_bundle = refetch_osm_api(out, superset, fetch_osm_map, old_raw)
+        overlay_document = osm_bundle["overlayDocument"]
+        sidewalk_preloaded = osm_bundle["preloaded"]
+        auxiliary = {"osm-api-refetch": osm_record}
+    else:
+        overpass_record, overlay_document = refetch_overpass(out, superset, fetch_overpass, old_raw)
+        sidewalk_preloaded = None
+        auxiliary = {"osm-overpass-refetch": overpass_record}
     water_record = stage_water(out, superset, wfs, run, pins)
     bridge_record = stage_bridges(out, wfs, original=(pins["original_bridges"], pins["original_bridges_sha256"]))
-    overlays = stage_overlays(out, superset, wfs, overpass_doc, old_raw, read_ortho_fn)
+    overlays = stage_overlays(out, superset, wfs, overlay_document, old_raw, read_ortho_fn,
+                              ortho_max_pixels=ortho_max_pixels)
     native_record = stage_native_and_widths(out, bridge_record["selectedIds"])
-    sidewalk_record = stage_sidewalks(out, superset, fetch_osm_map)
+    sidewalk_record = stage_sidewalks(out, superset, fetch_osm_map, preloaded=sidewalk_preloaded)
     textures_record = stage_textures(out, pins)
     vegetation_record = stage_vegetation(out, wfs)
     coverage = _coverage_statements(superset)
@@ -1043,4 +1236,4 @@ def stage_vectors(out, superset, wfs, run, *, fetch_overpass=None, fetch_osm_map
                                          coverage["vegetation-expanded"]),
         "textures-paved": _finalize(out, textures_record, TEXTURES_REL, coverage["textures-paved"]),
     }
-    return {"stages": stages, "auxiliary": {"osm-overpass-refetch": overpass_record}}
+    return {"stages": stages, "auxiliary": auxiliary}

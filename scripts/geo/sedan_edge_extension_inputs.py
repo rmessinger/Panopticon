@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Opt-in Sedan edge-extension input derivation (WP1231).
 
-Derives the edge-extension inputs over a superset of the original 1100 m AOI: the AOI
-expanded by DERIVATION_BUFFER_METERS (500 m) on every side. Sources are the same frozen
-IGN raw tiles and the same IGN WFS and OSM families as the pinned Sedan inputs. Outputs go
-to a new, empty output directory. The frozen sedan and r6-g4 inputs are only read.
+Derives the edge-extension inputs over a superset of the import extent: the import extent
+expanded by the derivation buffer on every side. Defaults: the pinned 1100 m AOI as the import
+extent (--import-extent-utm selects a custom square extent) and DERIVATION_BUFFER_METERS
+(500 m; --derivation-buffer-m overrides it). Sources are the same frozen IGN raw tiles and the
+same IGN WFS and OSM families as the pinned Sedan inputs. Outputs go to a new, empty output
+directory. The frozen sedan and r6-g4 inputs are only read.
 
-Default pipeline (each step fails closed):
+Pipeline (each step fails closed):
   1. Coverage: exhaustive check over 0..49 lattice steps per side (2500 combinations).
-  2. Derivation extent: derivation/sedan-search-extent.kml (detectors only). The import
-     extent prepared/sedan-extent.kml is copied byte-for-byte from the pinned input.
+  2. Derivation extent: derivation/sedan-search-extent.kml (detectors only). With the default
+     import extent, prepared/sedan-extent.kml is copied byte-for-byte from the pinned input;
+     a custom import extent writes its own KML.
   3. Rasters: sedan_prepare_inputs' pinned gdalwarp recipes on the superset plus margin,
      outward-aligned to the native GSD. Post-write headers must cover the window.
   4. WFS: buildings and troncon_de_route in EPSG:4326 (old-query merge semantics); the
@@ -17,7 +20,8 @@ Default pipeline (each step fails closed):
   5. Buildings and raw roads: frozen features keep precedence by cleabs; only new IDs wholly
      outside the old query rectangle are added. Identity gate: old-only regeneration must
      reproduce the pinned KML bytes.
-  6. Vectors: sedan_edge_extension_vectors.stage_vectors(out, superset, wfs, run). This
+  6. Vectors: sedan_edge_extension_vectors.stage_vectors(out, superset, wfs, run). OSM data
+     comes from Overpass by default, or from the four OSM API calls with --osm-api. This
      module is a real integration dependency; the run refuses before any write if absent.
   7. Trees: sedan_edge_extension_trees.py in the DeepForest interpreter. Failure or a missing
      tree KML blocks finalization.
@@ -60,6 +64,7 @@ Rect = namedtuple("Rect", "west south east north")
 # Original AOI in EPSG:32631 (sedan-extent.kml import extent; unchanged).
 ORIGINAL_UTM = Rect(639841.9969767919, 5506768.178955606, 640941.9969767919, 5507868.178955606)
 AOI_SIZE_M = 1100.0
+SQUARE_TOLERANCE_M = 1e-6
 DERIVATION_BUFFER_METERS = 500.0
 EDGE_RESULT_MAX_M = 150.0
 EDGE_STEP_M = prep.groundtruth.LATTICE  # 3.048
@@ -151,7 +156,7 @@ WIDTHS_ON_NAME = "manifest-widths-on.json"
 OUTPUT_MANIFEST_NAME = "output-manifest.json"
 
 # Three south MNT tiles (row 6957) from the same RGE ALTI 2019 livraison, first archive part.
-# The original six tiles (rows 6958/6959) do not cover the 500 m south buffer.
+# The original six tiles (rows 6958/6959) do not cover the default 500 m south buffer.
 RGE_6957_ARCHIVE = ("/mnt/pit2/panopticon/geo-proof/sedan/archives/RGEALTI/"
                     "RGEALTI_2-0_1M_TIF_LAMB93-IGN69_D008_2019-10-14/"
                     "RGEALTI_2-0_1M_TIF_LAMB93-IGN69_D008_2019-10-14.7z.001")
@@ -229,32 +234,61 @@ def now_iso():
 # ---------------------------------------------------------------------------
 
 
-def derived_superset(buffer_m=DERIVATION_BUFFER_METERS):
-    return Rect(ORIGINAL_UTM.west - buffer_m, ORIGINAL_UTM.south - buffer_m,
-                ORIGINAL_UTM.east + buffer_m, ORIGINAL_UTM.north + buffer_m)
+def selected_import_rect(import_utm=None):
+    """The pinned import extent by default; an explicit square rectangle otherwise."""
+    return ORIGINAL_UTM if import_utm is None else import_utm
+
+
+def square_import_size(rect):
+    """Edge length in metres of a square import extent; refuses anything else."""
+    values = (rect.west, rect.south, rect.east, rect.north)
+    if not all(_is_finite_number(v) for v in values):
+        prep.fail_guard(f"import extent {tuple(values)} has a non-finite bound")
+    width = rect.east - rect.west
+    height = rect.north - rect.south
+    if width <= 0 or height <= 0:
+        prep.fail_guard(f"import extent {tuple(values)} is not a positive rectangle")
+    if abs(width - height) > SQUARE_TOLERANCE_M:
+        prep.fail_guard(f"import extent is {width} m by {height} m; only square extents are "
+                        f"supported")
+    return width
+
+
+def _is_finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def derived_superset(buffer_m=DERIVATION_BUFFER_METERS, import_utm=None):
+    rect = selected_import_rect(import_utm)
+    return Rect(rect.west - buffer_m, rect.south - buffer_m,
+                rect.east + buffer_m, rect.north + buffer_m)
 
 
 def _rect_dict(rect):
     return {"west": rect.west, "south": rect.south, "east": rect.east, "north": rect.north}
 
 
-def original_grid():
-    return prep.compute_chunk_grid(ORIGINAL_UTM.west, ORIGINAL_UTM.south, AOI_SIZE_M,
-                                   prep.groundtruth.LATTICE)
+def original_grid(import_utm=None):
+    """Chunk grid over the selected import extent (the pinned 1100 m AOI when None)."""
+    rect = selected_import_rect(import_utm)
+    size = AOI_SIZE_M if import_utm is None else square_import_size(rect)
+    return prep.compute_chunk_grid(rect.west, rect.south, size, prep.groundtruth.LATTICE)
 
 
 def axis_need(low, high, grid=None):
-    """One axis, low/high lattice-step extensions beyond the original 384-interval grid.
+    """One axis, low/high lattice-step extensions beyond the import grid (384 intervals for
+    the pinned 1100 m AOI).
 
     Storage intervals = base + low + high; chunks = ceil(intervals / 128). The overrun past
-    the original positive AOI edge is chunks * chunk_m - low * step - AOI. The low side
+    the import AOI's positive edge is chunks * chunk_m - low * step - AOI. The low side
     needs low * step beyond the origin. Both sides add one apron sample and the source margin.
     """
     grid = grid or original_grid()
+    aoi_size = grid["aoi_size_m"]
     base = grid["n_chunks"] * prep.CHUNK_SAMPLE_INTERVALS
     intervals = base + low + high
     chunks = math.ceil(intervals / prep.CHUNK_SAMPLE_INTERVALS)
-    overrun = chunks * grid["chunk_m"] - low * EDGE_STEP_M - AOI_SIZE_M
+    overrun = chunks * grid["chunk_m"] - low * EDGE_STEP_M - aoi_size
     apron_and_margin = grid["apron_m"] + SOURCE_MARGIN_M
     east_need = overrun + apron_and_margin
     west_need = low * EDGE_STEP_M + apron_and_margin
@@ -272,20 +306,20 @@ def exhaustive_axis_report(grid=None):
             "rows": rows}
 
 
-def coverage_math(buffer_m=DERIVATION_BUFFER_METERS):
+def coverage_math(buffer_m=DERIVATION_BUFFER_METERS, import_utm=None):
     """Refuses unless the superset covers every combination and the 150 m edge result."""
-    if not (isinstance(buffer_m, (int, float)) and not isinstance(buffer_m, bool)
-            and math.isfinite(buffer_m)):
+    if not _is_finite_number(buffer_m):
         prep.fail_state("derivation buffer is not a finite number")
-    grid = original_grid()
+    rect = selected_import_rect(import_utm)
+    grid = original_grid(import_utm)
     report = exhaustive_axis_report(grid)
     if report["combinations"] != (MAX_EDGE_STEPS + 1) ** 2:
         prep.fail_state("exhaustive coverage did not enumerate every combination")
     needed = max(EDGE_RESULT_MAX_M,
                  report["worstEast"]["eastNeedM"], report["worstWest"]["westNeedM"])
     if buffer_m < needed:
-        prep.fail_state(f"derivation buffer {buffer_m} m is below the required {needed} m")
-    superset = derived_superset(buffer_m)
+        prep.fail_state(f"derivation buffer {buffer_m} m is below the required {needed:.3f} m")
+    superset = derived_superset(buffer_m, import_utm)
     worst = report["worstEast"]
     return {
         "bufferM": buffer_m,
@@ -301,7 +335,8 @@ def coverage_math(buffer_m=DERIVATION_BUFFER_METERS):
         "worstEastCase": {"lowSteps": worst["low"], "highSteps": worst["high"],
                           "storageOverrunM": worst["overrunM"], "neededM": worst["eastNeedM"]},
         "worstWestNeedM": report["worstWest"]["westNeedM"],
-        "originalBoundsUtm": _rect_dict(ORIGINAL_UTM),
+        "importExtentSource": "custom" if import_utm is not None else "pinned",
+        "originalBoundsUtm": _rect_dict(rect),
         "supersetBoundsUtm": _rect_dict(superset),
     }
 
@@ -370,14 +405,33 @@ def check_archive(path, expected_size):
         prep.fail_state(f"archive {path} is {info.st_size} bytes, pinned {expected_size}")
 
 
-def extract_south_mnt_members(out, run, archive=RGE_6957_ARCHIVE, archive_size=RGE_6957_ARCHIVE_SIZE):
-    """One bounded `7z x -so <archive> <member>` per south tile; each output written once.
+def validate_extra_dem_basenames(names):
+    """Extra DEM members: bare file names, no duplicates, none already in the DEM list."""
+    checked = []
+    taken = set(prep.ELEVATION_BASENAMES) | set(SOUTH_MNT_BASENAMES)
+    for name in names or ():
+        if not isinstance(name, str) or not name:
+            prep.fail_guard(f"extra DEM basename {name!r} is not a non-empty string")
+        if name in (".", "..") or "/" in name or "\\" in name or "\x00" in name \
+                or os.path.basename(name) != name:
+            prep.fail_guard(f"extra DEM basename {name!r} must be a bare file name")
+        if name in taken:
+            prep.fail_guard(f"extra DEM basename {name} duplicates a DEM source already listed")
+        taken.add(name)
+        checked.append(name)
+    return tuple(checked)
 
-    Same product and livraison as the six original MNT tiles. The archive is read only.
+
+def extract_south_mnt_members(out, run, archive=RGE_6957_ARCHIVE, archive_size=RGE_6957_ARCHIVE_SIZE,
+                              extra_basenames=()):
+    """One bounded `7z x -so <archive> <member>` per south tile, then per extra tile in argument
+    order; each output written once. Same product and livraison as the six original MNT tiles.
+    The archive is read only.
     """
+    extras = validate_extra_dem_basenames(extra_basenames)
     check_archive(archive, archive_size)
     records = []
-    for basename in SOUTH_MNT_BASENAMES:
+    for basename in tuple(SOUTH_MNT_BASENAMES) + extras:
         member = f"{RGE_MNT_MEMBER_DIR}/{basename}"
         argv = ["7z", "x", "-so", archive, member]
         result = run(argv, cap_bytes=MEMBER_CAP_BYTES)
@@ -391,6 +445,7 @@ def extract_south_mnt_members(out, run, archive=RGE_6957_ARCHIVE, archive_size=R
             "member": member,
             "archive": archive,
             "basename": basename,
+            "role": "extra" if basename in extras else "south",
             "path": rel,
             "argv": argv,
             "bytes": len(data),
@@ -400,18 +455,22 @@ def extract_south_mnt_members(out, run, archive=RGE_6957_ARCHIVE, archive_size=R
     return records
 
 
-def stage_rasters(out, run, files_root, superset, south_members):
-    """DEM: the six frozen tiles then the three extracted south tiles, in pinned order.
-    Ortho: the two frozen JP2 tiles only. south_members must be the extracted paths."""
+def stage_rasters(out, run, files_root, superset, south_members, extra_basenames=(), grid=None):
+    """DEM: the six frozen tiles, then the three south tiles, then each extra tile in argument
+    order. Ortho: the two frozen JP2 tiles only. south_members must be the extracted paths.
+    grid is the import grid used for the apron checks (the pinned grid when None)."""
+    extras = validate_extra_dem_basenames(extra_basenames)
+    expected_south = list(SOUTH_MNT_BASENAMES) + list(extras)
     elevation, imagery = resolve_frozen_sources(files_root)
     south = list(south_members)
-    if [os.path.basename(p) for p in south] != list(SOUTH_MNT_BASENAMES):
-        prep.fail_state(f"south DEM members must be exactly {list(SOUTH_MNT_BASENAMES)}, "
+    if [os.path.basename(p) for p in south] != expected_south:
+        prep.fail_state(f"south DEM members must be exactly {expected_south}, "
                         f"got {[os.path.basename(p) for p in south]}")
     elevation = elevation + south
-    if len(elevation) != 9 or len(imagery) != 2:
-        prep.fail_state("DEM must have nine sources and ortho exactly two")
-    grid = original_grid()
+    expected_dem = len(prep.ELEVATION_BASENAMES) + len(expected_south)
+    if len(elevation) != expected_dem or len(imagery) != 2:
+        prep.fail_state(f"DEM must have {expected_dem} sources and ortho exactly two")
+    grid = grid or original_grid()
     specs = (
         ("sedan-dem-32631", prep.DEM_GSD_EXPECTED_M, elevation, "Float32", DEM_REL, dem_argv,
          "IGN RGE ALTI derived DEM"),
@@ -825,13 +884,21 @@ def validate_vector_result(out, result):
     return result
 
 
-def stage_vectors(vectors, out, superset, wfs, run):
-    """Calls the sibling with the WFS layers, checking CRS per layer first."""
+def stage_vectors(vectors, out, superset, wfs, run, *, osm_api=False, ortho_max_pixels=None):
+    """Calls the sibling with the WFS layers, checking CRS per layer first.
+
+    The default call form (osm_api=False, ortho_max_pixels=None) carries no keyword. OSM mode
+    passes use_osm_api=True. An explicit pixel cap is passed through in either mode.
+    """
     for type_name, result in wfs.items():
         expected = layer_crs(type_name)
         if result.get("crs") != expected:
             prep.fail_state(f"{type_name} was fetched as {result.get('crs')}, expected {expected}")
-    returned = vectors.stage_vectors(out, superset, wfs, run)
+    if osm_api or ortho_max_pixels is not None:
+        returned = vectors.stage_vectors(out, superset, wfs, run, use_osm_api=osm_api,
+                                         ortho_max_pixels=ortho_max_pixels)
+    else:
+        returned = vectors.stage_vectors(out, superset, wfs, run)
     return validate_vector_result(out, returned)
 
 
@@ -853,9 +920,18 @@ def stage_trees(out, run):
             "sha256": prep.sha256_file(kml), "bytes": os.path.getsize(kml)}
 
 
-def build_widths_on_manifest(pinned):
+def label_suffix(buffer_m=DERIVATION_BUFFER_METERS, import_utm=None):
+    """Default run: the WP1231 suffix unchanged. Custom run: states its own bounds and buffer."""
+    if import_utm is None and buffer_m == DERIVATION_BUFFER_METERS:
+        return LABEL_SUFFIX
+    rect = selected_import_rect(import_utm)
+    return (f"; WP1231 {buffer_m:g} m edge-extension superset over import extent EPSG:32631 "
+            f"W={rect.west:.3f} S={rect.south:.3f} E={rect.east:.3f} N={rect.north:.3f}")
+
+
+def build_widths_on_manifest(pinned, suffix=LABEL_SUFFIX):
     """The pinned manifest with the same rules, options, paths and control points; only
-    each source label gains the WP1231 500 m superset suffix (the import extent is unchanged)."""
+    each source label gains the superset suffix (the import extent label is unchanged)."""
     manifest = copy.deepcopy(pinned)
     sources = manifest.get("sources")
     if not isinstance(sources, list):
@@ -869,7 +945,7 @@ def build_widths_on_manifest(pinned):
         if not isinstance(path, str) or os.path.isabs(path) or not path.startswith("prepared/"):
             prep.fail_state(f"source {source.get('id')} path is not a relative prepared/ path")
         if source.get("id") != "sedan-extent":
-            source["label"] = f"{source['label']}{LABEL_SUFFIX}"
+            source["label"] = f"{source['label']}{suffix}"
     return manifest
 
 
@@ -881,9 +957,9 @@ def verify_manifest_sources_present(out, manifest):
 
 
 def build_receipt(*, buffer_m, coverage, sources, merge, commands, vectors, trees,
-                  fetch_receipt, extraction=None):
+                  fetch_receipt, extraction=None, import_extent=None):
     """Factual derivation record. Wall-clock values appear only under fetchReceipt."""
-    return {
+    receipt = {
         "schema": "sedan-edge-extension-derivation/1",
         "derivedBufferMeters": buffer_m,
         "coverage": coverage,
@@ -895,6 +971,9 @@ def build_receipt(*, buffer_m, coverage, sources, merge, commands, vectors, tree
         "commands": commands,
         "fetchReceipt": fetch_receipt,
     }
+    if import_extent is not None:
+        receipt["importExtent"] = import_extent
+    return receipt
 
 
 def write_output_manifest(out):
@@ -960,23 +1039,86 @@ def derivation_extent_kml(corners_lonlat):
     ).encode("utf-8")
 
 
-def build_plan(files_root, out="<out>"):
-    """Read-only: no reads from the frozen roots beyond the pinned manifest, no processes."""
-    coverage = coverage_math(DERIVATION_BUFFER_METERS)
-    superset = derived_superset(DERIVATION_BUFFER_METERS)
+def validate_positive_int(value, name):
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        prep.fail_guard(f"{name} must be a positive integer, got {value!r}")
+    return value
+
+
+def parse_import_extent(text):
+    """'W,S,E,N' in EPSG:32631 metres. Squareness is checked where the grid is built."""
+    parts = [p.strip() for p in str(text).split(",")]
+    if len(parts) != 4:
+        prep.fail_guard(f"--import-extent-utm expects W,S,E,N, got {text!r}")
+    try:
+        west, south, east, north = (float(p) for p in parts)
+    except ValueError:
+        prep.fail_guard(f"--import-extent-utm values must be numbers, got {text!r}")
+    rect = Rect(west, south, east, north)
+    square_import_size(rect)
+    return rect
+
+
+def validate_options(*, import_utm, derivation_buffer_m, osm_api, wfs_page_cap,
+                     wfs_feature_cap, extra_dem_basenames, ortho_max_pixels=None):
+    """Shared option checks for plan and prepare. Returns the normalised option set."""
+    if import_utm is not None:
+        square_import_size(import_utm)
+    if not isinstance(osm_api, bool):
+        prep.fail_guard("osm_api must be a boolean")
     return {
-        "derivedBufferMeters": DERIVATION_BUFFER_METERS,
-        "originalBoundsUtm": _rect_dict(ORIGINAL_UTM),
+        "import_utm": import_utm,
+        "derivation_buffer_m": derivation_buffer_m,
+        "osm_api": osm_api,
+        "wfs_page_cap": validate_positive_int(wfs_page_cap, "wfs page cap"),
+        "wfs_feature_cap": validate_positive_int(wfs_feature_cap, "wfs feature cap"),
+        "extra_dem_basenames": validate_extra_dem_basenames(extra_dem_basenames),
+        "ortho_max_pixels": (None if ortho_max_pixels is None
+                             else validate_positive_int(ortho_max_pixels, "ortho max pixels")),
+    }
+
+
+def dem_source_basenames(extra_basenames=()):
+    return (list(prep.ELEVATION_BASENAMES) + list(SOUTH_MNT_BASENAMES)
+            + list(validate_extra_dem_basenames(extra_basenames)))
+
+
+def build_plan(files_root, out="<out>", *, import_utm=None,
+               derivation_buffer_m=DERIVATION_BUFFER_METERS, osm_api=False,
+               wfs_page_cap=WFS_PAGE_CAP, wfs_feature_cap=WFS_FEATURE_CAP,
+               extra_dem_basenames=(), ortho_max_pixels=None):
+    """Read-only: no reads from the frozen roots beyond the pinned manifest, no processes."""
+    options = validate_options(import_utm=import_utm, derivation_buffer_m=derivation_buffer_m,
+                               osm_api=osm_api, wfs_page_cap=wfs_page_cap,
+                               wfs_feature_cap=wfs_feature_cap,
+                               extra_dem_basenames=extra_dem_basenames,
+                               ortho_max_pixels=ortho_max_pixels)
+    rect = selected_import_rect(import_utm)
+    coverage = coverage_math(derivation_buffer_m, import_utm)
+    superset = derived_superset(derivation_buffer_m, import_utm)
+    grid = original_grid(import_utm)
+    return {
+        "derivedBufferMeters": derivation_buffer_m,
+        "importExtentSource": "custom" if import_utm is not None else "pinned",
+        "importExtentUtm": _rect_dict(rect),
+        "importSizeM": grid["aoi_size_m"],
+        "importBaseIntervals": grid["n_chunks"] * prep.CHUNK_SAMPLE_INTERVALS,
+        "originalBoundsUtm": _rect_dict(rect),
         "supersetBoundsUtm": _rect_dict(superset),
         "coverage": coverage,
         "frozenFilesRoot": files_root,
         "expectedElevationBasenames": list(prep.ELEVATION_BASENAMES),
         "expectedImageryBasenames": list(prep.IMAGERY_BASENAMES),
+        "demSourceBasenames": dem_source_basenames(options["extra_dem_basenames"]),
+        "extraDemBasenames": list(options["extra_dem_basenames"]),
         "demWindowUtm": window_bounds(derived_window(superset, prep.DEM_GSD_EXPECTED_M)),
         "orthoWindowUtm": window_bounds(derived_window(superset, prep.RGB_GSD_EXPECTED_M)),
         "wfsLayers": {name: layer_crs(name) for name in WFS_TYPES},
+        "wfsCaps": {"pageCap": options["wfs_page_cap"], "featureCap": options["wfs_feature_cap"]},
+        "orthoMaxPixels": options["ortho_max_pixels"],
         "requiredModules": {
             "vectors": f"{VECTOR_MODULE}.{VECTOR_FUNCTION}",
+            "vectorsUseOsmApi": options["osm_api"],
             "vectorModuleAvailable": importlib.util.find_spec(VECTOR_MODULE) is not None,
             "trees": TREE_SCRIPT_REL,
             "treeScriptAvailable": os.path.isfile(os.path.join(REPO_ROOT, TREE_SCRIPT_REL)),
@@ -986,21 +1128,41 @@ def build_plan(files_root, out="<out>"):
 
 
 def prepare(out, *, run=run_external, files_root=FROZEN_FILES_ROOT, vector_module=None,
-            inputs=None):
-    """Default derivation. Preflight (output guard, vector module) runs before any write.
+            inputs=None, import_utm=None, derivation_buffer_m=DERIVATION_BUFFER_METERS,
+            osm_api=False, wfs_page_cap=WFS_PAGE_CAP, wfs_feature_cap=WFS_FEATURE_CAP,
+            extra_dem_basenames=(), ortho_max_pixels=None):
+    """Derivation. Preflight (options, output guard, vector module, archive) runs before any write.
+
+    import_utm=None keeps the pinned 1100 m import extent: its KML is copied byte-for-byte and
+    hash-checked. A square (W, S, E, N) rectangle is converted from its four UTM corners
+    instead. The derivation superset is the import extent plus derivation_buffer_m per side.
 
     inputs may override the frozen references for tests: extentKml, oldBuildings,
     oldRoads, pinnedBuildingsKml, pinnedRoadsKml, pinnedWidthsOn (bytes or None for the
     frozen files). Production runs pass none.
     """
     inputs = inputs or {}
+    options = validate_options(import_utm=import_utm, derivation_buffer_m=derivation_buffer_m,
+                               osm_api=osm_api, wfs_page_cap=wfs_page_cap,
+                               wfs_feature_cap=wfs_feature_cap,
+                               extra_dem_basenames=extra_dem_basenames,
+                               ortho_max_pixels=ortho_max_pixels)
+    extras = options["extra_dem_basenames"]
+    buffer_m = derivation_buffer_m
     refuse_non_empty_output(out)
     vectors = resolve_vector_module(vector_module)
-    coverage = coverage_math(DERIVATION_BUFFER_METERS)
-    superset = derived_superset(DERIVATION_BUFFER_METERS)
-    extent_kml = inputs.get("extentKml") or _read_bytes(PINNED_EXTENT_KML)
-    if inputs.get("extentKml") is None and sha256_bytes(extent_kml) != PINNED_EXTENT_SHA256:
-        prep.fail_state("pinned import extent sedan-extent.kml differs from its pin")
+    coverage = coverage_math(buffer_m, import_utm)
+    superset = derived_superset(buffer_m, import_utm)
+    grid = original_grid(import_utm)
+    rect = selected_import_rect(import_utm)
+    import_corners = [(rect.west, rect.south), (rect.east, rect.south),
+                      (rect.east, rect.north), (rect.west, rect.north)]
+    if import_utm is None:
+        extent_kml = inputs.get("extentKml") or _read_bytes(PINNED_EXTENT_KML)
+        if inputs.get("extentKml") is None and sha256_bytes(extent_kml) != PINNED_EXTENT_SHA256:
+            prep.fail_state("pinned import extent sedan-extent.kml differs from its pin")
+    else:
+        extent_kml = prep.extent_kml_bytes(convert_utm_to_lonlat(run, import_corners))
     widths_bytes = inputs.get("pinnedWidthsOn") or _read_bytes(PINNED_WIDTHS_ON)
     archive = inputs.get("rgeAltiArchive", RGE_6957_ARCHIVE)
     archive_size = inputs.get("rgeAltiArchiveSize", RGE_6957_ARCHIVE_SIZE)
@@ -1011,16 +1173,20 @@ def prepare(out, *, run=run_external, files_root=FROZEN_FILES_ROOT, vector_modul
                (superset.east, superset.north), (superset.west, superset.north)]
     write_new(os.path.join(out, SEARCH_EXTENT_REL),
               derivation_extent_kml(convert_utm_to_lonlat(run, corners)))
-    south = extract_south_mnt_members(out, run, archive=archive, archive_size=archive_size)
+    south = extract_south_mnt_members(out, run, archive=archive, archive_size=archive_size,
+                                      extra_basenames=extras)
     south_paths = [os.path.join(out, r["path"]) for r in south]
-    rasters = stage_rasters(out, run, files_root, superset, south_paths)
+    rasters = stage_rasters(out, run, files_root, superset, south_paths,
+                            extra_basenames=extras, grid=grid)
     lonlat_bbox = superset_lonlat_bbox(run, superset)
     fetch = make_curl_fetch(run)
     wfs = {}
     for type_name in WFS_TYPES:
         crs = layer_crs(type_name)
         bbox = lonlat_bbox if crs == CRS_WGS84 else tuple(superset)
-        result = fetch_paged(fetch, type_name, bbox, crs=crs)
+        result = fetch_paged(fetch, type_name, bbox, crs=crs,
+                             page_cap=options["wfs_page_cap"],
+                             feature_cap=options["wfs_feature_cap"])
         slug = type_name.split(":", 1)[1]
         raw_paths = []
         for index, raw in enumerate(result.pop("rawPages")):
@@ -1036,21 +1202,37 @@ def prepare(out, *, run=run_external, files_root=FROZEN_FILES_ROOT, vector_modul
     roads_stage = stage_roads(out, wfs[ROADS_TYPE]["features"],
                               old_features=inputs.get("oldRoads"),
                               pinned_kml=inputs.get("pinnedRoadsKml"))
-    vector_result = stage_vectors(vectors, out, superset, wfs, run)
+    vector_result = stage_vectors(vectors, out, superset, wfs, run, osm_api=options["osm_api"],
+                                  ortho_max_pixels=options["ortho_max_pixels"])
     tree = stage_trees(out, run)
-    manifest = build_widths_on_manifest(json.loads(widths_bytes.decode("utf-8")))
+    manifest = build_widths_on_manifest(json.loads(widths_bytes.decode("utf-8")),
+                                        suffix=label_suffix(buffer_m, import_utm))
     verify_manifest_sources_present(out, manifest)
     write_new(os.path.join(out, WIDTHS_ON_NAME),
               (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
     receipt = build_receipt(
-        buffer_m=DERIVATION_BUFFER_METERS, coverage=coverage, sources=rasters,
+        buffer_m=buffer_m, coverage=coverage, sources=rasters,
         merge={"buildings": buildings["merge"], "roads": roads_stage["merge"]},
         vectors=vector_result, trees=tree,
+        import_extent={"source": "custom" if import_utm is not None else "pinned",
+                       "utm": _rect_dict(rect),
+                       "sizeM": grid["aoi_size_m"],
+                       "extentKml": ("cs2cs conversion of the four UTM corners"
+                                     if import_utm is not None
+                                     else "pinned prepared/sedan-extent.kml bytes, sha256 verified")},
         extraction={"rgeAltiArchive": {"path": archive, "pinnedBytes": archive_size,
                                        "regularNonSymlink": True},
                     "southMnt": south,
+                    "demSourceBasenames": dem_source_basenames(extras),
+                    "extraDemBasenames": list(extras),
+                    "wfsCaps": {"pageCap": options["wfs_page_cap"],
+                                "featureCap": options["wfs_feature_cap"]},
+                    "vectorsUseOsmApi": options["osm_api"],
+                    **({"orthoMaxPixels": options["ortho_max_pixels"]}
+                       if options["ortho_max_pixels"] is not None else {}),
                     "note": ("same RGE ALTI product and livraison as the six original MNT "
-                             "tiles; newly extracted members needed for the 500 m south buffer")},
+                             f"tiles; newly extracted members needed for the {buffer_m:g} m "
+                             "south buffer")},
         commands=[["7z", "x", "-so", archive, r["member"]] for r in south]
         + [r["argv"] for r in rasters] + [tree["argv"]],
         fetch_receipt={"acquiredAt": now_iso(),
@@ -1073,16 +1255,53 @@ def build_parser():
                         help="frozen extracted IGN files directory (read only)")
     parser.add_argument("--plan", action="store_true",
                         help="print the read-only plan and exit without writes or processes")
+    parser.add_argument("--import-extent-utm", default=None, metavar="W,S,E,N",
+                        help="square import extent in EPSG:32631 metres (default: pinned extent)")
+    parser.add_argument("--derivation-buffer-m", type=float, default=DERIVATION_BUFFER_METERS,
+                        help="derivation buffer per side in metres (default 500)")
+    parser.add_argument("--osm-api", action="store_true",
+                        help="ask the vector stage for the OSM API path (default off)")
+    parser.add_argument("--wfs-page-cap", type=int, default=WFS_PAGE_CAP,
+                        help="maximum WFS pages per query (default 10)")
+    parser.add_argument("--wfs-feature-cap", type=int, default=WFS_FEATURE_CAP,
+                        help="maximum WFS features per query (default 20000)")
+    parser.add_argument("--ortho-max-pixels", type=int, default=None, metavar="N",
+                        help="trusted-ortho pixel limit passed to the vector stage (default: none)")
+    parser.add_argument("--extra-dem-basename", action="append", default=[], metavar="NAME",
+                        dest="extra_dem_basenames",
+                        help="extra RGE ALTI member basename to extract and add to the DEM "
+                             "(repeatable, argument order)")
     return parser
+
+
+def options_from_args(args):
+    import_utm = None if args.import_extent_utm is None else parse_import_extent(args.import_extent_utm)
+    return validate_options(import_utm=import_utm,
+                            derivation_buffer_m=args.derivation_buffer_m,
+                            osm_api=args.osm_api,
+                            wfs_page_cap=args.wfs_page_cap,
+                            wfs_feature_cap=args.wfs_feature_cap,
+                            extra_dem_basenames=args.extra_dem_basenames,
+                            ortho_max_pixels=args.ortho_max_pixels)
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
+        options = options_from_args(args)
         if args.plan:
-            print(json.dumps(build_plan(args.files_root, args.out), indent=2))
+            print(json.dumps(build_plan(
+                args.files_root, args.out, import_utm=options["import_utm"],
+                derivation_buffer_m=options["derivation_buffer_m"], osm_api=options["osm_api"],
+                wfs_page_cap=options["wfs_page_cap"], wfs_feature_cap=options["wfs_feature_cap"],
+                extra_dem_basenames=options["extra_dem_basenames"],
+                ortho_max_pixels=options["ortho_max_pixels"]), indent=2))
             return prep.EXIT_OK
-        prepare(args.out, files_root=args.files_root)
+        prepare(args.out, files_root=args.files_root, import_utm=options["import_utm"],
+                derivation_buffer_m=options["derivation_buffer_m"], osm_api=options["osm_api"],
+                wfs_page_cap=options["wfs_page_cap"], wfs_feature_cap=options["wfs_feature_cap"],
+                extra_dem_basenames=options["extra_dem_basenames"],
+                ortho_max_pixels=options["ortho_max_pixels"])
         return prep.EXIT_OK
     except prep.Failure as error:
         print(f"error: {error.message}", file=sys.stderr)

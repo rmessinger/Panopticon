@@ -1,4 +1,6 @@
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -998,6 +1000,515 @@ class DefaultOrderingTests(unittest.TestCase):
                                 "rgeAltiArchiveSize": 8})
         self.assertFalse(os.path.exists(out))
         self.assertEqual(world.calls, [])
+
+
+# ---------------------------------------------------------------------------
+# Custom import extent (2200 m square), options, extra DEM tiles, caps, osm flag.
+# ---------------------------------------------------------------------------
+
+CUSTOM_IMPORT = ext.Rect(639292.0, 5506218.0, 641492.0, 5508418.0)
+
+
+class CustomCoverageTests(unittest.TestCase):
+    def test_default_plan_and_coverage_keep_the_pinned_extent_and_500_m(self):
+        plan = ext.build_plan(ext.FROZEN_FILES_ROOT)
+        self.assertEqual(plan["importExtentSource"], "pinned")
+        self.assertEqual(plan["originalBoundsUtm"], ext._rect_dict(ext.ORIGINAL_UTM))
+        self.assertEqual(plan["coverage"]["baseIntervals"], 384)
+        self.assertAlmostEqual(plan["coverage"]["requiredM"], 468.196, places=6)
+        self.assertEqual(plan["derivedBufferMeters"], 500.0)
+
+    def test_custom_2200_600_plan_bounds_intervals_and_coverage(self):
+        plan = ext.build_plan(ext.FROZEN_FILES_ROOT, import_utm=CUSTOM_IMPORT,
+                              derivation_buffer_m=600.0)
+        self.assertEqual(plan["importExtentSource"], "custom")
+        self.assertEqual(plan["importExtentUtm"],
+                         {"west": 639292.0, "south": 5506218.0, "east": 641492.0, "north": 5508418.0})
+        self.assertEqual(plan["supersetBoundsUtm"],
+                         {"west": 638692.0, "south": 5505618.0, "east": 642092.0, "north": 5509018.0})
+        self.assertEqual(plan["coverage"]["baseIntervals"], 768)
+        self.assertEqual(plan["coverage"]["combinationsChecked"], 2500)
+        self.assertAlmostEqual(plan["coverage"]["requiredM"], 538.628, places=6)
+        self.assertGreaterEqual(plan["coverage"]["bufferM"], plan["coverage"]["requiredM"])
+
+    def test_custom_worst_east_storage_overrun_and_tie_rows(self):
+        grid = ext.original_grid(CUSTOM_IMPORT)
+        self.assertEqual(grid["n_chunks"] * prep.CHUNK_SAMPLE_INTERVALS, 768)
+        report = ext.exhaustive_axis_report(grid)
+        self.assertAlmostEqual(report["worstEast"]["eastNeedM"], 538.628, places=6)
+        self.assertAlmostEqual(report["worstEast"]["overrunM"], 531.008, places=6)
+        # Brief cites low=0, high=49. Every row with low=0 and high 1..49 needs the same 538.628 m;
+        # the tie-break keeps the existing 1100 m expectation (high=1), so both rows are checked.
+        full = ext.axis_need(0, 49, grid)
+        self.assertAlmostEqual(full["overrunM"], 531.008, places=6)
+        self.assertAlmostEqual(full["eastNeedM"], 538.628, places=6)
+
+    def test_custom_2200_500_fails_closed_with_the_required_buffer(self):
+        with self.assertRaises(prep.Failure) as caught:
+            ext.coverage_math(500.0, CUSTOM_IMPORT)
+        self.assertEqual(caught.exception.code, prep.EXIT_STATE)
+        self.assertIn("538.628", caught.exception.message)
+
+    def test_default_1100_still_needs_468_196_and_refuses_400(self):
+        self.assertAlmostEqual(ext.coverage_math(500.0)["requiredM"], 468.196, places=6)
+        with self.assertRaises(prep.Failure):
+            ext.coverage_math(400.0)
+
+    def test_non_square_import_extent_is_refused(self):
+        with self.assertRaises(prep.Failure) as caught:
+            ext.coverage_math(600.0, ext.Rect(639292.0, 5506218.0, 641492.0, 5507000.0))
+        self.assertEqual(caught.exception.code, prep.EXIT_GUARD)
+        self.assertIn("square", caught.exception.message)
+
+    def test_parse_import_extent_accepts_four_numbers_only(self):
+        self.assertEqual(ext.parse_import_extent("639292,5506218,641492,5508418"), CUSTOM_IMPORT)
+        for bad in ("1,2,3", "a,b,c,d", "639292,5506218,641492,5507000"):
+            with self.assertRaises(prep.Failure):
+                ext.parse_import_extent(bad)
+
+    def test_custom_grid_does_not_change_the_pinned_default(self):
+        ext.original_grid(CUSTOM_IMPORT)
+        self.assertEqual(ext.ORIGINAL_UTM.west, 639841.9969767919)
+        self.assertEqual(ext.original_grid()["aoi_size_m"], 1100.0)
+
+
+class CustomLabelAndRasterTests(unittest.TestCase):
+    def test_default_label_is_unchanged_and_custom_label_states_its_bounds(self):
+        self.assertEqual(ext.label_suffix(), ext.LABEL_SUFFIX)
+        label = ext.label_suffix(600.0, CUSTOM_IMPORT)
+        self.assertIn("600 m", label)
+        self.assertIn("W=639292.000", label)
+        self.assertNotIn("500 m", label)
+        manifest = ext.build_widths_on_manifest(load_json(ext.PINNED_WIDTHS_ON), suffix=label)
+        for source in manifest["sources"][1:]:
+            self.assertTrue(source["label"].endswith(label), source["id"])
+
+    def test_raster_apron_check_uses_the_selected_grid(self):
+        src = tempfile.mkdtemp(prefix="edge-custom-src-")
+        out = tempfile.mkdtemp(prefix="edge-custom-out-")
+        self.addCleanup(shutil.rmtree, src, True)
+        self.addCleanup(shutil.rmtree, out, True)
+        write_sources(src)
+        os.makedirs(os.path.join(out, "prepared"))
+        south = write_south(out)
+        superset = ext.derived_superset(600.0, CUSTOM_IMPORT)
+        records = ext.stage_rasters(out, GdalRaster().handle, src, superset, south,
+                                    grid=ext.original_grid(CUSTOM_IMPORT))
+        self.assertEqual(len(records), 2)
+        self.assertLessEqual(records[0]["boundsUtm"]["west"], superset.west - ext.SOURCE_MARGIN_M)
+        self.assertGreaterEqual(records[0]["boundsUtm"]["east"], superset.east + ext.SOURCE_MARGIN_M)
+        prep.assert_extent_covers_apron(ext.derived_window(superset, 1.0), ext.original_grid(CUSTOM_IMPORT), "custom DEM window")
+
+
+class ExtraDemBasenameTests(unittest.TestCase):
+    def test_validation_refuses_traversal_empty_and_duplicates(self):
+        for bad in (["../x.tif"], ["sub/x.tif"], ["sub\\x.tif"], ["."], [".."], [""],
+                    ["x\x00.tif"], ["RGEALTI_FXX_0839_6957_MNT_LAMB93_IGN69.tif"],
+                    ["extra.tif", "extra.tif"]):
+            with self.assertRaises(prep.Failure, msg=repr(bad)) as caught:
+                ext.validate_extra_dem_basenames(bad)
+            self.assertEqual(caught.exception.code, prep.EXIT_GUARD)
+
+    def test_valid_names_keep_argument_order(self):
+        self.assertEqual(ext.validate_extra_dem_basenames(["b.tif", "a.tif"]), ("b.tif", "a.tif"))
+        self.assertEqual(ext.validate_extra_dem_basenames([]), ())
+
+    def test_plan_exposes_the_selected_dem_basenames_in_order(self):
+        plan = ext.build_plan(ext.FROZEN_FILES_ROOT, extra_dem_basenames=["EXTRA_A.tif"])
+        self.assertEqual(plan["extraDemBasenames"], ["EXTRA_A.tif"])
+        self.assertEqual(plan["demSourceBasenames"][-1], "EXTRA_A.tif")
+        self.assertEqual(len(plan["demSourceBasenames"]), 10)
+
+    def test_stage_rasters_dem_sources_order_with_one_extra(self):
+        src = tempfile.mkdtemp(prefix="edge-extra-src-")
+        out = tempfile.mkdtemp(prefix="edge-extra-out-")
+        self.addCleanup(shutil.rmtree, src, True)
+        self.addCleanup(shutil.rmtree, out, True)
+        write_sources(src)
+        os.makedirs(os.path.join(out, "prepared"))
+        south = write_south(out)
+        extra_dir = os.path.join(out, ext.SOUTH_MNT_DIR_REL)
+        extra_path = os.path.join(extra_dir, "EXTRA_A.tif")
+        with open(extra_path, "wb") as handle:
+            handle.write(b"II*\x00extra")
+        raster = GdalRaster()
+        records = ext.stage_rasters(out, raster.handle, src, ext.derived_superset(), south + [extra_path],
+                                    extra_basenames=["EXTRA_A.tif"])
+        dem = next(r for r in records if r["id"] == "sedan-dem-32631")
+        self.assertEqual(len(dem["rawSources"]), 10)
+        self.assertEqual([s["basename"] for s in dem["rawSources"]][-1], "EXTRA_A.tif")
+        dem_warp = next(c for c in raster.calls if c[0] == "gdalwarp" and c[-1].endswith("sedan-dem-32631.tif"))
+        dem_sources = dem_warp[dem_warp.index("-dstnodata") + 2:-1]
+        expected = ([os.path.join(src, n) for n in prep.ELEVATION_BASENAMES] + south + [extra_path])
+        self.assertEqual(dem_sources, expected)
+        ortho_warp = next(c for c in raster.calls if c[0] == "gdalwarp" and c[-1].endswith("sedan-ortho-32631.tif"))
+        self.assertEqual(len(ortho_warp[ortho_warp.index("-co") + 2:-1]), 2)
+
+    def test_stage_rasters_refuses_extra_not_listed(self):
+        src = tempfile.mkdtemp(prefix="edge-extra2-src-")
+        out = tempfile.mkdtemp(prefix="edge-extra2-out-")
+        self.addCleanup(shutil.rmtree, src, True)
+        self.addCleanup(shutil.rmtree, out, True)
+        write_sources(src)
+        os.makedirs(os.path.join(out, "prepared"))
+        south = write_south(out)
+        with self.assertRaises(prep.Failure):
+            ext.stage_rasters(out, GdalRaster().handle, src, ext.derived_superset(), south,
+                              extra_basenames=["EXTRA_A.tif"])
+
+    def test_extraction_runs_one_bounded_7z_per_extra_in_argument_order(self):
+        base = tempfile.mkdtemp(prefix="edge-extra-7z-")
+        self.addCleanup(shutil.rmtree, base, True)
+        out = os.path.join(base, "out")
+        os.makedirs(out)
+        archive = os.path.join(base, "a.7z.001")
+        with open(archive, "wb") as handle:
+            handle.write(b"x" * 8)
+        calls, caps = [], []
+
+        def run(argv, cap_bytes=None, **_kw):
+            calls.append(list(argv))
+            caps.append(cap_bytes)
+            return ok(b"II*\x00" + argv[-1].encode())
+
+        records = ext.extract_south_mnt_members(out, run, archive=archive, archive_size=8,
+                                                extra_basenames=["EXTRA_B.tif", "EXTRA_A.tif"])
+        self.assertEqual([r["basename"] for r in records],
+                         list(ext.SOUTH_MNT_BASENAMES) + ["EXTRA_B.tif", "EXTRA_A.tif"])
+        self.assertEqual([r["role"] for r in records], ["south"] * 3 + ["extra"] * 2)
+        self.assertEqual(calls[-1], ["7z", "x", "-so", archive,
+                                     f"{ext.RGE_MNT_MEMBER_DIR}/EXTRA_A.tif"])
+        self.assertEqual(caps, [ext.MEMBER_CAP_BYTES] * 5)
+        for record in records:
+            self.assertTrue(os.path.isfile(os.path.join(out, record["path"])))
+            self.assertEqual(record["sha256"], sha(load_bytes(os.path.join(out, record["path"]))))
+
+    def test_extra_member_non_tiff_or_failed_7z_blocks(self):
+        base = tempfile.mkdtemp(prefix="edge-extra3-")
+        self.addCleanup(shutil.rmtree, base, True)
+        out = os.path.join(base, "out")
+        os.makedirs(out)
+        archive = os.path.join(base, "a.7z.001")
+        with open(archive, "wb") as handle:
+            handle.write(b"x" * 8)
+        with self.assertRaises(prep.Failure):
+            ext.extract_south_mnt_members(
+                out, lambda argv, **kw: ok(b"NOTATIFF") if argv[-1].endswith("EXTRA.tif") else ok(b"II*\x00"),
+                archive=archive, archive_size=8, extra_basenames=["EXTRA.tif"])
+        with self.assertRaises(prep.Failure):
+            ext.extract_south_mnt_members(
+                out, lambda argv, **kw: SimpleNamespace(returncode=2, stdout=b"", stderr=b"no", timed_out=False),
+                archive=archive, archive_size=8, extra_basenames=["EXTRA.tif"])
+
+
+class WfsCapAndOsmTests(unittest.TestCase):
+    def test_positive_integer_caps_are_validated(self):
+        for bad in (0, -1, True, "5", 1.5):
+            with self.assertRaises(prep.Failure):
+                ext.validate_positive_int(bad, "cap")
+        self.assertEqual(ext.validate_positive_int(50, "cap"), 50)
+
+    def test_custom_caps_reach_every_fetch_paged_call(self):
+        helper = DefaultPrepareTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        world = helper.world()
+        vec_calls = []
+        with mock.patch.object(ext, "fetch_paged", wraps=ext.fetch_paged) as spy:
+            ext.prepare(helper.out, run=world, files_root=helper.root,
+                        vector_module=fake_vector_module(vec_calls), inputs=helper.inputs,
+                        wfs_page_cap=50, wfs_feature_cap=50000)
+        self.assertEqual(spy.call_count, len(ext.WFS_TYPES))
+        for call in spy.call_args_list:
+            self.assertEqual(call.kwargs["page_cap"], 50)
+            self.assertEqual(call.kwargs["feature_cap"], 50000)
+
+    def test_default_caps_are_10_pages_and_20000_features(self):
+        helper = DefaultPrepareTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        with mock.patch.object(ext, "fetch_paged", wraps=ext.fetch_paged) as spy:
+            ext.prepare(helper.out, run=helper.world(), files_root=helper.root,
+                        vector_module=fake_vector_module([]), inputs=helper.inputs)
+        for call in spy.call_args_list:
+            self.assertEqual(call.kwargs["page_cap"], 10)
+            self.assertEqual(call.kwargs["feature_cap"], 20000)
+
+    def test_osm_api_true_reaches_stage_vectors_as_keyword(self):
+        helper = DefaultPrepareTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        seen = []
+        base = fake_vector_module([])
+
+        def stage_vectors(out, superset, wfs, run, use_osm_api=False, ortho_max_pixels=None):
+            seen.append((use_osm_api, ortho_max_pixels))
+            return base.stage_vectors(out, superset, wfs, run)
+
+        module = types.ModuleType("fake_osm_vectors")
+        module.stage_vectors = stage_vectors
+        ext.prepare(helper.out, run=helper.world(), files_root=helper.root, vector_module=module,
+                    inputs=helper.inputs, osm_api=True)
+        self.assertEqual(seen, [(True, None)])
+
+    def test_default_call_form_has_no_osm_keyword(self):
+        helper = DefaultPrepareTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        calls = []
+        base = fake_vector_module([])
+
+        def strict(out, superset, wfs, run):
+            calls.append((out, superset))
+            return base.stage_vectors(out, superset, wfs, run)
+
+        module = types.ModuleType("fake_strict_vectors")
+        module.stage_vectors = strict
+        ext.prepare(helper.out, run=helper.world(), files_root=helper.root, vector_module=module,
+                    inputs=helper.inputs)
+        self.assertEqual(len(calls), 1)
+
+
+class CustomPrepareTests(unittest.TestCase):
+    def setUp(self):
+        helper = DefaultPrepareTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.helper = helper
+        self.out = helper.out
+        self.root = helper.root
+
+    def test_custom_extent_kml_goes_through_conversion_and_skips_the_old_hash(self):
+        world = self.helper.world()
+        with mock.patch.object(ext, "PINNED_EXTENT_KML", "/nonexistent/sedan-extent.kml"), \
+                mock.patch.object(ext, "PINNED_EXTENT_SHA256", "0" * 64):
+            ext.prepare(self.out, run=world, files_root=self.root,
+                        vector_module=fake_vector_module([]), inputs=self.helper.inputs,
+                        import_utm=CUSTOM_IMPORT, derivation_buffer_m=600.0)
+        corners = [(639292.0, 5506218.0), (641492.0, 5506218.0),
+                   (641492.0, 5508418.0), (639292.0, 5508418.0)]
+        cs = [c for c in world.calls if c[0] == "cs2cs"]
+        self.assertTrue(cs)
+        expected_lonlat = [(e / 1e5, n / 1e5) for e, n in corners]
+        written = load_bytes(os.path.join(self.out, ext.EXTENT_REL))
+        self.assertEqual(written, prep.extent_kml_bytes(expected_lonlat))
+
+    def test_default_extent_still_copies_pinned_bytes_and_refuses_a_changed_pin(self):
+        with mock.patch.object(ext, "PINNED_EXTENT_SHA256", "0" * 64):
+            with self.assertRaises(prep.Failure):
+                ext.prepare(self.out, run=self.helper.world(), files_root=self.root,
+                            vector_module=fake_vector_module([]), inputs=self.helper.inputs)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_custom_receipt_states_actual_bounds_buffer_and_basenames(self):
+        ext.prepare(self.out, run=self.helper.world(), files_root=self.root,
+                    vector_module=fake_vector_module([]), inputs=self.helper.inputs,
+                    import_utm=CUSTOM_IMPORT, derivation_buffer_m=600.0,
+                    extra_dem_basenames=["EXTRA_A.tif"])
+        receipt = load_json(os.path.join(self.out, ext.DERIVATION_RECEIPT_REL))
+        self.assertEqual(receipt["derivedBufferMeters"], 600.0)
+        self.assertEqual(receipt["importExtent"]["utm"]["west"], 639292.0)
+        self.assertEqual(receipt["importExtent"]["source"], "custom")
+        self.assertAlmostEqual(receipt["coverage"]["requiredM"], 538.628, places=6)
+        self.assertEqual(receipt["extraction"]["extraDemBasenames"], ["EXTRA_A.tif"])
+        self.assertEqual(len(receipt["extraction"]["demSourceBasenames"]), 10)
+        self.assertEqual(len(receipt["extraction"]["southMnt"]), 4)
+        self.assertEqual(len(receipt["sources"][0]["rawSources"]), 10)
+        manifest = load_json(os.path.join(self.out, ext.WIDTHS_ON_NAME))
+        self.assertIn("600 m", manifest["sources"][1]["label"])
+        self.assertNotIn(ext.LABEL_SUFFIX, manifest["sources"][1]["label"])
+        ext.verify_output_manifest(self.out)
+
+    def test_default_receipt_keeps_the_500_m_label_and_pinned_import(self):
+        ext.prepare(self.out, run=self.helper.world(), files_root=self.root,
+                    vector_module=fake_vector_module([]), inputs=self.helper.inputs)
+        receipt = load_json(os.path.join(self.out, ext.DERIVATION_RECEIPT_REL))
+        self.assertEqual(receipt["importExtent"]["source"], "pinned")
+        self.assertEqual(receipt["extraction"]["extraDemBasenames"], [])
+        manifest = load_json(os.path.join(self.out, ext.WIDTHS_ON_NAME))
+        self.assertTrue(manifest["sources"][1]["label"].endswith(ext.LABEL_SUFFIX))
+
+    def test_invalid_options_refuse_before_any_write_or_process(self):
+        world = self.helper.world()
+        with self.assertRaises(prep.Failure):
+            ext.prepare(self.out, run=world, files_root=self.root,
+                        vector_module=fake_vector_module([]), inputs=self.helper.inputs,
+                        extra_dem_basenames=["../escape.tif"])
+        with self.assertRaises(prep.Failure):
+            ext.prepare(self.out, run=world, files_root=self.root,
+                        vector_module=fake_vector_module([]), inputs=self.helper.inputs,
+                        wfs_page_cap=0)
+        self.assertEqual(world.calls, [])
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_custom_output_guard_refuses_non_empty_directory_before_anything_runs(self):
+        os.makedirs(self.out)
+        with open(os.path.join(self.out, "x"), "w") as handle:
+            handle.write("x")
+        world = self.helper.world()
+        with self.assertRaises(prep.Failure) as caught:
+            ext.prepare(self.out, run=world, files_root=self.root,
+                        vector_module=fake_vector_module([]), inputs=self.helper.inputs,
+                        import_utm=CUSTOM_IMPORT, derivation_buffer_m=600.0)
+        self.assertEqual(caught.exception.code, prep.EXIT_GUARD)
+        self.assertEqual(world.calls, [])
+
+
+class CliTests(unittest.TestCase):
+    def test_plan_600_custom_prints_the_plan_and_makes_no_writes_or_processes(self):
+        base = tempfile.mkdtemp(prefix="edge-cli-")
+        self.addCleanup(shutil.rmtree, base, True)
+        out = os.path.join(base, "inputs-v1")
+        argv = ["--plan", "--out", out, "--import-extent-utm", "639292,5506218,641492,5508418",
+                "--derivation-buffer-m", "600", "--osm-api", "--wfs-page-cap", "50",
+                "--wfs-feature-cap", "50000"]
+        buffer = io.StringIO()
+        with mock.patch.object(ext.subprocess, "run", side_effect=AssertionError("no process")), \
+                contextlib.redirect_stdout(buffer):
+            rc = ext.main(argv)
+        self.assertEqual(rc, prep.EXIT_OK)
+        self.assertFalse(os.path.exists(out))
+        plan = json.loads(buffer.getvalue())
+        self.assertEqual(plan["derivedBufferMeters"], 600.0)
+        self.assertEqual(plan["coverage"]["baseIntervals"], 768)
+        self.assertEqual(plan["wfsCaps"], {"pageCap": 50, "featureCap": 50000})
+        self.assertTrue(plan["requiredModules"]["vectorsUseOsmApi"])
+
+    def test_plan_default_has_no_osm_and_pinned_extent(self):
+        base = tempfile.mkdtemp(prefix="edge-cli2-")
+        self.addCleanup(shutil.rmtree, base, True)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            rc = ext.main(["--plan", "--out", os.path.join(base, "o")])
+        self.assertEqual(rc, prep.EXIT_OK)
+        plan = json.loads(buffer.getvalue())
+        self.assertEqual(plan["importExtentSource"], "pinned")
+        self.assertFalse(plan["requiredModules"]["vectorsUseOsmApi"])
+        self.assertEqual(plan["wfsCaps"], {"pageCap": 10, "featureCap": 20000})
+
+    def test_cli_refusals_exit_with_guard_or_state_codes(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(ext.main(["--plan", "--out", "/tmp/opencode/x",
+                                       "--wfs-page-cap", "0"]), prep.EXIT_GUARD)
+            self.assertEqual(ext.main(["--plan", "--out", "/tmp/opencode/x",
+                                       "--import-extent-utm", "639292,5506218,641492,5507000"]),
+                             prep.EXIT_GUARD)
+            self.assertEqual(ext.main(["--plan", "--out", "/tmp/opencode/x",
+                                       "--derivation-buffer-m", "500",
+                                       "--import-extent-utm", "639292,5506218,641492,5508418"]),
+                             prep.EXIT_STATE)
+
+    def test_extra_dem_flag_is_repeatable_in_order(self):
+        args = ext.build_parser().parse_args(["--out", "o", "--extra-dem-basename", "B.tif",
+                                              "--extra-dem-basename", "A.tif"])
+        self.assertEqual(args.extra_dem_basenames, ["B.tif", "A.tif"])
+        self.assertEqual(ext.build_parser().parse_args(["--out", "o"]).extra_dem_basenames, [])
+
+
+class OrthoMaxPixelsTests(unittest.TestCase):
+    PIXELS = 400000000
+
+    def test_positive_integer_is_accepted_and_bool_zero_negative_are_refused(self):
+        self.assertEqual(ext.validate_options(
+            import_utm=None, derivation_buffer_m=500.0, osm_api=False, wfs_page_cap=10,
+            wfs_feature_cap=20000, extra_dem_basenames=(), ortho_max_pixels=self.PIXELS)["ortho_max_pixels"],
+            self.PIXELS)
+        for bad in (0, -1, True, False, "400000000", 1.5):
+            with self.assertRaises(prep.Failure, msg=repr(bad)) as caught:
+                ext.validate_options(
+                    import_utm=None, derivation_buffer_m=500.0, osm_api=False, wfs_page_cap=10,
+                    wfs_feature_cap=20000, extra_dem_basenames=(), ortho_max_pixels=bad)
+            self.assertEqual(caught.exception.code, prep.EXIT_GUARD)
+
+    def test_default_is_none_in_plan_and_cli(self):
+        plan = ext.build_plan(ext.FROZEN_FILES_ROOT)
+        self.assertIsNone(plan["orthoMaxPixels"])
+        self.assertIsNone(ext.build_parser().parse_args(["--out", "o"]).ortho_max_pixels)
+
+    def test_plan_exposes_the_cap(self):
+        plan = ext.build_plan(ext.FROZEN_FILES_ROOT, ortho_max_pixels=self.PIXELS)
+        self.assertEqual(plan["orthoMaxPixels"], self.PIXELS)
+        buffer = io.StringIO()
+        with mock.patch.object(ext.subprocess, "run", side_effect=AssertionError("no process")), \
+                contextlib.redirect_stdout(buffer):
+            rc = ext.main(["--plan", "--out", os.path.join(tempfile.gettempdir(), "edge-ortho-none"),
+                           "--ortho-max-pixels", str(self.PIXELS)])
+        self.assertEqual(rc, prep.EXIT_OK)
+        self.assertEqual(json.loads(buffer.getvalue())["orthoMaxPixels"], self.PIXELS)
+
+    def test_zero_and_negative_cli_values_refuse_before_any_write(self):
+        base = tempfile.mkdtemp(prefix="edge-ortho-cli-")
+        self.addCleanup(shutil.rmtree, base, True)
+        out = os.path.join(base, "out")
+        err = io.StringIO()
+        for bad in ("0", "-5"):
+            with contextlib.redirect_stderr(err):
+                rc = ext.main(["--out", out, "--ortho-max-pixels", bad, "--osm-api"])
+            self.assertEqual(rc, prep.EXIT_GUARD)
+        self.assertFalse(os.path.exists(out))
+
+    def test_default_prepare_vector_call_has_no_new_keyword(self):
+        helper = DefaultPrepareTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        calls = []
+        base = fake_vector_module([])
+
+        def strict(out, superset, wfs, run):
+            calls.append(1)
+            return base.stage_vectors(out, superset, wfs, run)
+
+        module = types.ModuleType("fake_strict_vectors2")
+        module.stage_vectors = strict
+        ext.prepare(helper.out, run=helper.world(), files_root=helper.root, vector_module=module,
+                    inputs=helper.inputs)
+        self.assertEqual(calls, [1])
+        receipt = load_json(os.path.join(helper.out, ext.DERIVATION_RECEIPT_REL))
+        self.assertNotIn("orthoMaxPixels", receipt["extraction"])
+
+    def test_400000000_reaches_the_vector_stage_in_osm_mode(self):
+        helper = DefaultPrepareTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        seen = []
+        base = fake_vector_module([])
+
+        def stage_vectors(out, superset, wfs, run, use_osm_api=False, ortho_max_pixels=None):
+            seen.append((use_osm_api, ortho_max_pixels))
+            return base.stage_vectors(out, superset, wfs, run)
+
+        module = types.ModuleType("fake_ortho_vectors")
+        module.stage_vectors = stage_vectors
+        ext.prepare(helper.out, run=helper.world(), files_root=helper.root, vector_module=module,
+                    inputs=helper.inputs, osm_api=True, ortho_max_pixels=self.PIXELS)
+        self.assertEqual(seen, [(True, self.PIXELS)])
+        receipt = load_json(os.path.join(helper.out, ext.DERIVATION_RECEIPT_REL))
+        self.assertEqual(receipt["extraction"]["orthoMaxPixels"], self.PIXELS)
+
+    def test_explicit_cap_without_osm_mode_is_passed_through_not_ignored(self):
+        seen = []
+
+        def stage_vectors(out, superset, wfs, run, use_osm_api=False, ortho_max_pixels=None):
+            seen.append((use_osm_api, ortho_max_pixels))
+            return {"stages": {}}
+
+        with self.assertRaises(prep.Failure):
+            ext.stage_vectors(types.SimpleNamespace(stage_vectors=stage_vectors), "o",
+                              ext.derived_superset(), {}, None, ortho_max_pixels=self.PIXELS)
+        self.assertEqual(seen, [(False, self.PIXELS)])
+
+    def test_osm_mode_without_cap_passes_explicit_none(self):
+        seen = []
+
+        def stage_vectors(out, superset, wfs, run, use_osm_api=False, ortho_max_pixels=None):
+            seen.append((use_osm_api, ortho_max_pixels))
+            return {"stages": {}}
+
+        with self.assertRaises(prep.Failure):
+            ext.stage_vectors(types.SimpleNamespace(stage_vectors=stage_vectors), "o",
+                              ext.derived_superset(), {}, None, osm_api=True)
+        self.assertEqual(seen, [(True, None)])
 
 
 if __name__ == "__main__":

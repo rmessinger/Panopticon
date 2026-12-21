@@ -11,11 +11,13 @@ import os
 import shutil
 import tempfile
 import unittest
+import warnings
 import xml.etree.ElementTree as ET
 from collections import namedtuple
 from unittest import mock
 
 import numpy as np
+from PIL import Image
 
 from scripts.geo import sedan_edge_extension_vectors as vec
 from scripts.geo import sedan_edge_extension_inputs as main
@@ -213,8 +215,8 @@ def fake_clip(payload):
     return {"parts": parts, "sourceAreas": areas}
 
 
-def ortho_stub(path):
-    """Uniform grey 2 m raster covering the superset (950 x 2 m = 1900 m)."""
+def ortho_stub(path, max_pixels=None):
+    """Uniform grey 2 m raster covering the superset (950 x 2 m = 1900 m). The cap is ignored here."""
     return paved.Ortho(np.full((950, 950, 3), 128, dtype=np.uint8), SUP.west, SUP.north, 2.0, 2.0)
 
 
@@ -1115,6 +1117,351 @@ class RealValidatorTests(EndToEndBase):
         del broken["stages"]["pedestrian"]["coverage"]
         with self.assertRaises(main.prep.Failure):
             main.validate_vector_result(self.out, broken)
+
+
+def _ll(x, y):
+    lon, lat = to_wgs84(x, y)
+    return {"lat": lat, "lon": lon}
+
+
+def _node(identifier, x, y, tags=None):
+    element = {"type": "node", "id": identifier, **_ll(x, y)}
+    if tags:
+        element["tags"] = tags
+    return element
+
+
+def osm_world(drop=()):
+    """Synthetic map.json elements inside the superset. Ids in drop are omitted from the response."""
+    elements = [
+        _node(101, 640400, 5507000), _node(102, 640460, 5507000),
+        _node(103, 640460, 5507060), _node(104, 640400, 5507060),
+        _node(106, 640600, 5507100, {"amenity": "parking"}),
+        _node(111, 640600, 5507300), _node(112, 640650, 5507300),
+        _node(113, 640650, 5507350), _node(114, 640600, 5507350),
+        _node(121, 640610, 5507310), _node(122, 640620, 5507310),
+        _node(123, 640620, 5507320), _node(124, 640610, 5507320),
+        {"type": "way", "id": 201, "nodes": [101, 102, 103, 104, 101], "tags": {"amenity": "parking"}},
+        {"type": "way", "id": 203, "nodes": [101, 102, 103], "tags": {"highway": "pedestrian", "name": "Lane"}},
+        {"type": "way", "id": 204, "nodes": [101, 102], "tags": {"highway": "residential"}},
+        {"type": "way", "id": 210, "nodes": [111, 112, 113, 114, 111]},
+        {"type": "way", "id": 211, "nodes": [121, 122, 123, 124, 121]},
+        {"type": "relation", "id": 301, "tags": {"place": "square", "type": "multipolygon"},
+         "members": [{"type": "way", "ref": 210, "role": "outer"}, {"type": "way", "ref": 211, "role": "inner"}]},
+    ]
+    return [element for element in elements if element["id"] not in drop]
+
+
+def _read_json(path):
+    return json.loads(_text(path))
+
+
+def osm_api_url(west, south, east, north):
+    return f"https://api.openstreetmap.org/api/0.6/map.json?bbox={west:.6f},{south:.6f},{east:.6f},{north:.6f}"
+
+
+class FakeOsmApi:
+    """Stands in for sidewalks.fetch_osm_map. Request i returns per_request[i] or the shared world."""
+
+    def __init__(self, world=None, per_request=None):
+        self.world = osm_world() if world is None else world
+        self.per_request = per_request or {}
+        self.urls, self.payloads = [], []
+
+    def __call__(self, url):
+        index = len(self.urls)
+        self.urls.append(url)
+        document = {"version": "0.6", "elements": copy.deepcopy(self.per_request.get(index, self.world))}
+        payload = json.dumps(document).encode("utf-8")
+        self.payloads.append(payload)
+        return payload, document
+
+
+def forbid_overpass(query):
+    raise AssertionError("Overpass must not be called in OSM API mode")
+
+
+class OsmApiQuadrantTests(Base):
+    def test_four_deterministic_quadrant_urls(self):
+        west, south, east, north = vec.lonlat_bbox(SUP)
+        mid_x, mid_y = (west + east) / 2, (south + north) / 2
+        expected = [osm_api_url(west, south, mid_x, mid_y), osm_api_url(mid_x, south, east, mid_y),
+                    osm_api_url(west, mid_y, mid_x, north), osm_api_url(mid_x, mid_y, east, north)]
+        quadrants = vec.osm_api_quadrants(SUP)
+        self.assertEqual([q["url"] for q in quadrants], expected)
+        self.assertEqual([q["index"] for q in quadrants], [0, 1, 2, 3])
+        self.assertEqual(vec.osm_api_quadrants(SUP), quadrants)
+
+    def test_quadrants_cover_the_padded_bbox(self):
+        quadrants = vec.osm_api_quadrants(SUP)
+        west, south, east, north = vec.lonlat_bbox(SUP)
+        self.assertAlmostEqual(min(q["bbox"][0] for q in quadrants), west, places=6)
+        self.assertAlmostEqual(max(q["bbox"][2] for q in quadrants), east, places=6)
+        self.assertAlmostEqual(min(q["bbox"][1] for q in quadrants), south, places=6)
+        self.assertAlmostEqual(max(q["bbox"][3] for q in quadrants), north, places=6)
+
+
+
+class DefaultModeCompatTests(EndToEndBase):
+    def test_default_mode_keeps_overpass_and_single_map_call(self):
+        fake_osm = FakeOsmApi(world=[])
+        result = vec.stage_vectors(
+            self.out, SUP, self.wfs, make_fake_run(),
+            fetch_overpass=lambda q: ("e", json.dumps({"elements": []}).encode(), {"elements": []}),
+            fetch_osm_map=fake_osm, read_ortho_fn=ortho_stub, pins=self.pins)
+        self.assertEqual(set(result["auxiliary"]), {"osm-overpass-refetch"})
+        self.assertEqual(len(fake_osm.urls), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "derivation/raw/osm-api-receipt.json")))
+
+
+class OsmApiMergeTests(Base):
+    def test_identical_duplicates_dedupe_and_are_counted(self):
+        a = {"type": "node", "id": 1, "lat": 49.7, "lon": 4.9}
+        b = {"type": "node", "id": 2, "lat": 49.7, "lon": 4.91}
+        merged, counts = vec.merge_map_responses([(0, [a, b]), (1, [dict(a)])])
+        self.assertEqual([(e["type"], e["id"]) for e in merged], [("node", 1), ("node", 2)])
+        self.assertEqual(counts["identicalDuplicates"], 1)
+        self.assertEqual(counts["conflictingDuplicates"], 0)
+        self.assertEqual(counts["requestedElements"], 3)
+
+    def test_conflicting_duplicate_fails(self):
+        a = {"type": "way", "id": 9, "nodes": [1, 2], "tags": {"highway": "footway"}}
+        b = dict(a, tags={"highway": "steps"})
+        with self.assertRaises(prep.Failure):
+            vec.merge_map_responses([(0, [a]), (1, [b])])
+
+    def test_conflicting_duplicate_fails_through_refetch(self):
+        changed = osm_world()
+        for element in changed:
+            if element["id"] == 201 and element["type"] == "way":
+                element["tags"] = {"amenity": "parking", "name": "changed"}
+        fake = FakeOsmApi(per_request={2: changed})
+        old_raw = vec.load_old_paved_raw(self.pins["paved_inputs"])
+        with self.assertRaises(prep.Failure):
+            vec.refetch_osm_api(self.out, SUP, fake, old_raw)
+        self.assertEqual(len(fake.urls), 4)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "derivation/raw/osm-api-receipt.json")))
+
+
+class OsmApiGeometryTests(Base):
+    def test_way_and_relation_member_geometry_resolved_from_nodes(self):
+        merged = {e["id"]: e for e in vec.overlay_elements(osm_world()) if e["type"] in ("way", "relation")}
+        way = merged[201]
+        self.assertEqual(way["geometry"], [_ll(640400, 5507000), _ll(640460, 5507000), _ll(640460, 5507060),
+                                           _ll(640400, 5507060), _ll(640400, 5507000)])
+        outer = next(m for m in merged[301]["members"] if m["ref"] == 210)
+        self.assertEqual(outer["geometry"][0], _ll(640600, 5507300))
+        self.assertEqual(len(outer["geometry"]), 5)
+
+    def test_overlay_keeps_only_matching_tags_and_nodes_as_candidates(self):
+        kept = {(e["type"], e["id"]) for e in vec.overlay_elements(osm_world())}
+        self.assertEqual(kept, {("node", 106), ("way", 201), ("way", 203), ("relation", 301)})
+
+    def test_missing_way_node_fails(self):
+        with self.assertRaises(prep.Failure):
+            vec.check_map_references(osm_world(drop=(102,)))
+
+    def test_missing_relation_member_way_fails(self):
+        with self.assertRaises(prep.Failure):
+            vec.overlay_elements(osm_world(drop=(210,)))
+
+
+class OsmApiPrecedenceTests(Base):
+    def test_old_overpass_element_keeps_precedence(self):
+        old_raw = vec.load_old_paved_raw(self.pins["paved_inputs"])
+        old_way = {"type": "way", "id": 201, "tags": {"amenity": "parking", "name": "old"},
+                   "geometry": [_ll(640400, 5507000), _ll(640460, 5507000), _ll(640400, 5507000)]}
+        old_raw["overpass"] = {"elements": [old_way]}
+        _record, bundle = vec.refetch_osm_api(self.out, SUP, FakeOsmApi(), old_raw)
+        elements = bundle["overlayDocument"]["elements"]
+        self.assertIs(next(e for e in elements if e["id"] == 201), old_way)
+        self.assertTrue(any(e["type"] == "node" and e["id"] == 106 for e in elements))
+        self.assertEqual(_record["overlayMerge"]["sameKeyChanged"], 1)
+
+
+class OsmApiStageTests(EndToEndBase):
+    def run_osm(self, fake, calls=None):
+        return vec.stage_vectors(
+            self.out, SUP, self.wfs, make_fake_run(calls=calls),
+            fetch_overpass=forbid_overpass, fetch_osm_map=fake, read_ortho_fn=ortho_stub,
+            pins=self.pins, use_osm_api=True)
+
+    def test_exactly_four_quadrant_requests_and_no_overpass_artifacts(self):
+        fake = FakeOsmApi()
+        result = self.run_osm(fake)
+        expected = [q["url"] for q in vec.osm_api_quadrants(SUP)]
+        self.assertEqual(fake.urls, expected)
+        self.assertEqual(set(result["auxiliary"]), {"osm-api-refetch"})
+        self.assertEqual(result["auxiliary"]["osm-api-refetch"]["stage"], "osm-api-refetch")
+        for rel in ("derivation/raw/osm-overpass.json", "derivation/raw/osm-overpass.overpassql",
+                    "derivation/raw/overpass-receipt.json"):
+            self.assertFalse(os.path.exists(os.path.join(self.out, rel)), rel)
+
+    def test_sidewalks_consume_the_preloaded_map_without_refetch(self):
+        fake = FakeOsmApi()
+        result = self.run_osm(fake)
+        self.assertEqual(len(fake.urls), 4)
+        map_path = os.path.join(self.out, "derivation/raw/osm-map.json")
+        receipt = _read_json(os.path.join(self.out, "derivation/raw/osm-map-receipt.json"))
+        self.assertEqual(receipt["sources"][0]["sha256"], sha(map_path))
+        self.assertEqual(len(receipt["sources"][0]["requests"]), 4)
+        merged_keys = {(e["type"], e["id"]) for e in _read_json(map_path)["elements"]}
+        self.assertEqual(merged_keys, {(e["type"], e["id"]) for e in osm_world()})
+        self.assertEqual(result["stages"]["sidewalks"]["osmReceipt"]["sha256"], receipt["sources"][0]["sha256"])
+
+    def test_overlay_file_is_filtered_with_geometry(self):
+        self.run_osm(FakeOsmApi())
+        overlay = _read_json(os.path.join(self.out, "derivation/raw/osm-api-overlays.json"))
+        ids = {(e["type"], e["id"]) for e in overlay["elements"]}
+        self.assertEqual(ids, {("node", 106), ("way", 201), ("way", 203), ("relation", 301)})
+        way = next(e for e in overlay["elements"] if e["id"] == 201)
+        self.assertEqual(len(way["geometry"]), 5)
+
+    def test_receipt_records_all_four_requests(self):
+        fake = FakeOsmApi()
+        self.run_osm(fake)
+        receipt = _read_json(os.path.join(self.out, "derivation/raw/osm-api-receipt.json"))
+        requests = receipt["requests"]
+        self.assertEqual([r["index"] for r in requests], [0, 1, 2, 3])
+        self.assertEqual([r["url"] for r in requests], fake.urls)
+        for request, payload in zip(requests, fake.payloads):
+            self.assertEqual(request["sha256"], hashlib.sha256(payload).hexdigest())
+            self.assertEqual(request["bytes"], len(payload))
+            self.assertEqual(request["elements"], len(osm_world()))
+            self.assertEqual(request["summary"]["ways"], 5)
+        self.assertEqual(receipt["merge"]["identicalDuplicates"], 3 * len(osm_world()))
+        self.assertEqual(receipt["merge"]["uniqueElements"], len(osm_world()))
+        self.assertEqual(receipt["overlays"]["counts"]["elements"], 4)
+
+    def test_existing_osm_api_target_refused_before_any_write(self):
+        write_text(os.path.join(self.out, "derivation/raw/osm-api-receipt.json"), "original")
+        with self.assertRaises(prep.Failure):
+            self.run_osm(FakeOsmApi())
+        self.assertFalse(os.path.exists(os.path.join(self.out, vec.REL["water"])))
+
+    def test_preflight_targets_follow_the_mode(self):
+        osm_targets = vec._target_rels(True)
+        overpass_targets = vec._target_rels(False)
+        self.assertIn("derivation/raw/osm-api-overlays.json", osm_targets)
+        self.assertIn("derivation/raw/osm-api-receipt.json", osm_targets)
+        self.assertNotIn("derivation/raw/osm-overpass.json", osm_targets)
+        self.assertIn("derivation/raw/osm-overpass.json", overpass_targets)
+        self.assertNotIn("derivation/raw/osm-api-receipt.json", overpass_targets)
+
+
+def write_tif(path, size=8):
+    """Small RGB GeoTIFF-style raster: tiepoint and pixel scale tags, as the pinned ortho carries."""
+    pixels = np.full((size, size, 3), 200, dtype=np.uint8)
+    Image.fromarray(pixels).save(path, tiffinfo={33550: (1.0, 1.0, 0.0),
+                                                 33922: (0.0, 0.0, 0.0, 640000.0, 5507000.0, 0.0)})
+    return path
+
+
+class OrthoCapTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.tif = write_tif(os.path.join(self.tmp, "ortho.tif"))
+
+    def test_default_none_leaves_pillow_limit_and_call_unchanged(self):
+        before = Image.MAX_IMAGE_PIXELS
+        default = vec.paved.read_ortho(self.tif)
+        explicit_none = vec.paved.read_ortho(self.tif, max_pixels=None)
+        self.assertEqual(Image.MAX_IMAGE_PIXELS, before)
+        self.assertTrue(np.array_equal(default.pixels, explicit_none.pixels))
+        calls = []
+
+        def recorder(*args, **kwargs):
+            calls.append((args, kwargs))
+            return ortho_stub(*args, **kwargs)
+
+        ortho_path = os.path.join(self.out, vec.REL["ortho"])
+        write_text(ortho_path, "")
+        vec.stage_overlays(self.out, SUP, self.wfs, {"elements": []},
+                           vec.load_old_paved_raw(self.pins["paved_inputs"]), recorder)
+        self.assertEqual(calls, [((ortho_path,), {})])
+        inventory = _read_json(os.path.join(self.out, vec.DERIVATION, "paved-inventory.json"))
+        self.assertNotIn("readerMaxPixels", inventory["ortho"])
+
+    def test_explicit_cap_reaches_reader_and_is_recorded(self):
+        calls = []
+
+        def recorder(path, max_pixels=None):
+            calls.append(max_pixels)
+            return ortho_stub(path)
+
+        write_text(os.path.join(self.out, vec.REL["roads_raw"]), "roads")
+        write_text(os.path.join(self.out, vec.REL["buildings"]), "buildings")
+        write_text(os.path.join(self.out, vec.REL["ortho"]), "")
+        result = vec.stage_overlays(self.out, SUP, self.wfs, {"elements": []},
+                                    vec.load_old_paved_raw(self.pins["paved_inputs"]), recorder,
+                                    ortho_max_pixels=12345)
+        self.assertEqual(calls, [12345])
+        self.assertTrue(result["parking"]["ortho"]["readerMaxPixels"]["maxPixels"] == 12345)
+        recorded = _read_json(os.path.join(self.out, vec.DERIVATION, "paved-inventory.json"))["ortho"]
+        self.assertEqual(recorded["readerMaxPixels"]["maxPixels"], 12345)
+        self.assertIs(recorded["readerMaxPixels"]["isSourceProperty"], False)
+
+    def test_invalid_values_fail_in_reader_and_stage(self):
+        for value in (0, -1, True, False, 1.5, "10"):
+            before = Image.MAX_IMAGE_PIXELS
+            with self.assertRaises(ValueError):
+                vec.paved.read_ortho(self.tif, max_pixels=value)
+            self.assertEqual(Image.MAX_IMAGE_PIXELS, before, repr(value))
+            with self.assertRaises(prep.Failure):
+                vec.stage_vectors(self.out, SUP, self.wfs, self.run, pins=self.pins,
+                                  ortho_max_pixels=value)
+        self.assertFalse(os.path.exists(os.path.join(self.out, vec.REL["water"])))
+
+    def test_pillow_global_limit_restored_on_success_and_error(self):
+        with mock.patch.object(Image, "MAX_IMAGE_PIXELS", 424242):
+            vec.paved.read_ortho(self.tif, max_pixels=100000)
+            self.assertEqual(Image.MAX_IMAGE_PIXELS, 424242)
+            # 64 pixels: above the explicit cap of 40 (ValueError), below Pillow's 2x error threshold.
+            with self.assertRaises(ValueError), warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                vec.paved.read_ortho(self.tif, max_pixels=40)
+            self.assertEqual(Image.MAX_IMAGE_PIXELS, 424242)
+            with self.assertRaises(FileNotFoundError):
+                vec.paved.read_ortho(os.path.join(self.tmp, "missing.tif"), max_pixels=100000)
+            self.assertEqual(Image.MAX_IMAGE_PIXELS, 424242)
+
+    def test_small_synthetic_image_reads_with_explicit_cap(self):
+        capped = vec.paved.read_ortho(self.tif, max_pixels=1000)
+        default = vec.paved.read_ortho(self.tif)
+        self.assertEqual(capped.pixels.shape, (8, 8, 3))
+        self.assertTrue(np.array_equal(capped.pixels, default.pixels))
+        self.assertEqual((capped.x0, capped.y0, capped.dx, capped.dy),
+                         (640000.0, 5507000.0, 1.0, 1.0))
+
+
+class OrthoCapStageTests(EndToEndBase):
+    def test_stage_vectors_passes_cap_through_to_reader(self):
+        calls = []
+
+        def recorder(path, max_pixels=None):
+            calls.append(max_pixels)
+            return ortho_stub(path)
+
+        vec.stage_vectors(self.out, SUP, self.wfs, make_fake_run(),
+                          fetch_overpass=forbid_overpass,
+                          fetch_osm_map=FakeOsmApi(), read_ortho_fn=recorder, pins=self.pins,
+                          use_osm_api=True, ortho_max_pixels=99999)
+        self.assertEqual(calls, [99999])
+        recorded = _read_json(os.path.join(self.out, vec.DERIVATION, "paved-inventory.json"))["ortho"]
+        self.assertEqual(recorded["readerMaxPixels"]["maxPixels"], 99999)
+
+    def test_stage_vectors_default_keeps_one_argument_reader_call(self):
+        calls = []
+
+        def recorder(path, *args, **kwargs):
+            calls.append((args, kwargs))
+            return ortho_stub(path)
+
+        vec.stage_vectors(self.out, SUP, self.wfs, make_fake_run(),
+                          fetch_overpass=forbid_overpass,
+                          fetch_osm_map=FakeOsmApi(), read_ortho_fn=recorder, pins=self.pins,
+                          use_osm_api=True)
+        self.assertEqual(calls, [((), {})])
 
 
 if __name__ == "__main__":

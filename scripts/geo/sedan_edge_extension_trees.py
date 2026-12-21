@@ -2,14 +2,14 @@
 """Tree refresh over the Sedan edge-extension ortho (WP1231).
 
 Runs the reviewed WP1075 detection pipeline (sedan_tree_detection.run_detect and run_points,
-same model revision, scales, thresholds and dedupe rules) over the derived 500 m
-ortho/superset (fixed buffer: a one-step east/north extension measured a 460.576 m full-chunk
-tail, 468.196 m with apron/source margin), then converts the accepted points to placed tree objects through
-sedan_trees_inputs.plan and trees_kml.
+same model revision, scales, thresholds and dedupe rules) over the derived ortho/superset. The
+covered extent is whatever the derived inputs cover: the import extent plus the derivation
+buffer chosen in sedan_edge_extension_inputs. The accepted points are then converted to placed
+tree objects through sedan_trees_inputs.plan and trees_kml.
 
 Inputs under --root (relative paths fixed in INPUT_PATHS, each a regular non-symlink file):
   prepared/sedan-ortho-32631.tif            derived ortho over the expanded extent
-  derivation/sedan-search-extent.kml        derived search extent (superset of the pinned extent)
+  derivation/sedan-search-extent.kml        derived search extent (superset of the import extent)
   prepared/sedan-proof-buildings.kml        expanded buildings
   prepared/sedan-proof-roads.kml            expanded roads
   prepared/sedan-proof-water.kml            expanded water

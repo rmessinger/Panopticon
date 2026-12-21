@@ -225,12 +225,41 @@ def clip_ring(ring: Ring, aoi: tuple[float, float, float, float]) -> Ring:
     return points
 
 
-def read_ortho(path: Path) -> Ortho:
+def check_max_pixels(max_pixels: int | None) -> int | None:
+    """None keeps Pillow's global limit. An explicit cap must be a positive int, not a bool."""
+    if max_pixels is None:
+        return None
+    if isinstance(max_pixels, bool) or not isinstance(max_pixels, int) or max_pixels <= 0:
+        raise ValueError(f"max_pixels must be a positive integer or None, got {max_pixels!r}")
+    return max_pixels
+
+
+def _read_ortho_file(path: Path, max_pixels: int | None) -> Ortho:
     with Image.open(path) as image:
+        if max_pixels is not None and image.width * image.height > max_pixels:
+            raise ValueError(f"ortho {path} has {image.width * image.height} pixels, above the explicit "
+                             f"cap of {max_pixels}")
         tiepoint = image.tag_v2[33922]
         scale = image.tag_v2[33550]
         pixels = np.asarray(image.convert("RGB"), dtype=np.uint8)
     return Ortho(pixels, float(tiepoint[3]), float(tiepoint[4]), float(scale[0]), float(scale[1]))
+
+
+def read_ortho(path: Path, max_pixels: int | None = None) -> Ortho:
+    """Reads a local ortho. With max_pixels None, Pillow's global limit is untouched.
+
+    An explicit cap sets Image.MAX_IMAGE_PIXELS for the open and decode of this file only, refuses
+    a larger raster before decoding, and restores the previous global value on success and failure.
+    """
+    cap = check_max_pixels(max_pixels)
+    if cap is None:
+        return _read_ortho_file(path, None)
+    saved = Image.MAX_IMAGE_PIXELS
+    try:
+        Image.MAX_IMAGE_PIXELS = cap
+        return _read_ortho_file(path, cap)
+    finally:
+        Image.MAX_IMAGE_PIXELS = saved
 
 
 def lattice_samples(outer: Ring, holes: list[Ring], ortho: Ortho) -> list[tuple[int, int, int]]:

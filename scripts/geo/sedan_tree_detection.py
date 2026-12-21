@@ -166,25 +166,61 @@ def stable_id(easting: float, northing: float) -> str:
     return f"sedan-tree-E{round(easting * 5):08d}-N{round(northing * 5):08d}"
 
 
+MERGE_CELL_PX = 64.0
+MERGE_MAX_CELLS_PER_BOX = 4096
+DEDUPE_NEIGHBOUR_CELLS = 2
+DEDUPE_MAX_QUOTIENT = float(2 ** 40)
+
+
+def _box_covers(box, px: float, py: float) -> bool:
+    return box[0] <= px <= box[2] and box[1] <= py <= box[3]
+
+
 def merge_scales(points: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Keep native crowns; keep 2x crowns whose centre lies outside every native crown box."""
+    """Keep native crowns; keep 2x crowns whose centre lies outside every native crown box.
+
+    Native boxes are bucketed into a grid of MERGE_CELL_PX cells. Floor division is monotone
+    under correctly rounded division, so a centre inside a closed box always falls in one of
+    the box's indexed cells. Boxes with non-finite values, or spanning too many cells, and
+    non-finite centres fall back to the full scan.
+    """
     native = [p for p in points if p["scale"] == 1]
+    native_boxes = [n["box"] for n in native]
+    cells: dict[tuple[int, int], list] = {}
+    unbounded: list = []
+    for box in native_boxes:
+        x0, y0, x1, y1 = box[0], box[1], box[2], box[3]
+        if not all(math.isfinite(v) for v in (x0, y0, x1, y1)):
+            unbounded.append(box)
+            continue
+        if x0 > x1 or y0 > y1:
+            continue
+        ix0, iy0 = math.floor(x0 / MERGE_CELL_PX), math.floor(y0 / MERGE_CELL_PX)
+        ix1, iy1 = math.floor(x1 / MERGE_CELL_PX), math.floor(y1 / MERGE_CELL_PX)
+        if (ix1 - ix0 + 1) * (iy1 - iy0 + 1) > MERGE_MAX_CELLS_PER_BOX:
+            unbounded.append(box)
+            continue
+        for ix in range(ix0, ix1 + 1):
+            for iy in range(iy0, iy1 + 1):
+                cells.setdefault((ix, iy), []).append(box)
     kept = list(native)
     dropped = []
     for point in points:
         if point["scale"] == 1:
             continue
         px, py = point["pixel"]
-        if any(n["box"][0] <= px <= n["box"][2] and n["box"][1] <= py <= n["box"][3] for n in native):
+        if math.isfinite(px) and math.isfinite(py):
+            candidates = [*cells.get((math.floor(px / MERGE_CELL_PX), math.floor(py / MERGE_CELL_PX)), ()), *unbounded]
+        else:
+            candidates = native_boxes
+        if any(_box_covers(box, px, py) for box in candidates):
             dropped.append(point)
         else:
             kept.append(point)
     return kept, dropped
 
 
-def dedupe(points: list[dict], distance: float) -> tuple[list[dict], list[dict]]:
-    """Greedy highest-score-first suppression of centres closer than distance."""
-    ordered = sorted(points, key=lambda p: (-p["score"], p["easting"], p["northing"]))
+def _dedupe_linear(ordered: list[dict], distance: float) -> tuple[list[dict], list[dict]]:
     kept: list[dict] = []
     dropped: list[dict] = []
     for point in ordered:
@@ -192,6 +228,53 @@ def dedupe(points: list[dict], distance: float) -> tuple[list[dict], list[dict]]
             dropped.append(point)
         else:
             kept.append(point)
+    return kept, dropped
+
+
+def dedupe(points: list[dict], distance: float) -> tuple[list[dict], list[dict]]:
+    """Greedy highest-score-first suppression of centres closer than distance.
+
+    Kept centres are bucketed into cells of side distance. A centre closer than distance to
+    a kept centre lies within DEDUPE_NEIGHBOUR_CELLS cells of it, so only those buckets are
+    compared, with the original math.hypot test. Inputs the grid cannot index exactly
+    (non-positive or non-finite distance, or quotients beyond DEDUPE_MAX_QUOTIENT, where
+    rounding could exceed the neighbour margin) use the linear scan.
+    """
+    ordered = sorted(points, key=lambda p: (-p["score"], p["easting"], p["northing"]))
+    if not (math.isfinite(distance) and distance > 0):
+        return _dedupe_linear(ordered, distance)
+    for p in ordered:
+        if math.isfinite(p["easting"]) and math.isfinite(p["northing"]):
+            if max(abs(p["easting"]), abs(p["northing"])) / distance > DEDUPE_MAX_QUOTIENT:
+                return _dedupe_linear(ordered, distance)
+    kept: list[dict] = []
+    dropped: list[dict] = []
+    buckets: dict[tuple[int, int], list[dict]] = {}
+    reach = range(-DEDUPE_NEIGHBOUR_CELLS, DEDUPE_NEIGHBOUR_CELLS + 1)
+    for point in ordered:
+        e, n = point["easting"], point["northing"]
+        if not (math.isfinite(e) and math.isfinite(n)):
+            # hypot with a non-finite operand is never below a finite distance, so this
+            # centre can neither be dropped nor drop another centre.
+            kept.append(point)
+            continue
+        cx, cy = math.floor(e / distance), math.floor(n / distance)
+        duplicate = False
+        for dx in reach:
+            for dy in reach:
+                for k in buckets.get((cx + dx, cy + dy), ()):
+                    if math.hypot(e - k["easting"], n - k["northing"]) < distance:
+                        duplicate = True
+                        break
+                if duplicate:
+                    break
+            if duplicate:
+                break
+        if duplicate:
+            dropped.append(point)
+        else:
+            kept.append(point)
+            buckets.setdefault((cx, cy), []).append(point)
     return kept, dropped
 
 

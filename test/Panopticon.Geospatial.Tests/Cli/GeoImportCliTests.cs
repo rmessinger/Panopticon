@@ -211,6 +211,96 @@ public class GeoImportCliTests
     }
 
     [Fact]
+    public void Import_ExplicitRasterDecodedLimit_PublishesThroughTheRealImporter()
+    {
+        using var project = ImportProjectFixture.Create();
+        var output = project.OutputPath();
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["import", "--manifest", project.ManifestPath, "--out", output, "--max-raster-decoded-bytes", "1048576"],
+            standardOut,
+            errorOut,
+            CancellationToken.None);
+
+        Assert.Equal(0, exitCode);
+        Assert.True(File.Exists(Path.Combine(output, "payload.json")));
+        Assert.Contains(Lines(standardOut), line => line.StartsWith("published: ", StringComparison.Ordinal));
+        Assert.Equal(string.Empty, errorOut.ToString());
+    }
+
+    [Fact]
+    public void Import_TinyRasterDecodedLimit_ReachesTheReaderAndFailsWithGeoRas005()
+    {
+        using var project = ImportProjectFixture.Create();
+        var output = project.OutputPath();
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["import", "--manifest", project.ManifestPath, "--out", output, "--max-raster-decoded-bytes", "1024"],
+            standardOut,
+            errorOut,
+            CancellationToken.None);
+
+        Assert.Equal(1, exitCode);
+        Assert.False(Directory.Exists(output));
+        Assert.Contains(Lines(errorOut), line => line.StartsWith("Error GEO-RAS-005 ", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    public void Import_NonPositiveRasterDecodedLimit_IsAUsageFailureWithoutWritingOutput(string value)
+    {
+        using var project = ImportProjectFixture.Create();
+        var output = project.OutputPath();
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["import", "--manifest", project.ManifestPath, "--out", output, $"--max-raster-decoded-bytes={value}"],
+            standardOut,
+            errorOut,
+            CancellationToken.None);
+
+        Assert.Equal(2, exitCode);
+        Assert.False(Directory.Exists(output));
+        Assert.Equal(string.Empty, standardOut.ToString());
+        Assert.Equal(1, CountLines(errorOut));
+        Assert.StartsWith("usage: geoimport import --max-raster-decoded-bytes", errorOut.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Import_RasterDecodedLimitComposesWithImageryCacheAndEdgeExtension()
+    {
+        using var project = ImportProjectFixture.Create();
+        var cache = Path.Combine(project.Root, "imagery-cache");
+        var output = project.OutputPath("composed");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            [
+                "import",
+                "--manifest", project.ManifestPath,
+                "--out", output,
+                "--max-raster-decoded-bytes", "1048576",
+                "--imagery-cache", cache,
+                "--extend-large-building-edges",
+            ],
+            standardOut,
+            errorOut,
+            CancellationToken.None);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(string.Empty, errorOut.ToString());
+        Assert.Contains(Directory.GetFiles(cache), path => path.EndsWith(".json", StringComparison.Ordinal));
+        Assert.Contains(Lines(standardOut), line => line.StartsWith("Info GEO-EXT-001 Generate Edge extension W:", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Import_CancelledToken_ExitsOneWithoutPublishingAnything()
     {
         using var project = ImportProjectFixture.Create();
