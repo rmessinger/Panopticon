@@ -9,7 +9,7 @@ Manifest units: actor and projectile WorldX/WorldY/WorldZ and VelX/VelY/VelZ are
 (velocities meters per logic frame); screen X/Y and RadiusPixels are pixels.
 
 Usage:
-    python3 scripts/annotate_engagement_gif.py <capture-dir> <output.gif> [--scale 1.0] [--duration 120]
+    python3 scripts/annotate_engagement_gif.py <capture-dir> <output.gif> [--scale 1.0] [--duration 120] [--stride 2] [--noise-threshold 24]
 """
 
 import argparse
@@ -100,7 +100,28 @@ def target_health(frame):
     return None
 
 
-def annotate(capture_dir, output, scale, duration, padding):
+def suppress_noise(frames, threshold):
+    # Small per-pixel changes (foliage animation, resampling) defeat GIF frame differencing and
+    # multiply file size. Pixels whose largest channel change stays within the threshold keep the
+    # previously shown value, so only meaningful changes are encoded.
+    if threshold <= 0:
+        return frames
+    import numpy as np
+
+    canvas = None
+    result = []
+    for frame in frames:
+        pixels = np.asarray(frame, dtype=np.int16)
+        if canvas is None:
+            canvas = pixels.copy()
+        else:
+            changed = np.abs(pixels - canvas).max(axis=2) > threshold
+            canvas[changed] = pixels[changed]
+        result.append(Image.fromarray(canvas.astype(np.uint8)))
+    return result
+
+
+def annotate(capture_dir, output, scale, duration, padding, stride, noise_threshold):
     with open(os.path.join(capture_dir, "manifest.json")) as handle:
         manifest = json.load(handle)
 
@@ -169,6 +190,7 @@ def annotate(capture_dir, output, scale, duration, padding):
     # the annotation colors. It is derived from a montage sampled across the whole sequence so that
     # colors appearing only mid-flight (the projectile marker, launch and impact FX) are represented.
     base = build_palette(frames)
+    frames = suppress_noise(frames, noise_threshold)[::stride]
     quantized = [frame.quantize(palette=base, dither=Image.NONE) for frame in frames]
     quantized[0].save(
         output,
@@ -177,6 +199,7 @@ def annotate(capture_dir, output, scale, duration, padding):
         duration=duration,
         loop=0,
         optimize=True,
+        disposal=1,
     )
     print(f"{output}: {len(quantized)} frames, {out_size[0]}x{out_size[1]}, crop {left},{top},{right},{bottom}")
 
@@ -188,12 +211,16 @@ def main():
     parser.add_argument("--scale", type=float, default=1.0)
     parser.add_argument("--duration", type=int, default=120)
     parser.add_argument("--padding", type=int, default=70)
+    parser.add_argument("--stride", type=int, default=2, help="keep every Nth frame")
+    parser.add_argument("--noise-threshold", type=int, default=24, help="0 disables noise suppression")
     args = parser.parse_args()
+    if args.stride < 1:
+        parser.error("--stride must be >= 1")
 
     if not os.path.exists(os.path.join(args.capture_dir, "manifest.json")):
         sys.exit(f"No manifest.json in {args.capture_dir}; run the EngagementCapture scenario first.")
 
-    annotate(args.capture_dir, args.output, args.scale, args.duration, args.padding)
+    annotate(args.capture_dir, args.output, args.scale, args.duration, args.padding, args.stride, args.noise_threshold)
 
 
 if __name__ == "__main__":
