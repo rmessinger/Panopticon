@@ -55,7 +55,7 @@ Interpretation:
 - All owners are logic-driven (GameLogic, Weapon, Projectile, and FX nuggets) and independent of the graphics backend. Vulkan and D3D11 differ only at the native allocation under ResourceSet and ConstantBuffer.
 - Muzzle visibility changes and model-condition swaps on persistent drawables were minor in this scenario, tens per run.
 - The dominant recreation is per-projectile drawable construction. A reuse fix would target projectile drawables and their model instances, including per-part constant buffers and resource sets. Particle systems are a separate candidate.
-- This is orientation only. Stack evidence from D3D11 is still required.
+- The Linux owner evidence is sufficient for owner identification (Decision 1). D3D11 stack and native-memory evidence is confirmation only.
 
 Probe profile: the committed capacity-probe profile used legacy feet coordinates and deployed no units after the H2b metric cutover. It was converted to meters under OP #1238. The Linux orientation run used a locally scaled copy of the old profile (factor 0.3048). The operator script uses the committed profile directly and takes the install path as `-GamePath`.
 
