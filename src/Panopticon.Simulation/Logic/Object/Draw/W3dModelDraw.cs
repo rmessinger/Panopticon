@@ -370,7 +370,9 @@ public class W3dModelDraw : DrawModule
     {
         // Load model, fallback to default model.
         var model = conditionState.Model?.Value;
-        var modelInstance = model?.CreateInstance(_gameEngine.AssetLoadContext) ?? null;
+        var projectile = Drawable.Definition.KindOf.Get(ObjectKinds.Projectile);
+        var pool = projectile ? _gameEngine.GameClient.ProjectileModelInstances : null;
+        var modelInstance = model == null ? null : pool?.Acquire(model, _gameEngine.AssetLoadContext) ?? model.CreateInstance(_gameEngine.AssetLoadContext);
 
         if (modelInstance == null)
         {
@@ -378,6 +380,7 @@ public class W3dModelDraw : DrawModule
         }
 
         var particleSystems = new List<ParticleSystem>();
+        var drawState = new W3dModelDrawConditionState(modelInstance, particleSystems, _gameEngine, pool);
 
         foreach (var particleSysBone in conditionState.ParticleSysBones)
         {
@@ -396,12 +399,12 @@ public class W3dModelDraw : DrawModule
 
             particleSystems.Add(_gameEngine.ParticleSystems.Create(
                 particleSystemTemplate,
-                () => ref modelInstance.AbsoluteBoneTransforms[bone.Index],
+                () => ref drawState.ParticleBoneTransforms[bone.Index],
                 GetPresentationScale,
-                () => modelInstance.GetWorldMatrix().Translation));
+                () => drawState.ParticleAnchor()));
         }
 
-        var drawState = new W3dModelDrawConditionState(modelInstance, particleSystems, _gameEngine);
+        drawState.SetParticleSystems(particleSystems);
         UpdateBoneVisibilities(conditionState, drawState);
 
         // Cache the muzzle-flash bone indices for this model once. Muzzle flash bones default to
@@ -644,8 +647,13 @@ public class W3dModelDraw : DrawModule
 
 internal sealed class W3dModelDrawConditionState : DisposableBase
 {
-    private readonly IEnumerable<ParticleSystem> _particleSystems;
+    private IEnumerable<ParticleSystem> _particleSystems;
     private readonly IGameEngine _gameEngine;
+    private readonly ProjectileModelInstancePool _pool;
+    private Matrix4x4[] _frozenParticleTransforms;
+    private Vector3 _frozenParticleAnchor;
+    public Matrix4x4[] ParticleBoneTransforms => _frozenParticleTransforms ?? Model.AbsoluteBoneTransforms;
+    public Vector3 ParticleAnchor() => _frozenParticleTransforms == null ? Model.GetWorldMatrix().Translation : _frozenParticleAnchor;
 
     public readonly ModelInstance Model;
 
@@ -658,15 +666,31 @@ internal sealed class W3dModelDrawConditionState : DisposableBase
     public W3dModelDrawConditionState(
         ModelInstance modelInstance,
         IEnumerable<ParticleSystem> particleSystems,
-        IGameEngine gameEngine)
+        IGameEngine gameEngine,
+        ProjectileModelInstancePool pool = null)
     {
-        Model = AddDisposable(modelInstance);
+        Model = modelInstance;
+        _pool = pool;
 
         _particleSystems = particleSystems;
         _gameEngine = gameEngine;
 
-        AddDisposeAction(() => Deactivate());
+        AddDisposeAction(() =>
+        {
+            Deactivate();
+            if (_pool == null)
+            {
+                modelInstance.Dispose();
+                return;
+            }
+
+            _frozenParticleTransforms = (Matrix4x4[])modelInstance.AbsoluteBoneTransforms.Clone();
+            _frozenParticleAnchor = modelInstance.GetWorldMatrix().Translation;
+            _pool.TryRelease(modelInstance);
+        });
     }
+
+    public void SetParticleSystems(IEnumerable<ParticleSystem> particleSystems) => _particleSystems = particleSystems;
 
     public bool StillActive() => Model.AnimationInstances.Any(x => x.IsPlaying);
 

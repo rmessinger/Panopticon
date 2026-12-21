@@ -50,4 +50,10 @@ public sealed class ModelBoneInstance
     {
         _isDirty = false;
     }
+
+    internal void ResetForReuse()
+    {
+        AnimatedOffset.ResetToIdentity();
+        Visible = true;
+    }
 }
