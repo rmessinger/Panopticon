@@ -35,7 +35,7 @@ public class MassBattleCapacityProbeScenarioTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void AttackMove_StaggersRepeatSearchesButAcquiresImmediatelyOnNewOrders()
+    public void AttackMove_AcquiresOnTheTickAfterAnEnemyAppears_AndReacquiresWithoutNewOrders()
     {
         Platform.Start();
         try
@@ -67,42 +67,23 @@ public class MassBattleCapacityProbeScenarioTests
                 unit.UpdateColliders();
                 return unit;
             }).ToArray();
-            var frame = game.GameEngine.GameLogic.CurrentFrame.Value;
-            var interval = AIUpdate.AttackMoveSearchIntervalFrames;
-            var dueFrames = units.Select(unit => frame + interval - (frame + interval - unit.Id.Index % interval) % interval).ToArray();
-            Assert.NotEqual(dueFrames[0], dueFrames[1]);
             foreach (var unit in units)
             {
-                unit.AIUpdate!.SetTargetPoint(unit.Translation + new Vector3(400, 0, 0));
+                unit.AIUpdate!.SetTargetPoint(unit.Translation + new Vector3(0f, 300f, 0f));
                 unit.AIUpdate!.ConfigureAttackMove(true);
+                Assert.NotEmpty(unit.AIUpdate!.TargetPoints);
                 unit.AIUpdate.Update();
                 Assert.Null(unit.CurrentWeapon!.CurrentTarget);
             }
 
             var enemy = scene.GameObjects.CreateObject(definition, scene.Players[3]);
-            enemy.UpdateTransform(new Vector3(650, 600, 0), null);
+            enemy.UpdateTransform(new Vector3(615f, 623f, 0f), null);
             enemy.UpdateColliders();
             enemy.BodyModule.SetMaxHealth(10000f, MaxHealthChangeType.FullyHeal);
             foreach (var unit in units)
             {
                 unit.AIUpdate!.Update();
-                Assert.Null(unit.CurrentWeapon!.CurrentTarget);
-            }
-
-            for (var tick = 0; tick < interval; tick++)
-            {
-                game.Update([]);
-                for (var index = 0; index < units.Length; index++)
-                {
-                    var unit = units[index];
-                    unit.AIUpdate!.Update();
-                    var due = game.GameEngine.GameLogic.CurrentFrame.Value >= dueFrames[index];
-                    Assert.Equal(due, unit.CurrentWeapon!.HasValidTarget);
-                    if (due)
-                    {
-                        Assert.Equal(enemy.Id, unit.CurrentWeapon.CurrentTarget.TargetObjectId);
-                    }
-                }
+                Assert.Equal(enemy.Id, unit.CurrentWeapon!.CurrentTarget.TargetObjectId);
             }
 
             enemy.Kill();
@@ -114,13 +95,12 @@ public class MassBattleCapacityProbeScenarioTests
             }
 
             var replacement = scene.GameObjects.CreateObject(definition, scene.Players[3]);
-            replacement.UpdateTransform(new Vector3(650, 600, 0), null);
+            replacement.UpdateTransform(new Vector3(615f, 623f, 0f), null);
             replacement.UpdateColliders();
             foreach (var unit in units)
             {
-                unit.AIUpdate!.ConfigureAttackMove(true);
-                unit.AIUpdate.Update();
-                Assert.Equal(replacement.Id, unit.CurrentWeapon.CurrentTarget.TargetObjectId);
+                unit.AIUpdate!.Update();
+                Assert.Equal(replacement.Id, unit.CurrentWeapon!.CurrentTarget.TargetObjectId);
             }
         }
         finally

@@ -215,11 +215,11 @@ public sealed class PermanentIdleSleepTests
         var aiWakeBefore = ai.NextCallFrame;
         ai.ConfigureAttackMove(true);
         Assert.Equal(aiWakeBefore, ai.NextCallFrame);
-        Assert.Equal(0u, GetField<uint>(ai, "_nextAttackMoveSearchFrame"));
+        Assert.True(GetField<bool>(ai, "_attackMoveCommandScanPending"));
 
         // The pass on F performs the search immediately, while the static modules of the same unit go to sleep.
         game.GameLogic.Update();
-        Assert.True(GetField<uint>(ai, "_nextAttackMoveSearchFrame") > frame.Value);
+        Assert.False(GetField<bool>(ai, "_attackMoveCommandScanPending"));
         var statics = unit.BehaviorModules.OfType<UpdateModule>().Where(IsStaticCategory).ToList();
         Assert.NotEmpty(statics);
         Assert.All(statics, m => Assert.Equal(UpdateSleepTime.SleepForever, m.NextCallFrame.Value));
