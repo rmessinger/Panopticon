@@ -148,13 +148,95 @@ separate skeleton files exist.
 ## 6. Unit binding
 
 - `.unit_variant` files start `VRNT`, version 2 in 974 of 1,242 files.
-- Files are named `<unit key>.<role>.unit_variant`: roles include `soldier` (182), `officer`
-  (170), and `standard_bearer` (66).
+- Files are named `<variant>.<role>.unit_variant`: roles include `soldier` (182), `officer`
+  (170), `standard_bearer` (66), and `musician` (12). Horse and advisor files such as
+  `horse_shogun_cav_samurai_chestnut.unit_variant` have no role part (518 files).
 - A variant lists slots (`heads`, `hands`, `legs`, `torsos`, `shoulders`, `arms`, `helmets`), each
   with weighted `mesh` and `tex/texture` choices as UTF-16 paths.
-- DB tables start `FD FE FC FF` plus a GUID. Unit-binding candidates: `units`,
-  `battle_entities`, `mount_variants`, `unit_stats_land`. C12a confirms which columns lead from a
-  unit key to its animation table.
+
+### DB table layout
+
+Measured 2026-12-21. Tables live at `db\<table>_tables\<file>` and follow the layout the RPFM
+reader documents.
+
+| Field | Size | Content |
+|---|---|---|
+| GUID marker | 4 | `FD FE FC FF` |
+| GUID | 2 + 2n | Sized UTF-16 string: u16 character count (36), then the characters |
+| Version marker | 4 | `FC FD FE FF`, only in versioned tables |
+| Version | 4 | i32 table version, only after the version marker |
+| Unknown | 1 | `1` in every installed table; must be 0 or 1 |
+| Row count | 4 | u32 |
+| Rows | | Every column in schema order, with no padding; the table ends after the last row |
+
+Both markers are optional in the layout and the GUID marker is present in every installed table.
+The header is 91 bytes with a version marker and 83 bytes without.
+
+Column encodings: `Boolean` is one byte, 0 or 1. `I32` and `F32` are 4 bytes little-endian.
+`StringU16` is a u16 character count followed by UTF-16LE characters. `StringU8` is a u8 byte
+count followed by UTF-8 bytes. An optional string is one 0 or 1 byte, followed by the sized string
+only when the byte is 1. Localised columns such as `units.on_screen_name` are stored in the
+`text\db\*.loc` files of `local_global.pack`, not in the table binary.
+
+| Table | File | Version | Rows | Columns |
+|---|---|---|---|---|
+| `units` | `db\units_tables\units` | 13 | 432 | 37 |
+| `unit_stats_land` | `db\unit_stats_land_tables\unit_stats_land` | 16 | 340 | 113 |
+| `battle_entities` | `db\battle_entities_tables\battle_entities` | none | 42 | 21 |
+| `mount_variants` | `db\mount_variants_tables\mount_variants` | none | 24 | 3 |
+| `uniforms` | `db\uniforms_tables\uniforms` | 3 | 331 | 8 |
+
+All five tables ship in `data.pack` only. `units` and `unit_stats_land` share the `key` column,
+and every `unit_stats_land` key is a `units` key.
+
+### Resolution chain
+
+The variant name is data, not a naming rule: the `uniforms` table binds each unit to its
+`.unit_variant` files. The `officer`, `musician`, and `standard_bearer` columns of
+`unit_stats_land` are role identifiers, not variant names.
+
+| Step | Column | Target |
+|---|---|---|
+| Unit | `units.key` | The unit record |
+| Land battle stats | `unit_stats_land.key` | Same key |
+| Man entity | `unit_stats_land.man_entity` | `battle_entities.key` |
+| Mount entity | `unit_stats_land.mount_entity` | `battle_entities.key`; null for infantry |
+| Man animation table | `unit_stats_land.man_animations_table` | An `animation_table` name in `animations\animation_tables\animation_tables.txt` |
+| Mount animation table | `unit_stats_land.mount_animations_table` | Same file; null for infantry |
+| Mount model | `unit_stats_land.mount_model` | `mount_variants.mount_key` |
+| Mount display | `mount_variants.display_key` | `variantmodels\units\<key lowercased>.unit_variant`, one weighted pick |
+| Soldier variant | `uniforms.Filename` in the row whose `uniforms.Unit` is the unit key | `variantmodels\units\<name lowercased>.soldier.unit_variant` |
+| Officer variant | `uniforms.officer_filename` | The same name with `.officer.unit_variant` |
+| Standard bearer variant | `uniforms.standard_bearer_filename` | The same name with `.standard_bearer.unit_variant` |
+| Musician variant | `uniforms.musician_filename` | The same name with `.musician.unit_variant` |
+
+`uniforms.Faction` narrows a row to one faction, and null marks the default row. Three units have
+an `ikko_ikki` row beside their default row. Every `man_entity`, `mount_entity`, `mount_model`,
+and animation table value in `unit_stats_land` resolves. Every `uniforms.Filename` (331 rows)
+and every `mount_variants.display_key` (24 rows) names a pack entry. One `officer_filename`
+(`Special_Inf_tercos`) and 14 `standard_bearer_filename` values (13 Fall of the Samurai
+artillery, cavalry, and general units, plus `Special_Inf_tercos`) name files that the installed
+packs do not hold; the engine fallback for those is not recorded.
+
+Observed values for the proof unit `Inf_Spear_Yari_Ashigaru`:
+
+| Column | Value |
+|---|---|
+| `units.category`, `class`, `unit_caste` | `infantry_melee`, `infantry_spearman`, `ashigaru` |
+| `unit_stats_land.man_entity` | `shogun_inf_yari_ash` (`battle_entities.type` `man`) |
+| `unit_stats_land.man_animations_table` | `shogun_man_yari_pike`: `skeleton_type man_shogun`, fragments `shogun_man_unarmed_fragment`, `shogun_man_yari_fragment`, `shogun_man_yari_pike_combat_fragment`, `shogun_horse_rider_fragment`, `shogun_horse_rider_yari_combat_fragment`, and `mount_table shogun_mount_horse_yari` |
+| `unit_stats_land.mount_model`, `mount_entity`, `mount_animations_table` | All null |
+| `uniforms.Uniform_Name`, `Faction` | `Default_Yari_Ashigaru`, null |
+| `uniforms.Filename` | `Ashigaru_Inf_Yari_Ashigaru`, the soldier variant of section 7 |
+| `uniforms.officer_filename` | `Samurai_Inf_Yari_Ashigaru` |
+| `uniforms.standard_bearer_filename` | `Ashigaru_Inf_Yari_Ashigaru` |
+| `uniforms.musician_filename` | null |
+
+Mount example, `Cav_Spear_Yari_Cavalry`: `mount_model` `shogun_horse_samurai` has six
+`mount_variants` rows (`Horse_Shogun_Cav_Samurai_Chestnut`, `_Brown`, `_Palomino`, `_Tan`, `_Bay`,
+`_Grey`, weight 1 each), `mount_entity` `shogun_horse_yari` (`battle_entities.type` `horse`), and
+`mount_animations_table` `shogun_mount_horse_yari`. Its rider rows are `man_entity`
+`shogun_inf_samurai` and `man_animations_table` `shogun_man_yari`.
 
 ## 7. Proof units
 
@@ -196,6 +278,10 @@ after `WI-C12a-02` and `WI-C12c-02`; `WI-C12c-06` last.
 - SHOGUN 2 readers live in `Panopticon.FileFormats.Shogun2`: `Rmv2File` (versions 0 to 2),
   `VmpfFile`, `VrntFile`, `AnimFile`, the DB schema subset, and the animation-table and fragment
   text parsers. No engine dependency.
+- DB tables: `DbTable` in `Panopticon.FileFormats.Pack` decodes rows through a caller-supplied
+  `DbSchema`, so later Total War titles supply their own schema class. `Shogun2DbSchema` lists
+  the five section 6 tables, ported from RPFM (MIT, credited in the file header). A versioned
+  table must match the schema version, and a table without a version marker is version 0.
 - Importers: `Rmv2ModelImporter` (id `RMV2`, models and parts) and `Shogun2AnimationImporter` (id
   `ANIM`). Asset keys are pack paths, for example
   `variantmodels\unitparts\japan\heads\ashigaru\mesh.variant_part_mesh`.
@@ -258,7 +344,7 @@ classDiagram
   }
   class DbTable {
     new
-    Read(stream, schema) DbTable$
+    Read(stream, path, schema) DbTable$
     Rows
   }
   class Shogun2DbSchema {
@@ -267,6 +353,7 @@ classDiagram
     BattleEntities
     MountVariants
     UnitStatsLand
+    Uniforms
   }
   FileSystem <|-- BigFileSystem
   FileSystem <|-- PackFileSystem
@@ -435,7 +522,7 @@ sequenceDiagram
   participant MM as ImportedModelMaterializer
   participant CAP as StandaloneModelCapture
   S->>AR: Resolve(ashigaru_inf_yari_ashigaru, charge slot, context)
-  AR->>DB: units and battle_entities rows
+  AR->>DB: units, unit_stats_land, battle_entities, and uniforms rows
   AR->>AR: animation_tables.txt to table, fragment slot to weighted clips
   AR-->>S: clip paths, skeleton type
   S->>AI: ImportSkeleton and ImportAnimation(yari_charge.anim)

@@ -1106,7 +1106,7 @@ See [`track-c-external-assets.md`](track-c-external-assets.md). Gated on Track P
     output; `.bha` clips resample to C1 TRS channels with the key time unit recorded; stance, LOD,
     and attachment binding come from the unit XML; Assassin and Jaguar Knight idle and walk stances
     bind with no missing targets and capture deterministically.
-- [ ] C12a Total War: SHOGUN 2 packs
+- [x] C12a Total War: SHOGUN 2 packs
       ([deep dive](deep-dives/c12-total-war-shogun2-models.md)); cards `WI-C12a-01..02`.
   - AC: the shared pack file system reads every `PFHs` index exactly to end of file with the
     recorded per-pack counts and case-insensitive paths; LZ4 block entries decode to their recorded
