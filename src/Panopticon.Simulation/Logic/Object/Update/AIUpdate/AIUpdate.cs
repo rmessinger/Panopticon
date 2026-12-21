@@ -601,6 +601,8 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
     /// </summary>
     private void StopMovingOnly()
     {
+        // Ending the route ends attack-move, so the squad must hand the spotter role on.
+        LeaveAttackMoveSquad();
         _isAttackPath = false;
         GameObject.ModelConditionFlags.Set(ModelConditionFlag.Moving, false);
         _waypointEnumerator?.Dispose();
