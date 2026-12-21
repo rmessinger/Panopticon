@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
-using Panopticon.FileFormats.Bar;
+using Panopticon.FileFormats.Lz4;
 using Xunit;
 
 namespace Panopticon.Tests.Content.Importing.Aoe3;
@@ -149,6 +149,17 @@ public sealed class Lz4BlockDecoderTests
         var source = new byte[] { 0xF0, 0xFF };
 
         Assert.Throws<InvalidDataException>(() => Lz4BlockDecoder.Decode(source, new byte[300]));
+    }
+
+    [Fact]
+    public void ThrowsWhenExtendedLiteralLengthOverflowsInt32()
+    {
+        // 9,000,000 extension bytes of 255 sum past int.MaxValue; the decoder must reject, not wrap.
+        var source = new byte[1 + 9_000_000 + 1];
+        source[0] = 0xF0;
+        Array.Fill(source, (byte)255, 1, 9_000_000);
+
+        Assert.Throws<InvalidDataException>(() => Lz4BlockDecoder.Decode(source, new byte[16]));
     }
 
     [Fact]

@@ -1,16 +1,17 @@
 using System;
 using System.IO;
 
-namespace Panopticon.FileFormats.Bar;
+namespace Panopticon.FileFormats.Lz4;
 
 /// <summary>
 /// Decoder for the raw LZ4 block format (no frame, no dictionary), as used
-/// inside AoE3 DE alz4 payloads.
+/// inside AoE3 DE alz4 payloads and SHOGUN 2 PFHs pack entries.
 /// </summary>
 public static class Lz4BlockDecoder
 {
     /// <summary>
     /// Decodes an LZ4 block into destination and returns the number of bytes written.
+    /// Malformed input throws <see cref="InvalidDataException"/>; no index leaves the buffers.
     /// </summary>
     public static int Decode(ReadOnlySpan<byte> source, Span<byte> destination)
     {
@@ -20,21 +21,22 @@ public static class Lz4BlockDecoder
         while (sourceIndex < source.Length)
         {
             var token = source[sourceIndex++];
-            var literalLength = token >> 4;
+            var literalLength = (long)(token >> 4);
             if (literalLength == 15)
             {
                 literalLength += ReadExtendedLength(source, ref sourceIndex);
             }
 
-            if (sourceIndex + literalLength > source.Length
-                || destinationIndex + literalLength > destination.Length)
+            if (literalLength > source.Length - sourceIndex
+                || literalLength > destination.Length - destinationIndex)
             {
                 throw new InvalidDataException("LZ4 literals exceed the source or destination bounds.");
             }
 
-            source.Slice(sourceIndex, literalLength).CopyTo(destination.Slice(destinationIndex));
-            sourceIndex += literalLength;
-            destinationIndex += literalLength;
+            var literalCount = (int)literalLength;
+            source.Slice(sourceIndex, literalCount).CopyTo(destination.Slice(destinationIndex));
+            sourceIndex += literalCount;
+            destinationIndex += literalCount;
 
             // The last sequence contains literals only.
             if (sourceIndex == source.Length)
@@ -50,7 +52,7 @@ public static class Lz4BlockDecoder
             var matchOffset = source[sourceIndex] | (source[sourceIndex + 1] << 8);
             sourceIndex += 2;
 
-            var matchLength = token & 0x0F;
+            var matchLength = (long)(token & 0x0F);
             if (matchLength == 15)
             {
                 matchLength += ReadExtendedLength(source, ref sourceIndex);
@@ -64,27 +66,28 @@ public static class Lz4BlockDecoder
                     $"Invalid LZ4 match offset {matchOffset} at output position {destinationIndex}.");
             }
 
-            if (destinationIndex + matchLength > destination.Length)
+            if (matchLength > destination.Length - destinationIndex)
             {
                 throw new InvalidDataException("LZ4 match exceeds the destination bounds.");
             }
 
             // Byte-by-byte copy: a match may overlap the bytes it produces.
+            var matchCount = (int)matchLength;
             var matchIndex = destinationIndex - matchOffset;
-            for (var i = 0; i < matchLength; i++)
+            for (var i = 0; i < matchCount; i++)
             {
                 destination[destinationIndex + i] = destination[matchIndex + i];
             }
 
-            destinationIndex += matchLength;
+            destinationIndex += matchCount;
         }
 
         return destinationIndex;
     }
 
-    private static int ReadExtendedLength(ReadOnlySpan<byte> source, ref int sourceIndex)
+    private static long ReadExtendedLength(ReadOnlySpan<byte> source, ref int sourceIndex)
     {
-        var length = 0;
+        long length = 0;
         byte extra;
         do
         {

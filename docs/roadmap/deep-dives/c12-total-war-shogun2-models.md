@@ -57,25 +57,42 @@ C12 rejects or defers:
 
 ## 2. Packs
 
-Header (32 bytes): `PFHs` (`50 46 48 73`), u32 pack type, u32 pack-reference count, u32
-pack-reference size, u32 file count, u32 index size, u64 timestamp. Each index entry is u64 data
-offset, u32 uncompressed size, a u32 stored size when type flag `0x20` is set, a u64 timestamp
-when flag `0x40` is set, and a NUL-terminated backslash path. Entry data is 16-byte aligned. The
-last entry ends exactly at end of file in every pack.
+Header (32 bytes): `PFHs` (`50 46 48 73`), u32 type word, u32 pack-reference count, u32
+pack-reference byte size, u32 file count, u32 file-index byte size, u64 timestamp. The type word
+holds the base type in its low nibble (Boot 0, Release 1, Patch 2, Mod 3, Movie 4) and flags
+above it: `0x20` adds a u32 stored size to each index entry, `0x40` adds a u64 timestamp. The
+reference index follows the header, then the file index. Each file index entry is a u64 absolute
+data offset, a u32 uncompressed size, the u32 stored size when `0x20` is set, the u64 timestamp
+when `0x40` is set, and a NUL-terminated backslash path. Entry data is 16-byte aligned.
 
-Compressed entries are raw LZ4 blocks with no frame header; every compressed entry sampled for
-section 3 to 5 decoded to its recorded size. Entries whose stored size equals the uncompressed
-size are raw.
+Pack references are read as NUL-terminated UTF-8 strings. Every installed pack has zero
+references, so that layout is not exercised by real data. In all 15 packs the reference and file
+indices end exactly at 32 + reference byte size + file-index byte size, and the last entry ends
+exactly at end of file.
 
-| Pack | Type | Files | Compressed | Content |
+Compressed entries are raw LZ4 blocks with no frame header. An entry is compressed when flag
+`0x20` is set and its stored size differs from its uncompressed size; equal sizes mean raw bytes.
+Every compressed entry in the installed packs decodes to its recorded size.
+
+| Pack | Type word | Files | Compressed | Content |
 |---|---|---|---|---|
-| `data.pack` (3.86 GB) | `0x21` | 24,802 | 24,793 | 4,111 `.anim`, 1,228 DB tables, 296 animation `.txt`, 99 RMV2 |
-| `models.pack` (5.28 GB) | `0x21` | 10,654 | 10,646 | 2,533 RMV2, 309 `.rigid_model`, 6,394 DDS |
-| `models2.pack` (5.12 GB) | `0x21` | 4,731 | 4,731 | 1,242 `.unit_variant`, 562 `.variant_part_mesh`, 2,756 DDS |
-| `terrain.pack` (8.04 GB) | `0x21` | 36,085 | 36,084 | 680 RMV2, terrain and vegetation |
+| `audio.pack` | `0x1` | 32,288 | 0 | Audio, out of scope |
+| `boot.pack` | `0x40` | 59 | 0 | Boot textures |
+| `bp_orig.pack` | `0x1` | 26 | 0 | Not catalogued |
+| `campaign_streaming.pack` | `0x1` | 28 | 0 | Not catalogued |
+| `data.pack` | `0x21` | 24,802 | 24,793 | 4,111 `.anim`, 1,228 DB tables, 296 animation `.txt`, 99 RMV2 |
 | `data_fots.pack` | `0x1` | 22,024 | 0 | Fall of the Samurai campaign and battle data |
-| `boot.pack`, `shaders.pack` | `0x40`, `0x41` | 59, 786 | 0 | boot textures, DX11 shaders |
-| `audio.pack`, `movies*.pack` | `0x1`, `0x4` | 32,288, 697 | 0 | out of scope |
+| `local_global.pack` | `0x1` | 154 | 0 | Not catalogued |
+| `models.pack` | `0x21` | 10,654 | 10,646 | 2,533 RMV2, 309 `.rigid_model`, 6,394 DDS |
+| `models2.pack` | `0x21` | 4,731 | 4,731 | 1,242 `.unit_variant`, 562 `.variant_part_mesh`, 2,756 DDS |
+| `movies.pack` | `0x4` | 528 | 0 | Movies, out of scope |
+| `movies2.pack` | `0x4` | 138 | 0 | Movies, out of scope |
+| `movies_fots.pack` | `0x4` | 31 | 0 | Movies, out of scope |
+| `shaders.pack` | `0x41` | 786 | 0 | DX11 shaders |
+| `terrain.pack` | `0x21` | 36,085 | 36,084 | 680 RMV2, terrain and vegetation |
+| `web_content.pack` | `0x1` | 25,772 | 0 | Not catalogued |
+
+The compressed column totals 76,254 entries across `data`, `models`, `models2`, and `terrain`.
 
 `PFHs` is not the C9 `PFH5` layout: the index carries a u64 offset per entry instead of packing
 data back to back, and compression is per entry.

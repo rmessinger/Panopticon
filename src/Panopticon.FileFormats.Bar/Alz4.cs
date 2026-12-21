@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using Panopticon.FileFormats.Lz4;
 
 namespace Panopticon.FileFormats.Bar;
 
