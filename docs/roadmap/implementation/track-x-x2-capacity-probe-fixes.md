@@ -28,8 +28,6 @@ Code, regression tests, and the Linux/Vulkan probe comparison are recorded in th
 
 ## X2-02 reconciliation
 
-Card status is set by the coordinator; this section does not set it.
-
 Operator decisions:
 
 1. The Linux, backend-independent owner evidence below satisfies the owner identification required by the Draft gate. The Windows D3D11 run is now native-memory evidence plus confirmation only, not a gate.
