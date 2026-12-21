@@ -62,6 +62,35 @@ public sealed class WeaponSet : IPersistableObject
     }
 
     /// <summary>
+    /// Returns true when any filled slot holds a target. Indexed loop: the interface enumerator
+    /// of <see cref="Weapons"/> allocates on every idle object tick.
+    /// </summary>
+    internal bool HasAnyWeaponTarget()
+    {
+        for (var i = 0; i < _weapons.Length; i++)
+        {
+            if (_weapons[i]?.CurrentTarget != null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Ticks every filled slot in slot order. Each weapon runs its own state machine, so the
+    /// current slot is not special-cased.
+    /// </summary>
+    internal void LogicTickFilledSlots()
+    {
+        for (var i = 0; i < _weapons.Length; i++)
+        {
+            _weapons[i]?.LogicTick();
+        }
+    }
+
+    /// <summary>
     /// Assigns a warhead weapon template to the primary weapon slot.
     /// Called for projectile objects that carry a warhead supplied by their launcher.
     /// Subsequent <see cref="Update"/> calls will not overwrite this weapon as long as
