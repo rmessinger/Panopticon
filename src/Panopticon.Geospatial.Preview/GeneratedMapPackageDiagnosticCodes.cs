@@ -127,4 +127,7 @@ public static class GeneratedMapPackageDiagnosticCodes
 
     /// <summary>Informational: a bridge span omitted because its source line crosses the map rectangle edge; structures cut by the map edge are not drawn.</summary>
     public const string BridgeEdgeCutOmitted = "GEO-PKG-047";
+
+    /// <summary>Informational: a building cut by the map edge is drawn clipped because the import edge-extension decision retains it.</summary>
+    public const string BuildingRetainedClipped = "GEO-PKG-048";
 }

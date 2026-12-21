@@ -59,15 +59,17 @@ public static class GeneratedMapPreviewBuilder
             return Failure(diagnostics);
         }
 
-        // Core lattice dimensions: shared chunk edges store once, so the final edge adds one point.
-        var coreWidth = ((long)resolvedCrop.ChunkXHi - resolvedCrop.ChunkXLo) * ChunkLayout.IntervalsPerChunk + 1;
-        var coreHeight = ((long)resolvedCrop.ChunkYHi - resolvedCrop.ChunkYLo) * ChunkLayout.IntervalsPerChunk + 1;
+        // Core lattice dimensions: shared chunk edges store once, so the final edge adds one
+        // point. A partial final chunk stops at the payload's actual lattice edge instead of
+        // the chunk-padded edge.
+        var coreWidth = CropCoreWidth(grid, resolvedCrop.ChunkXLo, resolvedCrop.ChunkXHi);
+        var coreHeight = CropCoreHeight(grid, resolvedCrop.ChunkYLo, resolvedCrop.ChunkYHi);
 
         var heights = new float[coreWidth, coreHeight];
         var materialIndices = new byte[coreWidth, coreHeight];
         var maskFlags = new TerrainMaskFlags[coreWidth, coreHeight];
 
-        if (!TryStitchChunks(reader, resolvedCrop, heights, materialIndices, maskFlags, diagnostics))
+        if (!TryStitchChunks(reader, grid, resolvedCrop, heights, materialIndices, maskFlags, diagnostics))
         {
             return Failure(diagnostics);
         }
@@ -175,6 +177,26 @@ public static class GeneratedMapPreviewBuilder
         return true;
     }
 
+    /// <summary>
+    /// Core lattice points a crop covers horizontally: a crop that ends before the map's
+    /// final chunk keeps the shared whole-chunk edge point; one that reaches the final
+    /// chunk stops at the actual lattice edge, which is partial for an extended or
+    /// explicitly dimensioned map.
+    /// </summary>
+    private static long CropCoreWidth(PayloadGridDefinition grid, int chunkXLo, int chunkXHi)
+    {
+        return chunkXHi < grid.ChunksX
+            ? ((long)chunkXHi - chunkXLo) * ChunkLayout.IntervalsPerChunk + 1
+            : grid.LatticeWidth - ((long)chunkXLo * ChunkLayout.IntervalsPerChunk);
+    }
+
+    private static long CropCoreHeight(PayloadGridDefinition grid, int chunkYLo, int chunkYHi)
+    {
+        return chunkYHi < grid.ChunksY
+            ? ((long)chunkYHi - chunkYLo) * ChunkLayout.IntervalsPerChunk + 1
+            : grid.LatticeHeight - ((long)chunkYLo * ChunkLayout.IntervalsPerChunk);
+    }
+
     /// <summary>Resident limit check runs in long arithmetic before any allocation or dimension cast.</summary>
     private static bool TryValidateResidentLimit(PreviewCrop crop, PreviewBuildOptions options, GeoDiagnosticBag diagnostics)
     {
@@ -248,6 +270,7 @@ public static class GeneratedMapPreviewBuilder
 
     private static bool TryStitchChunks(
         IGeneratedMapPayloadReader reader,
+        PayloadGridDefinition grid,
         PreviewCrop crop,
         float[,] heights,
         byte[,] materialIndices,
@@ -267,9 +290,18 @@ public static class GeneratedMapPreviewBuilder
                     return false;
                 }
 
-                for (var localY = 0; localY < ChunkLayout.PointsPerChunkAxis; localY++)
+                // Only the map's final chunk can be partial; crops ending earlier keep the
+                // shared whole-chunk edge point.
+                var chunkCoreWidth = chunkX == grid.ChunksX - 1
+                    ? grid.LatticeWidth - (chunkX * ChunkLayout.IntervalsPerChunk)
+                    : ChunkLayout.PointsPerChunkAxis;
+                var chunkCoreHeight = chunkY == grid.ChunksY - 1
+                    ? grid.LatticeHeight - (chunkY * ChunkLayout.IntervalsPerChunk)
+                    : ChunkLayout.PointsPerChunkAxis;
+
+                for (var localY = 0; localY < chunkCoreHeight; localY++)
                 {
-                    for (var localX = 0; localX < ChunkLayout.PointsPerChunkAxis; localX++)
+                    for (var localX = 0; localX < chunkCoreWidth; localX++)
                     {
                         var x = ((chunkX - crop.ChunkXLo) * ChunkLayout.IntervalsPerChunk) + localX;
                         var y = ((chunkY - crop.ChunkYLo) * ChunkLayout.IntervalsPerChunk) + localY;

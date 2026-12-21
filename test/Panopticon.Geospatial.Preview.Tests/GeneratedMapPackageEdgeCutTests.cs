@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
@@ -306,9 +307,155 @@ public sealed class GeneratedMapPackageEdgeCutTests
         Assert.Equal(10d, buildings["bat-attr"].HeightMeters);
     }
 
+    [Fact]
+    public void RetainedClippedBuilding_IsDrawnClippedWithNoticeAndReloadsFromThePackage()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var attributes = BuildingAttributes(hauteur: 12d, usage: "residential");
+        var features = new List<GeneratedFeature>
+        {
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-clip", "bat-clip#0", GameSquare(0d, 100d, 60d, 160d), attributes, edgeCut: true, retainClipped: true),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-kept", "bat-kept#0", GameSquare(300d, 100d, 360d, 160d), attributes),
+        };
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        Assert.Equal(new[] { "bat-clip", "bat-kept" }, result.Model!.Buildings!.Buildings.Select(building => building.FeatureId).Order());
+        Assert.Empty(NoticesWithCode(result, BuildingEdgeCutOmittedCode));
+
+        var retained = Assert.Single(NoticesWithCode(result, BuildingRetainedClippedCode));
+        Assert.Equal(new[] { "bat-clip/bat-clip#0" }, retained.SourceStableIds);
+        Assert.Equal(
+            "Retained clipped building 'vectors/bat-clip': 1 of 1 part(s) cross the map edge; the import edge-extension decision retains this building clipped, so it is drawn.",
+            retained.Message);
+
+        var summary = Assert.Single(DiagnosticsWithCode(result, GeneratedMapPackageDiagnosticCodes.BuildingGenerated));
+        Assert.StartsWith("GEO-PKG-013: Generated 2 buildings from 2 source parts (", summary, StringComparison.Ordinal);
+        Assert.EndsWith("; retained clipped: 1 building(s)).", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("omitted:", summary, StringComparison.Ordinal);
+
+        var clipped = result.Model!.Buildings!.Buildings.Single(building => building.FeatureId == "bat-clip");
+        Assert.Equal((0d, 60d), OuterXBounds(Assert.Single(clipped.Parts).Footprint));
+
+        var reloaded = new PackageReader(target).Read().Buildings!.Buildings;
+        Assert.Equal(new[] { "bat-clip", "bat-kept" }, reloaded.Select(building => building.FeatureId).Order());
+        var reloadedClipped = reloaded.Single(building => building.FeatureId == "bat-clip");
+        Assert.Equal("bat-clip/bat-clip#0", Assert.Single(reloadedClipped.Parts).PartStableId);
+        Assert.Equal((0d, 60d), OuterXBounds(Assert.Single(reloadedClipped.Parts).Footprint));
+    }
+
+    [Fact]
+    public void RetainedClippedBuilding_ContributesToHeightMedians()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var features = new List<GeneratedFeature>
+        {
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-clip", "bat-clip#0", GameSquare(0d, 100d, 60d, 160d), BuildingAttributes(hauteur: 30d, usage: "solo"), edgeCut: true, retainClipped: true),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-global", "bat-global#0", GameSquare(300d, 100d, 360d, 160d), BuildingAttributes(hauteur: null, usage: "solo")),
+        };
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var buildings = result.Model!.Buildings!.Buildings.ToDictionary(building => building.FeatureId, StringComparer.Ordinal);
+        Assert.Equal("UsageMedian", buildings["bat-global"].HeightSource);
+        Assert.Equal(30d, buildings["bat-global"].HeightMeters);
+
+        var reloaded = new PackageReader(target).Read().Buildings!.Buildings.ToDictionary(building => building.FeatureId, StringComparer.Ordinal);
+        Assert.Equal("UsageMedian", reloaded["bat-global"].HeightSource);
+        Assert.Equal(30d, reloaded["bat-global"].HeightMeters);
+    }
+
+    [Fact]
+    public void MixedRetainedAndOrdinaryCutBuildings_KeepOnlyTheRetainedOne()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var features = new List<GeneratedFeature>
+        {
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-keep", "bat-keep#0", GameSquare(0d, 100d, 60d, 160d), BuildingAttributes(hauteur: 20d, usage: "solo"), edgeCut: true, retainClipped: true),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-cut", "bat-cut#0", GameSquare(0d, 300d, 60d, 360d), BuildingAttributes(hauteur: 99d, usage: "solo"), edgeCut: true),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-global", "bat-global#0", GameSquare(300d, 100d, 360d, 160d), BuildingAttributes(hauteur: null, usage: "solo")),
+        };
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var buildings = result.Model!.Buildings!.Buildings.ToDictionary(building => building.FeatureId, StringComparer.Ordinal);
+        Assert.Equal(new[] { "bat-global", "bat-keep" }, buildings.Keys.Order());
+        Assert.Equal("UsageMedian", buildings["bat-global"].HeightSource);
+        Assert.Equal(20d, buildings["bat-global"].HeightMeters);
+
+        var omission = Assert.Single(NoticesWithCode(result, BuildingEdgeCutOmittedCode));
+        Assert.Equal(new[] { "bat-cut/bat-cut#0" }, omission.SourceStableIds);
+        var retained = Assert.Single(NoticesWithCode(result, BuildingRetainedClippedCode));
+        Assert.Equal(new[] { "bat-keep/bat-keep#0" }, retained.SourceStableIds);
+
+        var summary = Assert.Single(DiagnosticsWithCode(result, GeneratedMapPackageDiagnosticCodes.BuildingGenerated));
+        Assert.StartsWith("GEO-PKG-013: Generated 2 buildings from 2 source parts (", summary, StringComparison.Ordinal);
+        Assert.EndsWith("; omitted: 1 edge-cut building(s) from 1 source parts; retained clipped: 1 building(s)).", summary, StringComparison.Ordinal);
+
+        var reloaded = new PackageReader(target).Read().Buildings!.Buildings.Select(building => building.FeatureId).Order();
+        Assert.Equal(new[] { "bat-global", "bat-keep" }, reloaded);
+    }
+
+    [Fact]
+    public void MultiPartBuildingWithRetainedCutPart_StaysWhole()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var attributes = BuildingAttributes(hauteur: 12d, usage: "residential");
+        var features = new List<GeneratedFeature>
+        {
+            BuildingRegion(GeneratedFeatureKind.Annotation, "multi-0", "multi-0#0", GameSquare(100d, 100d, 160d, 160d), attributes),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "multi-0", "multi-0#1", GameSquare(0d, 300d, 60d, 360d), attributes, edgeCut: true, retainClipped: true),
+        };
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features: features);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var building = Assert.Single(result.Model!.Buildings!.Buildings);
+        Assert.Equal(2, building.Parts.Count);
+        Assert.Empty(NoticesWithCode(result, BuildingEdgeCutOmittedCode));
+
+        var retained = Assert.Single(NoticesWithCode(result, BuildingRetainedClippedCode));
+        Assert.Equal(new[] { "multi-0/multi-0#0", "multi-0/multi-0#1" }, retained.SourceStableIds);
+        Assert.Equal(
+            "Retained clipped building 'vectors/multi-0': 1 of 2 part(s) cross the map edge; the import edge-extension decision retains this building clipped, so it is drawn.",
+            retained.Message);
+
+        var summary = Assert.Single(DiagnosticsWithCode(result, GeneratedMapPackageDiagnosticCodes.BuildingGenerated));
+        Assert.StartsWith("GEO-PKG-013: Generated 1 buildings from 2 source parts (", summary, StringComparison.Ordinal);
+        Assert.EndsWith("; retained clipped: 1 building(s)).", summary, StringComparison.Ordinal);
+
+        var reloaded = Assert.Single(new PackageReader(target).Read().Buildings!.Buildings);
+        Assert.Equal("multi-0", reloaded.FeatureId);
+        Assert.Equal(2, reloaded.Parts.Count);
+    }
+
     private const string BuildingEdgeCutOmittedCode = "GEO-PKG-046";
 
+    private const string BuildingRetainedClippedCode = "GEO-PKG-048";
+
     private const string BridgeEdgeCutOmittedCode = "GEO-PKG-047";
+
+    private static (double Min, double Max) OuterXBounds(VectorGeometry footprint)
+    {
+        var polygon = Assert.IsType<VectorPolygonGeometry>(footprint);
+        var xs = polygon.OuterRing.Positions.Select(position => position.X).ToArray();
+        return (xs.Min(), xs.Max());
+    }
 
     private static GeneratedFeature BridgeSpan(string featureId, double x0, double y0, double x1, double y1, bool edgeCut)
     {
@@ -409,11 +556,12 @@ public sealed class GeneratedMapPackageEdgeCutTests
         GeoPolygon polygon,
         IReadOnlyDictionary<string, string> attributes,
         int ruleIndex = 0,
-        bool edgeCut = false) => kind switch
+        bool edgeCut = false,
+        bool retainClipped = false) => kind switch
         {
-            GeneratedFeatureKind.Passability => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, passable: false, edgeCut: edgeCut),
-            GeneratedFeatureKind.Buildability => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, buildable: false, edgeCut: edgeCut),
-            _ => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, edgeCut: edgeCut),
+            GeneratedFeatureKind.Passability => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, passable: false, edgeCut: edgeCut, retainClipped: retainClipped),
+            GeneratedFeatureKind.Buildability => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, buildable: false, edgeCut: edgeCut, retainClipped: retainClipped),
+            _ => new GeneratedFeature(kind, polygon, "vectors", featureId, partId, ruleIndex, attributes, edgeCut: edgeCut, retainClipped: retainClipped),
         };
 
     /// <summary>One "relative path sha256" line per file under the package root, ordered by path for stable comparison.</summary>
