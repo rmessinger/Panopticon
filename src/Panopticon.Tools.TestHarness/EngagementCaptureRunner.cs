@@ -33,12 +33,7 @@ public static class EngagementCaptureRunner
     {
         var options = config.EngagementCapture ?? new EngagementCaptureOptions();
         var profile = ToProfile(options);
-        var settings = new CaptureRunSettings(
-            config.Renderer,
-            config.FullHud,
-            string.IsNullOrWhiteSpace(options.OutputDirectory)
-                ? Path.Combine(Path.GetTempPath(), "panopticon_engagement")
-                : options.OutputDirectory!);
+        var settings = ToRunSettings(options, config);
 
         var result = ScenarioCaptureRunner.Run(installation, profile, settings, reporter);
 
@@ -56,6 +51,15 @@ public static class EngagementCaptureRunner
 
         Environment.ExitCode = result.ExitCode;
     }
+
+    internal static CaptureRunSettings ToRunSettings(EngagementCaptureOptions options, TestHarnessConfig config) =>
+        new(
+            config.Renderer,
+            config.FullHud,
+            string.IsNullOrWhiteSpace(options.OutputDirectory)
+                ? Path.Combine(Path.GetTempPath(), "panopticon_engagement")
+                : options.OutputDirectory!,
+            CloudShadows: options.CloudShadows);
 
     internal static float EffectiveSeparation(EngagementCaptureOptions options) =>
         MathF.Max(MinimumSeparationMeters, options.Separation);

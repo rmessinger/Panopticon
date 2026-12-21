@@ -249,6 +249,7 @@ public static class ScenarioCaptureRunner
         }
 
         var scene = game.Scene3D;
+        scene.Lighting.EnableCloudShadows = settings.CloudShadows;
 
         // Actor registry: profile IDs and construct-result IDs resolve to live objects from here on.
         var actors = new Dictionary<string, ActorState>();
@@ -1651,7 +1652,8 @@ public sealed record CaptureRunSettings(
     bool FreezeLogicDuringCapture = false,
     Action<Game, int>? BeforeRender = null,
     string? PayloadDirectory = null,
-    string? ProfileSourcePath = null);
+    string? ProfileSourcePath = null,
+    bool CloudShadows = true);
 
 public sealed record CaptureRunResult(
     int ExitCode,
