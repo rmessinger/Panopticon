@@ -469,7 +469,7 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
             var searchRange = fullRange
                 ? weapon.Template.AttackRange
                 : MathF.Min(AttackMoveNearRange, weapon.Template.AttackRange);
-            SearchAttackMoveTarget(weapon, GameObject.Transform, GameObject.Translation, searchRange);
+            SearchAttackMoveTarget(weapon, searchRange);
             return;
         }
 
@@ -489,7 +489,7 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
             var searchRange = fullRange
                 ? weapon.Template.AttackRange
                 : MathF.Min(AttackMoveNearRange, weapon.Template.AttackRange);
-            var contact = SearchAttackMoveTarget(weapon, GameObject.Transform, GameObject.Translation, searchRange);
+            var contact = SearchAttackMoveTargetAt(weapon, GameObject.Transform, GameObject.Translation, searchRange);
             if (contact != null)
             {
                 squad.RecordContact(contact.Id, frame);
@@ -509,7 +509,7 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         }
 
         var memberRange = GameEngine.GameLogic.AttackMoveSquadRegistry.MemberNearRange;
-        SearchAttackMoveTarget(weapon, GameObject.Transform, GameObject.Translation, MathF.Min(memberRange, weapon.Template.AttackRange));
+        SearchAttackMoveTarget(weapon, MathF.Min(memberRange, weapon.Template.AttackRange));
     }
 
     /// <summary>
@@ -530,7 +530,13 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         }
 
         var radius = GameEngine.GameLogic.AttackMoveSquadRegistry.ContactSearchRadius;
-        return SearchAttackMoveTarget(weapon, enemy.Transform, enemy.Translation, radius) != null;
+        return SearchAttackMoveTargetAt(weapon, enemy.Transform, enemy.Translation, radius) != null;
+    }
+
+    /// <summary>Scans around this soldier. Tests invoke this overload by reflection, so its signature is fixed.</summary>
+    private void SearchAttackMoveTarget(Weapon weapon, float searchRange)
+    {
+        SearchAttackMoveTargetAt(weapon, GameObject.Transform, GameObject.Translation, searchRange);
     }
 
     /// <summary>
@@ -538,7 +544,7 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
     /// hit, and returns it, or null. Equal distances resolve to the lower ObjectId so quadtree enumeration order
     /// cannot choose the target.
     /// </summary>
-    private GameObject SearchAttackMoveTarget(Weapon weapon, Transform searchTransform, Vector3 centre, float searchRange)
+    private GameObject SearchAttackMoveTargetAt(Weapon weapon, Transform searchTransform, Vector3 centre, float searchRange)
     {
         GameObject nearest = null;
         var nearestDistance = float.MaxValue;
