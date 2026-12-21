@@ -30,8 +30,9 @@ public sealed record GeneratedFeature
         bool? passable = null,
         bool? buildable = null,
         ManifestMaskCoverage? coverage = null,
-        bool edgeCut = false)
-        : this(kind, geometry, sourceId, featureId, partId, ruleIndex, attributes, position, objectPlacement, passable, buildable, coverage, edgeCut, copyAttributes: true)
+        bool edgeCut = false,
+        bool retainClipped = false)
+        : this(kind, geometry, sourceId, featureId, partId, ruleIndex, attributes, position, objectPlacement, passable, buildable, coverage, edgeCut, retainClipped, copyAttributes: true)
     {
     }
 
@@ -53,8 +54,9 @@ public sealed record GeneratedFeature
         bool? passable,
         bool? buildable,
         ManifestMaskCoverage? coverage = null,
-        bool edgeCut = false) =>
-        new(kind, geometry, sourceId, featureId, partId, ruleIndex, attributes, position, objectPlacement, passable, buildable, coverage, edgeCut, copyAttributes: false);
+        bool edgeCut = false,
+        bool retainClipped = false) =>
+        new(kind, geometry, sourceId, featureId, partId, ruleIndex, attributes, position, objectPlacement, passable, buildable, coverage, edgeCut, retainClipped, copyAttributes: false);
 
     private GeneratedFeature(
         GeneratedFeatureKind kind,
@@ -70,6 +72,7 @@ public sealed record GeneratedFeature
         bool? buildable,
         ManifestMaskCoverage? coverage,
         bool edgeCut,
+        bool retainClipped,
         bool copyAttributes)
     {
         if (!Enum.IsDefined(kind))
@@ -102,6 +105,11 @@ public sealed record GeneratedFeature
         if (edgeCut && isPoint)
         {
             throw new ArgumentException("Point geometry is never edge-cut.", nameof(edgeCut));
+        }
+
+        if (retainClipped && !edgeCut)
+        {
+            throw new ArgumentException("Only edge-cut geometry is retained clipped.", nameof(retainClipped));
         }
 
         if (kind == GeneratedFeatureKind.ObjectCandidate && objectPlacement is null)
@@ -157,6 +165,7 @@ public sealed record GeneratedFeature
         Buildable = buildable;
         Coverage = coverage;
         EdgeCut = edgeCut;
+        RetainClipped = retainClipped;
     }
 
     public GeneratedFeatureKind Kind { get; }
@@ -197,6 +206,12 @@ public sealed record GeneratedFeature
     /// Lines and polygons only; point geometry is never edge-cut.
     /// </summary>
     public bool EdgeCut { get; }
+
+    /// <summary>
+    /// True when packaging keeps this edge-cut part clipped because its source building is final-cut
+    /// after edge extension. Implies <see cref="EdgeCut"/>.
+    /// </summary>
+    public bool RetainClipped { get; }
 
     private static IReadOnlyDictionary<string, string> CopyAttributes(IReadOnlyDictionary<string, string>? attributes)
     {

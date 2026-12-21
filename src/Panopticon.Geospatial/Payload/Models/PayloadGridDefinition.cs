@@ -23,7 +23,9 @@ public sealed record PayloadGridDefinition
         GeospatialMapTransform transform,
         GeoPolygon playableArea,
         int? imageryPixelsPerSample,
-        SlopeThresholds slopeThresholds)
+        SlopeThresholds slopeThresholds,
+        int? latticeWidth = null,
+        int? latticeHeight = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(chunksX, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(chunksY, 1);
@@ -62,6 +64,8 @@ public sealed record PayloadGridDefinition
 
         ChunksX = chunksX;
         ChunksY = chunksY;
+        LatticeWidth = ResolveLatticeDimension(latticeWidth, chunksX, nameof(latticeWidth));
+        LatticeHeight = ResolveLatticeDimension(latticeHeight, chunksY, nameof(latticeHeight));
         Transform = transform;
         PlayableArea = playableArea;
         ImageryPixelsPerSample = imageryPixelsPerSample;
@@ -71,6 +75,23 @@ public sealed record PayloadGridDefinition
     public int ChunksX { get; }
 
     public int ChunksY { get; }
+
+    /// <summary>
+    /// Actual sample points across the whole map including the far-edge point; defaults to
+    /// the chunk-rounded count. An explicit value must make the chunk counts the minimal
+    /// covering counts: it is greater than one interval beyond the penultimate chunk edge
+    /// and at most one point beyond the final chunk edge.
+    /// </summary>
+    public int LatticeWidth { get; }
+
+    /// <summary>Actual sample points vertically, including the far-edge point.</summary>
+    public int LatticeHeight { get; }
+
+    /// <summary>Map extent in game units, from the actual lattice dimensions.</summary>
+    public double MapWidthGameUnits => (LatticeWidth - 1) * (double)ChunkLayout.SampleSpacingGameUnits;
+
+    /// <summary>Map extent in game units, from the actual lattice dimensions.</summary>
+    public double MapHeightGameUnits => (LatticeHeight - 1) * (double)ChunkLayout.SampleSpacingGameUnits;
 
     /// <summary>Retained map-level coordinate and elevation metadata.</summary>
     public GeospatialMapTransform Transform { get; }
@@ -85,6 +106,23 @@ public sealed record PayloadGridDefinition
 
     /// <summary>Total chunk count the descriptor list must match.</summary>
     public long TotalChunkCount => (long)ChunksX * ChunksY;
+
+    private static int ResolveLatticeDimension(int? latticeDimension, int chunks, string paramName)
+    {
+        var resolved = latticeDimension ?? (chunks * ChunkLayout.IntervalsPerChunk) + 1;
+        var minimum = ((chunks - 1) * ChunkLayout.IntervalsPerChunk) + 2;
+        var maximum = (chunks * ChunkLayout.IntervalsPerChunk) + 1;
+
+        if (resolved < minimum || resolved > maximum)
+        {
+            throw new ArgumentOutOfRangeException(
+                paramName,
+                resolved,
+                $"The lattice dimension must cover the {chunks}-chunk axis minimally: between {minimum} and {maximum} sample points; found {resolved}.");
+        }
+
+        return resolved;
+    }
 
     private static void ValidateSlopeThreshold(double degrees, string propertyName)
     {

@@ -750,6 +750,58 @@ public class FeatureClipperTests
         Assert.False(Assert.Single(east).EdgeCut);
     }
 
+    [Fact]
+    public void RetainClipped_MarksOnlyEdgeCutPartsOfSelectedBuildings()
+    {
+        var selectedCut = Feature("keep", Polygon(Ring((-640d, -640d), (640d, -640d), (640d, 640d), (-640d, 640d))));
+        var unselectedCut = Feature("other", Polygon(Ring((-640d, 100d), (100d, 100d), (100d, 200d), (-640d, 200d))));
+        var selectedInside = Feature("inside", Polygon(Ring((100d, 100d), (600d, 100d), (600d, 600d), (100d, 600d))));
+        var retained = new HashSet<string>(StringComparer.Ordinal) { "area.kml/keep", "area.kml/inside" };
+
+        var parts = FeatureClipper.Clip(
+            [selectedCut, unselectedCut, selectedInside],
+            CreateGrid(),
+            Transformer,
+            new GeoDiagnosticBag(),
+            retainClippedBuildings: retained);
+
+        var keep = Assert.Single(parts, static part => part.SourceFeature.FeatureId == "keep");
+        Assert.True(keep.EdgeCut);
+        Assert.True(keep.RetainClipped);
+
+        var other = Assert.Single(parts, static part => part.SourceFeature.FeatureId == "other");
+        Assert.True(other.EdgeCut);
+        Assert.False(other.RetainClipped);
+
+        // Selected but uncut: retention applies to final-cut parts only.
+        var inside = Assert.Single(parts, static part => part.SourceFeature.FeatureId == "inside");
+        Assert.False(inside.EdgeCut);
+        Assert.False(inside.RetainClipped);
+    }
+
+    [Fact]
+    public void RetainClipped_WithoutASelectionSet_LeavesEveryPartUnretained()
+    {
+        var parts = ClipFeatures(Polygon(Ring((-640d, -640d), (640d, -640d), (640d, 640d), (-640d, 640d))));
+
+        Assert.True(Assert.Single(parts).EdgeCut);
+        Assert.All(parts, static part => Assert.False(part.RetainClipped));
+    }
+
+    [Fact]
+    public void FeatureMapper_CarriesRetainClippedFromTheLocalPart()
+    {
+        var geometry = Polygon(Ring((-640d, -640d), (640d, -640d), (640d, 640d), (-640d, 640d)));
+        var source = Feature("keep", geometry);
+        var part = new LocalFeature(geometry, source, "area.kml/keep#0", EdgeCut: true, RetainClipped: true);
+
+        var results = FeatureMapper.Map([part], [], FeatureMappingTestSupport.ConstantSampler(0d), new GeoDiagnosticBag());
+
+        var generated = Assert.Single(results);
+        Assert.True(generated.EdgeCut);
+        Assert.True(generated.RetainClipped);
+    }
+
     private static bool ReachesWestEdge(LocalFeature part)
     {
         return ((GeoPolygon)part.Geometry).OuterRing.Positions.Any(position => position.Coordinate.X == 0d);
@@ -788,6 +840,66 @@ public class FeatureClipperTests
 
         Assert.NotNull(grid);
         return grid!;
+    }
+
+    [Fact]
+    public void GeometryBeyondTheActualEdgeInsideTheChunkPaddedTail_IsRejected()
+    {
+        // Extending west grows the chunk grid to two chunks while the actual east edge stays
+        // at the original chunk edge: 1330 game units from the shifted origin. The region up
+        // to the chunk-padded 2560-unit edge holds terrain but no map.
+        var extended = CreateGrid().Extend(5, 0, 0, 0, new GeoDiagnosticBag());
+
+        Assert.NotNull(extended);
+        Assert.Equal(1330d, extended!.MapWidthGameUnits);
+
+        var origin = extended.Transform.OriginEastingNorthing;
+        GeoPointGeometry PointAt(double gameX, double gameY)
+        {
+            return new GeoPointGeometry(new GeoPosition(new Vector2d(origin.X + gameX, origin.Y + gameY)));
+        }
+
+        GeoLineString LineAt(params (double X, double Y)[] stops)
+        {
+            var positions = new GeoPosition[stops.Length];
+            for (var i = 0; i < stops.Length; i++)
+            {
+                positions[i] = new GeoPosition(new Vector2d(origin.X + stops[i].X, origin.Y + stops[i].Y));
+            }
+
+            return new GeoLineString(positions);
+        }
+
+        var beyondDiagnostics = new GeoDiagnosticBag();
+        var beyond = FeatureClipper.Clip([Feature("beyond", PointAt(1400d, 640d))], extended, Transformer, beyondDiagnostics);
+
+        Assert.Empty(beyond);
+        var dropped = Assert.Single(beyondDiagnostics.Items);
+        Assert.Equal(FeatureDiagnosticCodes.FeatureDroppedOutside, dropped.Code);
+
+        var edgeDiagnostics = new GeoDiagnosticBag();
+        var edge = FeatureClipper.Clip([Feature("edge", PointAt(1330d, 640d))], extended, Transformer, edgeDiagnostics);
+
+        var edgePart = Assert.Single(edge);
+        Assert.Empty(edgeDiagnostics.Items);
+        Assert.Equal(1330d, Assert.IsType<GeoPointGeometry>(edgePart.Geometry).Position.Coordinate.X);
+
+        // A line leaving through the actual east edge is cut there; the crossing fraction is
+        // dyadic, so the clipped endpoint is exactly on the actual edge.
+        var lineDiagnostics = new GeoDiagnosticBag();
+        var line = FeatureClipper.Clip(
+            [Feature("cut", LineAt((1230d, 640d), (1430d, 640d)))],
+            extended,
+            Transformer,
+            lineDiagnostics);
+
+        Assert.Empty(lineDiagnostics.Items);
+        var linePart = Assert.Single(line);
+        Assert.True(linePart.EdgeCut);
+        var clippedLine = Assert.IsType<GeoLineString>(linePart.Geometry);
+        Assert.Equal(2, clippedLine.Positions.Count);
+        Assert.Equal(1230d, clippedLine.Positions[0].Coordinate.X);
+        Assert.Equal(1330d, clippedLine.Positions[1].Coordinate.X);
     }
 
     private static GeospatialImportManifest CreateManifest()

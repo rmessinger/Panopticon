@@ -435,6 +435,177 @@ public class ImportGenerationPlanTests
         Assert.Same(manifest, plan.Manifest);
     }
 
+    // Original grid: one chunk at origin (1000, 2000) spanning W 1000, E 2280, S 2000, N 3280.
+    [Fact]
+    public void Create_EdgeExtensionOptIn_MovesOnlyTheRequiredEdgeAndCarriesLatticeIntoPayloadGrid()
+    {
+        var sources = EdgeExtensionSources(Footprint("src", "A", 999d, 2100d, 1100d, 2900d));
+        var diagnostics = new GeoDiagnosticBag();
+
+        var plan = ImportGenerationPlan.Create(sources, diagnostics, edgeExtension: new EdgeExtensionOptions());
+
+        Assert.False(diagnostics.HasErrors);
+        Assert.NotNull(plan);
+        var edge = plan!.EdgeExtension;
+        Assert.NotNull(edge);
+        Assert.Equal(1, edge!.Edge(EdgeExtensionEdge.West).Steps);
+        Assert.Equal(0, edge.Edge(EdgeExtensionEdge.East).Steps);
+        Assert.Equal(0, edge.Edge(EdgeExtensionEdge.South).Steps);
+        Assert.Equal(0, edge.Edge(EdgeExtensionEdge.North).Steps);
+        Assert.Empty(edge.FinalCutBuildingKeys);
+
+        // The west origin moves one 10 m lattice step; the east edge and the chunk count grow with it.
+        Assert.Equal(new Vector2d(990d, 2000d), plan.Grid.Transform.OriginEastingNorthing);
+        Assert.Equal(130, plan.Grid.LatticeWidth);
+        Assert.Equal(129, plan.Grid.LatticeHeight);
+        Assert.Equal(2, plan.Grid.ChunksX);
+        Assert.Equal(1, plan.Grid.ChunksY);
+
+        // The payload grid carries the same origin, actual lattice dimensions and playable bounds.
+        Assert.Equal(2, plan.GridDefinition.ChunksX);
+        Assert.Equal(1, plan.GridDefinition.ChunksY);
+        Assert.Equal(130, plan.GridDefinition.LatticeWidth);
+        Assert.Equal(129, plan.GridDefinition.LatticeHeight);
+        Assert.Equal(new Vector2d(990d, 2000d), plan.GridDefinition.Transform.OriginEastingNorthing);
+        var playable = plan.GridDefinition.PlayableArea.OuterRing.Positions;
+        Assert.Equal(new Vector2d(990d, 2000d), playable[0].Coordinate);
+        Assert.Equal(new Vector2d(2000d, 3000d), playable[2].Coordinate);
+    }
+
+    [Fact]
+    public void Create_DefaultPath_LeavesEdgeExtensionNullAndEmitsNoEdgeDiagnostics()
+    {
+        var sources = EdgeExtensionSources(Footprint("src", "A", 999d, 2100d, 1100d, 2900d));
+        var diagnostics = new GeoDiagnosticBag();
+
+        var plan = ImportGenerationPlan.Create(sources, diagnostics);
+
+        Assert.False(diagnostics.HasErrors);
+        Assert.NotNull(plan);
+        Assert.Null(plan!.EdgeExtension);
+        Assert.Empty(diagnostics.Items);
+        Assert.Equal(new Vector2d(1000d, 2000d), plan.Grid.Transform.OriginEastingNorthing);
+        Assert.Equal(129, plan.Grid.LatticeWidth);
+        Assert.Equal(129, plan.GridDefinition.LatticeWidth);
+        Assert.Equal(129, plan.GridDefinition.LatticeHeight);
+    }
+
+    [Fact]
+    public void Create_EdgeExtensionCapFallback_KeepsOriginalEdgeAndExposesFinalCutKey()
+    {
+        // Straddles every west candidate from 1000 down to the 850 cap line.
+        var sources = EdgeExtensionSources(Footprint("src", "A", 840d, 2100d, 1100d, 2900d));
+        var diagnostics = new GeoDiagnosticBag();
+
+        var plan = ImportGenerationPlan.Create(sources, diagnostics, edgeExtension: new EdgeExtensionOptions());
+
+        Assert.False(diagnostics.HasErrors);
+        Assert.NotNull(plan);
+        var edge = plan!.EdgeExtension!;
+        Assert.Equal(0, edge.Edge(EdgeExtensionEdge.West).Steps);
+        Assert.True(edge.Edge(EdgeExtensionEdge.West).Capped);
+        Assert.Contains("src/A", edge.FinalCutBuildingKeys);
+        Assert.Equal(new Vector2d(1000d, 2000d), plan.Grid.Transform.OriginEastingNorthing);
+        Assert.Equal(129, plan.GridDefinition.LatticeWidth);
+    }
+
+    [Fact]
+    public void Create_EdgeExtensionOptIn_EmitsOrderedInfoDiagnostics()
+    {
+        var sources = EdgeExtensionSources(Footprint("src", "A", 999d, 2100d, 1100d, 2900d));
+        var diagnostics = new GeoDiagnosticBag();
+
+        var plan = ImportGenerationPlan.Create(sources, diagnostics, edgeExtension: new EdgeExtensionOptions());
+
+        Assert.NotNull(plan);
+        Assert.Equal(
+            [
+                "Info GEO-EXT-001 Edge extension W: steps=1; meters=10; capped=false.",
+                "Info GEO-EXT-001 Edge extension E: steps=0; meters=0; capped=false.",
+                "Info GEO-EXT-001 Edge extension S: steps=0; meters=0; capped=false.",
+                "Info GEO-EXT-001 Edge extension N: steps=0; meters=0; capped=false.",
+                "Info GEO-EXT-002 Edge extension building 'src/A': areaSquareMeters=80800; originalCut=true; finalCut=false; decision=captured.",
+            ],
+            diagnostics.Items.Select(static item => $"{item.Severity} {item.Code} {item.Message}"));
+    }
+
+    [Fact]
+    public void Create_EdgeExtensionCapFallback_EmitsCappedEdgeAndClippedBuildingDiagnostics()
+    {
+        var sources = EdgeExtensionSources(Footprint("src", "A", 840d, 2100d, 1100d, 2900d));
+        var diagnostics = new GeoDiagnosticBag();
+
+        var plan = ImportGenerationPlan.Create(sources, diagnostics, edgeExtension: new EdgeExtensionOptions());
+
+        Assert.NotNull(plan);
+        Assert.Equal(
+            [
+                "Edge extension W: steps=0; meters=0; capped=true.",
+                "Edge extension E: steps=0; meters=0; capped=false.",
+                "Edge extension S: steps=0; meters=0; capped=false.",
+                "Edge extension N: steps=0; meters=0; capped=false.",
+                "Edge extension building 'src/A': areaSquareMeters=208000; originalCut=true; finalCut=true; decision=clipped.",
+            ],
+            diagnostics.Items.Select(static item => item.Message));
+    }
+
+    [Fact]
+    public void Create_EdgeExtensionPlannerFailure_ReturnsNullWithTheProjectionDiagnostic()
+    {
+        // A CRS the transformer cannot project: the candidate building must not be dropped silently.
+        var unprojectable = new GeospatialFeature(
+            "src",
+            "A",
+            Footprint("src", "A", 999d, 2100d, 1100d, 2900d).Geometry,
+            CoordinateSystemId.FromEpsg(2154),
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["cleabs"] = "BATIA" });
+        var sources = Prepared(ImportManifest(), DefaultLoadedSources(), PolygonExtent(TmRectangle(1000d, 2000d, 1000d, 1000d)), [unprojectable]);
+        var diagnostics = new GeoDiagnosticBag();
+
+        var plan = ImportGenerationPlan.Create(sources, diagnostics, edgeExtension: new EdgeExtensionOptions());
+
+        Assert.Null(plan);
+        Assert.Contains(diagnostics.Items, static item => item.Severity == GeoSeverity.Error);
+    }
+
+    [Fact]
+    public void Create_EdgeExtensionExtendFailure_ReturnsNullWithTheChunkLimitDiagnostic()
+    {
+        // The original grid is one chunk, so the limit admits it; the extension needs two.
+        var limits = new GeospatialImportLimits(MaxChunkCount: 1);
+        var sources = EdgeExtensionSources(Footprint("src", "A", 999d, 2100d, 1100d, 2900d));
+        var diagnostics = new GeoDiagnosticBag();
+
+        var plan = ImportGenerationPlan.Create(sources, diagnostics, limits, edgeExtension: new EdgeExtensionOptions());
+
+        Assert.Null(plan);
+        Assert.Contains(diagnostics.Items, static item => item.Severity == GeoSeverity.Error && item.Code == GeoDiagnosticCodes.GenerateFailure);
+    }
+
+    private static PreparedImportSources EdgeExtensionSources(GeospatialFeature building)
+    {
+        return Prepared(ImportManifest(), DefaultLoadedSources(), PolygonExtent(TmRectangle(1000d, 2000d, 1000d, 1000d)), [building]);
+    }
+
+    private static GeospatialFeature Footprint(string sourceId, string featureId, double minX, double minY, double maxX, double maxY)
+    {
+        var ring = new GeoRing(
+        [
+            new GeoPosition(new Vector2d(minX, minY)),
+            new GeoPosition(new Vector2d(maxX, minY)),
+            new GeoPosition(new Vector2d(maxX, maxY)),
+            new GeoPosition(new Vector2d(minX, maxY)),
+            new GeoPosition(new Vector2d(minX, minY)),
+        ]);
+
+        return new GeospatialFeature(
+            sourceId,
+            featureId,
+            new GeoPolygon(ring),
+            ExtentCrs,
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["cleabs"] = "BATI" + featureId });
+    }
+
     private static GeoDiagnostic AssertSingleError(GeoDiagnosticBag diagnostics, string code)
     {
         var diagnostic = Assert.Single(diagnostics.Items, static item => item.Severity == GeoSeverity.Error);

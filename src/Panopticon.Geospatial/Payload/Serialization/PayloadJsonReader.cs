@@ -189,6 +189,8 @@ internal static class PayloadJsonReader
         int? imageryPixelsPerSample = null;
         double? impassableSlopeDegrees = null;
         double? unbuildableSlopeDegrees = null;
+        int? latticeWidth = null;
+        int? latticeHeight = null;
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         while (NextMember(ref reader, seen, out var name))
@@ -215,6 +217,12 @@ internal static class PayloadJsonReader
                     break;
                 case "slopeThresholds":
                     (impassableSlopeDegrees, unbuildableSlopeDegrees) = ParseSlopeThresholds(ref reader);
+                    break;
+                case "latticeWidth":
+                    latticeWidth = Int32Value(ref reader);
+                    break;
+                case "latticeHeight":
+                    latticeHeight = Int32Value(ref reader);
                     break;
                 default:
                     throw UnknownMember(name, "'grid'");
@@ -247,7 +255,9 @@ internal static class PayloadJsonReader
             playableArea,
             imageryPixelsPerSample,
             impassableSlopeDegrees,
-            unbuildableSlopeDegrees);
+            unbuildableSlopeDegrees,
+            latticeWidth,
+            latticeHeight);
     }
 
     private static PayloadLayoutDto ParseLayout(ref PayloadJsonTokenReader reader)
@@ -711,6 +721,7 @@ internal static class PayloadJsonReader
         bool? passable = null;
         bool? buildable = null;
         bool? edgeCut = null;
+        bool? retainClipped = null;
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         while (NextMember(ref reader, seen, out var name))
@@ -753,6 +764,9 @@ internal static class PayloadJsonReader
                 case "edgeCut":
                     edgeCut = BoolValue(ref reader);
                     break;
+                case "retainClipped":
+                    retainClipped = BoolValue(ref reader);
+                    break;
                 default:
                     throw UnknownMember(name, "a feature");
             }
@@ -773,7 +787,8 @@ internal static class PayloadJsonReader
             orientationDegrees,
             passable,
             buildable,
-            edgeCut);
+            edgeCut,
+            retainClipped);
     }
 
     private static PayloadGeometryDto ParseGeometry(ref PayloadJsonTokenReader reader, PayloadParseContext context, int depth)

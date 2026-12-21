@@ -10,6 +10,7 @@ using System.Threading;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
 using Panopticon.Geospatial.Generation;
+using Panopticon.Geospatial.Grid;
 using Panopticon.Geospatial.Interchange;
 using Panopticon.Geospatial.Manifest;
 using Panopticon.Geospatial.Payload;
@@ -1646,7 +1647,221 @@ public class PayloadSerializationTests
         Assert.Contains("never edge-cut", diagnostic.Message, StringComparison.Ordinal);
     }
 
-    private static GeneratedFeature EdgeCutCandidate(string featureId, double originX, bool edgeCut = false)
+    [Fact]
+    public void GridLatticeDimensions_DefaultsAreNotWrittenAndReadBackAsChunkDefaults()
+    {
+        var bytes = WriteMetadataBytes(Metadata());
+        var json = Text(bytes);
+
+        Assert.Equal(0, CountOccurrences(json, "\"latticeWidth\""));
+        Assert.Equal(0, CountOccurrences(json, "\"latticeHeight\""));
+
+        var read = ReadMetadata(bytes);
+
+        Assert.NotNull(read);
+        Assert.Equal(ChunksX * ChunkLayout.IntervalsPerChunk + 1, read!.Grid.LatticeWidth);
+        Assert.Equal(ChunksY * ChunkLayout.IntervalsPerChunk + 1, read.Grid.LatticeHeight);
+        Assert.Equal(bytes, WriteMetadataBytes(read));
+    }
+
+    [Fact]
+    public void GridLatticeDimensions_ExplicitValuesRoundTripByteStable()
+    {
+        var metadata = WithLattice(Metadata(), latticeWidth: 200);
+        var bytes = WriteMetadataBytes(metadata);
+        var json = Text(bytes);
+
+        Assert.Equal(1, CountOccurrences(json, "\"latticeWidth\":200"));
+        Assert.Equal(1, CountOccurrences(json, "\"latticeHeight\":129"));
+
+        var read = ReadMetadata(bytes);
+
+        Assert.NotNull(read);
+        Assert.Equal(200, read!.Grid.LatticeWidth);
+        Assert.Equal(129, read.Grid.LatticeHeight);
+        Assert.Equal(1990d, read.Grid.MapWidthGameUnits);
+        Assert.Equal(bytes, WriteMetadataBytes(read));
+    }
+
+    [Fact]
+    public void GridLatticeDimensions_UnknownMemberAndDuplicateMembersAreRejectedAsSchemaInvalid()
+    {
+        var baseJson = Text(WriteMetadataBytes(Metadata()));
+        var cases = new (string Name, Func<string, string> Corrupt)[]
+        {
+            ("unknown", t => t.Replace("\"grid\":{\"chunksX\":2", "\"grid\":{\"latticeX\":2,\"chunksX\":2")),
+            ("duplicate", t => t.Replace("\"grid\":{\"chunksX\":2,\"chunksY\":1,", "\"grid\":{\"chunksX\":2,\"chunksY\":1,\"latticeWidth\":130,\"latticeWidth\":130,")),
+        };
+
+        foreach (var (name, corrupt) in cases)
+        {
+            var diagnostics = new GeoDiagnosticBag();
+
+            Assert.Null(ReadMetadata(BytesOf(corrupt(baseJson)), diagnostics: diagnostics));
+
+            var diagnostic = Assert.Single(diagnostics.Items);
+            Assert.Equal(PayloadDiagnosticCodes.PayloadSchemaInvalid, diagnostic.Code);
+        }
+    }
+
+    [Fact]
+    public void GridLatticeDimensions_OutOfRangeValuesAreRejectedAsValueInvalid()
+    {
+        // chunksX 2 covers lattice dimensions 130..257; 129 and 258 fall outside.
+        var below = Text(WriteMetadataBytes(Metadata())).Replace(
+            "\"grid\":{\"chunksX\":2,\"chunksY\":1,",
+            "\"grid\":{\"chunksX\":2,\"chunksY\":1,\"latticeWidth\":129,");
+        var above = Text(WriteMetadataBytes(Metadata())).Replace(
+            "\"grid\":{\"chunksX\":2,\"chunksY\":1,",
+            "\"grid\":{\"chunksX\":2,\"chunksY\":1,\"latticeWidth\":258,");
+
+        foreach (var json in new[] { below, above })
+        {
+            var diagnostics = new GeoDiagnosticBag();
+
+            Assert.Null(ReadMetadata(BytesOf(json), diagnostics: diagnostics));
+
+            var diagnostic = Assert.Single(diagnostics.Items);
+            Assert.Equal(PayloadDiagnosticCodes.PayloadValueInvalid, diagnostic.Code);
+        }
+    }
+
+    [Fact]
+    public void PayloadGridDefinition_RejectsLatticeDimensionsOutsideTheMinimalCoveringRange()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new PayloadGridDefinition(2, 1, Transform(), PlayableArea(), 2, new SlopeThresholds(45d, 15d), latticeWidth: 129));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new PayloadGridDefinition(2, 1, Transform(), PlayableArea(), 2, new SlopeThresholds(45d, 15d), latticeWidth: 258));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new PayloadGridDefinition(2, 1, Transform(), PlayableArea(), 2, new SlopeThresholds(45d, 15d), latticeHeight: 130));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new PayloadGridDefinition(2, 1, Transform(), PlayableArea(), 2, new SlopeThresholds(45d, 15d), latticeHeight: 1));
+
+        var minimum = new PayloadGridDefinition(2, 1, Transform(), PlayableArea(), 2, new SlopeThresholds(45d, 15d), latticeWidth: 130, latticeHeight: 129);
+
+        Assert.Equal(130, minimum.LatticeWidth);
+        Assert.Equal(129, minimum.LatticeHeight);
+        Assert.Equal(1290d, minimum.MapWidthGameUnits);
+        Assert.Equal(1280d, minimum.MapHeightGameUnits);
+    }
+
+    private static GeneratedMapPayloadMetadata WithLattice(GeneratedMapPayloadMetadata source, int latticeWidth)
+    {
+        return new GeneratedMapPayloadMetadata(
+            new PayloadGridDefinition(
+                source.Grid.ChunksX,
+                source.Grid.ChunksY,
+                source.Grid.Transform,
+                source.Grid.PlayableArea,
+                source.Grid.ImageryPixelsPerSample,
+                source.Grid.SlopeThresholds,
+                latticeWidth),
+            source.Palette,
+            source.Features,
+            source.ManifestSha256Hex,
+            source.Provenance,
+            source.Chunks);
+    }
+
+    [Fact]
+    public void FeatureRetainClipped_RoundTripsAndIsWrittenOnlyWhenTrue()
+    {
+        var bytes = WriteMetadataBytes(WithFeatures(
+            Metadata(),
+            EdgeCutCandidate("kept", 0d, edgeCut: true, retainClipped: true),
+            EdgeCutCandidate("cut", 300d, edgeCut: true)));
+
+        var json = Text(bytes);
+        Assert.Equal(1, CountOccurrences(json, "\"retainClipped\":true"));
+        Assert.Equal(0, CountOccurrences(json, "\"retainClipped\":false"));
+
+        var read = ReadMetadata(bytes);
+
+        Assert.NotNull(read);
+        Assert.True(read!.Features[0].RetainClipped);
+        Assert.True(read.Features[0].EdgeCut);
+        Assert.False(read.Features[1].RetainClipped);
+        Assert.True(read.Features[1].EdgeCut);
+        Assert.Equal(bytes, WriteMetadataBytes(read));
+    }
+
+    [Fact]
+    public void FeatureRetainClipped_AbsentMemberKeepsTheEdgeCutOnlyBytes()
+    {
+        var retained = Text(WriteMetadataBytes(WithFeatures(
+            Metadata(),
+            EdgeCutCandidate("kept", 0d, edgeCut: true, retainClipped: true),
+            EdgeCutCandidate("plain", 300d))));
+        var edgeOnly = Text(WriteMetadataBytes(WithFeatures(
+            Metadata(),
+            EdgeCutCandidate("kept", 0d, edgeCut: true),
+            EdgeCutCandidate("plain", 300d))));
+
+        // retainClipped follows edgeCut, so removing its text recovers the edge-cut-only writer output.
+        var stripped = retained.Replace(",\"retainClipped\":true", string.Empty, StringComparison.Ordinal);
+
+        Assert.Equal(edgeOnly, stripped);
+        var read = ReadMetadata(BytesOf(stripped));
+
+        Assert.NotNull(read);
+        Assert.All(read!.Features, feature => Assert.False(feature.RetainClipped));
+    }
+
+    [Fact]
+    public void FeatureRetainClipped_WithoutEdgeCut_IsRejectedByTheModel()
+    {
+        var error = Assert.Throws<ArgumentException>(() => new GeneratedFeature(
+            GeneratedFeatureKind.Water,
+            new GeoPolygon(Ring((0d, 0d), (100d, 0d), (100d, 100d), (0d, 100d), (0d, 0d))),
+            "vectors",
+            "uncut",
+            "vectors/uncut#0",
+            -1,
+            edgeCut: false,
+            retainClipped: true));
+
+        Assert.Equal("retainClipped", error.ParamName);
+    }
+
+    [Fact]
+    public void FeatureRetainClipped_WithoutEdgeCutInThePayload_IsRejectedAsValueInvalid()
+    {
+        var json = Text(WriteMetadataBytes(WithFeatures(Metadata(), EdgeCutCandidate("cut", 0d, edgeCut: true))))
+            .Replace(",\"edgeCut\":true", ",\"retainClipped\":true", StringComparison.Ordinal);
+        var diagnostics = new GeoDiagnosticBag();
+
+        Assert.Null(ReadMetadata(BytesOf(json), diagnostics: diagnostics));
+
+        var diagnostic = Assert.Single(diagnostics.Items);
+        Assert.Equal(PayloadDiagnosticCodes.PayloadValueInvalid, diagnostic.Code);
+        Assert.Contains("retainClipped", diagnostic.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FeatureRetainClipped_UnknownAndDuplicateMembersAreRejectedAsSchemaInvalid()
+    {
+        var baseJson = Text(WriteMetadataBytes(WithFeatures(Metadata(), EdgeCutCandidate("cut", 0d, edgeCut: true, retainClipped: true))));
+        var cases = new (string Name, string Json)[]
+        {
+            ("unknown", baseJson.Replace(",\"retainClipped\":true", ",\"retainClip\":true", StringComparison.Ordinal)),
+            ("duplicate", baseJson.Replace(",\"retainClipped\":true", ",\"retainClipped\":true,\"retainClipped\":true", StringComparison.Ordinal)),
+        };
+
+        foreach (var (name, json) in cases)
+        {
+            var diagnostics = new GeoDiagnosticBag();
+
+            Assert.Null(ReadMetadata(BytesOf(json), diagnostics: diagnostics));
+
+            var diagnostic = Assert.Single(diagnostics.Items);
+            Assert.True(
+                diagnostic.Code == PayloadDiagnosticCodes.PayloadSchemaInvalid,
+                $"{name}: expected a schema-invalid diagnostic, found {diagnostic.Code}");
+        }
+    }
+
+    private static GeneratedFeature EdgeCutCandidate(string featureId, double originX, bool edgeCut = false, bool retainClipped = false)
     {
         return GeneratedFeature.CreateShared(
             GeneratedFeatureKind.Water,
@@ -1660,7 +1875,8 @@ public class PayloadSerializationTests
             null,
             null,
             null,
-            edgeCut: edgeCut);
+            edgeCut: edgeCut,
+            retainClipped: retainClipped);
     }
 
     private static GeneratedMapPayloadMetadata WithFeatures(GeneratedMapPayloadMetadata source, params GeneratedFeature[] features)

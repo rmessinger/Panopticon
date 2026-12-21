@@ -70,7 +70,8 @@ internal sealed record PayloadFeatureDto(
     double? OrientationDegrees = null,
     bool? Passable = null,
     bool? Buildable = null,
-    bool? EdgeCut = null);
+    bool? EdgeCut = null,
+    bool? RetainClipped = null);
 
 internal sealed record PayloadFeaturesDto(
     List<PayloadAttributeTableDto>? AttributeTables = null,
@@ -84,7 +85,9 @@ internal sealed record PayloadGridDto(
     PayloadPolygonDto? PlayableArea = null,
     int? ImageryPixelsPerSample = null,
     double? ImpassableSlopeDegrees = null,
-    double? UnbuildableSlopeDegrees = null);
+    double? UnbuildableSlopeDegrees = null,
+    int? LatticeWidth = null,
+    int? LatticeHeight = null);
 
 internal sealed record PayloadFileReferenceDto(
     string? Path = null,

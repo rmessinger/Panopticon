@@ -419,6 +419,50 @@ public class TerrainChunkGeneratorTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new TerrainChunk(-1, 0, heights));
     }
 
+    [Fact]
+    public void ExtendedGridGeneratesTheFinalPartialChunkAcrossThePaddedTail()
+    {
+        // One original chunk extended five steps west: the covering grid grows to two chunks
+        // while the actual lattice stops at 133 intervals, so the final chunk's stored
+        // samples run through global 257, deep inside the chunk-padded tail.
+        var grid = CreateGrid()!.Extend(5, 0, 0, 0, new GeoDiagnosticBag());
+        Assert.NotNull(grid);
+        Assert.Equal(2, grid!.ChunksX);
+        Assert.Equal(1, grid.ChunksY);
+        Assert.Equal(134, grid.LatticeWidth);
+
+        // The raster is anchored to the extended origin, so south-up column c is extended
+        // global sample c - 1, and it covers the whole covering rectangle through global 257.
+        var origin = grid.Transform.OriginEastingNorthing;
+        var transform = SamplingTestSupport.SouthUp(origin.X - 15d, OriginNorthing - 15d, 10d, 10d);
+        var width = (grid.ChunksX * ChunkLayout.IntervalsPerChunk) + 3;
+        var height = (grid.ChunksY * ChunkLayout.IntervalsPerChunk) + 3;
+        var elevation = SamplingTestSupport.Raster(
+            width,
+            height,
+            transform,
+            Tm4,
+            (column, row) => PlaneHeightMeters(transform.PixelToWorld(new Vector2d(column + 0.5d, row + 0.5d))));
+
+        var chunk = CreateGenerator().Generate(grid, elevation, new SamplingOptions(), 1, 0);
+
+        Assert.NotNull(chunk);
+        Assert.Equal(ChunkLayout.StoredPointsPerChunkAxis * ChunkLayout.StoredPointsPerChunkAxis, chunk!.Heights.Length);
+
+        // Stored (sx, sy) is extended global sample (127 + sx, sy - 1), which sits five
+        // spacing steps west of the original lattice: the plane value follows the world
+        // position, including the covering apron at global 257.
+        Assert.Equal((float)PlaneHeightMetersAtSample(122, -1), chunk.GetHeight(0, 0));
+        Assert.Equal((float)PlaneHeightMetersAtSample(123, 0), chunk.GetHeight(1, 1));
+        Assert.Equal((float)PlaneHeightMetersAtSample(252, 0), chunk.GetHeight(130, 1));
+        Assert.Equal((float)PlaneHeightMetersAtSample(252, 129), chunk.GetHeight(130, 130));
+
+        // The seam at global 128 stays bit-identical across the extended grid's chunks.
+        var southWest = CreateGenerator().Generate(grid, elevation, new SamplingOptions(), 0, 0);
+        Assert.NotNull(southWest);
+        Assert.Equal(Bits(southWest!.GetHeight(129, 65)), Bits(chunk.GetHeight(1, 65)));
+    }
+
     private static TerrainChunkGenerator CreateGenerator()
     {
         return new TerrainChunkGenerator(SamplingTestSupport.IdentityTransformer());

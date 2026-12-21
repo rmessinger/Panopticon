@@ -55,8 +55,8 @@ public sealed class GeneratedMapPayloadReader : IGeneratedMapPayloadReader
         _metadata = metadata;
         _report = report;
         _chunks = new PayloadChunkSource(metadata, new PayloadChunkFileStore(root, limits), limits);
-        _mapWidthGameUnits = metadata.Grid.ChunksX * (double)ChunkLayout.ChunkSpanGameUnits;
-        _mapHeightGameUnits = metadata.Grid.ChunksY * (double)ChunkLayout.ChunkSpanGameUnits;
+        _mapWidthGameUnits = metadata.Grid.MapWidthGameUnits;
+        _mapHeightGameUnits = metadata.Grid.MapHeightGameUnits;
     }
 
     /// <summary>
@@ -266,6 +266,8 @@ public sealed class GeneratedMapPayloadReader : IGeneratedMapPayloadReader
         var sampler = _heightSampler ??= new TerrainChunkHeightSampler(
             _metadata.Grid.ChunksX,
             _metadata.Grid.ChunksY,
+            _metadata.Grid.LatticeWidth,
+            _metadata.Grid.LatticeHeight,
             ResolveTerrainForSampling);
 
         // The height sampler's resolver carries no diagnostic parameters; route the

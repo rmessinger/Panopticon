@@ -214,4 +214,55 @@ public class TerrainChunkHeightSamplerTests
         Assert.True(sampler.TrySample(1280d, 1280d, out var corner));
         Assert.Equal(FeatureMappingTestSupport.SurfaceHeight(128d, 128d), corner);
     }
+
+    [Fact]
+    public void LatticeConstructor_StopsAtTheActualEdgeNotTheChunkPaddedEdge()
+    {
+        // Two chunks wide with an actual 134-point lattice (133 intervals): the east edge at
+        // 1330 game units samples the partial final chunk inclusively; the chunk-padded tail
+        // beyond it fails.
+        var sampler = new TerrainChunkHeightSampler(
+            2,
+            1,
+            134,
+            129,
+            static (cx, cy) => FeatureMappingTestSupport.BuildChunk(cx, cy));
+
+        Assert.True(sampler.TrySample(1330d, 0d, out var eastEdge));
+        Assert.Equal(FeatureMappingTestSupport.SurfaceHeight(133d, 0d), eastEdge);
+
+        Assert.True(sampler.TrySample(1280d, 0d, out var seam));
+        Assert.Equal(FeatureMappingTestSupport.SurfaceHeight(128d, 0d), seam);
+
+        Assert.False(sampler.TrySample(1335d, 0d, out var rejected));
+        Assert.Equal(0d, rejected);
+    }
+
+    [Fact]
+    public void LatticeConstructor_RejectsDimensionsOutsideTheMinimalCoveringRange()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new TerrainChunkHeightSampler(2, 1, 129, 129, static (cx, cy) => FeatureMappingTestSupport.FlatChunk(cx, cy)));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new TerrainChunkHeightSampler(2, 1, 258, 129, static (cx, cy) => FeatureMappingTestSupport.FlatChunk(cx, cy)));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new TerrainChunkHeightSampler(2, 1, 130, 130, static (cx, cy) => FeatureMappingTestSupport.FlatChunk(cx, cy)));
+    }
+
+    [Fact]
+    public void GridConstructorUsesTheGridActualLatticeDimensions()
+    {
+        var grid = FeatureMappingTestSupport.CreateGrid(1, 1);
+        var extended = grid.Extend(5, 0, 0, 0, new GeoDiagnosticBag());
+
+        Assert.NotNull(extended);
+        Assert.Equal(134, extended!.LatticeWidth);
+
+        var sampler = new TerrainChunkHeightSampler(extended, static (cx, cy) => FeatureMappingTestSupport.BuildChunk(cx, cy));
+
+        Assert.True(sampler.TrySample(1330d, 0d, out var eastEdge));
+        Assert.Equal(FeatureMappingTestSupport.SurfaceHeight(133d, 0d), eastEdge);
+
+        Assert.False(sampler.TrySample(1335d, 0d, out _));
+    }
 }

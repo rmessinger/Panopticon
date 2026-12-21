@@ -117,6 +117,55 @@ public class GeoImportCliTests
     }
 
     [Fact]
+    public void Import_ExtendLargeBuildingEdgesFlag_EmitsEdgeDiagnosticsThroughTheRealImporter()
+    {
+        // The fixture has no building candidates, so every edge keeps its original position and
+        // no building line is emitted.
+        using var project = ImportProjectFixture.Create();
+        var output = project.OutputPath("opt-in");
+        using var standardOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        var exitCode = GeoImportCli.Run(
+            ["import", "--manifest", project.ManifestPath, "--out", output, "--extend-large-building-edges"],
+            standardOut,
+            errorOut,
+            CancellationToken.None);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(string.Empty, errorOut.ToString());
+        Assert.Equal(
+            [
+                "Info GEO-EXT-001 Generate Edge extension W: steps=0; meters=0; capped=false.",
+                "Info GEO-EXT-001 Generate Edge extension E: steps=0; meters=0; capped=false.",
+                "Info GEO-EXT-001 Generate Edge extension S: steps=0; meters=0; capped=false.",
+                "Info GEO-EXT-001 Generate Edge extension N: steps=0; meters=0; capped=false.",
+            ],
+            Lines(standardOut).Where(static line => line.Contains("GEO-EXT-", StringComparison.Ordinal)));
+        Assert.DoesNotContain(Lines(standardOut), static line => line.Contains("GEO-EXT-002", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Import_WithoutTheEdgeExtensionFlag_EmitsNoEdgeDiagnosticsAndIsByteStable()
+    {
+        using var project = ImportProjectFixture.Create();
+        var first = project.OutputPath("first");
+        var second = project.OutputPath("second");
+        using var firstOut = new StringWriter();
+        using var secondOut = new StringWriter();
+        using var errorOut = new StringWriter();
+
+        Assert.Equal(0, GeoImportCli.Run(["import", "--manifest", project.ManifestPath, "--out", first], firstOut, errorOut, CancellationToken.None));
+        Assert.Equal(0, GeoImportCli.Run(["import", "--manifest", project.ManifestPath, "--out", second], secondOut, errorOut, CancellationToken.None));
+
+        Assert.DoesNotContain("GEO-EXT-", firstOut.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("GEO-EXT-", secondOut.ToString(), StringComparison.Ordinal);
+        Assert.Equal(
+            File.ReadAllBytes(Path.Combine(first, "payload.json")),
+            File.ReadAllBytes(Path.Combine(second, "payload.json")));
+    }
+
+    [Fact]
     public void Import_ImageryCacheOptionParsesAndReusesChunkFiles()
     {
         using var project = ImportProjectFixture.Create();

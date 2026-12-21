@@ -12,6 +12,7 @@ using Panopticon.Geospatial.Manifest;
 using Panopticon.Geospatial.Payload;
 using Panopticon.Geospatial.Payload.Models;
 using Panopticon.Geospatial.Pipeline;
+using Panopticon.Geospatial.Pipeline.GenerationPlanning;
 using Panopticon.Geospatial.Preview;
 
 namespace Panopticon.Tools.GeoImport;
@@ -80,7 +81,10 @@ public static class GeoImportCli
             var result = GeospatialImporter.Run(
                 options.ManifestPath,
                 options.OutputDirectory,
-                new GeoImportOptions(force: options.Force, imageryCacheDirectory: options.ImageryCacheDirectory),
+                new GeoImportOptions(
+                    force: options.Force,
+                    imageryCacheDirectory: options.ImageryCacheDirectory,
+                    edgeExtension: options.ExtendLargeBuildingEdges ? new EdgeExtensionOptions() : null),
                 cancellationToken);
 
             WriteDiagnostics(result.Diagnostics, standardOut, errorOut);
@@ -841,6 +845,9 @@ public static class GeoImportCli
 
         [Option("imagery-cache", HelpText = "Optional directory for input-keyed encoded imagery chunk caching.")]
         public string? ImageryCacheDirectory { get; set; }
+
+        [Option("extend-large-building-edges", HelpText = "Extends map edges outward so very-large buildings are not cut by the map edge; reports the edge decisions as diagnostics.")]
+        public bool ExtendLargeBuildingEdges { get; set; }
     }
 
     [Verb("report", HelpText = "Prints a summary of one validated payload directory.")]
