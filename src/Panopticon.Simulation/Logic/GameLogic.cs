@@ -321,6 +321,14 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
                 break;
             }
 
+            if (updateModule.IsPureIdleNoOp)
+            {
+                // Same wake frame and heap position as calling Update() and getting UpdateSleepTime.None.
+                updateModule.NextCallFrame = now + UpdateSleepTime.None.FrameSpan;
+                _sleepyUpdates.RequeueDueRoot();
+                continue;
+            }
+
             // Default, if it is disabled.
             var sleepLength = UpdateSleepTime.None;
 
@@ -840,6 +848,18 @@ internal sealed class SleepyUpdateList
 
         index = RebalanceParent(index);
         RebalanceChild(index);
+    }
+
+    /// <summary>
+    /// Re-sifts the root after its wake frame moved later. Equivalent to <see cref="Rebalance"/>(0):
+    /// the root has no parent, and a later key cannot move it up.
+    /// </summary>
+    public void RequeueDueRoot()
+    {
+        DebugUtility.AssertCrash(_count > 0, "Bad sleepy index");
+
+        _keys[0] = _moduleBySlot[_slots[0]].Priority;
+        RebalanceChild(0);
     }
 
     private int RebalanceParent(int index)
