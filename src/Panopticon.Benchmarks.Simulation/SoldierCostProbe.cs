@@ -18,10 +18,8 @@ using Panopticon.Recording;
 namespace Panopticon.Benchmarks.Simulation;
 
 using AttackMoveAccessors = (
-    Action<AIUpdate> AcquireAttackMoveTarget,
-    Func<AIUpdate, GameObject, bool> IsAttackMoveCandidate,
-    FieldInfo IsAttackPath,
-    FieldInfo NextAttackMoveSearchFrame);
+    Action<AIUpdate, Weapon, float> SearchAttackMoveTarget,
+    Func<AIUpdate, GameObject, bool> IsAttackMoveCandidate);
 
 using ProbeCounters = (long AllocatedBytes, int Gen0, int Gen1, int Gen2, double PauseMs);
 
@@ -932,12 +930,12 @@ public static class SoldierCostProbe
             weapon?.SetTarget(null);
         }
 
-        accessors.IsAttackPath.SetValue(ai, true);
-        accessors.NextAttackMoveSearchFrame.SetValue(ai, 0u);
+        // Always the full weapon range, matching CountCandidates; the natural near/full mixture
+        // is exercised by measured frames, not by this seam.
+        var current = unit.CurrentWeapon!;
         var start = Stopwatch.GetTimestamp();
-        accessors.AcquireAttackMoveTarget(ai);
+        accessors.SearchAttackMoveTarget(ai, current, current.Template.AttackRange);
         var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        accessors.IsAttackPath.SetValue(ai, false);
 
         var hit = unit.ActiveWeaponSet.Weapons.Any(w => w is not null && w.HasValidTarget);
         return (elapsedMs, hit);
@@ -974,11 +972,10 @@ public static class SoldierCostProbe
         }
 
         var accessors = (
-            (Action<AIUpdate>)FindMethod(aiType, "AcquireAttackMoveTarget").CreateDelegate(typeof(Action<AIUpdate>)),
+            (Action<AIUpdate, Weapon, float>)FindMethod(aiType, "SearchAttackMoveTarget")
+                .CreateDelegate(typeof(Action<AIUpdate, Weapon, float>)),
             (Func<AIUpdate, GameObject, bool>)FindMethod(aiType, "IsAttackMoveCandidate")
-                .CreateDelegate(typeof(Func<AIUpdate, GameObject, bool>)),
-            FindField(aiType, "_isAttackPath"),
-            FindField(aiType, "_nextAttackMoveSearchFrame"));
+                .CreateDelegate(typeof(Func<AIUpdate, GameObject, bool>)));
         AccessorCache[aiType] = accessors;
         return accessors;
     }
@@ -997,22 +994,6 @@ public static class SoldierCostProbe
         }
 
         throw new InvalidOperationException($"AI update type {type.FullName} has no method '{name}'.");
-    }
-
-    private static FieldInfo FindField(Type type, string name)
-    {
-        for (var current = type; current is not null; current = current.BaseType)
-        {
-            var field = current.GetField(
-                name,
-                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly);
-            if (field is not null)
-            {
-                return field;
-            }
-        }
-
-        throw new InvalidOperationException($"AI update type {type.FullName} has no field '{name}'.");
     }
 
     private static ProbeCounters Capture()
