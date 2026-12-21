@@ -2,11 +2,11 @@
   // WI-M5-02 battle profile: both sides spawn their M3 roster manifests (mass-battle-rosters.json)
   // instead of shared capacity blocks. Ground entries walk the deployment zone in manifest order;
   // aircraft park at the side's airfields. Anchors: AmericaAirfield parks 4 aircraft (NumRows 2 x
-  // NumCols 2), footprint BOX 224 x 148 rotated 90 degrees by the side facing; side A needs 25
+  // NumCols 2), footprint BOX 68.28 x 45.11 (legacy feet INI value 224 x 148) rotated 90 degrees by the side facing; side A needs 25
   // airfields for 100 Raptors; side B needs 38 for 150 aircraft. Both zones carry the same
   // 2-row 38-anchor grid (WI-M5-07): side swaps field either roster from either zone, so each
-  // zone must host the larger air fleet; side A's second row (y=290) overhangs its zone edge
-  // by 32 units of footprint, anchor points stay outside the zone. Zones widen the M0 rectangles in x (2200 -> 3800, symmetric on both
+  // zone must host the larger air fleet; side A's second row (y=88.39) overhangs its zone edge
+  // by 9.75 m of footprint, anchor points stay outside the zone. Zones widen the M0 rectangles in x (670.56 -> 1158.24 m, symmetric on both
   // sides): the manifest's vehicle-heavy mix needs more ground than the probe roster the M0 zone
   // was sized for; the full-scale spawn measured 900/900 and 850/850 ground units placed. The
   // contentImport block carries the shared EE2 policy; its row keys are collected from the
@@ -80,181 +80,181 @@
     "side": "FactionAmerica",
     "color": "409FFF",
     "zone": {
-      "x": 1100,
-      "y": 370,
-      "width": 3800,
-      "height": 1400
+      "x": 335.28,
+      "y": 112.78,
+      "width": 1158.24,
+      "height": 426.72
     },
     "facingDegrees": 90,
     "roster": "generals-led",
     "airfieldDefinition": "AmericaAirfield",
-    "airfieldAnchors": [{"x":380,"y":90},{"x":680,"y":90},{"x":980,"y":90},{"x":1280,"y":90},{"x":1580,"y":90},{"x":1880,"y":90},{"x":2180,"y":90},{"x":2480,"y":90},{"x":2780,"y":90},{"x":3080,"y":90},{"x":3380,"y":90},{"x":3680,"y":90},{"x":3980,"y":90},{"x":4280,"y":90},{"x":4580,"y":90},{"x":4880,"y":90},{"x":5180,"y":90},{"x":5480,"y":90},{"x":5780,"y":90},{"x":380,"y":290},{"x":680,"y":290},{"x":980,"y":290},{"x":1280,"y":290},{"x":1580,"y":290},{"x":1880,"y":290},{"x":2180,"y":290},{"x":2480,"y":290},{"x":2780,"y":290},{"x":3080,"y":290},{"x":3380,"y":290},{"x":3680,"y":290},{"x":3980,"y":290},{"x":4280,"y":290},{"x":4580,"y":290},{"x":4880,"y":290},{"x":5180,"y":290},{"x":5480,"y":290},{"x":5780,"y":290}]
+    "airfieldAnchors": [{"x":115.82,"y":27.43},{"x":207.26,"y":27.43},{"x":298.7,"y":27.43},{"x":390.14,"y":27.43},{"x":481.58,"y":27.43},{"x":573.02,"y":27.43},{"x":664.46,"y":27.43},{"x":755.9,"y":27.43},{"x":847.34,"y":27.43},{"x":938.78,"y":27.43},{"x":1030.22,"y":27.43},{"x":1121.66,"y":27.43},{"x":1213.1,"y":27.43},{"x":1304.54,"y":27.43},{"x":1395.98,"y":27.43},{"x":1487.42,"y":27.43},{"x":1578.86,"y":27.43},{"x":1670.3,"y":27.43},{"x":1761.74,"y":27.43},{"x":115.82,"y":88.39},{"x":207.26,"y":88.39},{"x":298.7,"y":88.39},{"x":390.14,"y":88.39},{"x":481.58,"y":88.39},{"x":573.02,"y":88.39},{"x":664.46,"y":88.39},{"x":755.9,"y":88.39},{"x":847.34,"y":88.39},{"x":938.78,"y":88.39},{"x":1030.22,"y":88.39},{"x":1121.66,"y":88.39},{"x":1213.1,"y":88.39},{"x":1304.54,"y":88.39},{"x":1395.98,"y":88.39},{"x":1487.42,"y":88.39},{"x":1578.86,"y":88.39},{"x":1670.3,"y":88.39},{"x":1761.74,"y":88.39}]
   },
     {
     "id": "sideB",
     "side": "FactionAmerica",
     "color": "FF5040",
     "zone": {
-      "x": 1100,
-      "y": 2250,
-      "width": 3800,
-      "height": 1400
+      "x": 335.28,
+      "y": 685.8,
+      "width": 1158.24,
+      "height": 426.72
     },
     "facingDegrees": -90,
     "roster": "ee2-led",
     "airfieldDefinition": "AmericaAirfield",
     "airfieldAnchors": [
       {
-        "x": 380,
-        "y": 3760
+        "x": 115.82,
+        "y": 1146.05
       },
       {
-        "x": 680,
-        "y": 3760
+        "x": 207.26,
+        "y": 1146.05
       },
       {
-        "x": 980,
-        "y": 3760
+        "x": 298.7,
+        "y": 1146.05
       },
       {
-        "x": 1280,
-        "y": 3760
+        "x": 390.14,
+        "y": 1146.05
       },
       {
-        "x": 1580,
-        "y": 3760
+        "x": 481.58,
+        "y": 1146.05
       },
       {
-        "x": 1880,
-        "y": 3760
+        "x": 573.02,
+        "y": 1146.05
       },
       {
-        "x": 2180,
-        "y": 3760
+        "x": 664.46,
+        "y": 1146.05
       },
       {
-        "x": 2480,
-        "y": 3760
+        "x": 755.9,
+        "y": 1146.05
       },
       {
-        "x": 2780,
-        "y": 3760
+        "x": 847.34,
+        "y": 1146.05
       },
       {
-        "x": 3080,
-        "y": 3760
+        "x": 938.78,
+        "y": 1146.05
       },
       {
-        "x": 3380,
-        "y": 3760
+        "x": 1030.22,
+        "y": 1146.05
       },
       {
-        "x": 3680,
-        "y": 3760
+        "x": 1121.66,
+        "y": 1146.05
       },
       {
-        "x": 3980,
-        "y": 3760
+        "x": 1213.1,
+        "y": 1146.05
       },
       {
-        "x": 4280,
-        "y": 3760
+        "x": 1304.54,
+        "y": 1146.05
       },
       {
-        "x": 4580,
-        "y": 3760
+        "x": 1395.98,
+        "y": 1146.05
       },
       {
-        "x": 4880,
-        "y": 3760
+        "x": 1487.42,
+        "y": 1146.05
       },
       {
-        "x": 5180,
-        "y": 3760
+        "x": 1578.86,
+        "y": 1146.05
       },
       {
-        "x": 5480,
-        "y": 3760
+        "x": 1670.3,
+        "y": 1146.05
       },
       {
-        "x": 5780,
-        "y": 3760
+        "x": 1761.74,
+        "y": 1146.05
       },
       {
-        "x": 380,
-        "y": 4050
+        "x": 115.82,
+        "y": 1234.44
       },
       {
-        "x": 680,
-        "y": 4050
+        "x": 207.26,
+        "y": 1234.44
       },
       {
-        "x": 980,
-        "y": 4050
+        "x": 298.7,
+        "y": 1234.44
       },
       {
-        "x": 1280,
-        "y": 4050
+        "x": 390.14,
+        "y": 1234.44
       },
       {
-        "x": 1580,
-        "y": 4050
+        "x": 481.58,
+        "y": 1234.44
       },
       {
-        "x": 1880,
-        "y": 4050
+        "x": 573.02,
+        "y": 1234.44
       },
       {
-        "x": 2180,
-        "y": 4050
+        "x": 664.46,
+        "y": 1234.44
       },
       {
-        "x": 2480,
-        "y": 4050
+        "x": 755.9,
+        "y": 1234.44
       },
       {
-        "x": 2780,
-        "y": 4050
+        "x": 847.34,
+        "y": 1234.44
       },
       {
-        "x": 3080,
-        "y": 4050
+        "x": 938.78,
+        "y": 1234.44
       },
       {
-        "x": 3380,
-        "y": 4050
+        "x": 1030.22,
+        "y": 1234.44
       },
       {
-        "x": 3680,
-        "y": 4050
+        "x": 1121.66,
+        "y": 1234.44
       },
       {
-        "x": 3980,
-        "y": 4050
+        "x": 1213.1,
+        "y": 1234.44
       },
       {
-        "x": 4280,
-        "y": 4050
+        "x": 1304.54,
+        "y": 1234.44
       },
       {
-        "x": 4580,
-        "y": 4050
+        "x": 1395.98,
+        "y": 1234.44
       },
       {
-        "x": 4880,
-        "y": 4050
+        "x": 1487.42,
+        "y": 1234.44
       },
       {
-        "x": 5180,
-        "y": 4050
+        "x": 1578.86,
+        "y": 1234.44
       },
       {
-        "x": 5480,
-        "y": 4050
+        "x": 1670.3,
+        "y": 1234.44
       },
       {
-        "x": 5780,
-        "y": 4050
+        "x": 1761.74,
+        "y": 1234.44
       }
     ]
   }
