@@ -512,8 +512,32 @@ membership after a pass, and the persisted wake across save and load.
 
 ### 160,000 soldiers
 
-Not run at `acbda46cd`. The probe's memory guard requires 57 GiB of `MemAvailable` (17 GiB plus 0.25 MiB per
-soldier); the host had 43 to 49 GiB during this session because the `/tmp` tmpfs holds about 47 GB of other
-sessions' artifacts. `~/log/wp1237/run-160k.sh` runs the final build and the baseline once each once memory is
-available. The last 160,000-soldier figures are those of the W3a final build: mean 1,200 ms, 90 days projected
-(extrapolated).
+One run per build, Method conditions, pinned to P-cores 2 to 7, scans off (`k160-*.json`, `k160-load.txt`).
+Host load average before and after each run: 5.3 and 9.5 for the new build, 9.5 and 8.5 for the baseline, so
+the baseline ran under more background work. The baseline frames outside its pass cost 213 to 262 ms and the
+lowest new-build frames 208 to 227 ms, which bounds the effect of that difference.
+
+| Build | Mean ms | Median ms | Max frame ms | Min frame ms | Peak RSS GiB | Alloc MiB per frame | GC gen0/gen1/gen2 |
+|---|---|---|---|---|---|---|---|
+| baseline `ea4395760` | 984.1783 | 224.9461 | 22993.0878 | 213.1064 | 29.67 | 1.387 | 3/1/0 |
+| `acbda46cd` | 753.1035 | 582.7606 | 1906.2827 | 208.0556 | 29.67 | 1.379 | 3/1/0 |
+
+The baseline spends 23.0 s on its single pass frame in the window. The new build spreads the passes over the
+window with frames of 208 to 1906 ms: mean 23% lower, maximum frame 92% lower. Retained heap is about 56,670
+bytes per soldier in both builds.
+
+Projection at 6.48 million frames, extrapolated from the 30-frame stationary mean; combat cost is not included.
+Budget: 14 days per seed, 186.67 ms per frame.
+
+| Soldiers | Build | Mean ms per frame | Days per seed | Against budget |
+|---|---|---|---|---|
+| 40,000 | baseline | 75.1147 | 5.63 | within |
+| 40,000 | `acbda46cd` | 68.6367 | 5.15 | within |
+| 160,000 | baseline | 984.1783 | 73.81 | 5.3 times over |
+| 160,000 | `acbda46cd` | 753.1035 | 56.48 | 4.0 times over |
+
+Remaining gap for #883: at 160,000 soldiers the mean must fall by another 566 ms per frame. The baseline
+frames outside its pass already cost about 225 ms, above the budget, and the amortized horde pass cost of the
+new build is about 530 ms per frame. Closing the gap needs a lower per-frame cost outside `HordeUpdate` and a
+several-fold reduction of the horde pass cost, which grows with crowd density: one check costs about 285
+microseconds at this density against 33 microseconds at 40,000 soldiers.
