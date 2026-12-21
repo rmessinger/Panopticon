@@ -778,13 +778,17 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
     public void UpdateColliders()
     {
+        // The quadtree locates entries by their current bounds, so the entry must be removed before
+        // the colliders move. Re-inserting afterwards indexes the new bounds.
+        _gameEngine.Quadtree.Remove(this);
+
         RoughCollider.Update(Transform);
         foreach (var collider in Colliders)
         {
             collider.Update(Transform);
         }
 
-        _gameEngine.Quadtree.Update(this);
+        _gameEngine.Quadtree.Insert(this);
     }
 
     internal void LogicTick(in TimeInterval time)
