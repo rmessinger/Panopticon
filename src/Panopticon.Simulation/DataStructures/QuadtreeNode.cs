@@ -147,8 +147,15 @@ public class QuadtreeNode<T> where T : class, ICollidable
             }
         }
 
-        if (collider.Intersects(item.RoughCollider))
+        var rough = item.RoughCollider;
+        if (collider.Intersects(rough))
         {
+            // With the default (false) flag, the test below would repeat the rough test on the same instance.
+            if (!twoDimensional && IsSoleCollider(item, rough))
+            {
+                return true;
+            }
+
             foreach (var c in item.Colliders)
             {
                 if (collider.Intersects(c, twoDimensional))
@@ -159,6 +166,12 @@ public class QuadtreeNode<T> where T : class, ICollidable
         }
 
         return false;
+    }
+
+    private static bool IsSoleCollider(T item, Collider rough)
+    {
+        var colliders = item.Colliders;
+        return colliders.Count == 1 && ReferenceEquals(colliders[0], rough);
     }
 
     // Stack slots for FindInto. Stackalloc cannot hold object references, so the frames live in an inline array local.
