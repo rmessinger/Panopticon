@@ -406,12 +406,7 @@ public static class SoldierCostProbe
                 return;
             }
 
-            var enabled = 0;
-            foreach (var unit in units)
-            {
-                unit.AIUpdate.ConfigureAttackMove(true);
-                enabled++;
-            }
+            var enabled = game.GameLogic.AttackMoveSquadRegistry.ConfigureAttackMoveSquads(units, game.GameLogic.CurrentFrame.Value);
 
             attackMoveFired = e.Frame;
             Line($"attack-move frame={e.Frame} units={enabled}");
