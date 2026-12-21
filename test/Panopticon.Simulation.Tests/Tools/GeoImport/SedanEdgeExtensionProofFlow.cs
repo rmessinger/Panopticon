@@ -53,6 +53,10 @@ internal static partial class SedanEdgeStructuresProofFlow
         @"Edge extension building '([^']+)': areaSquareMeters=([0-9.]+); originalCut=(true|false); finalCut=(true|false); decision=(captured|clipped)\.",
         RegexOptions.CultureInvariant);
 
+    private static readonly Regex ExtensionOutsideDroppedLine = new(
+        @"GEO-FEA-001 [A-Za-z]+ Feature '([^']+)' lies entirely outside the map rectangle and was dropped\.",
+        RegexOptions.CultureInvariant);
+
     private static readonly Regex ExtensionRetainedLine = new(
         @"diagnostic: GEO-PKG-048: Retained clipped building '([^']+)': (\d+) of (\d+) part\(s\)",
         RegexOptions.CultureInvariant);
@@ -112,25 +116,45 @@ internal static partial class SedanEdgeStructuresProofFlow
         var uncutRetained = ExtensionUncutRetainedParts(after.Payload);
         Assert.Equal(0, uncutRetained);
 
-        var captured = 0;
-        var clipped = 0;
+        // A captured candidate that the import dropped as entirely outside the map is not packaged. It is valid
+        // only with the exact GEO-FEA-001 entirely-outside diagnostic and no cut on either side.
+        var droppedOutside = ExtensionParseOutsideDropped(after.ImportOutput);
+        var outsideDropped = new List<string>();
+        var capturedPackaged = 0;
+        var clippedPackaged = 0;
         foreach (var entry in planBuildings)
         {
             var inAfter = afterBuildings.ContainsKey(entry.Id);
             if (entry.Decision == "captured")
             {
-                Assert.True(inAfter, $"Captured building {entry.Id} is missing from the after package.");
                 Assert.False(omittedIds.Contains(entry.Id), $"Captured building {entry.Id} is omitted by GEO-PKG-046.");
-                captured++;
+                if (inAfter)
+                {
+                    capturedPackaged++;
+                    continue;
+                }
+
+                Assert.False(entry.OriginalCut, $"Captured building {entry.Id} is missing from the after package and was originally cut.");
+                Assert.False(entry.FinalCut, $"Captured building {entry.Id} is missing from the after package and is finally cut.");
+                Assert.True(
+                    droppedOutside.Any(bare => entry.Id.EndsWith("/" + bare, StringComparison.Ordinal)),
+                    $"Captured building {entry.Id} is missing from the after package without a GEO-FEA-001 entirely-outside diagnostic.");
+                outsideDropped.Add(entry.Id);
             }
             else
             {
                 Assert.True(inAfter, $"Clipped building {entry.Id} is missing from the after package.");
                 Assert.Contains(entry.Id, retainedIds);
                 Assert.Contains(entry.Id, retainedParts);
-                clipped++;
+                clippedPackaged++;
             }
         }
+
+        var planCaptured = planBuildings.Count(entry => entry.Decision == "captured");
+        var planClipped = planBuildings.Count(entry => entry.Decision == "clipped");
+        var unmatchedOutside = droppedOutside
+            .Where(bare => !planBuildings.Any(entry => entry.Id.EndsWith("/" + bare, StringComparison.Ordinal)))
+            .ToArray();
 
         var planIds = planBuildings.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
         Assert.All(retainedIds, id => Assert.Contains(id, planIds));
@@ -190,15 +214,22 @@ internal static partial class SedanEdgeStructuresProofFlow
                 originalCut = entry.OriginalCut,
                 finalCut = entry.FinalCut,
                 decision = entry.Decision,
+                packaged = afterBuildings.ContainsKey(entry.Id),
+                outsideDropped = outsideDropped.Contains(entry.Id),
             }),
             counts = new
             {
-                captured,
-                clipped,
+                planCandidates = planBuildings.Count,
+                planCaptured,
+                planClipped,
+                capturedPackaged,
+                clippedPackaged,
+                outsideDropped = outsideDropped.Count,
                 omittedSmall = omittedOutsidePlan.Length,
                 beforeBuildings = beforeBuildings.Count,
                 afterBuildings = afterBuildings.Count,
             },
+            outsideDropped,
             omittedOutsidePlan,
             retainedClipped = retainedIds.Order(StringComparer.Ordinal).ToArray(),
             grid = new
@@ -228,6 +259,8 @@ internal static partial class SedanEdgeStructuresProofFlow
             {
                 edgeLines = edges.Count,
                 buildingLines = planBuildings.Count,
+                outsideDroppedLines = droppedOutside.Count,
+                unmatchedOutsideDiagnostics = unmatchedOutside,
                 omittedBuildingLines = census.Buildings.Length,
             },
         });
@@ -338,6 +371,16 @@ internal static partial class SedanEdgeStructuresProofFlow
 
         return buildings;
     }
+
+    /// <summary>
+    /// Bare feature IDs of the exact GEO-FEA-001 entirely-outside diagnostic. Other GEO-FEA-001 wording is
+    /// not matched, so unrelated feature diagnostics cannot excuse a missing candidate.
+    /// </summary>
+    private static List<string> ExtensionParseOutsideDropped(string importOutput) =>
+        ExtensionOutsideDroppedLine.Matches(importOutput)
+            .Select(match => match.Groups[1].Value)
+            .Order(StringComparer.Ordinal)
+            .ToList();
 
     /// <summary>Keys of payload features flagged both edgeCut and retainClipped.</summary>
     private static HashSet<string> ExtensionRetainedPartKeys(string payloadDirectory)
