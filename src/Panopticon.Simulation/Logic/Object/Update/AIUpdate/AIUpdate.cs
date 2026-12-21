@@ -41,6 +41,16 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
     /// <summary>Fallback full-range scans run on frames congruent to the ObjectId phase modulo this interval.</summary>
     internal const uint AttackMoveFarIntervalFrames = 60;
 
+    /// <summary>Reaction time of an attack-moving unit: an awareness-triggered full scan waits ObjectId modulo this many frames after the stimulus, so a formation returning fire spreads its scans and shots over time (OP #1235).</summary>
+    internal const uint AttackMoveReactionFrames = 10;
+
+    private const uint NoAttackMoveReaction = uint.MaxValue;
+
+    /// <summary>Earliest frame of a pending awareness scan; NoAttackMoveReaction when none is pending.</summary>
+    private uint _attackMoveReactionFrame = NoAttackMoveReaction;
+
+    private uint AttackMoveReactionOffset => (uint)(GameObject.Id.Index % AttackMoveReactionFrames);
+
     /// <summary>Radius of the scan run on the frame an attack-move order is received.</summary>
     internal const float AttackMoveNearRange = 300f;
     private readonly Predicate<GameObject> _attackMoveCandidateFilter;
@@ -373,8 +383,10 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
             weapon.SetTarget(null);
         }
 
+        // A unit holding a target has no pending reaction, so losing it later starts a fresh reaction time.
         if (weapon.HasValidTarget)
         {
+            _attackMoveReactionFrame = NoAttackMoveReaction;
             return;
         }
 
@@ -384,6 +396,7 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         }
 
         // At most one scan per call: the order's near scan, then an awareness hit, then the phase fallback.
+        var frame = GameEngine.GameLogic.CurrentFrame.Value;
         var scans = AttackMoveScans;
         if (_attackMoveCommandScanPending)
         {
@@ -395,12 +408,25 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
 
         if (IsEnemyInAwareness(weapon))
         {
+            if (_attackMoveReactionFrame == NoAttackMoveReaction)
+            {
+                _attackMoveReactionFrame = frame + AttackMoveReactionOffset;
+            }
+
+            // Inside the reaction time. The phase fallback is not needed while a reaction is pending.
+            if (frame < _attackMoveReactionFrame)
+            {
+                return;
+            }
+
             SearchAttackMoveTarget(weapon, weapon.Template.AttackRange);
             AttackMoveScans = (scans.Command, scans.Awareness + 1, scans.Fallback);
+            // A scan that found nothing waits another reaction time before trying again.
+            _attackMoveReactionFrame = frame + AttackMoveReactionOffset;
             return;
         }
 
-        var frame = GameEngine.GameLogic.CurrentFrame.Value;
+        _attackMoveReactionFrame = NoAttackMoveReaction;
         if (frame % AttackMoveFarIntervalFrames == GameObject.Id.Index % AttackMoveFarIntervalFrames)
         {
             SearchAttackMoveTarget(weapon, weapon.Template.AttackRange);
@@ -722,7 +748,7 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
 
     internal override void Load(StatePersister reader)
     {
-        reader.PersistVersion(4);
+        var version = reader.PersistVersion(5);
 
         reader.BeginObject("Base");
         base.Load(reader);
@@ -850,6 +876,11 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         reader.PersistEnum(ref _attitude);
         reader.PersistLogicFrame(ref _nextMoodCheckTime);
         reader.PersistObjectId(ref _crateCreated);
+        // Version 5 adds the pending awareness reaction frame; older checkpoints keep none pending.
+        if (version >= 5)
+        {
+            reader.PersistUInt32(ref _attackMoveReactionFrame);
+        }
     }
 
     private enum LocomotorGoalType
