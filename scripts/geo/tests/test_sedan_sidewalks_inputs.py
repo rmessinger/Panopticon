@@ -612,5 +612,152 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+ROAD_HALF = TEMPLATE_WIDTH_UNITS[PAVED_TEMPLATE] / 2 * METERS_PER_GAME_UNIT
+GOLDEN_UNEXTENDED_DIGEST = "417eedeccdff903a98e9fef89088b8e7f61afcb56d3d5c6129815e3a5ee69bd0"
+
+
+def derive_all_digest(**options):
+    roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]]), road("W", [[30, 60], [90, 60]])]
+    tagged = [OsmLine(1, "E", "both", line([[-50, 0], [50, 0]])),
+              OsmLine(2, "N", "left", line([[0, -50], [0, 50]])),
+              OsmLine(3, "W", "no", line([[30, 60], [90, 60]]))]
+    buildings = [rect(-5, 5, 5, 20)]
+    ctx = SideContext.build(tagged, [], buildings)
+    blockers = blockers_for(roads=roads, buildings=buildings, water=[rect(20, -5, 30, 10)],
+                            bridges=[line([[-20, -20], [-20, 20]])], paved=[rect(40, -5, 45, 10)])
+    with mock.patch.object(module, "MAP_RECTANGLE", (-1e9, -1e9, 1e9, 1e9)):
+        records, polylines, total = module.derive_all(roads, ctx, blockers, **options)
+    payload = json.dumps({"records": records, "total": total,
+                          "polylines": [{**p, "points": p["points"].tolist()} for p in polylines]}, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def ledger_parts(accounting):
+    clipped = sum(accounting["clipped"][name]["lengthMeters"]
+                  for name in ("building", "water", "bridgeDeck", "pavedArea", "mapExtent"))
+    return (accounting["emitted"]["lengthMeters"] + accounting["trimmedCrossings"]["lengthMeters"]
+            + clipped + accounting["droppedShort"]["lengthMeters"])
+
+
+class ExtensionTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(module, "MAP_RECTANGLE", (-1e9, -1e9, 1e9, 1e9))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def derive(self, points, side="left", extend=True, **fixtures):
+        blockers = blockers_for(**fixtures)
+        stops = blockers_for(delta=-SIDEWALK_HALF, **fixtures) if extend else None
+        return derive_side(line(points), side, blockers, extend_blockers=stops)
+
+    def assert_extended_ledger(self, accounting, tolerance=1e-6):
+        extended = accounting.get("extended", {}).get("lengthMeters", 0.0)
+        self.assertLessEqual(abs(accounting["candidates"]["lengthMeters"] + extended - ledger_parts(accounting)),
+                             tolerance)
+
+    def test_crossing_road_end_extends_to_the_reduced_corridor(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads)
+        reduced = CORRIDOR - SIDEWALK_HALF
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(reduced, abs(pieces[0][-1, 0]), delta=1e-6)
+        self.assertAlmostEqual(reduced, abs(pieces[1][0, 0]), delta=1e-6)
+        # The reduced stop set sits one trim tolerance inside the road half width.
+        self.assertAlmostEqual(module.TRIM_TOLERANCE_M, ROAD_HALF - reduced, places=6)
+        self.assertAlmostEqual(-50, pieces[0][0, 0], places=9)
+        self.assertAlmostEqual(50, pieces[1][-1, 0], places=9)
+        self.assertEqual(2, accounting["extended"]["ends"])
+        self.assertAlmostEqual(2 * SIDEWALK_HALF, accounting["extended"]["lengthMeters"], places=6)
+        self.assertEqual(1, accounting["trimmedCrossings"]["cuts"])
+        self.assert_extended_ledger(accounting)
+        module.check_ledger(accounting)
+
+    def test_building_end_extends_to_the_wall(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, buildings=[rect(-5, 5, 5, 20)])
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(5 + module.CLIP_MARGIN_M, abs(pieces[0][-1, 0]), delta=1e-6)
+        self.assertNotAlmostEqual(5 + SIDEWALK_HALF + 0.05, abs(pieces[0][-1, 0]), places=3)
+        self.assert_extended_ledger(accounting)
+
+    def test_parallel_run_beside_a_building_is_not_extended(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, buildings=[rect(-100, 7.9, 100, 20)])
+        self.assertEqual(1, len(pieces))
+        self.assertAlmostEqual(-50, pieces[0][0, 0], places=9)
+        self.assertAlmostEqual(50, pieces[0][-1, 0], places=9)
+        self.assertEqual(0, accounting["extended"]["ends"])
+        self.assertEqual(0.0, accounting["extended"]["lengthMeters"])
+
+    def test_water_end_reaches_the_shore(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, water=[rect(-5, -5, 5, 10)])
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=1e-6)
+        self.assertAlmostEqual(5, abs(pieces[1][0, 0]), delta=1e-6)
+        self.assert_extended_ledger(accounting)
+
+    def test_paved_area_end_reaches_the_polygon_edge(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, paved=[rect(-5, -5, 5, 10)])
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=1e-6)
+        self.assert_extended_ledger(accounting)
+
+    def test_bridge_deck_end_reaches_the_reduced_deck_corridor(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, bridges=[line([[0, -20], [0, 20]])])
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(CORRIDOR - SIDEWALK_HALF, abs(pieces[0][-1, 0]), delta=1e-6)
+        self.assert_extended_ledger(accounting)
+
+    def test_map_rectangle_end_is_not_extended(self):
+        roads = [road("E", [[X0 + 1100, Y0 + 500], [X0 + 1200, Y0 + 500]])]
+        with mock.patch.object(module, "MAP_RECTANGLE", MAP_RECTANGLE):
+            blockers = blockers_for(roads=roads)
+            stops = blockers_for(roads=roads, delta=-SIDEWALK_HALF)
+            pieces, accounting = derive_side(line([[X0 + 1100, Y0 + 500], [X0 + 1200, Y0 + 500]]), "left",
+                                             blockers, extend_blockers=stops)
+        self.assertEqual(1, len(pieces))
+        self.assertAlmostEqual(MAP_RECTANGLE[2], pieces[0][-1, 0], delta=1e-9)
+        self.assertEqual(0, accounting["extended"]["ends"])
+
+    def test_extension_off_keeps_the_accounting_shape_and_ledger(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], extend=False, roads=roads)
+        self.assertNotIn("extended", accounting)
+        self.assertEqual({"candidates", "trimmedCrossings", "clipped", "droppedShort", "emitted"},
+                         set(module.empty_accounting()))
+        self.assertEqual({"ends": 0, "lengthMeters": 0.0}, module.empty_accounting(extend=True)["extended"])
+        self.assertAlmostEqual(CORRIDOR, abs(pieces[0][-1, 0]), places=6)
+        module.check_ledger(accounting)
+
+    def test_probe_past_the_maximum_extends_only_the_maximum(self):
+        self.assertAlmostEqual(2 * SIDEWALK_HALF, module.MAX_EXTENSION_M, places=12)
+        grown, ends, added = module.extend_blocked_ends(line([[0, 0], [10, 0]]), BlockerIndex([]), False, True)
+        self.assertEqual(1, ends)
+        self.assertAlmostEqual(2 * SIDEWALK_HALF, added, places=9)
+        self.assertAlmostEqual(10 + 2 * SIDEWALK_HALF, grown[-1, 0], places=9)
+        grown, ends, added = module.extend_blocked_ends(line([[0, 0], [10, 0]]), BlockerIndex([]), True, False)
+        self.assertAlmostEqual(-2 * SIDEWALK_HALF, grown[0, 0], places=9)
+        self.assertAlmostEqual(2 * SIDEWALK_HALF, added, places=9)
+
+    def test_derive_all_with_extension_reports_extended_totals(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        tagged = [OsmLine(1, "E", "both", line([[-50, 0], [50, 0]]))]
+        ctx = SideContext.build(tagged, [], [])
+        blockers = blockers_for(roads=roads)
+        stops = blockers_for(roads=roads, delta=-SIDEWALK_HALF)
+        _, polylines, total = module.derive_all(roads, ctx, blockers, extend_blockers=stops)
+        self.assertEqual(4, len(polylines))
+        self.assertEqual(4, total["extended"]["ends"])
+        self.assertAlmostEqual(4 * SIDEWALK_HALF, total["extended"]["lengthMeters"], places=6)
+        module.check_ledger(total)
+        self.assert_extended_ledger(total)
+
+    def test_derive_all_without_extension_matches_the_unextended_output(self):
+        self.assertEqual(GOLDEN_UNEXTENDED_DIGEST, derive_all_digest(extend_blockers=None))
+
+
 if __name__ == "__main__":
     unittest.main()
