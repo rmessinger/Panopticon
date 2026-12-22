@@ -1222,8 +1222,7 @@ class SidewalkStageTests(SidewalkStageBase):
                                      row["points"][end][1] - before[end][1]))
                 if gap > 1e-3:
                     moved += 1
-                    self.assertAlmostEqual(sidewalks.SIDEWALK_HALF_METERS, gap, delta=1e-3,
-                                           msg=row["id"])
+                    self.assertTrue(sidewalks.MIN_EXTENSION_M <= gap <= sidewalks.MAX_EXTENSION_M, msg=row["id"])
         self.assertEqual(extended["counts"]["extended"]["ends"], moved)
 
 

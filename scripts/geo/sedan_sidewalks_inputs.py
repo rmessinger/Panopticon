@@ -116,6 +116,9 @@ CLIP_MARGIN_M = 0.05
 SIDES = ("left", "right")
 OFFSET_METERS = (TEMPLATE_WIDTH_UNITS[PAVED_TEMPLATE] + TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE]) / 2 * METERS_PER_GAME_UNIT
 SIDEWALK_HALF_METERS = TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE] / 2 * METERS_PER_GAME_UNIT
+# Drawn sidewalk ribbon half width (texture-scaled); the extension corner probes track it.
+SIDEWALK_RIBBON_HALF_METERS = TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE] * TEMPLATE_WIDTH_IN_TEXTURE[SIDEWALK_TEMPLATE] \
+    / 2 * METERS_PER_GAME_UNIT
 # The import clips features to this chunk-rounded map rectangle anchored at the AOI south-west
 # corner; the inset keeps boundary points inside after the WGS84 round trip.
 MAP_CHUNKS = 3
@@ -135,8 +138,6 @@ RUN_JOIN_TOLERANCE_M = 1e-6
 MAX_EXTENSION_M = 2 * SIDEWALK_HALF_METERS
 MIN_EXTENSION_M = 1e-3
 EXTENSION_STOP_BACKOFF_M = 1e-4
-# Lateral offset of the two ribbon-corner probes: exact corner tracking, so each probe runs along its corner.
-RIBBON_TRACK_M = 1.0 * SIDEWALK_HALF_METERS
 ORIGIN_TOLERANCE_M = 1e-6
 ACCOUNTING_DIGITS = 9
 SIDE_SOURCES = ("osm-sidewalk-tag", "osm-footway-line", "rule")
@@ -424,6 +425,32 @@ def build_blockers(roads, buildings, water, bridges, paved, delta: float = 0.0) 
             "pavedArea": BlockerIndex(paved_polygons)}
 
 
+def drawn_half_width(template: str, width_scale: float | None = None) -> float:
+    """Drawn ribbon half width in metres: RoadWidth x InTexture / 2, the edge the engine draws."""
+    return road_width_units(template, width_scale) * TEMPLATE_WIDTH_IN_TEXTURE[template] / 2 * METERS_PER_GAME_UNIT
+
+
+def build_extension_blockers(roads, buildings, water, bridges, paved, delta: float = 0.0) -> dict[str, BlockerIndex]:
+    """Stop set for end extension: road and deck capsules at the drawn edge, polygons at their boundary.
+
+    Building margin is CLIP_MARGIN_M; water and paved margins are 0. delta is added to each radius and margin."""
+    road_capsules = []
+    for road in roads:
+        pts = dedupe(road.points)
+        if len(pts) >= 2:
+            road_capsules.extend(corridor_capsules(pts, drawn_half_width(road.template, road.width_scale) + delta))
+    bridge_capsules = []
+    for span in bridges:
+        pts = dedupe(span)
+        if len(pts) >= 2:
+            bridge_capsules.extend(corridor_capsules(pts, drawn_half_width(PAVED_TEMPLATE) + delta))
+    return {"road": BlockerIndex(road_capsules),
+            "building": BlockerIndex([Polygon(as_rings(polygon), CLIP_MARGIN_M + delta) for polygon in buildings]),
+            "water": BlockerIndex([Polygon(as_rings(polygon), delta) for polygon in water]),
+            "bridgeDeck": BlockerIndex(bridge_capsules),
+            "pavedArea": BlockerIndex([Polygon(as_rings(polygon), delta) for polygon in paved])}
+
+
 def empty_accounting(extend: bool = False) -> dict:
     def step():
         return {"cuts": 0, "lengthMeters": 0.0}
@@ -477,8 +504,15 @@ def apply_step(pieces: list[np.ndarray], clip, step: dict) -> list[np.ndarray]:
 
 
 def reduced_stops(extend_blockers: dict[str, BlockerIndex]) -> BlockerIndex:
-    """Union of the reduced blocker sets that stop an extension."""
-    return BlockerIndex([blocker for index in extend_blockers.values() for blocker in index])
+    """Union of the stop sets. Capsules shrink by ORIGIN_TOLERANCE_M so a probe tangent to a drawn edge is not
+    blocked at its origin by rounding; a sidewalk corner of a width-scaled road lies exactly on its parent's edge."""
+    stops = []
+    for index in extend_blockers.values():
+        for blocker in index:
+            if isinstance(blocker, Capsule):
+                blocker = Capsule(blocker.a, blocker.b, blocker.radius - ORIGIN_TOLERANCE_M)
+            stops.append(blocker)
+    return BlockerIndex(stops)
 
 
 def probe_reach(origin: np.ndarray, unit: np.ndarray, stops: BlockerIndex) -> float:
@@ -508,7 +542,7 @@ def tail_extension(points: np.ndarray, stops: BlockerIndex) -> tuple[np.ndarray,
     if norm <= POINT_MERGE_M:
         return points, 0.0
     unit = heading / norm
-    lateral = np.array([-unit[1], unit[0]]) * RIBBON_TRACK_M
+    lateral = np.array([-unit[1], unit[0]]) * SIDEWALK_RIBBON_HALF_METERS
     # The ribbon corners track the centreline offset by one half width; the shortest reach keeps both clear.
     along = min(probe_reach(end, unit, stops), probe_reach(end + lateral, unit, stops),
                 probe_reach(end - lateral, unit, stops))

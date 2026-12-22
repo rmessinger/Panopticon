@@ -937,10 +937,9 @@ def stage_native_and_widths(out, bridge_ids, boundary=None):
 
 
 def stage_sidewalks(out, superset, fetch_osm_map, extend_ends: bool = False):
-    """extend_ends extends blocker-trimmed ends to the reduced blocker sets (WP1252).
+    """extend_ends extends blocker-trimmed ends to the drawn road, deck and polygon edges (WP1252).
 
-    With extend_ends the ends reach one sidewalk half width closer to crossings and the emitted
-    polylines validate against the reduced sets widened by VALIDATION_DELTA_M."""
+    With extend_ends the emitted polylines validate against the extension stop set widened by VALIDATION_DELTA_M."""
     west, south, east, north = lonlat_bbox(superset)
     url = sidewalks.OSM_MAP_URL.format(west=f"{west:.6f}", south=f"{south:.6f}",
                                        east=f"{east:.6f}", north=f"{north:.6f}")
@@ -969,18 +968,19 @@ def stage_sidewalks(out, superset, fetch_osm_map, extend_ends: bool = False):
         tagged, footways = sidewalks.load_osm(Path(os.path.join(out, osm_rel)))
         ctx = sidewalks.SideContext.build(tagged, footways, buildings)
         blockers = sidewalks.build_blockers(roads, buildings, water_polygons, bridge_lines, paved_polygons)
-        validation_delta = -sidewalks.VALIDATION_DELTA_M
         if extend_ends:
-            reduced = sidewalks.build_blockers(roads, buildings, water_polygons, bridge_lines,
-                                               paved_polygons, delta=-sidewalks.SIDEWALK_HALF_METERS)
-            validation_delta = -sidewalks.SIDEWALK_HALF_METERS - sidewalks.VALIDATION_DELTA_M
-            records, polylines, total = sidewalks.derive_all(roads, ctx, blockers, extend_blockers=reduced)
+            extension = sidewalks.build_extension_blockers(roads, buildings, water_polygons, bridge_lines,
+                                                           paved_polygons)
+            records, polylines, total = sidewalks.derive_all(roads, ctx, blockers, extend_blockers=extension)
+            validation = sidewalks.build_extension_blockers(roads, buildings, water_polygons, bridge_lines,
+                                                            paved_polygons, delta=-sidewalks.VALIDATION_DELTA_M)
         else:
             records, polylines, total = sidewalks.derive_all(roads, ctx, blockers)
+            validation = sidewalks.build_blockers(roads, buildings, water_polygons, bridge_lines, paved_polygons,
+                                                  delta=-sidewalks.VALIDATION_DELTA_M)
         sidewalks.check_ledger(total)
         items = [{"id": polyline["id"], "points": polyline["points"]} for polyline in polylines]
-        sidewalks.validate_emitted(items, sidewalks.build_blockers(
-            roads, buildings, water_polygons, bridge_lines, paved_polygons, delta=validation_delta))
+        sidewalks.validate_emitted(items, validation)
         for polyline in polylines:
             sidewalks.check_round_trip(polyline["points"])
         kml = sidewalks.sidewalk_kml(polylines).encode("utf-8")

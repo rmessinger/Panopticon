@@ -24,8 +24,9 @@ from scripts.geo import sedan_edge_extension_vectors as vectors
 from scripts.geo import sedan_sidewalk_rederive as rederive
 from scripts.geo.sedan_sidewalks_inputs import (
     AOI,
+    MAX_EXTENSION_M,
+    MIN_EXTENSION_M,
     PAVED_TEMPLATE,
-    SIDEWALK_HALF_METERS,
 )
 from scripts.geo.sedan_trees_inputs import to_wgs84
 
@@ -196,7 +197,7 @@ class ExtendEndsTests(RederiveBase):
                                      row["points"][end][1] - before[end][1]))
                 if gap > 1e-3:
                     moved += 1
-                    self.assertAlmostEqual(SIDEWALK_HALF_METERS, gap, delta=1e-3, msg=row["id"])
+                    self.assertTrue(MIN_EXTENSION_M <= gap <= MAX_EXTENSION_M, msg=row["id"])
         self.assertEqual(extended["counts"]["extended"]["ends"], moved)
 
 
