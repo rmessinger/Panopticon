@@ -229,6 +229,41 @@ public class Scene25DOverlayTests : IDisposable
         Assert.Equal(baseline + 1, scene.Scene25D.OverlayFullPassCount);
     }
 
+    [GameFact(SageGame.CncGenerals)]
+    public void UnderConstruction_OffScreenStructure_TakesFullPathUntilFinished()
+    {
+        using var game = _game = CreateGame();
+        var scene = (Scene3D)game.Scene3D;
+        scene.FrustumCulling = true;
+        var tree = FindTree(scene);
+
+        var barracksDef = game.AssetStore.ObjectDefinitions.GetByName("AmericaBarracks")
+            ?? throw new InvalidOperationException("AmericaBarracks not found");
+        var barracks = scene.GameObjects.CreateObject(barracksDef, scene.Players[0]);
+        PlaceAt(scene, barracks, Position(tree));
+        if (barracks.IsBeingConstructed())
+        {
+            barracks.FinishConstruction();
+        }
+
+        AimAway(game, tree);
+        Assert.False(PassesFrustumRule(scene, barracks), "Barracks is on-screen; the off-screen case is not exercised");
+        RenderOne(game);
+        var baseline = scene.Scene25D.OverlayFullPassCount;
+
+        // Foundation placement, as OrderProcessor performs it for a BuildObject order.
+        barracks.PrepareConstruction();
+        Assert.True(barracks.IsBeingConstructed());
+        Assert.False(PassesFrustumRule(scene, barracks), "Barracks moved on-screen; the off-screen case is not exercised");
+        RenderOne(game);
+        Assert.Equal(baseline + 1, scene.Scene25D.OverlayFullPassCount);
+
+        barracks.FinishConstruction();
+        Assert.False(barracks.IsBeingConstructed());
+        RenderOne(game);
+        Assert.Equal(baseline, scene.Scene25D.OverlayFullPassCount);
+    }
+
     private static void HealIconRoundTrip(Game game, Scene3D scene, GameObject tree)
     {
         var drawable = (Drawable)tree.Client;
