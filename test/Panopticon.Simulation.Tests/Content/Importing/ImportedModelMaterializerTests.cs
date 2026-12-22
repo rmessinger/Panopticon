@@ -13,6 +13,7 @@ using Panopticon.IO;
 using Panopticon.Mathematics;
 using Panopticon.Mods.BuiltIn;
 using Panopticon.Rendering;
+using Panopticon.Tests.Data.Dds;
 using Veldrid;
 using Xunit;
 
@@ -721,5 +722,38 @@ public sealed class ImportedModelMaterializerTests
                 new ResourceLayoutElementDescription("Sampler", ResourceKind.Sampler, ShaderStages.Fragment),
                 ResourceType.Sampler);
         }
+    }
+
+    [GraphicsFact]
+    public void LargeBc3Texture_UploadsThroughMaterializer()
+    {
+        // Mip level 1 of a 4096 x 4096 chain (2048 x 2048) is backed by several buffers, so the upload must copy it.
+        const int width = 4096;
+        const int height = 4096;
+        const uint Dx10FourCc = 0x30315844;
+        const uint Bc3UnormDxgiFormat = 77;
+        var dds = SyntheticDdsBuilder.Build(
+            width,
+            height,
+            Dx10FourCc,
+            SyntheticDdsBuilder.BuildPayload(width, height, 16),
+            dxgiFormat: Bc3UnormDxgiFormat);
+        var files = new MemoryFileSystem();
+        files.AddFile("textures/big.dds", dds);
+        using var graphics = new TestGraphicsContext(files);
+
+        var binding = new ImportedTextureBinding(
+            ImportedImageSource.CreateVirtualPath("textures/big.dds"),
+            uvSet: 0,
+            new ImportedSampler(),
+            ImportedTextureRole.Normal);
+        var texture = ImportedTextureMaterializer.GetShared(graphics.Context).GetTexture(
+            binding.ImageSource,
+            generateMipmaps: true,
+            srgbColour: true);
+
+        Assert.Equal((uint)width, texture.Width);
+        Assert.Equal((uint)height, texture.Height);
+        Assert.Equal(13u, texture.MipLevels);
     }
 }
