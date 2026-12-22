@@ -12,11 +12,17 @@ namespace Panopticon.Content.Importing.Shogun2;
 /// <summary>One picked choice with its resolved mesh path (lowercase, backslashes, extension) and texture stem.</summary>
 internal sealed record Shogun2VariantPick(string Slot, int ChoiceIndex, string MeshPath, string TextureStem);
 
-/// <summary>A composed model and the picks it was built from. <see cref="RigidPartCount"/> counts picks that import as rigid parts.</summary>
+/// <summary>
+/// A composed model and the picks it was built from. <see cref="RigidPartCount"/> counts picks that import as rigid
+/// parts. <see cref="WeaponAttached"/> is true when the requested weapon bound to <c>Weapon1</c>; otherwise
+/// <see cref="WeaponWarning"/> says why it was skipped.
+/// </summary>
 internal sealed record Shogun2ComposedSoldier(
     ImportedModel Model,
     IReadOnlyList<Shogun2VariantPick> Picks,
-    int RigidPartCount)
+    int RigidPartCount,
+    bool WeaponAttached = false,
+    string? WeaponWarning = null)
 {
     public string Signature => Shogun2UnitVariantComposer.SignatureOf(Picks);
 }
@@ -84,6 +90,8 @@ internal static class Shogun2UnitVariantComposer
     }
 
     /// <param name="factionColours">Null composes untinted parts (the existing behaviour).</param>
+    /// <param name="weapon">Null composes no weapon. The weapon is appended after the picks and does not change the picks,
+    /// <see cref="Shogun2ComposedSoldier.RigidPartCount"/>, or <see cref="SignatureOf"/>.</param>
     public static Shogun2ComposedSoldier Compose(
         string variantPath,
         string unitKey,
@@ -92,7 +100,8 @@ internal static class Shogun2UnitVariantComposer
         int seed,
         AssetImportContext context,
         Shogun2PartCache cache,
-        Shogun2FactionColours? factionColours = null)
+        Shogun2FactionColours? factionColours = null,
+        Shogun2WeaponAttachment? weapon = null)
     {
         ArgumentNullException.ThrowIfNull(variantPath);
         ArgumentNullException.ThrowIfNull(unitKey);
@@ -149,6 +158,25 @@ internal static class Shogun2UnitVariantComposer
 
         var skeleton = skinnedSkeleton ?? rigidSkeleton
             ?? throw new InvalidOperationException("Unreachable: a composition has at least one pick.");
+        var weaponAttached = false;
+        string? weaponWarning = null;
+        if (weapon is not null)
+        {
+            weaponWarning = WeaponMismatch(skeleton, weapon);
+            if (weaponWarning is null)
+            {
+                weaponAttached = true;
+                foreach (var sub in weapon.Model.SubObjects)
+                {
+                    subObjects.Add(new ImportedSubObject(
+                        $"weapon.{sub.FullName}",
+                        sub.DisplayName,
+                        sub.ParentBoneIndex,
+                        sub.RenderObject));
+                }
+            }
+        }
+
         var origin = skinnedSkeleton is null ? ImportedSkeletonOrigin.Default : ImportedSkeletonOrigin.Embedded;
         var model = new ImportedModel(
             $"{variantPath}#{role}#{soldierIndex}",
@@ -157,7 +185,7 @@ internal static class Shogun2UnitVariantComposer
             origin,
             context.EnabledFeatureGates);
 
-        return new Shogun2ComposedSoldier(model, picks, rigidParts);
+        return new Shogun2ComposedSoldier(model, picks, rigidParts, weaponAttached, weaponWarning);
     }
 
     private static VrntFile ReadVariant(string variantPath, AssetImportContext context)
@@ -179,6 +207,29 @@ internal static class Shogun2UnitVariantComposer
                     $"Unit variant '{file.Path}' has two slots named '{slot.Name}'; composed part names would collide.");
             }
         }
+    }
+
+    /// <summary>Null when the weapon can bind to <see cref="Shogun2WeaponResolver.WeaponBoneIndex"/>; otherwise the reason.</summary>
+    private static string? WeaponMismatch(ImportedSkeleton skeleton, Shogun2WeaponAttachment weapon)
+    {
+        var index = Shogun2WeaponResolver.WeaponBoneIndex;
+        if (skeleton.Bones.Count <= index)
+        {
+            return $"weapon '{weapon.Prop}' skipped: skeleton has {skeleton.Bones.Count} bones, bone {index} is missing.";
+        }
+
+        var bone = skeleton.Bones[index];
+        if (!string.Equals(bone.Name, Shogun2WeaponResolver.WeaponBoneName, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"weapon '{weapon.Prop}' skipped: bone {index} is '{bone.Name}', not '{Shogun2WeaponResolver.WeaponBoneName}'.";
+        }
+
+        if (weapon.Model.SubObjects.Any(s => s.ParentBoneIndex != index))
+        {
+            return $"weapon '{weapon.Prop}' skipped: its parts bind to a bone other than {index}.";
+        }
+
+        return null;
     }
 
     private static void RequireSameSkeleton(ImportedSkeleton expected, ImportedSkeleton actual, string partPath)
