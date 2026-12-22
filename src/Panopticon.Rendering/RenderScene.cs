@@ -231,16 +231,17 @@ internal sealed class RenderList
 
     public void AddObject(RenderObject renderObject, Material material)
     {
-        AllObjects.Add((renderObject, material));
-
-        // TODO: Use something better like https://www.jacksondunstan.com/articles/3189
-        AllObjects.Sort((x, y) => x.Item2.RenderKey.CompareTo(y.Item2.RenderKey));
+        RenderListOrdering.InsertStable(
+            AllObjects,
+            (renderObject, material),
+            material.RenderKey,
+            static entry => entry.Item2.RenderKey);
     }
 
     public void RemoveObject(RenderObject renderObject, Material material)
     {
         // TODO: Do something faster.
-        var index = AllObjects.IndexOf((renderObject, material));
+        var index = RenderListOrdering.IndexOfReferencePair(AllObjects, renderObject, material);
 
         AllObjects.RemoveAt(index);
     }
