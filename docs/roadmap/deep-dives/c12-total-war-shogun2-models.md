@@ -40,6 +40,8 @@ C12c supports:
 - version 1 `.anim` clips with their embedded bone tables as runtime bone hierarchies;
 - the 53 frame-rate-first `.anim` files (40-byte bone records, section 5);
 - `VMPF` skin weights;
+- `VRNT` (`.unit_variant`) versions 0 and 2: version 0 uses the 20-byte-header layout (268 of 268
+  files parse), version 2 the 24-byte-header layout (974 of 974);
 - `.unit_variant` composition: slots, per-slot mesh and texture choices, and a seeded per-soldier
   pick;
 - animation tables and battle-configuration fragments binding slots such as `RIDER_COMBAT_READY`
@@ -52,7 +54,6 @@ C12 rejects or defers:
 - `VMPF` versions 0 and 2 (12 files) are not rejected: version 2 holds the horse body proof part,
   and versions 0, 2, and 3 share the header, part, and vertex layouts (section 4 gives the trailer
   differences);
-- `VRNT` version 0 (268 files): explicit failure until a sample is decoded;
 - terrain, vegetation (`.tree_mesh`, `.tree_list`), audio (`.bnk`), and Bink movies;
 - rider and mount pairing on one clip clock, which C9d designs; C12c stops at independent rider
   and horse clips.
@@ -791,12 +792,75 @@ Total: 4,182 + 56 + 10 + 1 = 4,249.
 
 ## 6. Unit binding
 
-- `.unit_variant` files start `VRNT`, version 2 in 974 of 1,242 files.
+- `.unit_variant` files start `VRNT`: version 2 in 974 of 1,242 files, version 0 in 268 files.
 - Files are named `<variant>.<role>.unit_variant`: roles include `soldier` (182), `officer`
   (170), `standard_bearer` (66), and `musician` (12). Horse and advisor files such as
   `horse_shogun_cav_samurai_chestnut.unit_variant` have no role part (518 files).
-- A variant lists slots (`heads`, `hands`, `legs`, `torsos`, `shoulders`, `arms`, `helmets`), each
-  with weighted `mesh` and `tex/texture` choices as UTF-16 paths.
+- `.unit_variant` files carry no weights. Each slot lists mesh and texture-stem choices as UTF-16
+  paths. The composer picks one choice per slot uniformly by a seeded hash. The game's own
+  selection rule is unknown from the files.
+
+### Variant file layout
+
+Version 2 header, 24 bytes, u32 little-endian (ashigaru soldier value in the last column):
+
+| Offset | Type | Field | Value |
+|---|---|---|---|
+| 0x00 | char[4] | signature `VRNT` | `VRNT` |
+| 0x04 | u32 | version | 2 |
+| 0x08 | u32 | category count | 16 |
+| 0x0C | u32 | category table offset | 24 in all version 2 files |
+| 0x10 | u32 | mesh table offset | 8,472 (24 + 16 x 528); equals 24 + count x 528 in all 974 files |
+| 0x14 | u32 | unknown header word | 1 in 973 files, 0 in 1 |
+
+Category record, 528 bytes, at 24 + 528 x i:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u16[256] | slot name, UTF-16LE, NUL-padded, lowercase in this data |
+| 512 | u32 | index, unknown meaning; equals the position in 12,613 of 12,713 categories, differs in 100 (91 files) |
+| 516 | u32 | unknown; 0 in all 12,713 version 2 category rows |
+| 520 | u32 | mesh count (0 allowed) |
+| 524 | u32 | first mesh, index into the mesh table |
+
+Mesh record, 1,026 bytes, at mesh table offset + 1,026 x m:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u16[256] | part mesh path, UTF-16LE, no extension, pack-root relative, mixed `/` and `\` separators |
+| 512 | u16[256] | texture stem, UTF-16LE, no suffix |
+| 1,024 | u16 | kind, unknown meaning; 0 in all 9,867 version 2 records |
+
+Version 0 uses a 20-byte header instead of 24. All 268 version 0 files parse to EOF. Its records
+are read by the scratch parser `probe/vrnt0.py` and are not documented here beyond the census
+below; the kind field is 0 in all 2,966 version 0 records.
+
+Path rules: a mesh path resolves as `<path>.variant_part_mesh`, lowercase, with `\` separators.
+A texture stem has no suffix. It resolves by appending `_basecolor`, `_normal`, `_mra`, or
+`_colour_mask` and the `.dds` extension.
+
+Census (version 2 and version 0):
+
+- 974 version 2 and 268 version 0 files parse, with 0 failures.
+- 9,867 version 2 records and 12,833 choices in total (version 2 and version 0).
+- 0 unresolved mesh paths.
+- 6 unresolved texture stems, all in `variantmodels/units/horse_cav_.unit_variant`, stem
+  `VariantModels/UnitParts/HORSE/_HorseParts/tex1_is/texture`. This is a dangling reference in
+  the install data.
+- 16 distinct slot names: heads, legs, arms, helmets, hands, torsos, shoulders, crests, masks,
+  thigh_armours, campaign, back, body, hat, head, saddle. Horse files use body, hat, head, and
+  saddle.
+- Duplicates: 86 version 2 files repeat a mesh path within one slot, and 22 repeat a texture stem.
+
+Part placement:
+
+- All 15 mesh records of the ashigaru soldier are VMPF version 3, vertex format 1 (skinned), on
+  skeleton `man_shogun`.
+- Of the 339 distinct chosen part files, 19 are rigid (VMPF format 0). A rigid part stores no bone
+  index. These are imported as stored and not attached. Placement of rigid crests, horns, and
+  `noble_head_kabuki` is a named gap.
+- The Head bone is index 21, at (0.000, 1.543, 0.034) in the frame 0 world transform of
+  `shogun2_tpose.anim`.
 
 ### DB table layout
 
@@ -862,6 +926,10 @@ and every `mount_variants.display_key` (24 rows) names a pack entry. One `office
 artillery, cavalry, and general units, plus `Special_Inf_tercos`) name files that the installed
 packs do not hold; the engine fallback for those is not recorded.
 
+Uniforms census by role: soldier files exist for 331 of 331 rows. Officer files exist for 329
+rows, and 2 rows are missing. Standard bearer files exist for 153 rows, and 30 rows are missing.
+Musician files exist for 11 rows. Distinct missing files: 15 (1 officer, 14 standard bearer).
+
 Observed values for the proof unit `Inf_Spear_Yari_Ashigaru`:
 
 | Column | Value |
@@ -881,6 +949,17 @@ Mount example, `Cav_Spear_Yari_Cavalry`: `mount_model` `shogun_horse_samurai` ha
 `_Grey`, weight 1 each), `mount_entity` `shogun_horse_yari` (`battle_entities.type` `horse`), and
 `mount_animations_table` `shogun_mount_horse_yari`. Its rider rows are `man_entity`
 `shogun_inf_samurai` and `man_animations_table` `shogun_man_yari`.
+
+The horse texture stem and body mesh come from the `body` slot of the mount variant file, for
+example `horse_shogun_cav_samurai_chestnut.unit_variant` (version 0), stem
+`VariantModels/UnitParts/HORSE/_HorseParts/Chestnut/texture`.
+
+Composition proof numbers (seed 1): 16 ashigaru soldiers compose to 16 distinct signatures. Each
+has 48 bones, 7 skinned picks, and 0 rigid picks. The squad makes 15 part imports and 97 cache
+hits (15 distinct keys). Per-soldier time is 0.14 ms minimum, 2.74 ms mean, and 22.91 ms maximum.
+Repeats with the same seed are identical. The Chestnut horse composes with 40 bones and 4
+sub-objects. The mount pick at seed 1 for `Cav_Spear_Yari_Cavalry` is
+`Horse_Shogun_Cav_Samurai_Tan`.
 
 ## 7. Proof units
 
@@ -954,9 +1033,12 @@ after `WI-C12a-02` and `WI-C12c-02`; `WI-C12c-06` last.
   and fail with a named message.
 - Colour masks: recorded, not tinted. Parts render untinted, as C9 does, until faction tint
   semantics are settled.
-- Composition: `Shogun2UnitVariantComposer` picks slot choices with a seeded `System.Random` keyed
-  by unit key, role, and soldier index, then merges parts into one `ImportedModel` on the clip
-  skeleton. Composition runs once per soldier, never per frame.
+- Composition: `Shogun2UnitVariantComposer` picks each slot's choice uniformly (duplicates in a
+  slot weight a choice naturally) by a `System.Random` seeded with FNV-1a 32-bit over the UTF-8
+  bytes of `{seed}|{unitKey}|{role}|{soldierIndex}`. Mount variants use the real `mount_variants`
+  weights with role `mount`. Parts are cached per composition batch. The merged `ImportedModel`
+  carries the reference clip skeleton with Embedded origin. Composition runs once per soldier,
+  never per frame.
 - Install discovery: `SHOGUN2_PATH` names the install root that holds `data/`. Tests that need it
   are `Category=Interactive`, like the EE2 and AoE3 tests.
 - `ImportedMesh.Indices` is `ushort`: an RMV2 or `VMPF` mesh over 65,535 vertices fails with file and
