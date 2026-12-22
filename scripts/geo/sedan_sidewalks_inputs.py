@@ -130,9 +130,11 @@ POINT_MERGE_M = 1e-9
 CUT_EPS_M = 1e-9
 RUN_JOIN_TOLERANCE_M = 1e-6
 # Opt-in end extension: probes run at most one sidewalk width past a blocker cut, stop at the
-# reduced blocker sets, and are skipped when shorter than MIN_EXTENSION_M.
+# reduced blocker sets, and are skipped when shorter than MIN_EXTENSION_M. A stop by a blocker
+# is backed off by EXTENSION_STOP_BACKOFF_M so the end lies strictly outside polygon boundaries.
 MAX_EXTENSION_M = 2 * SIDEWALK_HALF_METERS
 MIN_EXTENSION_M = 1e-3
+EXTENSION_STOP_BACKOFF_M = 1e-4
 ORIGIN_TOLERANCE_M = 1e-6
 ACCOUNTING_DIGITS = 9
 SIDE_SOURCES = ("osm-sidewalk-tag", "osm-footway-line", "rule")
@@ -494,6 +496,10 @@ def tail_extension(points: np.ndarray, stops: BlockerIndex) -> tuple[np.ndarray,
     if not reach or math.hypot(*(reach[0][0] - end)) > ORIGIN_TOLERANCE_M:
         return points, 0.0
     new_end = reach[0][-1]
+    stopped_by_blocker = math.hypot(*(new_end - within_map[0][-1])) > ORIGIN_TOLERANCE_M
+    if stopped_by_blocker:
+        # Polygon boundaries count as blocked, so the stop itself would be rejected by validate_emitted.
+        new_end = new_end - heading / norm * EXTENSION_STOP_BACKOFF_M
     if math.hypot(*(new_end - end)) < MIN_EXTENSION_M:
         return points, 0.0
     if len(points) == 2:

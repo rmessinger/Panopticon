@@ -613,6 +613,11 @@ def sha(path):
 
 
 ROAD_HALF = TEMPLATE_WIDTH_UNITS[PAVED_TEMPLATE] / 2 * METERS_PER_GAME_UNIT
+# Extended ends stop one EXTENSION_STOP_BACKOFF_M short of the blocker edge; this bounds that offset.
+EXTENSION_TOLERANCE_M = 2e-4
+# Slanted fixture: the offset at y = OFFSET crosses both slanted edges, away from any axis-aligned bounds.
+TRIANGLE = np.array([[-8.0, 3.0], [8.0, 3.0], [0.0, 9.0]])
+TRIANGLE_EDGES = [((0.0, 9.0), (8.0, 3.0)), ((-8.0, 3.0), (0.0, 9.0))]
 GOLDEN_UNEXTENDED_DIGEST = "417eedeccdff903a98e9fef89088b8e7f61afcb56d3d5c6129815e3a5ee69bd0"
 
 
@@ -650,6 +655,56 @@ class ExtensionTests(unittest.TestCase):
         stops = blockers_for(delta=-SIDEWALK_HALF, **fixtures) if extend else None
         return derive_side(line(points), side, blockers, extend_blockers=stops)
 
+    def derive_validated(self, points, **fixtures):
+        """Extended left side, accepted by validate_emitted against the stage's validation blockers."""
+        pieces, accounting = self.derive(points, **fixtures)
+        self.assertGreater(accounting["extended"]["ends"], 0)
+        items = [{"id": f"SW-TEST-{number}", "points": piece} for number, piece in enumerate(pieces, 1)]
+        validate_emitted(items, blockers_for(delta=-SIDEWALK_HALF - module.VALIDATION_DELTA_M, **fixtures))
+        return pieces
+
+    def test_building_extended_end_passes_validation(self):
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       buildings=[rect(-5, 5, 5, 20)])
+        self.assertAlmostEqual(5 + module.CLIP_MARGIN_M, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+
+    def test_water_extended_end_passes_validation(self):
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       water=[rect(-5, -5, 5, 10)])
+        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+
+    def test_paved_area_extended_end_passes_validation(self):
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       paved=[rect(-5, -5, 5, 10)])
+        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+
+    def test_crossing_road_extended_end_passes_validation(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=roads)
+        self.assertAlmostEqual(CORRIDOR - SIDEWALK_HALF, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+
+    def test_slanted_water_edge_end_passes_validation_and_reaches_the_shore(self):
+        # The stop lies on a slanted edge, inside the polygon's bounding box, where validate_emitted sees it.
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       water=[TRIANGLE])
+        self.assertLessEqual(min_distance_to_segments(pieces[0][-1:], TRIANGLE_EDGES)[0], EXTENSION_TOLERANCE_M)
+
+    def test_slanted_paved_edge_end_passes_validation_and_reaches_the_edge(self):
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       paved=[TRIANGLE])
+        self.assertLessEqual(min_distance_to_segments(pieces[0][-1:], TRIANGLE_EDGES)[0], EXTENSION_TOLERANCE_M)
+
+    def test_slanted_building_edge_end_passes_validation_at_the_margin(self):
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       buildings=[TRIANGLE])
+        self.assertLessEqual(min_distance_to_segments(pieces[0][-1:], TRIANGLE_EDGES)[0],
+                             module.CLIP_MARGIN_M + EXTENSION_TOLERANCE_M)
+
+    def test_bridge_deck_extended_end_passes_validation(self):
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       bridges=[line([[0, -20], [0, 20]])])
+        self.assertAlmostEqual(CORRIDOR - SIDEWALK_HALF, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+
     def assert_extended_ledger(self, accounting, tolerance=1e-6):
         extended = accounting.get("extended", {}).get("lengthMeters", 0.0)
         self.assertLessEqual(abs(accounting["candidates"]["lengthMeters"] + extended - ledger_parts(accounting)),
@@ -660,14 +715,15 @@ class ExtensionTests(unittest.TestCase):
         pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads)
         reduced = CORRIDOR - SIDEWALK_HALF
         self.assertEqual(2, len(pieces))
-        self.assertAlmostEqual(reduced, abs(pieces[0][-1, 0]), delta=1e-6)
-        self.assertAlmostEqual(reduced, abs(pieces[1][0, 0]), delta=1e-6)
+        self.assertAlmostEqual(reduced, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+        self.assertAlmostEqual(reduced, abs(pieces[1][0, 0]), delta=EXTENSION_TOLERANCE_M)
         # The reduced stop set sits one trim tolerance inside the road half width.
         self.assertAlmostEqual(module.TRIM_TOLERANCE_M, ROAD_HALF - reduced, places=6)
         self.assertAlmostEqual(-50, pieces[0][0, 0], places=9)
         self.assertAlmostEqual(50, pieces[1][-1, 0], places=9)
         self.assertEqual(2, accounting["extended"]["ends"])
-        self.assertAlmostEqual(2 * SIDEWALK_HALF, accounting["extended"]["lengthMeters"], places=6)
+        per_end = SIDEWALK_HALF - module.EXTENSION_STOP_BACKOFF_M
+        self.assertAlmostEqual(2 * per_end, accounting["extended"]["lengthMeters"], places=6)
         self.assertEqual(1, accounting["trimmedCrossings"]["cuts"])
         self.assert_extended_ledger(accounting)
         module.check_ledger(accounting)
@@ -676,7 +732,7 @@ class ExtensionTests(unittest.TestCase):
         roads = [road("E", [[-50, 0], [50, 0]])]
         pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, buildings=[rect(-5, 5, 5, 20)])
         self.assertEqual(2, len(pieces))
-        self.assertAlmostEqual(5 + module.CLIP_MARGIN_M, abs(pieces[0][-1, 0]), delta=1e-6)
+        self.assertAlmostEqual(5 + module.CLIP_MARGIN_M, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
         self.assertNotAlmostEqual(5 + SIDEWALK_HALF + 0.05, abs(pieces[0][-1, 0]), places=3)
         self.assert_extended_ledger(accounting)
 
@@ -693,22 +749,22 @@ class ExtensionTests(unittest.TestCase):
         roads = [road("E", [[-50, 0], [50, 0]])]
         pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, water=[rect(-5, -5, 5, 10)])
         self.assertEqual(2, len(pieces))
-        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=1e-6)
-        self.assertAlmostEqual(5, abs(pieces[1][0, 0]), delta=1e-6)
+        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+        self.assertAlmostEqual(5, abs(pieces[1][0, 0]), delta=EXTENSION_TOLERANCE_M)
         self.assert_extended_ledger(accounting)
 
     def test_paved_area_end_reaches_the_polygon_edge(self):
         roads = [road("E", [[-50, 0], [50, 0]])]
         pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, paved=[rect(-5, -5, 5, 10)])
         self.assertEqual(2, len(pieces))
-        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=1e-6)
+        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
         self.assert_extended_ledger(accounting)
 
     def test_bridge_deck_end_reaches_the_reduced_deck_corridor(self):
         roads = [road("E", [[-50, 0], [50, 0]])]
         pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, bridges=[line([[0, -20], [0, 20]])])
         self.assertEqual(2, len(pieces))
-        self.assertAlmostEqual(CORRIDOR - SIDEWALK_HALF, abs(pieces[0][-1, 0]), delta=1e-6)
+        self.assertAlmostEqual(CORRIDOR - SIDEWALK_HALF, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
         self.assert_extended_ledger(accounting)
 
     def test_map_rectangle_end_is_not_extended(self):
@@ -751,7 +807,8 @@ class ExtensionTests(unittest.TestCase):
         _, polylines, total = module.derive_all(roads, ctx, blockers, extend_blockers=stops)
         self.assertEqual(4, len(polylines))
         self.assertEqual(4, total["extended"]["ends"])
-        self.assertAlmostEqual(4 * SIDEWALK_HALF, total["extended"]["lengthMeters"], places=6)
+        self.assertAlmostEqual(4 * (SIDEWALK_HALF - module.EXTENSION_STOP_BACKOFF_M), total["extended"]["lengthMeters"],
+                               places=6)
         module.check_ledger(total)
         self.assert_extended_ledger(total)
 
