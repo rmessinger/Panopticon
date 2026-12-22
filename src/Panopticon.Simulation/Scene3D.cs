@@ -129,6 +129,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
     public RenderScene RenderScene { get; }
 
     private readonly Scene25D _scene25D;
+    internal Scene25D Scene25D => _scene25D;
 
     public RadarDrawUtil RadarDrawUtil { get; }
 

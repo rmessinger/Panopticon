@@ -28,8 +28,21 @@ public class Scene25D(IScene3D scene3D, AssetStore assetStore)
     /// </summary>
     protected Queue<TransientAnimation> TransientAnimations { get; } = [];
 
+    /// <summary>
+    /// Objects that took the full overlay path in the last <see cref="Draw"/>.
+    /// </summary>
+    internal int OverlayFullPassCount { get; private set; }
+
+    /// <summary>
+    /// Objects that took the idle fast path in the last <see cref="Draw"/>.
+    /// </summary>
+    internal int OverlayIdleCount { get; private set; }
+
     public void Draw(DrawingContext2D drawingContext)
     {
+        OverlayFullPassCount = 0;
+        OverlayIdleCount = 0;
+
         // The AssetViewer has no LocalPlayer
         if (LocalPlayer != null)
         {
@@ -37,7 +50,8 @@ public class Scene25D(IScene3D scene3D, AssetStore assetStore)
 
             foreach (var obj in GameObjects.Objects)
             {
-                if (obj.Definition.SkipIdleObjectLogicTicks)
+                var definition = obj.Definition;
+                if (definition.SkipIdleObjectLogicTicks || !definition.HasPropagandaTowerBehavior)
                 {
                     continue;
                 }
@@ -59,6 +73,13 @@ public class Scene25D(IScene3D scene3D, AssetStore assetStore)
                 }
 
                 var focused = obj.IsSelected || LocalPlayer.HoveredUnit == obj;
+                if (!HasOverlayWork(obj, focused, propagandizedUnits))
+                {
+                    OverlayIdleCount++;
+                    continue;
+                }
+
+                OverlayFullPassCount++;
 
                 if (obj.IsSelected || LocalPlayer.HoveredUnit == obj)
                 {
@@ -122,12 +143,34 @@ public class Scene25D(IScene3D scene3D, AssetStore assetStore)
         }
     }
 
+    /// <summary>
+    /// Whether <see cref="DrawPips"/> draws anything for the object. The idle fast path skips an object only when
+    /// every check reports no work, so an override that draws must report it here.
+    /// </summary>
+    protected virtual bool HasPips(GameObject gameObject, bool focused) => false;
+
     protected virtual void DrawPips(DrawingContext2D drawingContext, GameObject gameObject, bool focused) { }
+
+    /// <summary>
+    /// Whether <see cref="EnqueueTransientAnimations"/> enqueues or clears anything for the object. The idle fast path
+    /// skips an object only when every check reports no work, so an override that enqueues must report it here.
+    /// </summary>
+    protected virtual bool HasTransientAnimations(GameObject gameObject) => false;
 
     /// <summary>
     /// Draws animations which are not persisted across saves.
     /// </summary>
     protected virtual void EnqueueTransientAnimations(GameObject gameObject, uint currentFrame) { }
+
+    // An object with none of these checks true has no overlay side effects, so the full path can be skipped.
+    private bool HasOverlayWork(GameObject gameObject, bool focused, HashSet<ObjectId> propagandizedUnits) =>
+        focused
+        || gameObject.IsBeingConstructed()
+        || (propagandizedUnits.Count != 0 && propagandizedUnits.Contains(gameObject.Id))
+        || (!gameObject.IsKindOf(ObjectKinds.NoHealIcon) && gameObject.HealedByObjectId.IsValid)
+        || gameObject.Client is Drawable { Animations.Count: > 0 }
+        || HasPips(gameObject, focused)
+        || HasTransientAnimations(gameObject);
 
     protected static BoundingSphere GetBoundingSphere(GameObject gameObject)
     {
