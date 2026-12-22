@@ -64,7 +64,9 @@ public sealed class Rmv2ModelImporterTests
         AssertNear(new Vector3(0.0f, -1.0f, 0.0f), imported.Vertices[0].Tangent!.Value);
         AssertNear(new Vector3(0.0f, 0.0f, 1.0f), imported.Vertices[0].Binormal!.Value);
 
-        Assert.Equal(new Vector2(0.25f, 0.5f), imported.MeshParts[0].TextureCoordinates0![0]);
+        // Stored (u, v) imports as (u, 1 - v); see Rmv2ModelImporter.ToEngineUv.
+        Assert.Equal(new Vector2(0.25f, 1.0f - 0.5f), imported.MeshParts[0].TextureCoordinates0![0]);
+        Assert.Equal(new Vector2(0.25f, 1.0f - 0.75f), imported.MeshParts[0].TextureCoordinates0![2]);
         Assert.Equal(0u, imported.MeshParts[0].StartIndex);
         Assert.Equal(3u, imported.MeshParts[0].IndexCount);
     }
@@ -78,7 +80,8 @@ public sealed class Rmv2ModelImporterTests
         var part = ((ImportedMesh)model!.SubObjects[0].RenderObject).MeshParts[0];
 
         Assert.NotNull(part.TextureCoordinates1);
-        Assert.Equal(new Vector2(0.75f, 0.5f), part.TextureCoordinates1![0]);
+        Assert.Equal(new Vector2(0.75f, 1.0f - 0.5f), part.TextureCoordinates1![0]);
+        Assert.Equal(new Vector2(0.5f, 1.0f - 0.25f), part.TextureCoordinates1![1]);
     }
 
     [Fact]

@@ -219,7 +219,7 @@ internal static class VmpfPartImporter
                 Rmv2ModelImporter.NormalizeOrUp(Shogun2AxisSystem.ToEngineDirection(normals[i])),
                 tangent: Shogun2AxisSystem.ToEngineDirection(tangents[i]),
                 binormal: Shogun2AxisSystem.ToEngineDirection(binormals[i]));
-            uvs[i] = part.Vertices[i].Uv;
+            uvs[i] = Rmv2ModelImporter.ToEngineUv(part.Vertices[i].Uv);
         }
 
         var indices = Rmv2ModelImporter.ConvertIndices(part.Indices.ToArray());

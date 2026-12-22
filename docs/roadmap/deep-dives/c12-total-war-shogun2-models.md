@@ -637,6 +637,13 @@ A format 2 part is placed through its clip bone, or left in model space when its
 0.000078 m over 283 vertices. The horse body imports 1,976 vertices and 9,492 indices, with a largest
 gap of 0.001303 m over 1,536 vertices.
 
+UV convention. Stored VMPF and RMV2 uv values are top-origin. The importers write UV0 (and UV1 where
+the layout has it) as `(u, 1 - v)`, the flip `NifSceneConverter` applies
+(`src/Panopticon.Simulation/Content/Importing/Nif/NifSceneConverter.cs:494`). The PBR shaders flip v
+again on every sample (`src/Panopticon.Simulation/Assets/Shaders/PbrMetallicRoughness.frag:69`,
+`SelectUV`), so the imported value and the shader flip cancel. Raw format reads (`VmpfFile`,
+`Rmv2File`) keep the stored values. The conversion is `Rmv2ModelImporter.ToEngineUv`.
+
 ## 5. Animation
 
 Version 1 clip header: u32 version, f32 frame rate, f32 duration, u32 bone count, then per bone a

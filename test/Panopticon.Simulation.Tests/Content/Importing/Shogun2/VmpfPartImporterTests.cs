@@ -85,6 +85,8 @@ public sealed class VmpfPartImporterTests
         AssertNear(new Vector3(0.0f, -0.8f, 0.2f), mesh.Vertices[0].Position);
         AssertNear(new Vector3(0.0f, 0.0f, 1.0f), mesh.Vertices[1].Position);
         Assert.False(mesh.IsSkinned);
+        AssertNearUv(new Vector2(0.5f, 0.75f), mesh.MeshParts[0].TextureCoordinates0![0]);
+        AssertNearUv(new Vector2(0.0f, 1.0f), mesh.MeshParts[0].TextureCoordinates0![1]);
     }
 
     [Fact]
@@ -191,6 +193,30 @@ public sealed class VmpfPartImporterTests
     }
 
     [Fact]
+    public void Format0UvImportsAsStoredUWithVFlippedForEngineSampling()
+    {
+        // Stored uv is top-origin; the imported uv is (u, 1 - v) because the PBR shader flips v on every sample.
+        var fileSystem = new MemoryFileSystem();
+        var block = SyntheticVmpfBuilder.ConcatBlocks(
+            SyntheticVmpfBuilder.RigidVertex(Vector3.Zero, Flat, Flat, Flat, new Vector2(0.25f, 0.1f)),
+            SyntheticVmpfBuilder.RigidVertex(Vector3.UnitX, Flat, Flat, Flat, new Vector2(0.5f, 0.2f)),
+            SyntheticVmpfBuilder.RigidVertex(Vector3.UnitY, Flat, Flat, Flat, new Vector2(0.75f, 0.9f)));
+        fileSystem.AddFile(Path, SyntheticVmpfBuilder.Build(new SyntheticVmpfFile
+        {
+            Version = 3,
+            VertexFormat = 0,
+            Parts = new[] { new SyntheticVmpfPart { VertexBlock = block, Indices = new ushort[] { 0, 1, 2 } } },
+        }));
+
+        var model = new Rmv2ModelImporter().ImportModel(Path, new AssetImportContext(fileSystem, null));
+
+        var uvs = ((ImportedMesh)model!.SubObjects.Single().RenderObject).MeshParts[0].TextureCoordinates0!;
+        AssertNearUv(new Vector2(0.25f, 0.9f), uvs[0]);
+        AssertNearUv(new Vector2(0.5f, 0.8f), uvs[1]);
+        AssertNearUv(new Vector2(0.75f, 0.1f), uvs[2]);
+    }
+
+    [Fact]
     public void Format2GroupsLodPartsAndPlacesBoneLessPartsInModelSpace()
     {
         var fileSystem = new MemoryFileSystem();
@@ -213,6 +239,7 @@ public sealed class VmpfPartImporterTests
 
         var lod0 = (ImportedMesh)model.SubObjects[0].RenderObject;
         AssertNear(new Vector3(0, -1, 0), lod0.Vertices[0].Position);
+        AssertNearUv(new Vector2(0.0f, 1.0f), lod0.MeshParts[0].TextureCoordinates0![0]);
 
         var bonePart = (ImportedMesh)model.SubObjects[2].RenderObject;
         AssertNear(new Vector3(0, 0, 1), bonePart.Vertices[0].Position);
@@ -282,5 +309,11 @@ public sealed class VmpfPartImporterTests
         Assert.InRange(actual.X, expected.X - tolerance, expected.X + tolerance);
         Assert.InRange(actual.Y, expected.Y - tolerance, expected.Y + tolerance);
         Assert.InRange(actual.Z, expected.Z - tolerance, expected.Z + tolerance);
+    }
+
+    private static void AssertNearUv(Vector2 expected, Vector2 actual)
+    {
+        Assert.InRange(actual.X, expected.X - Tolerance, expected.X + Tolerance);
+        Assert.InRange(actual.Y, expected.Y - Tolerance, expected.Y + Tolerance);
     }
 }

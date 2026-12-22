@@ -422,6 +422,17 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         return source is { } value ? Shogun2AxisSystem.ToEngineDirection(PoseDirection(value, pose)) : null;
     }
 
+    /// <summary>
+    /// Stored SHOGUN 2 uv to the engine convention: <c>(u, 1 - v)</c>. Stored v is top-origin, so importers
+    /// flip it the way <c>NifSceneConverter</c> does (<c>NifSceneConverter.cs:494</c>). The PBR shaders flip v
+    /// again on every sample (<c>PbrMetallicRoughness.frag</c> <c>SelectUV</c>), so the imported value carries
+    /// the flip; without it, every SHOGUN 2 texture samples upside down.
+    /// </summary>
+    internal static Vector2 ToEngineUv(Vector2 stored)
+    {
+        return new Vector2(stored.X, 1.0f - stored.Y);
+    }
+
     private static Vector2[]? ExtractTextureCoordinates(
         IReadOnlyList<Rmv2Vertex> vertices,
         Func<Rmv2Vertex, Vector2?> select)
@@ -434,7 +445,7 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         var coordinates = new Vector2[vertices.Count];
         for (var i = 0; i < coordinates.Length; i++)
         {
-            coordinates[i] = select(vertices[i]) ?? Vector2.Zero;
+            coordinates[i] = select(vertices[i]) is { } stored ? ToEngineUv(stored) : Vector2.Zero;
         }
 
         return coordinates;

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.Shogun2;
+using Panopticon.Data.Dds;
 using Panopticon.FileFormats.Shogun2;
 using Panopticon.IO;
 using Xunit;
@@ -154,6 +155,72 @@ public sealed class Shogun2PartTests
         Assert.NotNull(pbr.MetallicRoughnessTexture);
         Assert.Equal(ImportedChannelRemap.NormalXInAlphaYInGreen, pbr.NormalTexture!.ChannelRemap);
         Assert.Equal(ImportedChannelRemap.OcclusionFromAlpha, pbr.OcclusionTexture!.ChannelRemap);
+    }
+
+    /// <summary>
+    /// Samples the chestnut base colour at the engine uv of each horse body vertex. The PBR shader samples
+    /// at (u, 1 - uv.y), so the stored (u, v) is the texel read. Upside-down UVs make the top third of the
+    /// horse (the back and withers) sample the barrel-grey lower texels instead of the warm flank.
+    /// </summary>
+    [Shogun2Fact]
+    public void HorseBodyUvsSampleChestnutTextureUpright()
+    {
+        var fileSystem = Shogun2Install.CreateFileSystem();
+        var model = new Rmv2ModelImporter().ImportPart(HorsePath, HorseStem, new AssetImportContext(fileSystem, null));
+        var mesh = (ImportedMesh)model!.SubObjects.Single().RenderObject;
+        var uvs = mesh.MeshParts[0].TextureCoordinates0!;
+        Assert.Equal(mesh.Vertices.Count, uvs.Count);
+
+        var entry = fileSystem.GetFile(HorseStem + "_basecolor.dds");
+        Assert.NotNull(entry);
+        using var texture = DdsBlockDecoder.DecodeBaseMip(DdsFile.FromFileSystemEntry(entry!));
+
+        var top = Enumerable.Range(0, mesh.Vertices.Count)
+            .OrderByDescending(i => mesh.Vertices[i].Position.Z)
+            .Take(mesh.Vertices.Count / 3)
+            .ToArray();
+
+        long sumR = 0;
+        long sumG = 0;
+        long sumB = 0;
+        foreach (var i in top)
+        {
+            var pixel = SampleNearest(texture, uvs[i]);
+            sumR += pixel.R;
+            sumG += pixel.G;
+            sumB += pixel.B;
+        }
+
+        var meanR = (double)sumR / top.Length;
+        var meanG = (double)sumG / top.Length;
+        var meanB = (double)sumB / top.Length;
+        _output.WriteLine($"Horse top third ({top.Length} vertices): mean RGB ({meanR:F1}, {meanG:F1}, {meanB:F1}).");
+        Assert.True(meanR > meanB + 25.0, $"top third mean R {meanR:F1} vs B {meanB:F1}");
+
+        var padding = 0;
+        foreach (var uv in uvs)
+        {
+            var pixel = SampleNearest(texture, uv);
+            if (Math.Abs(pixel.R - 75) <= 12 && Math.Abs(pixel.G - 80) <= 12 && Math.Abs(pixel.B - 85) <= 12)
+            {
+                padding++;
+            }
+        }
+
+        _output.WriteLine($"Horse vertices sampling padding grey: {padding} of {uvs.Count}.");
+        Assert.True(padding < uvs.Count * 0.01, $"{padding} of {uvs.Count} vertices sample the padding grey");
+    }
+
+    /// <summary>
+    /// Nearest texel for an imported uv: the shader reads (u, 1 - imported.y), so row = floor((1 - imported.y) * height).
+    /// </summary>
+    private static SixLabors.ImageSharp.PixelFormats.Rgba32 SampleNearest(
+        SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32> texture,
+        Vector2 imported)
+    {
+        var x = Math.Clamp((int)MathF.Floor(imported.X * texture.Width), 0, texture.Width - 1);
+        var y = Math.Clamp((int)MathF.Floor((1.0f - imported.Y) * texture.Height), 0, texture.Height - 1);
+        return texture[x, y];
     }
 
     [Shogun2Fact]
