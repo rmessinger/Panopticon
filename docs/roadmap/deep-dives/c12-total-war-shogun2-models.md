@@ -709,6 +709,8 @@ Proof clips (all in data.pack, under `animations\shogun_animation\battle\`):
 | `horse_combat_idle_01` | `animals\horse\horse_combat_idle_01.anim` | `COMBAT_IDLE_1` in `shogun_horse_fragment`, `shogun_horse_katana_combat_fragment`, and `shogun_horse_yari_combat_fragment` |
 | `horse_stand_idle_01` | `animals\horse\horse_stand_idle_01.anim` | `STAND_IDLE_1` in `shogun_horse_fragment` |
 
+The animated proof uses the resolved charge variant and `horse_stand_idle_01`, and `yar_banzai_cheer01` is unbound.
+
 Frame count and duration: `frames == round(duration x frame rate) + 1` holds in all 4,196 version
 1 clips and in all 53 frame-rate-first clips. The other rules fail often: `floor + 1` holds in
 2,682 clips and `ceil + 1` in 2,611. The five proof clips have 0 events. Frame-rate-first clips do

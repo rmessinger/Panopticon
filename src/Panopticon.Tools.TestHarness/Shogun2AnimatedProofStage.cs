@@ -879,9 +879,10 @@ internal static class Shogun2AnimatedProofStage
     }
 
     private const string CloseupCheck =
-        "soldiers 08-15 alone (front two rows, no Ranger) at 1280 px: adjacent soldiers differ in face and neck, chest panel, " +
-        "shoulders, sleeve and forearm wraps, and legs; all eight share one helmet choice (helmets:0), so the hats look alike; " +
-        "the log lists each soldier's composition";
+        "soldiers 08-15 alone (front two rows, no Ranger) at 1280 px: the eight are individual compositions listed in the log, " +
+        "and about four visibly distinct looks were counted in review, differing in face and neck tone, chest panel pattern, " +
+        "shoulders, sleeves and forearm wraps, and legs; adjacent soldiers may look alike; all eight share one helmet choice " +
+        "(helmets:0), so the hats look alike";
 
     private static string HorseStillCheck(float seconds)
     {
