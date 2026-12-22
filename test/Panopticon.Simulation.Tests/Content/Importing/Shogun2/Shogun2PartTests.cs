@@ -223,6 +223,29 @@ public sealed class Shogun2PartTests
         return texture[x, y];
     }
 
+    /// <summary>
+    /// The blank shoulders texture is fully transparent (A = 0). The soldier composition binds the part to the
+    /// <c>_blank</c> texture stem, so the import uses that stem explicitly. Variant parts are alpha masked at the
+    /// variant cutoff, so the part must import as Mask, not Opaque.
+    /// </summary>
+    [Shogun2Fact]
+    public void BlankShouldersPartImportsAlphaMasked()
+    {
+        const string blankShoulders = @"variantmodels\unitparts\japan\_blank\shoulders\blank_shoulders\mesh.variant_part_mesh";
+        const string blankStem = "VariantModels/UnitParts/Japan/_blank/tex/texture";
+        var fileSystem = Shogun2Install.CreateFileSystem();
+        var model = new Rmv2ModelImporter().ImportPart(blankShoulders, blankStem, new AssetImportContext(fileSystem, null));
+
+        Assert.NotNull(model);
+        Assert.NotEmpty(model!.SubObjects);
+        foreach (var subObject in model.SubObjects)
+        {
+            var material = Assert.Single(((ImportedMesh)subObject.RenderObject).Materials);
+            Assert.Equal(ImportedAlphaMode.Mask, material.PbrMetallicRoughness!.AlphaMode);
+            Assert.Equal(128f / 255f, material.PbrMetallicRoughness.AlphaCutoff);
+        }
+    }
+
     [Shogun2Fact]
     public void HeadMaterialBindsCompleteEditionSetWithRemaps()
     {

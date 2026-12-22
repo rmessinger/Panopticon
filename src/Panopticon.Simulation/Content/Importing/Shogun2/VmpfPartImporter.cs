@@ -118,7 +118,7 @@ internal static class VmpfPartImporter
             binormals = part.Vertices.Select(v => v.Binormal0).ToArray();
         }
 
-        var material = Shogun2MaterialConverter.Convert(stem, name, context, diagnostics);
+        var material = Shogun2MaterialConverter.Convert(stem, name, context, diagnostics, alphaClip: true);
         var mesh = BuildMesh(part, positions, normals, tangents, binormals, material);
         return new ImportedSubObject($"{name}.0.part", "part", 0, mesh);
     }
@@ -177,7 +177,8 @@ internal static class VmpfPartImporter
             var materialProperties = materialName.Length == 0
                 ? Array.Empty<ImportedMaterialProperty>()
                 : new[] { ImportedMaterialProperty.FromTextureName(MaterialNamePropertyName, materialName) };
-            var material = Shogun2MaterialConverter.Convert(stem, part.Name, context, diagnostics, materialProperties);
+            var material = Shogun2MaterialConverter.Convert(
+                stem, part.Name, context, diagnostics, materialProperties, alphaClip: true);
             var displayName = part.Name.Length == 0 ? "part" : part.Name;
             var mesh = BuildMesh(part, positions, normals, tangents, binormals, material);
             subObjects.Add(new ImportedSubObject($"{name}.{part.Index}.{displayName}", displayName, 0, mesh));

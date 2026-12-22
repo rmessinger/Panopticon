@@ -22,6 +22,15 @@ internal static class Shogun2MaterialConverter
     private const string ColourMaskSuffix = "_colour_mask.dds";
 
     /// <summary>
+    /// Alpha cutoff for VMPF variant parts, <c>variantmesh_alpha_ref = 128/255</c> (<c>fx\variantcommon.hlsl:26</c>).
+    /// Likely the game's clip, not confirmed: the shadow and depth passes clip unconditionally
+    /// (<c>variantweighted.hlsl:425</c>, <c>variantweightedvtf.hlsl:510</c>), and the main pass clips when
+    /// <c>allow_clip</c> is set (<c>variantstandardfragments.hlsl:80-85</c>). Which technique sets
+    /// <c>allow_clip</c> is not confirmed.
+    /// </summary>
+    public const float VariantAlphaCutoff = 128.0f / 255.0f;
+
+    /// <summary>
     /// Stem for an RMV2 slot 0 path. The folder form <c>P/&lt;basename&gt;</c> is tried first, then the plain
     /// form <c>P</c>. Returns the plain form when neither has a texture file, so the caller warns once.
     /// </summary>
@@ -46,7 +55,8 @@ internal static class Shogun2MaterialConverter
         string meshName,
         AssetImportContext context,
         Shogun2ImportDiagnostics diagnostics,
-        IReadOnlyList<ImportedMaterialProperty>? extraProperties = null)
+        IReadOnlyList<ImportedMaterialProperty>? extraProperties = null,
+        bool alphaClip = false)
     {
         ArgumentNullException.ThrowIfNull(textureStem);
         ArgumentNullException.ThrowIfNull(context);
@@ -88,7 +98,9 @@ internal static class Shogun2MaterialConverter
             baseColorTexture: Binding(baseColorPath ?? diffusePath, sampler, ImportedTextureRole.BaseColor, ImportedChannelRemap.None),
             metallicRoughnessTexture: Binding(metallicRoughnessPath, sampler, ImportedTextureRole.MetallicRoughness, ImportedChannelRemap.None),
             normalTexture: Binding(normalPath, sampler, ImportedTextureRole.Normal, ImportedChannelRemap.NormalXInAlphaYInGreen),
-            occlusionTexture: Binding(metallicRoughnessPath, sampler, ImportedTextureRole.Occlusion, ImportedChannelRemap.OcclusionFromAlpha));
+            occlusionTexture: Binding(metallicRoughnessPath, sampler, ImportedTextureRole.Occlusion, ImportedChannelRemap.OcclusionFromAlpha),
+            alphaMode: alphaClip ? ImportedAlphaMode.Mask : ImportedAlphaMode.Opaque,
+            alphaCutoff: alphaClip ? VariantAlphaCutoff : 0.5f);
 
         return ImportedMaterial.CreatePbrMetallicRoughness(payload, properties);
     }

@@ -193,6 +193,37 @@ public sealed class VmpfPartImporterTests
     }
 
     [Fact]
+    public void PartMaterialIsAlphaMaskedAtVariantCutoff()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        fileSystem.AddFile(Path, SkinnedFile(new[] { SingleInfluence(0) }, new ushort[] { 0, 0, 0 }));
+        fileSystem.AddFile(Stem + "_basecolor.dds", new byte[] { 0 });
+
+        var model = new Rmv2ModelImporter().ImportPart(Path, Stem, new AssetImportContext(fileSystem, null));
+
+        var pbr = Assert.Single(((ImportedMesh)model!.SubObjects.Single().RenderObject).Materials).PbrMetallicRoughness!;
+        Assert.Equal(ImportedAlphaMode.Mask, pbr.AlphaMode);
+        Assert.Equal(128f / 255f, pbr.AlphaCutoff);
+    }
+
+    [Fact]
+    public void PartMaterialFromLegacyDiffuseIsAlphaMasked()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        fileSystem.AddFile(Path, SkinnedFile(new[] { SingleInfluence(0) }, new ushort[] { 0, 0, 0 }));
+        fileSystem.AddFile(Stem + "_diffuse.dds", new byte[] { 0 });
+
+        var model = new Rmv2ModelImporter().ImportPart(Path, Stem, new AssetImportContext(fileSystem, null));
+
+        var pbr = Assert.Single(((ImportedMesh)model!.SubObjects.Single().RenderObject).Materials).PbrMetallicRoughness!;
+        Assert.NotNull(pbr.BaseColorTexture);
+        Assert.Equal(ImportedAlphaMode.Mask, pbr.AlphaMode);
+        Assert.Equal(128f / 255f, pbr.AlphaCutoff);
+    }
+
+    [Fact]
     public void Format0UvImportsAsStoredUWithVFlippedForEngineSampling()
     {
         // Stored uv is top-origin; the imported uv is (u, 1 - v) because the PBR shader flips v on every sample.

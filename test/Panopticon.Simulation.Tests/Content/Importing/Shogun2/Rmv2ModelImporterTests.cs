@@ -106,6 +106,22 @@ public sealed class Rmv2ModelImporterTests
     }
 
     [Fact]
+    public void RigidMaterialWithBaseColourTextureStaysOpaque()
+    {
+        // RMV2 rigid models are not alpha masked; only VMPF parts take the variant cutoff.
+        var mesh = TriangleMesh(2) with { TextureSlots = new[] { "rigidmodels/test/tex/rigid" } };
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(Path, SyntheticRmv2Builder.Build(2, "skel", new[] { mesh }));
+        fileSystem.AddFile("rigidmodels/test/tex/rigid_basecolor.dds", new byte[] { 0 });
+
+        var model = new Rmv2ModelImporter().ImportModel(Path, new AssetImportContext(fileSystem, null));
+
+        var pbr = Assert.Single(((ImportedMesh)model!.SubObjects[0].RenderObject).Materials).PbrMetallicRoughness!;
+        Assert.NotNull(pbr.BaseColorTexture);
+        Assert.Equal(ImportedAlphaMode.Opaque, pbr.AlphaMode);
+    }
+
+    [Fact]
     public void AxisSystem_MapsMeasuredBoneAndToeCoordinates()
     {
         // Deep dive section 3, "Handedness": LeftUpLeg and the toes of the reference clip.

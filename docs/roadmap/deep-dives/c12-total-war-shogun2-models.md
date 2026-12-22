@@ -644,6 +644,8 @@ again on every sample (`src/Panopticon.Simulation/Assets/Shaders/PbrMetallicRoug
 `SelectUV`), so the imported value and the shader flip cancel. Raw format reads (`VmpfFile`,
 `Rmv2File`) keep the stored values. The conversion is `Rmv2ModelImporter.ToEngineUv`.
 
+VMPF part materials import as `Mask` with cutoff 128/255 (`variantmesh_alpha_ref`, `fx\variantcommon.hlsl:26`). This is likely the game's clip but not confirmed: the main-pass clip depends on `allow_clip` (`variantstandardfragments.hlsl:80-85`), whose setter is not identified. RMV2 materials stay `Opaque`.
+
 ## 5. Animation
 
 Version 1 clip header: u32 version, f32 frame rate, f32 duration, u32 bone count, then per bone a
