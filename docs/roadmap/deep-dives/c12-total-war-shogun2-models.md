@@ -38,6 +38,7 @@ C12b supports:
 C12c supports:
 
 - version 1 `.anim` clips with their embedded bone tables as runtime bone hierarchies;
+- the 53 frame-rate-first `.anim` files (40-byte bone records, section 5);
 - `VMPF` skin weights;
 - `.unit_variant` composition: slots, per-slot mesh and texture choices, and a seeded per-soldier
   pick;
@@ -52,7 +53,6 @@ C12 rejects or defers:
   and versions 0, 2, and 3 share the header, part, and vertex layouts (section 4 gives the trailer
   differences);
 - `VRNT` version 0 (268 files): explicit failure until a sample is decoded;
-- the 53 `.anim` files that start with a frame rate instead of a version word;
 - terrain, vegetation (`.tree_mesh`, `.tree_list`), audio (`.bnk`), and Bink movies;
 - rider and mount pairing on one clip clock, which C9d designs; C12c stops at independent rider
   and horse clips.
@@ -652,10 +652,97 @@ Version 1 clip header: u32 version, f32 frame rate, f32 duration, u32 bone count
 u16 length, a UTF-16 name, and an i32 parent index. Each clip carries its own bone table; no
 separate skeleton files exist.
 
-- 3,756 clips are version 1; 3,666 run at 20 fps and 90 at 30 fps.
-- 3,242 man clips have 48 bones (`Hips`, `Weapon1`-`Weapon3`, `Armor_Front`, `LeftUpLeg`, `Spine`, ...).
-- Horse clips have 40 bones.
-- Frame data after the bone table is not decoded yet; C12c's first card records it.
+Frame block (version 1, measured on animated clips): u32 frame count, then for each frame every bone
+in table order, 28 bytes per record. Record: f32 `tx`, `ty`, `tz` (bytes 0 to 11), then f32 `qx`,
+`qy`, `qz`, `qw` (bytes 12 to 27). Quaternions are xyzw. The event block follows: u32 event count,
+then per event a u32 string count, and per string a u16 character count and UTF-16LE characters.
+
+Worked example: `animations\shogun_animation\battle\men\yari\yari_charge\yar_charge_599cm.anim`
+(18,752 bytes, 48 bones, 20 fps, duration 0.6, 13 frames). The frame block starts at offset 1,276.
+Frame 0, bone 0 (`Hips`, parent -1) at 1,276 is `15 22 b3 bb f9 8a 51 3f 63 92 fe 3c f8 fe 44 3f
+e2 fb 1c 3f fd 52 16 3e 40 6e cf bd`, which decodes to translation (-0.005467, 0.818527, 0.031076)
+and quaternion (0.769516, 0.613218, 0.146801, -0.101285). Frame 0, bone 1 (`Weapon1`) at 1,304 has
+translation (0.171376, 0.917122, 0.799140). The frame block ends at 18,748, the event count there is
+0, and the walk ends at EOF (18,752).
+
+Census (scratch `census.py`, 2026-12-21; per-clip outputs in `out/anim_census.md`):
+
+| `.anim` entries | data.pack | models.pack | Result |
+|---|---|---|---|
+| Version 1, parses to EOF | 4,044 | 138 | Exact |
+| Version 1, 4 trailing bytes | 14 | 0 | The `testdata\cinematic` clips |
+| Version 1, exception | 0 | 0 | None |
+| Frame rate first | 53 | 0 | Decoded, see below |
+
+Version 1 total: 4,196 (4,058 in data.pack at 20 fps, 138 in models.pack at 30 fps). The earlier
+figures (3,756 clips; 3,666 at 20 fps, 90 at 30 fps) did not reproduce. Every `.anim` path lives in
+one pack, so the winning pack is unambiguous.
+
+Skeleton tables: 73 distinct (names, parents) tables among version 1 clips. The largest groups are
+48 bones (3,703 clips, most men clips), 40 bones (171, horse), 48 bones (64, the `shogun2_tpose`
+tree), 28 bones (38, deer), and 7 bones (18, Armstrong gun). The two 48-bone men tables differ only
+in the spelling of the roll bones: `shogun2_tpose` uses `LeftForearmRoll` and `RightForearmRoll`,
+the other clips use `LeftForeArmRoll` and `RightForeArmRoll`. Exact name comparison splits them.
+
+Frame rate first (53 files, all in data.pack, 32 under `animations\engine` and 21 under
+`animations\campaignpieces`). Decision: supported.
+
+- Header: f32 frame rate at 0, f32 duration at 4, u32 bone count at 8, bone table from 12 as in
+  version 1, u32 frame count. Frame and event blocks follow the version 1 walk.
+- Record: 40 bytes per bone per frame. Bytes 0 to 27 are the version 1 record. Bytes 28 to 39 are
+  three f32 that are not decoded and are skipped. They are constant (0.001) in 18 files and vary
+  in 35 (standard deviation 0.001 to 0.014).
+- Evidence: the 40-byte walk reaches EOF exactly in 53 of 53 files, with the header frame count.
+  The 28-byte record reaches EOF in 0 of 53. `frames == round(duration x rate) + 1` holds in 53
+  of 53. Quaternion |norm - 1| is at most 0.0024.
+- Risk: if the three undecoded floats affect pose, these clips need a re-review. They include the
+  campaign ship and engine cannon clips that C12b reports as unmapped.
+
+Proof clips (all in data.pack, under `animations\shogun_animation\battle\`):
+
+| Proof clip | Path | Bound by |
+|---|---|---|
+| `yari_charge` | `men\yari\yari_charge\yar_charge_599cm.anim` (`_alt1` to `_alt4` also exist) | `CHARGE` in `shogun_man_yari_combat_fragment` and `shogun_man_yari_pike_combat_fragment`, which name `YAR_CHARGE_599cm` and `_ALT1` to `_ALT4`. `yari_charge.anim` in the same folder is not referenced. |
+| `yari_combat_idle1` | `men\yari\yari_combat_ready\yari_combat_idle1.anim` | `COMBAT_GUARD_1` in `shogun_man_yari_combat_fragment` |
+| `yar_banzai_cheer01` | `men\yari\yari_celebrate\yar_banzai_cheer01.anim` | None. No animation text file names it; the `yari_celebrate` fragments name `YAR_Banzai_Cheer04` and `_Cheer05`. |
+| `horse_combat_idle_01` | `animals\horse\horse_combat_idle_01.anim` | `COMBAT_IDLE_1` in `shogun_horse_fragment`, `shogun_horse_katana_combat_fragment`, and `shogun_horse_yari_combat_fragment` |
+| `horse_stand_idle_01` | `animals\horse\horse_stand_idle_01.anim` | `STAND_IDLE_1` in `shogun_horse_fragment` |
+
+Frame count and duration: `frames == round(duration x frame rate) + 1` holds in all 4,196 version
+1 clips and in all 53 frame-rate-first clips. The other rules fail often: `floor + 1` holds in
+2,682 clips and `ceil + 1` in 2,611. The five proof clips have 0 events. Frame-rate-first clips do
+carry events (for example `FIRE_TIME` with values `1.00`, `0.90`, `0.80`, `0.70`).
+
+Unit length (max over frames and bones of |norm(q) - 1|): `yar_charge_599cm` 0.0619,
+`yari_combat_idle1` 0.0623, `yar_banzai_cheer01` 0.137, `horse_combat_idle_01` 1.0e-6,
+`horse_stand_idle_01` 1.9e-7. Corpus: maximum 0.474 (`men\nodachi\nodachi_stand\nod_cw45.anim`),
+and 3,524 of 4,195 clips exceed 1e-3. The error sits mostly on face and limb bones and changes
+between frames. The static tpose reference is exact. The stored norm is therefore not a validity
+check, and the importer should normalize quaternions before use. The cause of the non-unit norms
+is not decoded.
+
+Bind consistency (frame 0 against the reference clips):
+
+- Men: the parent table matches `shogun2_tpose` in all 48 bones. Names differ in two entries, the
+  roll bones (`ForearmRoll` in the tpose, `ForeArmRoll` in the clips).
+- Horse: names and parents match `horse_base` in all 40 bones.
+- `yari_combat_idle1` and `yari_charge` differ from the tpose translation by up to 1.13 m on the
+  weapon bones and 0.22 m on `Hips`. Apart from the animated bones, the largest translation
+  difference is 0.034 m (`Right_Brow`). Rotations differ from the tpose on 44 to 46 bones (max
+  178.5 degrees), so the tpose is not a rest pose for rotation.
+- Horse frame 0 differs from `horse_base` by up to 39.4 degrees on 34 bones. The `Hips` translation
+  differs by 0.65 m, and every other bone by under 4e-7 m.
+
+Animated channels (bones whose translation changes over the clip): `yar_charge_599cm` and
+`yari_combat_idle1` animate 4 bones (`Hips`, `Weapon1` to `Weapon3`), `horse_combat_idle_01`
+animates 1 (`Hips`), and `yar_banzai_cheer01` animates 39. Rotations change on 29 of 48 bones
+(`yar_charge_599cm`), 37 of 48 (`yari_combat_idle1`), 39 of 48 (`yar_banzai_cheer01`), and 36 of 40
+(`horse_combat_idle_01`).
+
+Sign continuity: `yar_charge_599cm` has 0 sign flips in 576 consecutive-frame pairs (12 pairs
+across 48 bones), and `horse_combat_idle_01` has 0. In the corpus, 652 version 1 clips have at least
+one flip (largest: `nodachi_sync_death_05`, 261). Shortest-arc interpolation needs a dot-product sign
+check for those clips.
 
 `animations\animation_tables\animation_tables.txt` (`version 1` text) names tables such as
 `shogun_man_katana` with `skeleton_type man_shogun`, fragments, and a `mount_table`. Fragments in
