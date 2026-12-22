@@ -158,20 +158,27 @@ internal static class Shogun2AnimatedProofStage
                 $"Faction colours {FactionKey}: soldier [{squadFaction?.Key ?? "none"}] (uniform '{squadSet.UniformName}'), " +
                 $"horse [{horseFaction?.Key ?? "none"}] (uniform '{horseUniformName}').");
 
+            subject = $"resolving the weapon of '{SquadUnitKey}'";
+            var weaponDiagnostics = new Shogun2ImportDiagnostics();
+            var weaponTable = Shogun2WeaponResolver.LoadUnitStatsLand(importContext.FileSystem);
+            var weapon = Shogun2WeaponResolver.ResolveUnit(SquadUnitKey, weaponTable, importContext, weaponDiagnostics);
+            LogWeapon(SquadUnitKey, weapon, weaponDiagnostics, reporter);
+
             subject = $"composing the squad from '{squadSet.Soldier.Path}'";
             // Untinted composition first, as the timing baseline; its cache is not used afterwards.
             var untintedCache = new Shogun2PartCache();
-            var untinted = MeasureSquad(squadSet.Soldier.Path, importContext, untintedCache, charge.Slot, faction: null);
+            var untinted = MeasureSquad(squadSet.Soldier.Path, importContext, untintedCache, charge.Slot, faction: null, weapon: weapon);
             LogSquadTiming("without tint", untinted, untintedCache, reporter);
 
             var cache = new Shogun2PartCache();
-            var tinted = MeasureSquad(squadSet.Soldier.Path, importContext, cache, charge.Slot, squadFaction);
+            var tinted = MeasureSquad(squadSet.Soldier.Path, importContext, cache, charge.Slot, squadFaction, weapon);
             LogSquadTiming($"with tint {FactionKey}", tinted, cache, reporter);
             var squad = tinted.Picks;
+            LogWeaponAttachment(squad, weapon, reporter);
             LogTintBakes(cache.TintBakes, reporter);
 
             // The repeat uses a fresh cache so the comparison covers the whole composition path.
-            var repeat = ComposeSquad(squadSet.Soldier.Path, importContext, new Shogun2PartCache(), charge.Slot, squadFaction);
+            var repeat = ComposeSquad(squadSet.Soldier.Path, importContext, new Shogun2PartCache(), charge.Slot, squadFaction, weapon);
             for (var i = 0; i < squad.Count; i++)
             {
                 if (!string.Equals(squad[i].Composed.Signature, repeat[i].Composed.Signature, StringComparison.Ordinal)
@@ -426,12 +433,13 @@ internal static class Shogun2AnimatedProofStage
         AssetImportContext importContext,
         Shogun2PartCache cache,
         ResolvedAnimationSlot charge,
-        Shogun2FactionColours? faction)
+        Shogun2FactionColours? faction,
+        Shogun2WeaponAttachment? weapon)
     {
         var heapBefore = GC.GetTotalMemory(forceFullCollection: true);
         var allocatedBefore = GC.GetTotalAllocatedBytes();
         var started = Stopwatch.GetTimestamp();
-        var picks = ComposeSquad(variantPath, importContext, cache, charge, faction);
+        var picks = ComposeSquad(variantPath, importContext, cache, charge, faction, weapon);
         var wallMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         var allocated = GC.GetTotalAllocatedBytes() - allocatedBefore;
         var heapAfter = GC.GetTotalMemory(forceFullCollection: true);
@@ -584,18 +592,66 @@ internal static class Shogun2AnimatedProofStage
         return (bytes / (1024.0 * 1024.0)).ToString("F1", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>One line for the unit: the matched theme, prop, LOD and vertex count, or why no weapon was imported.</summary>
+    private static void LogWeapon(
+        string unitKey,
+        Shogun2WeaponAttachment? weapon,
+        Shogun2ImportDiagnostics diagnostics,
+        ITestHarnessReporter reporter)
+    {
+        if (weapon is null)
+        {
+            reporter.Info($"Weapon {unitKey}: none imported.");
+        }
+        else
+        {
+            reporter.Info(
+                $"Weapon {unitKey}: equipment_theme '{weapon.EquipmentTheme}', prop '{weapon.Prop}' from '{weapon.MeshPath}' " +
+                $"(texture '{weapon.TextureStem}'{(weapon.MeshPath == Shogun2WeaponResolver.Mesh2Path ? ", INFERRED pairing" : string.Empty)}), " +
+                $"LOD {weapon.Lod}, {weapon.VertexCount} vertices, " +
+                $"bone {Shogun2WeaponResolver.WeaponBoneIndex} '{Shogun2WeaponResolver.WeaponBoneName}'.");
+        }
+
+        foreach (var warning in diagnostics.Warnings)
+        {
+            reporter.Info($"Warning: {warning}");
+        }
+    }
+
+    /// <summary>Counts the soldiers whose weapon bound to bone 1; a soldier without one is an error.</summary>
+    private static void LogWeaponAttachment(List<SquadPick> squad, Shogun2WeaponAttachment? weapon, ITestHarnessReporter reporter)
+    {
+        if (weapon is null)
+        {
+            return;
+        }
+
+        var attached = squad.Count(p => p.Composed.WeaponAttached);
+        reporter.Info($"Weapon attached: {attached} of {squad.Count} soldiers, bone {Shogun2WeaponResolver.WeaponBoneIndex}.");
+        foreach (var warning in squad.Select(p => p.Composed.WeaponWarning).Where(w => w is not null).Distinct())
+        {
+            reporter.Info($"Warning: {warning}");
+        }
+
+        if (attached != squad.Count)
+        {
+            reporter.Error($"Weapon: {squad.Count - attached} soldiers without a weapon.");
+        }
+    }
+
     private static List<SquadPick> ComposeSquad(
         string variantPath,
         AssetImportContext importContext,
         Shogun2PartCache cache,
         ResolvedAnimationSlot charge,
-        Shogun2FactionColours? faction)
+        Shogun2FactionColours? faction,
+        Shogun2WeaponAttachment? weapon)
     {
         var picks = new List<SquadPick>(SquadSize);
         for (var i = 0; i < SquadSize; i++)
         {
             var started = Stopwatch.GetTimestamp();
-            var composed = Shogun2UnitVariantComposer.Compose(variantPath, SquadUnitKey, SquadRole, i, Seed, importContext, cache, faction);
+            var composed = Shogun2UnitVariantComposer.Compose(variantPath, SquadUnitKey, SquadRole, i, Seed, importContext, cache, faction, weapon);
             var composeMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             var variant = Shogun2AnimationResolver.Pick(charge, Seed, SquadUnitKey, i);
             picks.Add(new SquadPick(i, composed, composeMs, variant));
