@@ -1126,6 +1126,46 @@ See [`track-c-external-assets.md`](track-c-external-assets.md). Gated on Track P
     fragments resolve slots to clips; `.unit_variant` slots compose one model per seed, and the
     same seed yields the same composition; a yari ashigaru squad and the horse bind with no missing
     targets and capture deterministically.
+- [ ] C14a Rise of Nations loose-install locator and XML binding
+      ([deep dive](deep-dives/c14-rise-of-nations-models.md)); [OP #1258](https://projects.reid-corp.com/work_packages/1258).
+  - AC: `RonDefinition` (identifier `ron`, `RON_PATH`) accepts an operator-supplied install root that
+    requires `Data/current_version.xml` and `art/`, and reports a missing marker by path; the census
+    enumerates 1,847 `.bh3`, 2,062 `.bha`, and 2,991 `.tga` files case-insensitively with recorded
+    counts; XML paths are normalised before lookup, and a directory case collision fails with both paths;
+    `unit_graphics.xml` UNIT rows and `anim_graphics.xml` ANIM rows bind HORSEARCHER-DEFAULT-AGE0 model,
+    texture, and scale, and its CHAR_SLOG and CHAR_WALK clips to `horsearcher_walk.bha` and
+    `horsearcher_run.bha`, with unresolved references failing with path; `<SKELETONS>` is parsed and not
+    loaded; the `ExternalImporterOptions` factory change lands with its call sites; no install content is
+    copied into the repository.
+- [ ] C14b Rise of Nations static BH3 models
+      ([deep dive](deep-dives/c14-rise-of-nations-models.md)); [OP #1259](https://projects.reid-corp.com/work_packages/1259).
+  - AC: the chunk container and BH3 reader (chunks 0 to 7) give every `.bh3` in the census exactly one
+    outcome (`Imported`, `ImportedWithDiagnostics`, `Unsupported`, or `Failed`) with path and reason; a
+    BH3 with a second mesh and bone pair is `Unsupported` (`multi_part_root`), not partially imported;
+    HORSEARCHER-DEFAULT-AGE0 (319 vertices, 327 triangles, 41 bones), HOPLITE-DEFAULT-AGE0 (181, 209, 29),
+    and MEDIUMTANK-DEFAULT-AGE0 (359, 255, 12) import as bind-pose meshes with rigid per-bone vertex ranges;
+    TGA diffuse textures decode through `TgaFile`, RGBA is preserved, and they render under a provisional
+    opaque material mode; XML scales 1.0, 1.15, and 0.9 apply as root-bind transforms with stored positions
+    bit-identical, and proof captures settle the rendered scale; captures place the three proof units
+    beside a Generals Ranger; team-colour and texture-alpha semantics are unknown, and no team-colour
+    recolouring is implemented or asserted.
+  - Shared: the chunk container is shared with C11b ([OP #1196](https://projects.reid-corp.com/work_packages/1196))
+    and lands once, whichever of C11b or C14b implements first; each game adds its dialect. The
+    WAR-BUILDER archive reader is not shared, and C14b does not implement the BHA reader.
+- [ ] C14c Rise of Nations BHA animation
+      ([deep dive](deep-dives/c14-rise-of-nations-models.md)); [OP #1260](https://projects.reid-corp.com/work_packages/1260).
+  - AC: the BHA baseline (chunks 0, 7, 8) gives every `.bha` in the census exactly one outcome with path
+    and reason; more than one chunk 8 root is `Unsupported` (`multi_root_track_tree`), a chunk 10 root is
+    `Unsupported` (`chunk10_root`), and records past `keyCount` are `ImportedWithDiagnostics`; a clip binds
+    only when its track count and preorder child-count topology equal the bound BH3, otherwise it fails as
+    `topology_mismatch` with no partial binding; key times are read as per-key durations on a 1/30 s
+    quantum, an inference from sampled files and the reference that the full census must validate before
+    reliance; Horse Archer default, walk, and run clips bind 41 tracks each, the Hoplite default clip 29,
+    and the Medium Tank default clip 12, with no missing targets, through C2 onto C14b rigid bones;
+    captures of a fixed clip and time are identical across two runs; no team-colour behaviour is asserted.
+  - Shared: the BHA baseline is shared with C11c ([OP #1197](https://projects.reid-corp.com/work_packages/1197))
+    and lands once, whichever of C11c or C14c implements first; each game adds its dialect. No WAR-BUILDER
+    archive code is shared.
 
 ## Track D: Gameplay Content Expansion
 
