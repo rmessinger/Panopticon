@@ -963,9 +963,9 @@ class MainApiTests(EndToEndBase):
             seen["roads"] = os.path.basename(str(path))
             return real_load(path)
 
-        def derive(roads, ctx, blockers):
+        def derive(roads, ctx, blockers, extend_blockers=None):
             seen["map"] = sidewalks.MAP_RECTANGLE
-            return real_derive(roads, ctx, blockers)
+            return real_derive(roads, ctx, blockers, extend_blockers=extend_blockers)
 
         osm_doc = {"elements": []}
         with mock.patch.object(sidewalks, "load_roads", side_effect=load), \
@@ -1224,6 +1224,32 @@ class SidewalkStageTests(SidewalkStageBase):
                     moved += 1
                     self.assertTrue(sidewalks.MIN_EXTENSION_M <= gap <= sidewalks.MAX_EXTENSION_M, msg=row["id"])
         self.assertEqual(extended["counts"]["extended"]["ends"], moved)
+
+
+class StageVectorsSidewalkExtensionTests(Base):
+    """The production stage_vectors derivation extends sidewalk ends and receipts the rule (WP1252)."""
+
+    def setUp(self):
+        super().setUp()
+        write_text(os.path.join(self.out, vec.REL["roads_raw"]), roads_kml(*SIDEWALK_CROSS_ROADS))
+        write_text(os.path.join(self.out, vec.REL["buildings"]),
+                   buildings_kml(sq(641200, 5507000, 641210, 5507010)))
+        write_text(os.path.join(self.out, vec.REL["ortho"]), "")
+
+    def run_vectors(self):
+        overpass_doc = {"elements": []}
+        return vec.stage_vectors(
+            self.out, SUP, self.wfs, make_fake_run(),
+            fetch_overpass=lambda query: ("https://fixture.invalid/interpreter",
+                                          json.dumps(overpass_doc).encode("utf-8"), overpass_doc),
+            fetch_osm_map=sidewalk_osm_seam(sidewalk_osm_elements()),
+            read_ortho_fn=ortho_stub, pins=self.pins)
+
+    def test_stage_vectors_receipts_extended_sidewalk_ends(self):
+        self.run_vectors()
+        inventory = SidewalkStageBase.read_inventory(self.out)
+        self.assertTrue(inventory["rules"]["extendEnds"])
+        self.assertGreater(inventory["counts"]["extended"]["ends"], 0)
 
 
 if __name__ == "__main__":

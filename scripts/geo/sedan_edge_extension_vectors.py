@@ -1053,7 +1053,7 @@ def stage_vectors(out, superset, wfs, run, *, fetch_overpass=None, fetch_osm_map
     bridge_record = stage_bridges(out, wfs, original=(pins["original_bridges"], pins["original_bridges_sha256"]))
     overlays = stage_overlays(out, superset, wfs, overpass_doc, old_raw, read_ortho_fn)
     native_record = stage_native_and_widths(out, bridge_record["selectedIds"], boundary=_aoi_tuple(superset))
-    sidewalk_record = stage_sidewalks(out, superset, fetch_osm_map)
+    sidewalk_record = stage_sidewalks(out, superset, fetch_osm_map, extend_ends=True)
     textures_record = stage_textures(out, pins)
     vegetation_record = stage_vegetation(out, wfs)
     coverage = _coverage_statements(superset)
