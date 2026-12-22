@@ -310,14 +310,15 @@ reference points only.
 | Logic frames | 60 h at 30 Hz, about 6.48M |
 | Operational ticks | 3,600 |
 
-Wall-clock is unknown until measured: 50 ms per frame is about 90 h; 200 ms is about 15 days. The
-run is single-process; W5 sharding comes later.
+The single-process budget is 186.67 ms per frame for 14 days per seed.
+See [Scale probe results](#scale-probe-results) for the measured baseline. W5 sharding comes later.
 
 All arms record in the [A1-6](a1-6-operational-recording.md) `Operational` mode: operational
 records every operational tick (3,600) and engine checkpoints at frame zero and every 6 theater
 hours (11). Tactical frames are rebuilt on demand. Estimated bundle size per reference seed is
 about 7-10 GB ([A1-6 §7](a1-6-operational-recording.md#7-size-and-latency));
-`WI-W3a-01` measures per-object persisted bytes and checkpoint size to confirm it.
+The scale probe measures raw save size. Operational checkpoint compression and stream overhead
+require separate measurements.
 
 Run families (W2):
 
@@ -529,10 +530,43 @@ sequenceDiagram
 - `src/Panopticon.Simulation/Logic/Object/ObjectDefinition.cs:506-511`: `VisionRange` and
   `ShroudClearingRange`.
 - `src/Panopticon.Simulation/Logic/Object/GameObject.cs:272`: `AttemptDamage`.
-- `src/Panopticon.Simulation/Logic/PartitionCellManager.cs:10` and
-  `src/Panopticon.Simulation/GameData.cs:793`: partition cells and `PartitionCellSize`, which bound
-  long-range target scans.
+- `src/Panopticon.Simulation/Logic/Object/Update/AIUpdate/AIUpdate.cs`:
+  `AcquireAttackMoveTarget` searches `Quadtree.FindNearby` within the weapon range.
 - `src/Panopticon.Simulation/Logic/GameOutcome.cs:5-20`: `OutcomeStatus`, `OutcomeReason`, and
   `GameOutcome`.
 - `src/Panopticon.Simulation/SageGame.cs:21-25`: Generals logic runs at 30 frames per second.
 - W0-W2 hooks: see the [W2 appendix](w2-fidelity-promotion.md#appendix-current-state-hooks).
+
+## Scale probe results
+
+[OP #883](https://projects.reid-corp.com/work_packages/883), 2026-12-19.
+Base `43821f2c3`, Linux, Intel Core Ultra 7 265K, .NET 10 Release. Each count starts a fresh
+headless `SimulationHost` on Twilight Flame, seed 1, with skirmish AI and victory disabled.
+Equal numbers of `AmericaInfantryRanger` and `ChinaInfantryRedguard` occupy opposing halves
+of a regular grid covering 96% of each map axis. Attack and vision ranges are 1,200 runtime
+metres (3,937 legacy units).
+
+Frame time averages 30 stationary frames after five warm-up frames. Peak resident memory
+includes startup and spawning. After timing, the probe invokes `AcquireAttackMoveTarget`
+directly for two warm-ups and 64 evenly sampled soldiers, alternating sides. Search time
+includes candidate filtering and target assignment. No search cost is added to the frame
+projection. The 1.37 km square map concentrates targets much more densely than Sedan.
+
+| Soldiers | ms/frame | Peak GiB through frames | ms/search | Targets acquired | Days per 6.48M frames |
+|---:|---:|---:|---:|---:|---:|
+| 1,000 | 14.14 | 0.90 | 0.494 | 64/64 | 1.06 |
+| 10,000 | 75.37 | 2.45 | 2.168 | 64/64 | 5.65 |
+| 40,000 | 342.45 | 7.73 | 11.727 | 64/64 | 25.68 |
+| 160,000 | 2,356.15 | 29.09 | 49.982 | 64/64 | 176.71 |
+
+At 160,000 soldiers, game logic averaged 2,331.31 ms/frame, scene updates 22.87 ms and
+partition updates 1.56 ms. `SaveFile.Persist` through `StateWriter` wrote 383,715,257 bytes
+in 4.53 s including flush. The mean was 2,398 bytes per soldier including shared state.
+The increase from 40,000 to 160,000 soldiers was 2,383 bytes per additional soldier.
+
+The projection holds the measured mean constant for 6.48M frames. At half strength the
+stationary baseline exceeded the 14-day budget by a factor of 12.6. Linear scaling with
+population would imply 353 days at 320,000, but the observed cost per soldier varied with
+density. The probe stopped before 320,000 to limit memory use after the budget breach.
+Full-scale runtime, movement, combat and historical terrain remain unmeasured.
+Reference runs await an operator decision on the budget or execution strategy.
