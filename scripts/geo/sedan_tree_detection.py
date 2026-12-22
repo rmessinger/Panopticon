@@ -89,6 +89,15 @@ REVIEW_TILES = (
 
 Ring = list[tuple[float, float]]
 
+# Uniform-grid cell sizes for the candidate filters; the final decisions always come from the
+# exact functions, so these only trade memory for fewer exact checks and never change a result.
+CLASSIFY_CELL_M = 25.0
+MERGE_CELL_PX = 64.0
+# Padding added when registering indexed boxes so a quotient rounding at a cell border cannot
+# exclude a true hit; it can only add candidates.
+BOX_PAD_M = 1e-6
+_EMPTY_CELLS: tuple = ()
+
 
 @dataclass
 class Polygon:
@@ -166,16 +175,68 @@ def stable_id(easting: float, northing: float) -> str:
     return f"sedan-tree-E{round(easting * 5):08d}-N{round(northing * 5):08d}"
 
 
+class BoxIndex:
+    """Uniform grid of feature bounding boxes used only as a conservative candidate filter.
+
+    Every feature is registered in each cell its padded bbox overlaps, so a query point always
+    finds every feature that could contain or reach it by looking at its own cell alone.
+    """
+
+    def __init__(self, cell: float):
+        self.cell = cell
+        self.cells: dict[tuple[int, int], list] = {}
+
+    def add(self, x0: float, y0: float, x1: float, y1: float, item) -> None:
+        cell = self.cell
+        for cx in range(math.floor((x0 - BOX_PAD_M) / cell), math.floor((x1 + BOX_PAD_M) / cell) + 1):
+            for cy in range(math.floor((y0 - BOX_PAD_M) / cell), math.floor((y1 + BOX_PAD_M) / cell) + 1):
+                self.cells.setdefault((cx, cy), []).append(item)
+
+    def candidates(self, x: float, y: float) -> tuple:
+        return self.cells.get((math.floor(x / self.cell), math.floor(y / self.cell)), _EMPTY_CELLS)
+
+
+@dataclass
+class ClassifyIndex:
+    extent: Polygon
+    woodland: BoxIndex
+    hedges: BoxIndex
+    buildings: BoxIndex
+    roads: BoxIndex
+
+
+def build_classify_index(extent: Polygon, woodland: list[Polygon], hedges: list[Polygon],
+                         buildings: list[Polygon], roads: list[Line]) -> ClassifyIndex:
+    """Index each feature category once per run; classification stays exact per point."""
+    def boxes(items: list[Polygon]) -> BoxIndex:
+        index = BoxIndex(CLASSIFY_CELL_M)
+        for polygon in items:
+            index.add(*polygon.bbox(), polygon)
+        return index
+
+    road_index = BoxIndex(CLASSIFY_CELL_M)
+    for line in roads:
+        xs = [p[0] for p in line.points]
+        ys = [p[1] for p in line.points]
+        width = line.half_width
+        road_index.add(min(xs) - width, min(ys) - width, max(xs) + width, max(ys) + width, line)
+    return ClassifyIndex(extent, boxes(woodland), boxes(hedges), boxes(buildings), road_index)
+
+
 def merge_scales(points: list[dict]) -> tuple[list[dict], list[dict]]:
     """Keep native crowns; keep 2x crowns whose centre lies outside every native crown box."""
     native = [p for p in points if p["scale"] == 1]
     kept = list(native)
     dropped = []
+    index = BoxIndex(MERGE_CELL_PX)
+    for n in native:
+        x0, y0, x1, y1 = n["box"]
+        index.add(x0, y0, x1, y1, n)
     for point in points:
         if point["scale"] == 1:
             continue
         px, py = point["pixel"]
-        if any(n["box"][0] <= px <= n["box"][2] and n["box"][1] <= py <= n["box"][3] for n in native):
+        if any(n["box"][0] <= px <= n["box"][2] and n["box"][1] <= py <= n["box"][3] for n in index.candidates(px, py)):
             dropped.append(point)
         else:
             kept.append(point)
@@ -187,12 +248,66 @@ def dedupe(points: list[dict], distance: float) -> tuple[list[dict], list[dict]]
     ordered = sorted(points, key=lambda p: (-p["score"], p["easting"], p["northing"]))
     kept: list[dict] = []
     dropped: list[dict] = []
+    grid: dict[tuple[int, int], list[dict]] = {}
     for point in ordered:
-        if any(math.hypot(point["easting"] - k["easting"], point["northing"] - k["northing"]) < distance for k in kept):
-            dropped.append(point)
+        suppressed = False
+        if distance > 0:
+            x = point["easting"]
+            y = point["northing"]
+            lo_x = math.floor((x - distance) / distance - BOX_PAD_M)
+            hi_x = math.floor((x + distance) / distance + BOX_PAD_M)
+            lo_y = math.floor((y - distance) / distance - BOX_PAD_M)
+            hi_y = math.floor((y + distance) / distance + BOX_PAD_M)
+            for cx in range(lo_x, hi_x + 1):
+                for cy in range(lo_y, hi_y + 1):
+                    if any(math.hypot(x - k["easting"], y - k["northing"]) < distance
+                           for k in grid.get((cx, cy), _EMPTY_CELLS)):
+                        suppressed = True
+                        break
+                if suppressed:
+                    break
+            if suppressed:
+                dropped.append(point)
+            else:
+                kept.append(point)
+                grid.setdefault((math.floor(x / distance), math.floor(y / distance)), []).append(point)
         else:
+            # distance <= 0 can never satisfy the strict < test, so nothing is suppressed.
             kept.append(point)
     return kept, dropped
+
+
+def classify_indexed(
+    point: dict,
+    index: ClassifyIndex,
+    score_thresholds: dict[int, float] = SCORE_THRESHOLDS,
+    min_excess_green: float = MIN_EXCESS_GREEN,
+) -> tuple[str | None, list[str]]:
+    """classify() against a prebuilt ClassifyIndex; identical decisions and flag order."""
+    x = point["easting"]
+    y = point["northing"]
+    if point["score"] < score_thresholds[point["scale"]]:
+        return "below-threshold", []
+    if point["excess_green"] < min_excess_green:
+        return "not-green", []
+    if point["crown_diameter_m"] < MIN_CROWN_DIAMETER_M:
+        return "crown-too-small", []
+    if not point_in_polygon(x, y, index.extent):
+        return "outside-extent", []
+    flags: list[str] = []
+    for zone in index.woodland.candidates(x, y):
+        if point_in_polygon(x, y, zone):
+            if boundary_distance(x, y, zone) >= WOODLAND_EDGE_M:
+                return "woodland-interior", []
+            flags.append("woodland-edge")
+            break
+    if any(point_in_polygon(x, y, h) for h in index.hedges.candidates(x, y)):
+        flags.append("hedge")
+    if any(point_in_polygon(x, y, b) for b in index.buildings.candidates(x, y)):
+        flags.append("over-building")
+    if any(line_distance(x, y, r) <= r.half_width for r in index.roads.candidates(x, y)):
+        flags.append("roadside-ambiguous")
+    return None, flags
 
 
 def classify(
@@ -206,30 +321,8 @@ def classify(
     min_excess_green: float = MIN_EXCESS_GREEN,
 ) -> tuple[str | None, list[str]]:
     """Return (rejection reason or None, flags) for one georeferenced candidate."""
-    x = point["easting"]
-    y = point["northing"]
-    if point["score"] < score_thresholds[point["scale"]]:
-        return "below-threshold", []
-    if point["excess_green"] < min_excess_green:
-        return "not-green", []
-    if point["crown_diameter_m"] < MIN_CROWN_DIAMETER_M:
-        return "crown-too-small", []
-    if not point_in_polygon(x, y, extent):
-        return "outside-extent", []
-    flags: list[str] = []
-    for zone in woodland:
-        if point_in_polygon(x, y, zone):
-            if boundary_distance(x, y, zone) >= WOODLAND_EDGE_M:
-                return "woodland-interior", []
-            flags.append("woodland-edge")
-            break
-    if any(point_in_polygon(x, y, h) for h in hedges):
-        flags.append("hedge")
-    if any(point_in_polygon(x, y, b) for b in buildings):
-        flags.append("over-building")
-    if any(line_distance(x, y, r) <= r.half_width for r in roads):
-        flags.append("roadside-ambiguous")
-    return None, flags
+    return classify_indexed(point, build_classify_index(extent, woodland, hedges, buildings, roads),
+                            score_thresholds, min_excess_green)
 
 
 def parse_kml_coordinates(text: str) -> Ring:
@@ -404,10 +497,11 @@ def run_points(out: Path, candidates: Path, detect_receipt: Path, vegetation: Pa
     buildings = read_kml_polygons(BUILDINGS[0])
     roads = read_kml_lines(ROADS[0])
     points = georeference(rows, receipt["ortho"]["transform"])
+    index = build_classify_index(extent, woodland, hedges, buildings, roads)
     accepted: list[dict] = []
     decisions: list[dict] = []
     for point in points:
-        reason, flags = classify(point, extent, woodland, hedges, buildings, roads, thresholds)
+        reason, flags = classify_indexed(point, index, thresholds)
         point["flags"] = flags
         point["id"] = stable_id(point["easting"], point["northing"])
         if reason is None:
