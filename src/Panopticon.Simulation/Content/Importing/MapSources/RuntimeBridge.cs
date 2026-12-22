@@ -18,9 +18,12 @@ namespace Panopticon.Content.Importing.MapSources;
 /// <summary>
 /// Runtime bridge from a validated <see cref="MapInterchange"/> to resident simulation state:
 /// <see cref="HeightMapData"/>, <see cref="MapObject"/>[], and the navigation impassability feed.
-/// Every public method validates first and throws <see cref="MapImportException"/> carrying every
-/// finding; results build fully into locals and return only on success, so a rejected model
-/// publishes no partial residents.
+/// The <see cref="MapInterchange"/> overloads validate once through
+/// <see cref="ValidatedMapInterchange.Create"/> and throw <see cref="MapImportException"/> carrying
+/// every finding; the <see cref="ValidatedMapInterchange"/> overloads hold each method body and
+/// trust the proof value, so a load path that reuses one wrapper validates a model exactly once.
+/// Results build fully into locals and return only on success, so a rejected model publishes no
+/// partial residents.
 /// </summary>
 public static class RuntimeBridge
 {
@@ -30,7 +33,12 @@ public static class RuntimeBridge
 
     public static HeightMapData MaterializeHeightMapData(MapInterchange model)
     {
-        ValidateOrThrow(model);
+        return MaterializeHeightMapData(ValidatedMapInterchange.Create(model));
+    }
+
+    internal static HeightMapData MaterializeHeightMapData(ValidatedMapInterchange validated)
+    {
+        var model = validated.Model;
 
         var layout = model.Layout;
         var latticeWidth = layout.LatticeWidth;
@@ -136,7 +144,12 @@ public static class RuntimeBridge
 
     public static MapObject[] MaterializeMapObjects(MapInterchange model)
     {
-        ValidateOrThrow(model);
+        return MaterializeMapObjects(ValidatedMapInterchange.Create(model));
+    }
+
+    internal static MapObject[] MaterializeMapObjects(ValidatedMapInterchange validated)
+    {
+        var model = validated.Model;
 
         // The placed-object set is optional in the interchange; no set publishes no objects.
         if (model.Objects is null)
@@ -287,7 +300,12 @@ public static class RuntimeBridge
     /// </summary>
     public static bool TryGetMaskFeed(MapInterchange model, out bool[,] impassable)
     {
-        ValidateOrThrow(model);
+        return TryGetMaskFeed(ValidatedMapInterchange.Create(model), out impassable);
+    }
+
+    internal static bool TryGetMaskFeed(ValidatedMapInterchange validated, out bool[,] impassable)
+    {
+        var model = validated.Model;
 
         var layout = model.Layout;
 
@@ -322,16 +340,6 @@ public static class RuntimeBridge
 
         impassable = feed;
         return true;
-    }
-
-    private static void ValidateOrThrow(MapInterchange model)
-    {
-        var diagnostics = MapInterchangeValidator.Validate(model);
-
-        if (diagnostics.Count > 0)
-        {
-            throw new MapImportException(diagnostics);
-        }
     }
 
     private static void MaterializeChunkHeights(Chunk chunk, float scale, int maxElevation, ushort[,] elevations, List<MapInterchangeDiagnostic> diagnostics)
@@ -415,11 +423,16 @@ public static class RuntimeBridge
 
     public static BlendTileData? MaterializeBlendTileData(MapInterchange model, HeightMapData? heightMapData = null)
     {
-        ValidateOrThrow(model);
+        return MaterializeBlendTileData(ValidatedMapInterchange.Create(model), heightMapData);
+    }
+
+    internal static BlendTileData? MaterializeBlendTileData(ValidatedMapInterchange validated, HeightMapData? heightMapData = null)
+    {
+        var model = validated.Model;
 
         if (model.BlendTileData is { } blend)
         {
-            var heights = heightMapData ?? MaterializeHeightMapData(model);
+            var heights = heightMapData ?? MaterializeHeightMapData(validated);
             var bytes = SerializeBlendTileData(blend);
             using var stream = new MemoryStream(bytes);
             using var reader = new BinaryReader(stream);
@@ -430,7 +443,7 @@ public static class RuntimeBridge
         var retained = model.RetainedSections.FirstOrDefault(s => s.SectionName == BlendTileData.AssetName);
         if (retained is not null)
         {
-            var heights = heightMapData ?? MaterializeHeightMapData(model);
+            var heights = heightMapData ?? MaterializeHeightMapData(validated);
             return MapBackendReaders.ReadRetainedBlendTileData(retained, heights);
         }
 
@@ -439,7 +452,12 @@ public static class RuntimeBridge
 
     public static GlobalLighting? MaterializeGlobalLighting(MapInterchange model)
     {
-        ValidateOrThrow(model);
+        return MaterializeGlobalLighting(ValidatedMapInterchange.Create(model));
+    }
+
+    internal static GlobalLighting? MaterializeGlobalLighting(ValidatedMapInterchange validated)
+    {
+        var model = validated.Model;
 
         if (model.GlobalLighting is { } lighting)
         {
@@ -461,7 +479,12 @@ public static class RuntimeBridge
 
     public static NamedCameras? MaterializeNamedCameras(MapInterchange model)
     {
-        ValidateOrThrow(model);
+        return MaterializeNamedCameras(ValidatedMapInterchange.Create(model));
+    }
+
+    internal static NamedCameras? MaterializeNamedCameras(ValidatedMapInterchange validated)
+    {
+        var model = validated.Model;
 
         if (model.NamedCameras is { } cameras)
         {
@@ -483,7 +506,12 @@ public static class RuntimeBridge
 
     public static StandingWaterAreas? MaterializeStandingWaterAreas(MapInterchange model)
     {
-        ValidateOrThrow(model);
+        return MaterializeStandingWaterAreas(ValidatedMapInterchange.Create(model));
+    }
+
+    internal static StandingWaterAreas? MaterializeStandingWaterAreas(ValidatedMapInterchange validated)
+    {
+        var model = validated.Model;
 
         if (model.StandingWaterAreas is { } waterAreas)
         {
@@ -505,7 +533,12 @@ public static class RuntimeBridge
 
     public static StandingWaveAreas? MaterializeStandingWaveAreas(MapInterchange model)
     {
-        ValidateOrThrow(model);
+        return MaterializeStandingWaveAreas(ValidatedMapInterchange.Create(model));
+    }
+
+    internal static StandingWaveAreas? MaterializeStandingWaveAreas(ValidatedMapInterchange validated)
+    {
+        var model = validated.Model;
 
         if (model.StandingWaveAreas is { } waveAreas)
         {
@@ -527,7 +560,12 @@ public static class RuntimeBridge
 
     public static RiverAreas? MaterializeRiverAreas(MapInterchange model)
     {
-        ValidateOrThrow(model);
+        return MaterializeRiverAreas(ValidatedMapInterchange.Create(model));
+    }
+
+    internal static RiverAreas? MaterializeRiverAreas(ValidatedMapInterchange validated)
+    {
+        var model = validated.Model;
 
         if (model.RiverAreas is { } riverAreas)
         {
@@ -549,7 +587,12 @@ public static class RuntimeBridge
 
     public static GlobalWaterSettings? MaterializeGlobalWaterSettings(MapInterchange model)
     {
-        ValidateOrThrow(model);
+        return MaterializeGlobalWaterSettings(ValidatedMapInterchange.Create(model));
+    }
+
+    internal static GlobalWaterSettings? MaterializeGlobalWaterSettings(ValidatedMapInterchange validated)
+    {
+        var model = validated.Model;
 
         if (model.GlobalWaterSettings is { } waterSettings)
         {
@@ -571,7 +614,12 @@ public static class RuntimeBridge
 
     public static PolygonTriggers? MaterializePolygonTriggers(MapInterchange model)
     {
-        ValidateOrThrow(model);
+        return MaterializePolygonTriggers(ValidatedMapInterchange.Create(model));
+    }
+
+    internal static PolygonTriggers? MaterializePolygonTriggers(ValidatedMapInterchange validated)
+    {
+        var model = validated.Model;
 
         if (model.PolygonTriggers is { } triggers)
         {
@@ -593,7 +641,12 @@ public static class RuntimeBridge
 
     public static WaypointsList? MaterializeWaypointsList(MapInterchange model)
     {
-        ValidateOrThrow(model);
+        return MaterializeWaypointsList(ValidatedMapInterchange.Create(model));
+    }
+
+    internal static WaypointsList? MaterializeWaypointsList(ValidatedMapInterchange validated)
+    {
+        var model = validated.Model;
 
         if (model.WaypointPaths is { } waypoints)
         {

@@ -193,29 +193,39 @@ public class MapFile
 
     /// <summary>
     /// Constructs a resident MapFile from a validated MapInterchange, receiving materialized
-    /// heights, objects, typed-home sections, and backend-parsed retained sections.
+    /// heights, objects, typed-home sections, and backend-parsed retained sections. The
+    /// MapInterchange overload validates once through ValidatedMapInterchange.Create; the
+    /// ValidatedMapInterchange overload holds the body, so a load path that reuses one wrapper
+    /// across FromInterchange and the runtime bridge calls validates the model exactly once.
     /// </summary>
     internal static MapFile FromInterchange(MapInterchange interchange)
     {
         ArgumentNullException.ThrowIfNull(interchange);
 
-        var heightMapData = RuntimeBridge.MaterializeHeightMapData(interchange);
-        var mapObjects = RuntimeBridge.MaterializeMapObjects(interchange);
+        return FromInterchange(ValidatedMapInterchange.Create(interchange));
+    }
+
+    internal static MapFile FromInterchange(ValidatedMapInterchange validated)
+    {
+        var interchange = validated.Model;
+
+        var heightMapData = RuntimeBridge.MaterializeHeightMapData(validated);
+        var mapObjects = RuntimeBridge.MaterializeMapObjects(validated);
         var objectsList = new ObjectsList();
         foreach (var obj in mapObjects)
         {
             objectsList.AddObject(obj);
         }
 
-        var blendTileData = RuntimeBridge.MaterializeBlendTileData(interchange, heightMapData);
-        var globalLighting = RuntimeBridge.MaterializeGlobalLighting(interchange);
-        var namedCameras = RuntimeBridge.MaterializeNamedCameras(interchange);
-        var standingWaterAreas = RuntimeBridge.MaterializeStandingWaterAreas(interchange);
-        var riverAreas = RuntimeBridge.MaterializeRiverAreas(interchange);
-        var standingWaveAreas = RuntimeBridge.MaterializeStandingWaveAreas(interchange);
-        var globalWaterSettings = RuntimeBridge.MaterializeGlobalWaterSettings(interchange);
-        var polygonTriggers = RuntimeBridge.MaterializePolygonTriggers(interchange);
-        var waypointsList = RuntimeBridge.MaterializeWaypointsList(interchange);
+        var blendTileData = RuntimeBridge.MaterializeBlendTileData(validated, heightMapData);
+        var globalLighting = RuntimeBridge.MaterializeGlobalLighting(validated);
+        var namedCameras = RuntimeBridge.MaterializeNamedCameras(validated);
+        var standingWaterAreas = RuntimeBridge.MaterializeStandingWaterAreas(validated);
+        var riverAreas = RuntimeBridge.MaterializeRiverAreas(validated);
+        var standingWaveAreas = RuntimeBridge.MaterializeStandingWaveAreas(validated);
+        var globalWaterSettings = RuntimeBridge.MaterializeGlobalWaterSettings(validated);
+        var polygonTriggers = RuntimeBridge.MaterializePolygonTriggers(validated);
+        var waypointsList = RuntimeBridge.MaterializeWaypointsList(validated);
 
         var retainedLookup = interchange.RetainedSections.ToDictionary(s => s.SectionName, StringComparer.Ordinal);
         var mapHasAssetList = retainedLookup.ContainsKey(AssetList.AssetName);

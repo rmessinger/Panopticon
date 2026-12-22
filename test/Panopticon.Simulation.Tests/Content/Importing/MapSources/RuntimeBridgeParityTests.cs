@@ -108,10 +108,19 @@ public sealed class RuntimeBridgeParityTests
                 var model = new LegacyMapReader(mapFile, entry.FilePath).Read();
                 var materializedHeights = RuntimeBridge.MaterializeHeightMapData(model);
                 var materializedObjects = RuntimeBridge.MaterializeMapObjects(model);
+                var hasFeed = RuntimeBridge.TryGetMaskFeed(model, out var feed);
 
                 AssertHeightsMatchParsed(mapFile, materializedHeights);
                 AssertObjectsMatchParsed(mapFile, materializedObjects);
                 AssertWaypointSetMatchesStarredObjects(model, mapFile);
+
+                // The wrapper overloads must reproduce the MapInterchange overloads exactly.
+                var proof = ValidatedMapInterchange.Create(model);
+                var wrappedHeights = RuntimeBridge.MaterializeHeightMapData(proof);
+                var wrappedObjects = RuntimeBridge.MaterializeMapObjects(proof);
+                var wrappedHasFeed = RuntimeBridge.TryGetMaskFeed(proof, out var wrappedFeed);
+
+                AssertSameMaterialization(materializedHeights, wrappedHeights, materializedObjects, wrappedObjects, hasFeed, feed, wrappedHasFeed, wrappedFeed);
 
                 validated++;
                 _output.WriteLine(
@@ -279,6 +288,34 @@ public sealed class RuntimeBridgeParityTests
             Assert.Equal(MaskedLatticeSize, navigation.Graph.Height);
             Assert.Equal(Passability.Impassable, navigation.Graph.GetNode(1, 0).Passability);
             Assert.Equal(Passability.Passable, navigation.Graph.GetNode(0, 0).Passability);
+
+            // Wrapper-overload parity: one proof value reproduces the MapInterchange overloads.
+            var proof = ValidatedMapInterchange.Create(reader.Model);
+            var wrappedHasFeed = RuntimeBridge.TryGetMaskFeed(proof, out var wrappedFeed);
+
+            Assert.True(wrappedHasFeed);
+            Assert.NotNull(wrappedFeed);
+
+            for (var y = 0; y < MaskedLatticeSize; y++)
+            {
+                for (var x = 0; x < MaskedLatticeSize; x++)
+                {
+                    Assert.True(feed[x, y] == wrappedFeed![x, y], $"Feed ({x}, {y}): overload {feed[x, y]} != wrapper {wrappedFeed[x, y]}.");
+                }
+            }
+
+            var wrappedHeights = RuntimeBridge.MaterializeHeightMapData(proof);
+
+            Assert.Equal(heights.Width, wrappedHeights.Width);
+            Assert.Equal(heights.Height, wrappedHeights.Height);
+
+            for (var y = 0; y < heights.Elevations.GetLength(1); y++)
+            {
+                for (var x = 0; x < heights.Elevations.GetLength(0); x++)
+                {
+                    Assert.True(heights.Elevations[x, y] == wrappedHeights.Elevations[x, y], $"Elevation ({x}, {y}): overload != wrapper.");
+                }
+            }
         }
         finally
         {
@@ -536,6 +573,47 @@ public sealed class RuntimeBridgeParityTests
         Assert.NotNull(field);
 
         return ((System.Collections.Generic.IDictionary<int, ScriptingWaypoint>)field.GetValue(waypoints)!).Count;
+    }
+
+    private static void AssertSameMaterialization(
+        HeightMapData heights,
+        HeightMapData wrappedHeights,
+        MapObject[] objects,
+        MapObject[] wrappedObjects,
+        bool hasFeed,
+        bool[,]? feed,
+        bool wrappedHasFeed,
+        bool[,]? wrappedFeed)
+    {
+        Assert.Equal(heights.Width, wrappedHeights.Width);
+        Assert.Equal(heights.Height, wrappedHeights.Height);
+        Assert.Equal(heights.BorderWidth, wrappedHeights.BorderWidth);
+        Assert.Equal(heights.Version, wrappedHeights.Version);
+
+        Assert.Equal(heights.Elevations.GetLength(0), wrappedHeights.Elevations.GetLength(0));
+        Assert.Equal(heights.Elevations.GetLength(1), wrappedHeights.Elevations.GetLength(1));
+
+        for (var y = 0; y < heights.Elevations.GetLength(1); y++)
+        {
+            for (var x = 0; x < heights.Elevations.GetLength(0); x++)
+            {
+                Assert.True(
+                    heights.Elevations[x, y] == wrappedHeights.Elevations[x, y],
+                    $"Elevation ({x}, {y}): overload {heights.Elevations[x, y]} != wrapper {wrappedHeights.Elevations[x, y]}.");
+            }
+        }
+
+        Assert.Equal(objects.Length, wrappedObjects.Length);
+
+        for (var index = 0; index < objects.Length; index++)
+        {
+            Assert.True(objects[index].Position == wrappedObjects[index].Position, $"Object {index}: position differs across overloads.");
+            Assert.True(objects[index].Angle == wrappedObjects[index].Angle, $"Object {index}: angle differs across overloads.");
+            Assert.Equal(objects[index].TypeName, wrappedObjects[index].TypeName);
+        }
+
+        Assert.Equal(hasFeed, wrappedHasFeed);
+        Assert.Equal(feed, wrappedFeed);
     }
 
     private static void AssertHeightsMatchParsed(MapFile mapFile, HeightMapData materialized)

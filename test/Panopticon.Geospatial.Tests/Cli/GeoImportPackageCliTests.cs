@@ -1216,7 +1216,7 @@ public class GeoImportPackageCliTests
 
     private static MapFile ToNativeMap(Panopticon.Content.Importing.Maps.MapInterchange interchange)
     {
-        var method = typeof(MapFile).GetMethod("FromInterchange", BindingFlags.Static | BindingFlags.NonPublic);
+        var method = typeof(MapFile).GetMethod("FromInterchange", BindingFlags.Static | BindingFlags.NonPublic, null, [typeof(Panopticon.Content.Importing.Maps.MapInterchange)], null);
         Assert.NotNull(method);
         return Assert.IsType<MapFile>(method.Invoke(null, [interchange]));
     }
