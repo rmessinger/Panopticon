@@ -127,6 +127,96 @@ public sealed class AnimFileTests
         Assert.Equal(2, file.EventCount);
     }
 
+    [Fact]
+    public void FrameRateFirstClipParsesAndSkipsUndecodedFloats()
+    {
+        var bytes = SyntheticAnimBuilder.Build(
+            new[] { ("root", -1), ("child", 0) },
+            new[]
+            {
+                new[] { (new Vector3(1, 2, 3), RotZ90), (new Vector3(0, 2, 0), Identity) },
+                new[] { (new Vector3(4, 5, 6), RotX90), (new Vector3(7, 8, 9), RotZ90) },
+            },
+            frameRateFirst: true);
+
+        var file = AnimFile.Read(new MemoryStream(bytes), Path);
+
+        Assert.True(file.IsFrameRateFirst);
+        Assert.Equal(40, file.RecordBytes);
+        Assert.Equal(20.0f, file.FrameRate);
+        Assert.Equal(0.05f, file.DurationSeconds);
+        Assert.Equal(2, file.FrameCount);
+        Assert.Equal(2, file.Bones.Count);
+        Assert.Equal(0, file.EventCount);
+        Assert.Equal(new AnimBone("child", 0), file.Bones[1]);
+
+        // The last record of the last frame sits at the end of the frame block: an undecoded float misread
+        // as a pose component would shift these values.
+        Assert.Equal(new Vector3(7, 8, 9), file.GetLocalPose(1, 1).Translation);
+        AssertQuaternion(RotZ90, file.GetLocalPose(1, 1).Rotation);
+        Assert.Equal(new Vector3(4, 5, 6), file.GetLocalPose(1, 0).Translation);
+        AssertQuaternion(RotX90, file.GetLocalPose(1, 0).Rotation);
+    }
+
+    [Fact]
+    public void FrameRateFirstClipWithTrailingBytesIsNotSupported()
+    {
+        var bytes = SyntheticAnimBuilder.Build(
+            new[] { ("root", -1) },
+            new[] { new[] { (Vector3.Zero, Identity) } },
+            frameRateFirst: true,
+            trailing: new byte[] { 1, 2, 3, 4 });
+
+        var ex = Assert.Throws<NotSupportedException>(() => AnimFile.Read(new MemoryStream(bytes), Path));
+
+        Assert.Contains(Path, ex.Message);
+        Assert.Contains("offset 0", ex.Message);
+    }
+
+    [Fact]
+    public void FourTrailingBytesAfterEventsAreAccepted()
+    {
+        var bytes = SyntheticAnimBuilder.Build(
+            new[] { ("root", -1) },
+            new[] { new[] { (Vector3.Zero, Identity) } },
+            events: new[] { new[] { "hit" } },
+            trailing: new byte[] { 1, 2, 3, 4 });
+
+        var file = AnimFile.Read(new MemoryStream(bytes), Path);
+
+        Assert.Equal(1, file.EventCount);
+        Assert.Equal(new[] { "hit" }, file.Events[0]);
+    }
+
+    [Fact]
+    public void EventsDecodeToTheirStrings()
+    {
+        var bytes = SyntheticAnimBuilder.Build(
+            new[] { ("root", -1) },
+            new[] { new[] { (Vector3.Zero, Identity) } },
+            events: new[] { new[] { "hit", "left" }, new[] { "step" }, Array.Empty<string>() });
+
+        var file = AnimFile.Read(new MemoryStream(bytes), Path);
+
+        Assert.Equal(3, file.Events.Count);
+        Assert.Equal(new[] { "hit", "left" }, file.Events[0]);
+        Assert.Equal(new[] { "step" }, file.Events[1]);
+        Assert.Empty(file.Events[2]);
+    }
+
+    [Fact]
+    public void EventStringsDecodeAsUtf16()
+    {
+        var bytes = SyntheticAnimBuilder.Build(
+            new[] { ("root", -1) },
+            new[] { new[] { (Vector3.Zero, Identity) } },
+            events: new[] { new[] { "FIRE_TIME", "fire\u00e9" } });
+
+        var file = AnimFile.Read(new MemoryStream(bytes), Path);
+
+        Assert.Equal(new[] { "FIRE_TIME", "fire\u00e9" }, file.Events[0]);
+    }
+
     private static byte[] ThreeBoneChain()
     {
         return SyntheticAnimBuilder.Build(

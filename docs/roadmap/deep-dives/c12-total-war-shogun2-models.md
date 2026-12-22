@@ -690,8 +690,8 @@ Frame rate first (53 files, all in data.pack, 32 under `animations\engine` and 2
 - Header: f32 frame rate at 0, f32 duration at 4, u32 bone count at 8, bone table from 12 as in
   version 1, u32 frame count. Frame and event blocks follow the version 1 walk.
 - Record: 40 bytes per bone per frame. Bytes 0 to 27 are the version 1 record. Bytes 28 to 39 are
-  three f32 that are not decoded and are skipped. They are constant (0.001) in 18 files and vary
-  in 35 (standard deviation 0.001 to 0.014).
+  three f32 per bone. They are undecoded: the reader skips them and does not decode them. They are
+  constant (0.001) in 18 files and vary in 35 (standard deviation 0.001 to 0.014).
 - Evidence: the 40-byte walk reaches EOF exactly in 53 of 53 files, with the header frame count.
   The 28-byte record reaches EOF in 0 of 53. `frames == round(duration x rate) + 1` holds in 53
   of 53. Quaternion |norm - 1| is at most 0.0024.
@@ -713,13 +713,13 @@ Frame count and duration: `frames == round(duration x frame rate) + 1` holds in 
 2,682 clips and `ceil + 1` in 2,611. The five proof clips have 0 events. Frame-rate-first clips do
 carry events (for example `FIRE_TIME` with values `1.00`, `0.90`, `0.80`, `0.70`).
 
-Unit length (max over frames and bones of |norm(q) - 1|): `yar_charge_599cm` 0.0619,
-`yari_combat_idle1` 0.0623, `yar_banzai_cheer01` 0.137, `horse_combat_idle_01` 1.0e-6,
-`horse_stand_idle_01` 1.9e-7. Corpus: maximum 0.474 (`men\nodachi\nodachi_stand\nod_cw45.anim`),
-and 3,524 of 4,195 clips exceed 1e-3. The error sits mostly on face and limb bones and changes
-between frames. The static tpose reference is exact. The stored norm is therefore not a validity
-check, and the importer should normalize quaternions before use. The cause of the non-unit norms
-is not decoded.
+Stored quaternions are not unit length in animated clips. Max over frames and bones of |norm(q) - 1|:
+`yar_charge_599cm` 0.0619, `yari_combat_idle1` 0.0623, `yar_banzai_cheer01` 0.137,
+`horse_combat_idle_01` 1.0e-6, `horse_stand_idle_01` 1.9e-7. Corpus: maximum 0.474
+(`men\nodachi\nodachi_stand\nod_cw45.anim`), and 3,524 of 4,195 clips exceed 1e-3. The error sits
+mostly on face and limb bones and changes between frames. The static tpose reference is exact. The
+importer normalizes quaternions, so rotations are unit length after normalization. The cause of the
+stored non-unit norms is open.
 
 Bind consistency (frame 0 against the reference clips):
 
@@ -748,6 +748,46 @@ check for those clips.
 `shogun_man_katana` with `skeleton_type man_shogun`, fragments, and a `mount_table`. Fragments in
 `animations\battleconfiguration\*_fragment.txt` map slots to weighted clip paths with
 `blend_in_time`. Unlike C9 these are a line grammar, not JSON.
+
+### Import
+
+AnimFile reads both record sizes (28 and 40 bytes) and decodes events. Trailing bytes after the event
+block are accepted.
+
+`Shogun2AnimationImporter` (id `ANIM`) imports each clip as `ImportedAnimation` with bone-name
+channels `TranslationX`, `TranslationY`, `TranslationZ`, and `Quaternion`. Key time is frame / frame
+rate.
+
+Channels are offsets on the reference bind. Offset = `local * inverse(bind local)` in engine space,
+because the runtime composes `AnimatedOffset * bind`. The bind is frame 0 of the reference clip whose
+canonicalized bone names and parents match: 3,979 clips use a reference (`man_shogun`, `horse`,
+`whale`, `deer`, `bear`, `bird`). 203 clips match no reference and use their own frame 0, so their
+offsets are identity at frame 0.
+
+Axis conversion: rotations are conjugated as matrices by the (x,y,z) to (z,-x,y) basis change.
+Translations go through `Shogun2AxisSystem`. Measured world position error against
+`ToEnginePosition` of the source world is 2.4e-7 to 1.3e-6 m at every frame of the man and horse
+references and the four proof clips. Quaternions are normalized and kept in one hemisphere between
+frames.
+
+Bone-name canonicalization: `LeftForearmRoll` and `RightForearmRoll` map to `LeftForeArmRoll` and
+`RightForeArmRoll`. One shared function in `Shogun2SkeletonImporter` performs this.
+
+Skeleton import from the clip bone table (frame 0 as bind, inverse bind = inverse of the engine world
+matrix) is reachable through `Rmv2ModelImporter.ImportSkeleton`, given a skeleton name (`man_shogun`,
+`man`, `horse`, ...) or a clip path.
+
+Corpus import census (4,249 `.anim` entries):
+
+| Outcome | Clips | Notes |
+|---|---|---|
+| Imports with channels | 4,182 | 53 frame-rate-first; 3,979 on a reference bind; 203 on their own frame 0 |
+| Gap: duplicate bone names after canonicalization | 56 | Rigid building and prop clips. Name-bound channels cannot address them. |
+| Gap: non-finite translation | 10 | `campaign\men\missionary\walk\sho_mis_*`. `Weapon3` translation is NaN in frame 0. |
+| Gap: no bones | 1 | `bear_ref_skel.anim` in `battle\animals\bear\reference` |
+| Unnamed failures | 0 | None |
+
+Total: 4,182 + 56 + 10 + 1 = 4,249.
 
 ## 6. Unit binding
 

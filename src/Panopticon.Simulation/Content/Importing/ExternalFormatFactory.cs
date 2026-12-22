@@ -41,9 +41,18 @@ internal static class ExternalFormatFactory
         GltfImportDiagnostics? diagnostics,
         out IAnimationImporter? importer)
     {
-        importer = IsGltf(formatId)
-            ? new GltfAnimationImporter(options, diagnostics)
-            : null;
+        if (IsGltf(formatId))
+        {
+            importer = new GltfAnimationImporter(options, diagnostics);
+        }
+        else if (formatId == Shogun2AnimationImporter.FormatId)
+        {
+            importer = new Shogun2AnimationImporter();
+        }
+        else
+        {
+            importer = null;
+        }
 
         return importer is not null;
     }
