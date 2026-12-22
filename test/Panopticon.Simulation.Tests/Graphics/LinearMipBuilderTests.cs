@@ -88,6 +88,67 @@ public class LinearMipBuilderTests
         Assert.Equal(188, chain[3][0, 0].R);
     }
 
+    [Fact]
+    public void OpaqueFilterKeepsRgbWhenAlphaIsZero()
+    {
+        // Authored alpha is unused data for opaque materials. With premultiplied filtering RGB
+        // is weighted by alpha 0 and every mip >= 1 collapses to black; RGB must survive instead.
+        using var image = CreateSolid(8, 8, new Rgba32(200, 100, 50, 0));
+
+        var chain = LinearMipBuilder.GenerateLinearMipmaps(image, premultiplyAlpha: false);
+
+        foreach (var level in chain)
+        {
+            foreach (var pixel in EnumeratePixels(level))
+            {
+                Assert.InRange(pixel.R, 198, 202);
+                Assert.InRange(pixel.G, 98, 102);
+                Assert.InRange(pixel.B, 48, 52);
+                Assert.Equal(0, pixel.A);
+            }
+        }
+    }
+
+    [Fact]
+    public void PremultipliedFilterZeroesRgbWhenAlphaIsZero()
+    {
+        // Characterization of the default (premultiplied) path that causes the solid-black props
+        // (OP #1240): levels >= 1 of a fully transparent texture have RGB exactly (0,0,0).
+        // Mip 0 is untouched. Callers that need RGB must pass premultiplyAlpha: false.
+        using var image = CreateSolid(8, 8, new Rgba32(200, 100, 50, 0));
+
+        var chain = LinearMipBuilder.GenerateLinearMipmaps(image);
+
+        Assert.Equal(new Rgba32(200, 100, 50, 0), chain[0][0, 0]);
+        for (var level = 1; level < chain.Length; level++)
+        {
+            foreach (var pixel in EnumeratePixels(chain[level]))
+            {
+                Assert.Equal(new Rgba32(0, 0, 0, 0), pixel);
+            }
+        }
+    }
+
+    [Fact]
+    public void OpaqueFilterStillAveragesCheckerboardInLinearLightWithPartialAlpha()
+    {
+        using var image = CreateCheckerboard(8, 8, 1, alpha: 128);
+
+        var chain = LinearMipBuilder.GenerateLinearMipmaps(image, premultiplyAlpha: false);
+
+        Assert.InRange(chain[1][0, 0].R, 186, 190);
+        Assert.InRange(chain[1][0, 0].G, 186, 190);
+        Assert.InRange(chain[1][0, 0].B, 186, 190);
+
+        foreach (var level in chain)
+        {
+            foreach (var pixel in EnumeratePixels(level))
+            {
+                Assert.Equal(128, pixel.A);
+            }
+        }
+    }
+
     private static Image<Rgba32> CreateCheckerboard(int width, int height, int cell, byte alpha = 255)
     {
         var image = new Image<Rgba32>(width, height);
@@ -99,6 +160,20 @@ public class LinearMipBuilderTests
                 image[x, y] = white
                     ? new Rgba32(255, 255, 255, alpha)
                     : new Rgba32(0, 0, 0, alpha);
+            }
+        }
+
+        return image;
+    }
+
+    private static Image<Rgba32> CreateSolid(int width, int height, Rgba32 colour)
+    {
+        var image = new Image<Rgba32>(width, height);
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                image[x, y] = colour;
             }
         }
 

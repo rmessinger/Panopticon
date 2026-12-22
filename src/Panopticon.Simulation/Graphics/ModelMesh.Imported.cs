@@ -151,12 +151,17 @@ partial class ModelMesh
             var materialConstants = CreateFixedFunctionMaterialConstants(material);
 
             var alphaTest = material.FixedFunctionShading.AlphaTest;
-            var cutoutTextures = alphaTest && context.ShaderResources.AlphaTestCoverageMode;
             var alphaTestCoverage = alphaTest && context.ShaderResources.AlphaTestCoverageActive;
 
-            var texture0 = GetFixedFunctionTexture(material, "Texture0", context, cutoutTextures)
+            var texture0Role = FixedFunctionTextureRole.Select(
+                alphaTest,
+                blendEnabled,
+                context.ShaderResources.AlphaTestCoverageMode);
+            var texture1Role = FixedFunctionTextureRole.Select(alphaTest, blendEnabled, coverageMode: false);
+
+            var texture0 = GetFixedFunctionTexture(material, "Texture0", context, texture0Role)
                 ?? context.StandardGraphicsResources.NullTexture;
-            var texture1 = GetFixedFunctionTexture(material, "Texture1", context, false)
+            var texture1 = GetFixedFunctionTexture(material, "Texture1", context, texture1Role)
                 ?? context.StandardGraphicsResources.NullTexture;
 
             var fixedFunction = context.ShaderResources.FixedFunction;
@@ -307,7 +312,7 @@ partial class ModelMesh
         ImportedMaterial material,
         string propertyName,
         AssetLoadContext context,
-        bool cutoutVariant)
+        string role)
     {
         foreach (var property in material.Properties)
         {
@@ -319,9 +324,7 @@ partial class ModelMesh
                         $"Material property '{propertyName}' must hold a texture name.");
                 }
 
-                return context.AssetStore.Textures.GetByName(
-                    property.TextureName,
-                    cutoutVariant ? OnDemandTextureLoader.CutoutRole : string.Empty);
+                return context.AssetStore.Textures.GetByName(property.TextureName, role);
             }
         }
 
