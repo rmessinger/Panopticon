@@ -14,7 +14,7 @@ namespace Panopticon.Content.Importing.Shogun2;
 /// </summary>
 /// <remarks>
 /// With faction colours, a stem that has both a base colour and a <c>_colour_mask.dds</c> and a non-zero blend
-/// bakes the tint into the base colour (<see cref="Shogun2TintBaker"/>); the baked image is an embedded PNG.
+/// bakes the tint into the base colour (<see cref="Shogun2TintBaker"/>); the baked image is an embedded uncompressed TGA.
 /// Without faction colours the mask is recorded only. The tint properties are added only on the faction path.
 /// </remarks>
 internal static class Shogun2MaterialConverter
@@ -183,9 +183,10 @@ internal static class Shogun2MaterialConverter
         }
 
         diagnostics.Info($"mesh '{meshName}' stem '{textureStem}': tint {factionColours.FactionKey} applied.");
+        // Uncompressed TGA: the decoder reads it without a PNG encode at bake time.
         return ImportedImageSource.CreateEmbeddedBytes(
-            result.PngBytes,
-            "image/png",
+            result.ImageBytes,
+            "image/x-tga",
             $"{baseColorPath} tinted {factionColours.FactionKey}");
     }
 

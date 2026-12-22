@@ -1097,10 +1097,11 @@ after `WI-C12a-02` and `WI-C12c-02`; `WI-C12c-06` last.
   96). Faction triples come from `faction_uniform_colours` (per faction) and `uniform_to_faction_colours`
   (per uniform and role, overriding the faction row). Slot order 0, 1, 2 equals table order and is
   inferred. The blend is the xyz of the part's `faction_col` vec4, or (1, 1, 1) when the part has none
-  (assumption). The baked image is an embedded PNG; legacy `_diffuse` sets and parts without a mask
-  are unchanged. Known gaps: `fac` and `facti` are not read; the distance fade tint
-  (`faction_colours[4]`) is not applied; a bake runs on the CPU, and in the proof run a single bake
-  took up to 2.18 s (not optimised).
+  (assumption). The baked image is an embedded uncompressed 32-bit TGA (no PNG encode); legacy `_diffuse` sets
+  and parts without a mask are unchanged. Known gaps: `fac` and `facti` are not read; the distance fade tint
+  (`faction_colours[4]`) is not applied; the bake loop is about 20 ms per atlas; texture decode
+  (DDS block decode through the shared decoder) is the floor, about 3.5 s for the 14 bakes of the squad
+  in the proof run, so the squad composition with tint takes about 3.8 s.
 - Composition: `Shogun2UnitVariantComposer` picks each slot's choice uniformly (duplicates in a
   slot weight a choice naturally) by a `System.Random` seeded with FNV-1a 32-bit over the UTF-8
   bytes of `{seed}|{unitKey}|{role}|{soldierIndex}`. Mount variants use the real `mount_variants`

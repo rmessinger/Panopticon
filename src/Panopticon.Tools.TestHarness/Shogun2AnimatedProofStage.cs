@@ -443,15 +443,38 @@ internal static class Shogun2AnimatedProofStage
             $"part cache {cache.Hits} hits, {cache.Imports} imports.");
     }
 
+    /// <summary>
+    /// Per-phase totals, per-phase maxima, the largest atlas, and one line per bake. Requests are bake lookups that
+    /// reached the bake cache; the part cache answers repeats before that, so requests equal distinct combinations.
+    /// </summary>
     private static void LogTintBakes(Shogun2TintBakeCache bakes, ITestHarnessReporter reporter)
     {
+        var largest = bakes.Largest;
         reporter.Info(
-            $"Tint bakes: {bakes.Bakes} bakes, {bakes.Hits} hits, total {Ms(bakes.TotalBakeMs)} ms, " +
-            $"max single bake {Ms(bakes.MaxBakeMs)} ms.");
-        if (bakes.MaxBakeMs > TintBakeBudgetMs)
+            $"Tint bakes: {bakes.Bakes} distinct (stem, faction, blend) combinations, {bakes.Hits} cache hits, " +
+            $"{bakes.Bakes + bakes.Hits} bake requests.");
+        reporter.Info(
+            $"Tint bake phases, total: decode {Ms(bakes.TotalDecodeMs)} ms, bake {Ms(bakes.TotalBakeMs)} ms, " +
+            $"encode {Ms(bakes.TotalEncodeMs)} ms, all {Ms(bakes.TotalMs)} ms.");
+        reporter.Info(
+            $"Tint bake phases, max single bake: decode {Ms(bakes.MaxDecodeMs)} ms, bake {Ms(bakes.MaxBakeMs)} ms, " +
+            $"encode {Ms(bakes.MaxEncodeMs)} ms, all {Ms(bakes.MaxTotalMs)} ms.");
+        if (largest is not null)
+        {
+            reporter.Info($"Tint bakes, largest atlas: {largest.Width}x{largest.Height} ({largest.BasePath}).");
+        }
+
+        foreach (var record in bakes.Records)
         {
             reporter.Info(
-                $"Warning: a single tint bake took {Ms(bakes.MaxBakeMs)} ms, above the {Ms(TintBakeBudgetMs)} ms budget for a 4096 atlas.");
+                $"Tint bake {record.Width}x{record.Height} {record.BasePath}: decode {Ms(record.DecodeMs)} ms, " +
+                $"bake {Ms(record.BakeMs)} ms, encode {Ms(record.EncodeMs)} ms.");
+        }
+
+        if (bakes.MaxTotalMs > TintBakeBudgetMs)
+        {
+            reporter.Info(
+                $"Warning: a single tint bake took {Ms(bakes.MaxTotalMs)} ms, above the {Ms(TintBakeBudgetMs)} ms budget for a 4096 atlas.");
         }
     }
 
