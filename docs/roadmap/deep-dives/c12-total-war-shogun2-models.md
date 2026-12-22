@@ -1037,6 +1037,8 @@ The match strips `shogun_` and looks up `Long_yari` in `variantmodels\equipment\
 inferred from `warscape_equipment_items`, not documented; the `mesh2` fallback and its texture stem `texture2` are inferred and unconfirmed. The prop imports at LOD 1 with 341
 vertices in bone space and binds to bone 1 (`Weapon1`), so it follows the charge clip. Known gaps: the weapon takes no faction tint, and the horse and rider carry no weapon.
 
+Closeup views: `squad-composition-closeup` (orbit -pi/4), `squad-composition-closeup-side` (orbit -pi/2, camera on -Y, +X to screen right), and `squad-composition-closeup-front` (orbit 0, camera at +X). The side and front views use elevation 0. The stage asserts the drawn weapon axis angle to +X below 20 degrees for each closeup soldier.
+
 ## 8. References
 
 - RPFM (github.com/Frodo45127/rpfm, MIT): pack layouts and DB schemas, including SHOGUN 2. The

@@ -52,6 +52,15 @@ internal static class Shogun2AnimatedProofStage
     internal const int SquadCaptureSize = 1280;
     private const int HorseCaptureSize = 512;
     private const string CloseupName = "c12c-squad-composition-closeup.png";
+    private const string CloseupSideName = "c12c-squad-composition-closeup-side.png";
+    private const string CloseupFrontName = "c12c-squad-composition-closeup-front.png";
+    // Side: camera on -Y, so +X (the charge and the soldiers' facing) is screen right.
+    private const float CloseupSideOrbitRadians = -MathF.PI / 2f;
+    // Front: camera at +X looking back along -X, toward the soldiers' facing.
+    private const float CloseupFrontOrbitRadians = 0f;
+    private const float CloseupAxialElevationRadians = 0f;
+    private const float WeaponMaxAngleDegrees = 20f;
+    private const float WeaponMinForwardDot = 0.9f;
     private const int FrontRowFirstIndex = SquadSize - 2 * GridColumns;
 
     // Camera at +X, -Y: the soldiers face the camera; the Ranger sits on the far (+Y) side.
@@ -356,6 +365,49 @@ internal static class Shogun2AnimatedProofStage
                 SquadCaptureSize);
             tally.Captures.Add(($"{OutputDirectoryName}/{CloseupName}", CloseupCheck));
 
+            // Side and front closeups: the same soldiers at the same time and the same framing logic and margins.
+            foreach (var view in new[]
+            {
+                (Name: CloseupSideName, Orbit: CloseupSideOrbitRadians, Label: "side"),
+                (Name: CloseupFrontName, Orbit: CloseupFrontOrbitRadians, Label: "front"),
+            })
+            {
+                var viewCamera = Frame(closeupFit, CloseupNdcLimit, view.Orbit, CloseupAxialElevationRadians);
+                var viewRect = Union(frontIndices.Select(a => ScreenRectOf(posed[0, a], viewCamera)));
+                var viewMargins = new[]
+                {
+                    viewRect.MinX / SquadCaptureSize,
+                    (SquadCaptureSize - viewRect.MaxX) / SquadCaptureSize,
+                    viewRect.MinY / SquadCaptureSize,
+                    (SquadCaptureSize - viewRect.MaxY) / SquadCaptureSize,
+                };
+                reporter.Info(
+                    $"Closeup {view.Label} (orbit {Degrees(view.Orbit)} deg, elevation {Degrees(CloseupAxialElevationRadians)} deg): " +
+                    $"margins left {Pct(viewMargins[0])}, right {Pct(viewMargins[1])}, top {Pct(viewMargins[2])}, " +
+                    $"bottom {Pct(viewMargins[3])}; minimum {Pct(viewMargins.Min())} (required {Pct(CloseupMinMarginFraction)}).");
+                if (viewMargins.Min() < CloseupMinMarginFraction)
+                {
+                    reporter.Error($"Closeup {view.Label} margin below the required fraction of the frame.");
+                    tally.LayoutFailures++;
+                }
+
+                subject = $"capturing {view.Name}";
+                CaptureStill(
+                    game,
+                    frontActors.Select(actor => ActorSubject(actor, 0f)).ToList(),
+                    loadContext,
+                    view.Name,
+                    outputDirectory,
+                    viewCamera.Options,
+                    reporter,
+                    tally,
+                    SquadCaptureSize);
+                tally.Captures.Add(($"{OutputDirectoryName}/{view.Name}", CloseupViewCheck(view.Label)));
+            }
+
+            subject = "checking the drawn yari axes of the closeup soldiers";
+            CheckWeaponAxes(frontActors, 0f, loadContext, reporter, tally);
+
             subject = "capturing the squad frames";
             RenderWarmUp(game, SquadSubjects(squadActors, squadRangerSubject, 0f), loadContext, "squad-frames", squadOptions, SquadCaptureSize);
             for (var i = 0; i < SquadFrameCount; i++)
@@ -403,6 +455,89 @@ internal static class Shogun2AnimatedProofStage
             reporter.Error($"Animated proof setup failed while {subject}: {exception.GetType().Name}: {exception.Message}");
             return new Outcome(ExitSetupError, tally.Captures);
         }
+    }
+
+    /// <summary>
+    /// Camera-independent yari check at one time. The drawn weapon matrix is the instance's AbsoluteBoneTransforms
+    /// after SetWorldMatrix(actor.World), the value the rigid draw consumes. The tip is the shaft end whose narrowest
+    /// cross-section over its outer 5 percent of length is smaller. The charge direction is world +X, since the stage
+    /// places rows along X with no rotation. Any soldier outside the limits fails the run.
+    /// </summary>
+    private static void CheckWeaponAxes(
+        List<Actor> actors,
+        float seconds,
+        AssetLoadContext loadContext,
+        ITestHarnessReporter reporter,
+        Tally tally)
+    {
+        var angles = new List<double>();
+        foreach (var actor in actors)
+        {
+            var weapon = actor.Imported.SubObjects.FirstOrDefault(s => s.FullName.StartsWith("weapon.", StringComparison.Ordinal));
+            if (weapon is null)
+            {
+                reporter.Error($"Weapon axis: {actor.ClipPath} has no weapon sub-object.");
+                tally.LayoutFailures++;
+                continue;
+            }
+
+            using var instance = actor.Model.CreateInstance(loadContext);
+            PlayToTime(instance, actor.Animation, seconds);
+            instance.Update(TimeInterval.Zero);
+            instance.SetWorldMatrix(actor.World);
+            var drawn = instance.AbsoluteBoneTransforms[weapon.ParentBoneIndex];
+            var vertices = ((ImportedMesh)weapon.RenderObject).Vertices.Select(v => v.Position).ToList();
+            var (tip, butt) = SpearEnds(vertices, drawn);
+            var axis = Vector3.Normalize(tip - butt);
+            var angle = AngleDegrees(axis, Vector3.UnitX);
+            angles.Add(angle);
+            var forwardDot = Vector3.Dot(axis, Vector3.UnitX);
+            if (angle >= WeaponMaxAngleDegrees || forwardDot <= WeaponMinForwardDot)
+            {
+                reporter.Error(
+                    $"Weapon axis at t{seconds:0.00}: soldier angle {angle:F1} deg (limit {WeaponMaxAngleDegrees:F0}), " +
+                    $"tip dot with charge {forwardDot:F3} (required above {WeaponMinForwardDot:F1}).");
+                tally.LayoutFailures++;
+            }
+        }
+
+        reporter.Info(
+            $"Weapon axes at t{seconds:0.00}: {angles.Count} soldiers, angle to charge direction min {angles.Min():F1} deg, " +
+            $"max {angles.Max():F1} deg (limit {WeaponMaxAngleDegrees:F0}); tip dot with charge above {WeaponMinForwardDot:F1}.");
+    }
+
+    private static (Vector3 Tip, Vector3 Butt) SpearEnds(IReadOnlyList<Vector3> vertices, Matrix4x4 bone)
+    {
+        var points = vertices.Select(v => Vector3.Transform(v, bone)).ToList();
+        var centroid = points.Aggregate(Vector3.Zero, (a, p) => a + p) / points.Count;
+        var first = points.OrderByDescending(p => (p - centroid).LengthSquared()).First();
+        var second = points.OrderByDescending(p => (p - first).LengthSquared()).First();
+        var axis = Vector3.Normalize(second - first);
+        var t = points.Select(p => Vector3.Dot(p - centroid, axis)).ToList();
+        var band = 0.05f * (t.Max() - t.Min());
+
+        float Radius(int i)
+        {
+            var d = points[i] - centroid;
+            return (d - axis * Vector3.Dot(d, axis)).Length();
+        }
+
+        var low = Enumerable.Range(0, points.Count).Where(i => t[i] <= t.Min() + band).ToList();
+        var high = Enumerable.Range(0, points.Count).Where(i => t[i] >= t.Max() - band).ToList();
+        var lowCentre = low.Aggregate(Vector3.Zero, (a, i) => a + points[i]) / low.Count;
+        var highCentre = high.Aggregate(Vector3.Zero, (a, i) => a + points[i]) / high.Count;
+        return high.Min(Radius) < low.Min(Radius) ? (highCentre, lowCentre) : (lowCentre, highCentre);
+    }
+
+    private static float AngleDegrees(Vector3 a, Vector3 b)
+    {
+        var cos = Math.Clamp(Vector3.Dot(Vector3.Normalize(a), Vector3.Normalize(b)), -1f, 1f);
+        return MathF.Acos(cos) * 180f / MathF.PI;
+    }
+
+    private static string Degrees(float radians)
+    {
+        return (radians * 180f / MathF.PI).ToString("0", CultureInfo.InvariantCulture);
     }
 
     private static Outcome Finish(Tally tally, int distinctCompositions, int? forcedExit, bool gifFailed)
@@ -729,13 +864,17 @@ internal static class Shogun2AnimatedProofStage
     /// <paramref name="ndcLimit"/> of the half-frame. Corners are tested at their own depth, so near corners are not
     /// under-counted. The returned pose is the one <see cref="StandaloneModelCapture"/> builds from the options.
     /// </summary>
-    private static FramedCamera Frame(AxisAlignedBoundingBox fit, float ndcLimit)
+    private static FramedCamera Frame(
+        AxisAlignedBoundingBox fit,
+        float ndcLimit,
+        float orbitRadians = CameraOrbitRadians,
+        float elevationRadians = CameraElevationRadians)
     {
         var center = fit.GetCenter();
         var offset = new Vector3(
-            MathF.Cos(CameraElevationRadians) * MathF.Cos(CameraOrbitRadians),
-            MathF.Cos(CameraElevationRadians) * MathF.Sin(CameraOrbitRadians),
-            MathF.Sin(CameraElevationRadians));
+            MathF.Cos(elevationRadians) * MathF.Cos(orbitRadians),
+            MathF.Cos(elevationRadians) * MathF.Sin(orbitRadians),
+            MathF.Sin(elevationRadians));
         var forward = -offset;
         var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
         var up = Vector3.Cross(right, forward);
@@ -752,7 +891,7 @@ internal static class Shogun2AnimatedProofStage
 
         var options = new StandaloneCaptureOptions(
             Background: new Mathematics.ColorRgbaF(0.2f, 0.4f, 0.9f, 1f),
-            Camera: new StandaloneCaptureCamera(CameraOrbitRadians, CameraElevationRadians, distance, CameraFieldOfViewRadians),
+            Camera: new StandaloneCaptureCamera(orbitRadians, elevationRadians, distance, CameraFieldOfViewRadians),
             Lighting: ProofLighting,
             CameraFitBounds: fit);
         return new FramedCamera(options, center - forward * distance, forward, right, up, tangent);
@@ -1195,6 +1334,12 @@ internal static class Shogun2AnimatedProofStage
         "and about four visibly distinct looks were counted in review, differing in face and neck tone, chest panel pattern, " +
         "shoulders, sleeves and forearm wraps, and legs; adjacent soldiers may look alike; all eight share one helmet choice " +
         "(helmets:0), so the hats look alike";
+
+    private static string CloseupViewCheck(string label)
+    {
+        return $"soldiers 08-15 alone from the {label} (no Ranger) at 1280 px, the same time and framing logic as the closeup: " +
+            "each spear shaft runs along the soldier's facing with the blade forward, and the shafts are not clipped";
+    }
 
     private static string HorseStillCheck(float seconds)
     {
