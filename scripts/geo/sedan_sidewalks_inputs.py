@@ -941,7 +941,7 @@ def counts_record(records: list[dict], total: dict, polylines: list[dict]) -> di
         by_source[source] = {"polylines": len(mine), "segments": sum(len(p["points"]) - 1 for p in mine),
                              "lengthMeters": sum(p["lengthMeters"] for p in mine)}
     emitted = total["emitted"]
-    return {
+    counts = {
         "roads": {"paved": len(paved), "path": len(paths)},
         "sides": {source: sum(1 for record in paved if record["sideSource"] == source) for source in SIDE_SOURCES},
         "sidesSelected": {name: selected.get(name, 0) for name in ("both", "left", "right", "none")},
@@ -949,9 +949,13 @@ def counts_record(records: list[dict], total: dict, polylines: list[dict]) -> di
         "trimmedCrossings": total["trimmedCrossings"],
         "clipped": total["clipped"],
         "droppedShort": total["droppedShort"],
-        "emitted": {"polylines": emitted["polylines"], "segments": emitted["segments"],
-                    "lengthMeters": emitted["lengthMeters"], "bySource": by_source},
     }
+    if "extended" in total:
+        counts["extended"] = {"ends": total["extended"]["ends"],
+                              "lengthMeters": total["extended"]["lengthMeters"]}
+    counts["emitted"] = {"polylines": emitted["polylines"], "segments": emitted["segments"],
+                         "lengthMeters": emitted["lengthMeters"], "bySource": by_source}
+    return counts
 
 
 def build(inputs: Path, expect: dict[str, str]) -> str:
