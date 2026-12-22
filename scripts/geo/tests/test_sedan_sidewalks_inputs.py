@@ -618,6 +618,11 @@ EXTENSION_TOLERANCE_M = 2e-4
 # Slanted fixture: the offset at y = OFFSET crosses both slanted edges, away from any axis-aligned bounds.
 TRIANGLE = np.array([[-8.0, 3.0], [8.0, 3.0], [0.0, 9.0]])
 TRIANGLE_EDGES = [((0.0, 9.0), (8.0, 3.0)), ((-8.0, 3.0), (0.0, 9.0))]
+# Centreline ends stop one backoff short of the reduced road or bridge edge.
+ROAD_STOP_M = CORRIDOR - SIDEWALK_HALF + module.EXTENSION_STOP_BACKOFF_M
+# Ribbon corners beside a road or bridge capsule may sit TRIM_TOLERANCE_M inside the road half width.
+CORNER_ROAD_TOLERANCE_M = 0.02
+CORNER_POLYGON_TOLERANCE_M = 1e-3
 GOLDEN_UNEXTENDED_DIGEST = "417eedeccdff903a98e9fef89088b8e7f61afcb56d3d5c6129815e3a5ee69bd0"
 
 
@@ -642,6 +647,14 @@ def ledger_parts(accounting):
                   for name in ("building", "water", "bridgeDeck", "pavedArea", "mapExtent"))
     return (accounting["emitted"]["lengthMeters"] + accounting["trimmedCrossings"]["lengthMeters"]
             + clipped + accounting["droppedShort"]["lengthMeters"])
+
+
+def clearance_to_polygon(point, ring) -> float:
+    """Distance from point to the ring edges: positive outside, negative inside."""
+    edges = list(zip(ring, np.roll(ring, -1, axis=0)))
+    distance = float(min_distance_to_segments(point[None, :], edges)[0])
+    inside = bool(module.blocked_mask(point[None, :], [module.Polygon([ring], 0.0)]).any())
+    return -distance if inside else distance
 
 
 class ExtensionTests(unittest.TestCase):
@@ -681,29 +694,35 @@ class ExtensionTests(unittest.TestCase):
     def test_crossing_road_extended_end_passes_validation(self):
         roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
         pieces = self.derive_validated([[-50, 0], [50, 0]], roads=roads)
-        self.assertAlmostEqual(CORRIDOR - SIDEWALK_HALF, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+        self.assertAlmostEqual(ROAD_STOP_M, abs(pieces[0][-1, 0]), places=6)
 
-    def test_slanted_water_edge_end_passes_validation_and_reaches_the_shore(self):
-        # The stop lies on a slanted edge, inside the polygon's bounding box, where validate_emitted sees it.
-        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
-                                       water=[TRIANGLE])
-        self.assertLessEqual(min_distance_to_segments(pieces[0][-1:], TRIANGLE_EDGES)[0], EXTENSION_TOLERANCE_M)
+    def check_slanted_corners(self, points, polygon, margin, **fixtures):
+        """Validated extension whose centreline moves toward the slanted edge and whose ribbon corners clear it."""
+        pieces = self.derive_validated(points, **fixtures)
+        baseline, _ = self.derive(points, extend=False, **fixtures)
+        self.assertEqual(2, len(pieces))
+        for piece, before, end_index in ((pieces[0], baseline[0], -1), (pieces[1], baseline[1], 0)):
+            self.assertGreaterEqual(np.hypot(*(piece[end_index] - before[end_index])), module.MIN_EXTENSION_M)
+            for corner in self.ribbon_corners(piece, end_index):
+                self.assertGreaterEqual(clearance_to_polygon(corner, polygon), margin - CORNER_POLYGON_TOLERANCE_M,
+                                        corner)
 
-    def test_slanted_paved_edge_end_passes_validation_and_reaches_the_edge(self):
-        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
-                                       paved=[TRIANGLE])
-        self.assertLessEqual(min_distance_to_segments(pieces[0][-1:], TRIANGLE_EDGES)[0], EXTENSION_TOLERANCE_M)
+    def test_slanted_water_edge_end_clears_corners_and_validates(self):
+        self.check_slanted_corners([[-50, 0], [50, 0]], TRIANGLE, 0.0, roads=[road("E", [[-50, 0], [50, 0]])],
+                                   water=[TRIANGLE])
 
-    def test_slanted_building_edge_end_passes_validation_at_the_margin(self):
-        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
-                                       buildings=[TRIANGLE])
-        self.assertLessEqual(min_distance_to_segments(pieces[0][-1:], TRIANGLE_EDGES)[0],
-                             module.CLIP_MARGIN_M + EXTENSION_TOLERANCE_M)
+    def test_slanted_paved_edge_end_clears_corners_and_validates(self):
+        self.check_slanted_corners([[-50, 0], [50, 0]], TRIANGLE, 0.0, roads=[road("E", [[-50, 0], [50, 0]])],
+                                   paved=[TRIANGLE])
+
+    def test_slanted_building_edge_end_clears_corners_and_validates(self):
+        self.check_slanted_corners([[-50, 0], [50, 0]], TRIANGLE, module.CLIP_MARGIN_M,
+                                   roads=[road("E", [[-50, 0], [50, 0]])], buildings=[TRIANGLE])
 
     def test_bridge_deck_extended_end_passes_validation(self):
         pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
                                        bridges=[line([[0, -20], [0, 20]])])
-        self.assertAlmostEqual(CORRIDOR - SIDEWALK_HALF, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+        self.assertAlmostEqual(ROAD_STOP_M, abs(pieces[0][-1, 0]), places=6)
 
     def assert_extended_ledger(self, accounting, tolerance=1e-6):
         extended = accounting.get("extended", {}).get("lengthMeters", 0.0)
@@ -715,8 +734,8 @@ class ExtensionTests(unittest.TestCase):
         pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads)
         reduced = CORRIDOR - SIDEWALK_HALF
         self.assertEqual(2, len(pieces))
-        self.assertAlmostEqual(reduced, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
-        self.assertAlmostEqual(reduced, abs(pieces[1][0, 0]), delta=EXTENSION_TOLERANCE_M)
+        self.assertAlmostEqual(ROAD_STOP_M, abs(pieces[0][-1, 0]), places=6)
+        self.assertAlmostEqual(ROAD_STOP_M, abs(pieces[1][0, 0]), places=6)
         # The reduced stop set sits one trim tolerance inside the road half width.
         self.assertAlmostEqual(module.TRIM_TOLERANCE_M, ROAD_HALF - reduced, places=6)
         self.assertAlmostEqual(-50, pieces[0][0, 0], places=9)
@@ -764,8 +783,61 @@ class ExtensionTests(unittest.TestCase):
         roads = [road("E", [[-50, 0], [50, 0]])]
         pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, bridges=[line([[0, -20], [0, 20]])])
         self.assertEqual(2, len(pieces))
-        self.assertAlmostEqual(CORRIDOR - SIDEWALK_HALF, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+        self.assertAlmostEqual(ROAD_STOP_M, abs(pieces[0][-1, 0]), places=6)
         self.assert_extended_ledger(accounting)
+
+    def ribbon_corners(self, piece, end_index):
+        """Both ribbon corners (end +/- SIDEWALK_HALF along the normal) of a piece end, and the outward heading."""
+        end = piece[end_index]
+        toward = piece[1] if end_index == 0 else piece[-2]
+        heading = end - toward
+        unit = heading / np.hypot(*heading)
+        normal = np.array([-unit[1], unit[0]]) * SIDEWALK_HALF
+        return [end + normal, end - normal]
+
+    def test_oblique_crossing_keeps_both_ribbon_corners_off_the_road(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("C", [[-50, -50], [50, 50]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads)
+        self.assertEqual(2, len(pieces))
+        self.assertEqual(2, accounting["extended"]["ends"])
+        crossing = [((-50.0, -50.0), (50.0, 50.0))]
+        for piece, end_index in ((pieces[0], -1), (pieces[1], 0)):
+            for corner in self.ribbon_corners(piece, end_index):
+                distance = min_distance_to_segments(corner[None, :], crossing)[0]
+                self.assertGreaterEqual(distance, ROAD_HALF - CORNER_ROAD_TOLERANCE_M, corner)
+
+    def test_oblique_bridge_keeps_both_ribbon_corners_off_the_deck(self):
+        deck = [[-20, -20], [20, 20]]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                         bridges=[line(deck)])
+        self.assertEqual(2, len(pieces))
+        segment = [((-20.0, -20.0), (20.0, 20.0))]
+        for piece, end_index in ((pieces[0], -1), (pieces[1], 0)):
+            for corner in self.ribbon_corners(piece, end_index):
+                distance = min_distance_to_segments(corner[None, :], segment)[0]
+                self.assertGreaterEqual(distance, ROAD_HALF - CORNER_ROAD_TOLERANCE_M, corner)
+
+    def test_perpendicular_crossing_stops_at_the_reduced_corridor(self):
+        # Centreline stop at CORRIDOR - SIDEWALK_HALF, TRIM_TOLERANCE_M inside the road edge, then backed off.
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        pieces, _ = self.derive([[-50, 0], [50, 0]], roads=roads)
+        gap = module.TRIM_TOLERANCE_M - module.EXTENSION_STOP_BACKOFF_M
+        for piece, end_index in ((pieces[0], -1), (pieces[1], 0)):
+            self.assertAlmostEqual(ROAD_STOP_M, abs(piece[end_index, 0]), places=6)
+            self.assertAlmostEqual(gap, ROAD_HALF - abs(piece[end_index, 0]), places=6)
+
+    def test_oblique_building_wall_keeps_both_ribbon_corners_clear(self):
+        # Road D runs at 45 degrees into the wall x = 6, so the sidewalk meets it obliquely.
+        wall = rect(6, -20, 20, 20)
+        roads = [road("D", [[-30, -30], [30, 30]])]
+        pieces, accounting = self.derive([[-30, -30], [30, 30]], roads=roads, buildings=[wall])
+        self.assertGreater(accounting["extended"]["ends"], 0)
+        # Blocked at a margin of CLIP_MARGIN_M - 1e-3: a corner inside the wall or closer than that is blocked.
+        clearance = list(blockers_for(buildings=[wall], delta=-SIDEWALK_HALF - 1e-3)["building"])
+        for piece in pieces:
+            for end_index in (0, -1):
+                for corner in self.ribbon_corners(piece, end_index):
+                    self.assertFalse(module.blocked_mask(corner[None, :], clearance).any(), corner)
 
     def test_map_rectangle_end_is_not_extended(self):
         roads = [road("E", [[X0 + 1100, Y0 + 500], [X0 + 1200, Y0 + 500]])]

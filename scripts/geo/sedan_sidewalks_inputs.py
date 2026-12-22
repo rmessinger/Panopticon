@@ -135,6 +135,8 @@ RUN_JOIN_TOLERANCE_M = 1e-6
 MAX_EXTENSION_M = 2 * SIDEWALK_HALF_METERS
 MIN_EXTENSION_M = 1e-3
 EXTENSION_STOP_BACKOFF_M = 1e-4
+# Lateral offset of the two ribbon-corner probes: exact corner tracking, so each probe runs along its corner.
+RIBBON_TRACK_M = 1.0 * SIDEWALK_HALF_METERS
 ORIGIN_TOLERANCE_M = 1e-6
 ACCOUNTING_DIGITS = 9
 SIDE_SOURCES = ("osm-sidewalk-tag", "osm-footway-line", "rule")
@@ -479,6 +481,23 @@ def reduced_stops(extend_blockers: dict[str, BlockerIndex]) -> BlockerIndex:
     return BlockerIndex([blocker for index in extend_blockers.values() for blocker in index])
 
 
+def probe_reach(origin: np.ndarray, unit: np.ndarray, stops: BlockerIndex) -> float:
+    """Distance along unit from origin to the first stop, backed off; 0.0 when origin is blocked or off the map."""
+    probe = np.array([origin, origin + unit * MAX_EXTENSION_M])
+    within_map = clip_rectangle(probe, MAP_RECTANGLE)
+    if not within_map:
+        return 0.0
+    reach = keep_unblocked(within_map[0], stops)
+    if not reach or math.hypot(*(reach[0][0] - origin)) > ORIGIN_TOLERANCE_M:
+        return 0.0
+    stop = reach[0][-1]
+    along = float((stop - origin) @ unit)
+    if math.hypot(*(stop - within_map[0][-1])) > ORIGIN_TOLERANCE_M:
+        # Polygon boundaries count as blocked, so a stop on one would be rejected by validate_emitted.
+        along -= EXTENSION_STOP_BACKOFF_M
+    return max(along, 0.0)
+
+
 def tail_extension(points: np.ndarray, stops: BlockerIndex) -> tuple[np.ndarray, float]:
     """Extend the last point along the terminal segment up to the first stop; returns (points, added length)."""
     if len(points) < 2:
@@ -488,20 +507,14 @@ def tail_extension(points: np.ndarray, stops: BlockerIndex) -> tuple[np.ndarray,
     norm = math.hypot(*heading)
     if norm <= POINT_MERGE_M:
         return points, 0.0
-    probe = np.array([end, end + heading / norm * MAX_EXTENSION_M])
-    within_map = clip_rectangle(probe, MAP_RECTANGLE)
-    if not within_map:
+    unit = heading / norm
+    lateral = np.array([-unit[1], unit[0]]) * RIBBON_TRACK_M
+    # The ribbon corners track the centreline offset by one half width; the shortest reach keeps both clear.
+    along = min(probe_reach(end, unit, stops), probe_reach(end + lateral, unit, stops),
+                probe_reach(end - lateral, unit, stops))
+    if along < MIN_EXTENSION_M:
         return points, 0.0
-    reach = keep_unblocked(within_map[0], stops)
-    if not reach or math.hypot(*(reach[0][0] - end)) > ORIGIN_TOLERANCE_M:
-        return points, 0.0
-    new_end = reach[0][-1]
-    stopped_by_blocker = math.hypot(*(new_end - within_map[0][-1])) > ORIGIN_TOLERANCE_M
-    if stopped_by_blocker:
-        # Polygon boundaries count as blocked, so the stop itself would be rejected by validate_emitted.
-        new_end = new_end - heading / norm * EXTENSION_STOP_BACKOFF_M
-    if math.hypot(*(new_end - end)) < MIN_EXTENSION_M:
-        return points, 0.0
+    new_end = end + unit * along
     if len(points) == 2:
         candidate = np.vstack([points[:1], new_end])
     else:
