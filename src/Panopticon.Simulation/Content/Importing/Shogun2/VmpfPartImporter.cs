@@ -26,6 +26,7 @@ internal static class VmpfPartImporter
     private const int MaxVertices = ushort.MaxValue;
     private const string TextureStemFolder = "tex/texture";
     private const string MaterialNamePropertyName = "Shogun2MaterialName";
+    private const string EquipPrefix = "rigid_equip_";
     private const string MissingClipMessage = "no reference clip mapped for skeleton";
     private static readonly Regex LodSuffix = new(
         @"^(?<prop>.*)_lod(?<lod>\d+)$",
@@ -173,12 +174,8 @@ internal static class VmpfPartImporter
                 binormals = binormals.Select(b => Vector3.TransformNormal(b, bone)).ToArray();
             }
 
-            var materialName = part.MaterialNames.Count > 0 ? part.MaterialNames[0] : string.Empty;
-            var materialProperties = materialName.Length == 0
-                ? Array.Empty<ImportedMaterialProperty>()
-                : new[] { ImportedMaterialProperty.FromTextureName(MaterialNamePropertyName, materialName) };
             var material = Shogun2MaterialConverter.Convert(
-                stem, part.Name, context, diagnostics, materialProperties, alphaClip: true);
+                stem, part.Name, context, diagnostics, NamedPartMaterialProperties(part), alphaClip: true);
             var displayName = part.Name.Length == 0 ? "part" : part.Name;
             var mesh = BuildMesh(part, positions, normals, tangents, binormals, material);
             subObjects.Add(new ImportedSubObject($"{name}.{part.Index}.{displayName}", displayName, 0, mesh));
@@ -187,6 +184,138 @@ internal static class VmpfPartImporter
         diagnostics.Info(
             $"VMPF '{name}': {lodByProp.Count} props; {subObjects.Count} of {file.Parts.Count} parts imported (lowest LOD).");
         return subObjects;
+    }
+
+    /// <summary>
+    /// Imports one named prop of a format 2 file with its vertices left in the bone's space. Each sub-object's
+    /// <c>ParentBoneIndex</c> is the part's bone index, so the caller places the prop on that bone (weapon
+    /// attachment). Vertices receive only the engine axis conversion. The reference clip supplies the skeleton
+    /// (its bones and frame 0 local poses), which the parent index must address.
+    /// </summary>
+    /// <remarks>
+    /// Matching: the part name without its <c>_lodNN</c> suffix and without a leading <c>rigid_equip_</c>
+    /// is compared with <paramref name="propName"/>, case-insensitively. The <c>rigid_equip_</c> strip and
+    /// the case-insensitive match are inferred from the equipment file naming, not documented. Among the
+    /// matched parts, the lowest LOD number is selected (<c>_lod01</c> and <c>_lod1</c> are both LOD 1).
+    /// Returns null, with a warning, when the file is missing, is not format 2, has no matching prop, or
+    /// matches more than one prop name. A matched part without a bone throws <see cref="InvalidDataException"/>.
+    /// </remarks>
+    public static ImportedModel? ImportNamedProp(
+        string name,
+        string propName,
+        string? textureStem,
+        AssetImportContext context,
+        Shogun2ImportDiagnostics diagnostics)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(propName);
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(diagnostics);
+
+        var entry = context.FileSystem.GetFile(name);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        var file = ReadFile(entry, name);
+        if (file.VertexFormat != 2)
+        {
+            diagnostics.Warn($"VMPF '{name}' is format {file.VertexFormat}, not named; prop '{propName}' not imported.");
+            return null;
+        }
+
+        var matches = new List<(VmpfPart Part, string Prop, int Lod)>();
+        foreach (var part in file.Parts)
+        {
+            var (prop, lod) = SplitLod(part.Name);
+            var bareProp = StripEquipPrefix(prop);
+            if (bareProp.Equals(propName, StringComparison.OrdinalIgnoreCase))
+            {
+                matches.Add((part, bareProp, lod));
+            }
+        }
+
+        if (matches.Count == 0)
+        {
+            diagnostics.Warn($"VMPF '{name}' has no prop '{propName}'; nothing imported.");
+            return null;
+        }
+
+        var distinctNames = matches.Select(m => m.Prop).Distinct(StringComparer.Ordinal).ToList();
+        if (distinctNames.Count > 1)
+        {
+            diagnostics.Warn(
+                $"VMPF '{name}': prop '{propName}' matches {distinctNames.Count} names ({string.Join(", ", distinctNames)}); " +
+                "nothing imported.");
+            return null;
+        }
+
+        var lowestLod = matches.Min(m => m.Lod);
+        var stem = textureStem ?? SiblingTextureStem(name);
+        var clip = ReadReferenceClip(file.SkeletonName, name, context);
+        var subObjects = new List<ImportedSubObject>();
+        foreach (var (part, _, lod) in matches)
+        {
+            if (lod != lowestLod)
+            {
+                continue;
+            }
+
+            RequireVertexLimit(name, part);
+            if (part.BoneIndex < 0 || part.BoneIndex >= clip.Bones.Count)
+            {
+                throw new InvalidDataException(
+                    $"VMPF '{name}' part {part.Index} '{part.Name}' uses bone {part.BoneIndex}; " +
+                    $"bone-space import needs a bone in the reference clip ({clip.Bones.Count} bones).");
+            }
+
+            var positions = part.Vertices.Select(v => v.Position0).ToArray();
+            var normals = part.Vertices.Select(v => v.Normal0).ToArray();
+            var tangents = part.Vertices.Select(v => v.Tangent0).ToArray();
+            var binormals = part.Vertices.Select(v => v.Binormal0).ToArray();
+            var material = Shogun2MaterialConverter.Convert(
+                stem, part.Name, context, diagnostics, NamedPartMaterialProperties(part), alphaClip: true);
+            var displayName = part.Name.Length == 0 ? "part" : part.Name;
+            var mesh = BuildMesh(part, positions, normals, tangents, binormals, material);
+            subObjects.Add(new ImportedSubObject($"{name}.{part.Index}.{displayName}", displayName, part.BoneIndex, mesh));
+        }
+
+        diagnostics.Info(
+            $"VMPF '{name}': prop '{propName}' imported in bone space from {subObjects.Count} part(s) at LOD {lowestLod}.");
+        return new ImportedModel(
+            name,
+            CreateClipSkeleton(clip),
+            subObjects,
+            ImportedSkeletonOrigin.Referenced,
+            context.EnabledFeatureGates);
+    }
+
+    private static ImportedSkeleton CreateClipSkeleton(AnimFile clip)
+    {
+        var bones = new ImportedBone[clip.Bones.Count];
+        for (var b = 0; b < bones.Length; b++)
+        {
+            var pose = clip.GetLocalPose(0, b);
+            bones[b] = new ImportedBone(clip.Bones[b].Name, clip.Bones[b].ParentIndex, pose.Translation, pose.Rotation);
+        }
+
+        return new ImportedSkeleton(clip.Path, bones);
+    }
+
+    private static string StripEquipPrefix(string prop)
+    {
+        return prop.StartsWith(EquipPrefix, StringComparison.OrdinalIgnoreCase)
+            ? prop.Substring(EquipPrefix.Length)
+            : prop;
+    }
+
+    private static IReadOnlyList<ImportedMaterialProperty> NamedPartMaterialProperties(VmpfPart part)
+    {
+        var materialName = part.MaterialNames.Count > 0 ? part.MaterialNames[0] : string.Empty;
+        return materialName.Length == 0
+            ? Array.Empty<ImportedMaterialProperty>()
+            : new[] { ImportedMaterialProperty.FromTextureName(MaterialNamePropertyName, materialName) };
     }
 
     private static (string Prop, int Lod) SplitLod(string partName)
@@ -250,6 +379,11 @@ internal static class VmpfPartImporter
 
     private static IReadOnlyList<Matrix4x4> LoadBoneWorlds(string skeletonName, string meshName, AssetImportContext context)
     {
+        return ReadReferenceClip(skeletonName, meshName, context).ComputeWorldTransforms(0);
+    }
+
+    private static AnimFile ReadReferenceClip(string skeletonName, string meshName, AssetImportContext context)
+    {
         if (!Shogun2ReferencePoses.TryGet(skeletonName, out var clipPath))
         {
             throw new NotSupportedException(
@@ -273,7 +407,7 @@ internal static class VmpfPartImporter
             throw new InvalidDataException($"ANIM '{clipPath}' has no frames; frame 0 is the bind pose.");
         }
 
-        return clip.ComputeWorldTransforms(0);
+        return clip;
     }
 
     private static void RequireVertexLimit(string name, VmpfPart part)

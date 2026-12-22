@@ -276,6 +276,117 @@ public sealed class VmpfPartImporterTests
         AssertNear(new Vector3(0, 0, 1), bonePart.Vertices[0].Position);
     }
 
+    [Fact]
+    public void NamedPathBakesFrameZeroBoneWorldAndKeepsDefaultParent()
+    {
+        // Existing ImportModel path: stored (1,0,0) in bone 1 (Rz 90) bakes to (0,1,0), engine (0,0,1).
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        fileSystem.AddFile(Path, NamedFile(new[] { NamedMulti("rigid_equip_Yari_lod01", 1, Vector3.UnitX) }));
+
+        var model = new Rmv2ModelImporter().ImportModel(Path, new AssetImportContext(fileSystem, null));
+
+        var sub = model!.SubObjects.Single();
+        Assert.Equal(0, sub.ParentBoneIndex);
+        AssertNear(new Vector3(0, 0, 1), ((ImportedMesh)sub.RenderObject).Vertices[0].Position);
+    }
+
+    [Fact]
+    public void NamedPropImportsStoredPositionsInBoneSpaceWithReferenceSkeleton()
+    {
+        // Stored (1,0,0) stays unbaked: engine (0,-1,0), not the bone 1 world position (0,0,1).
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        fileSystem.AddFile(Path, NamedFile(new[] { NamedMulti("rigid_equip_Yari_lod01", 1, Vector3.UnitX) }));
+
+        var model = VmpfPartImporter.ImportNamedProp(Path, "Yari", null, new AssetImportContext(fileSystem, null), new Shogun2ImportDiagnostics());
+
+        Assert.Equal(2, model!.Skeleton.Bones.Count);
+        var sub = model.SubObjects.Single();
+        Assert.Equal(1, sub.ParentBoneIndex);
+        AssertNear(new Vector3(0, -1, 0), ((ImportedMesh)sub.RenderObject).Vertices[0].Position);
+    }
+
+    [Fact]
+    public void NamedPropSelectsLowestLodPartWithMostVertices()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        fileSystem.AddFile(Path, NamedFile(new[]
+        {
+            NamedMulti("rigid_equip_Yari_lod02", 1, Vector3.UnitX, Vector3.UnitY),
+            NamedMulti("rigid_equip_Yari_lod1", 1, Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, Vector3.One),
+            NamedMulti("rigid_equip_Yari_lod3", 1, Vector3.UnitX),
+            NamedMulti("rigid_equip_Long_yari_lod0", 1, Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, Vector3.One, Vector3.Zero, Vector3.UnitX),
+        }));
+
+        var model = VmpfPartImporter.ImportNamedProp(Path, "Yari", null, new AssetImportContext(fileSystem, null), new Shogun2ImportDiagnostics());
+
+        // Matched parts hold 2, 4 and 1 vertices at LODs 2, 1 and 3. LOD 1 is the highest detail and the largest.
+        var sub = Assert.Single(model!.SubObjects);
+        Assert.Equal($"{Path}.1.rigid_equip_Yari_lod1", sub.FullName);
+        Assert.Equal(4, ((ImportedMesh)sub.RenderObject).Vertices.Count);
+    }
+
+    [Theory]
+    [InlineData("rigid_equip_Yari_lod01", "yari")]
+    [InlineData("rigid_equip_Yari_lod1", "YARI")]
+    [InlineData("rigid_equip_Yari_lod01", "Yari")]
+    public void NamedPropMatchesCaseInsensitivelyAndBothLodSpellings(string partName, string propName)
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        fileSystem.AddFile(Path, NamedFile(new[] { NamedMulti(partName, 1, Vector3.UnitX) }));
+
+        var model = VmpfPartImporter.ImportNamedProp(Path, propName, null, new AssetImportContext(fileSystem, null), new Shogun2ImportDiagnostics());
+
+        Assert.Equal(1, Assert.Single(model!.SubObjects).ParentBoneIndex);
+    }
+
+    [Fact]
+    public void NamedPropWithNoMatchReturnsNullAndWarns()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(Path, NamedFile(new[] { NamedMulti("rigid_equip_Yari_lod01", 1, Vector3.UnitX) }));
+        var diagnostics = new Shogun2ImportDiagnostics();
+
+        var model = VmpfPartImporter.ImportNamedProp(Path, "Missing", null, new AssetImportContext(fileSystem, null), diagnostics);
+
+        Assert.Null(model);
+        Assert.Contains(diagnostics.Warnings, w => w.Contains("no prop 'Missing'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void NamedPropFromMissingFileReturnsNull()
+    {
+        var model = VmpfPartImporter.ImportNamedProp(Path, "Yari", null, new AssetImportContext(new MemoryFileSystem(), null), new Shogun2ImportDiagnostics());
+
+        Assert.Null(model);
+    }
+
+    [Fact]
+    public void NamedPropWithoutBoneThrows()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        fileSystem.AddFile(Path, NamedFile(new[] { NamedMulti("rigid_equip_Yari_lod01", -1, Vector3.UnitX) }));
+
+        Assert.Throws<InvalidDataException>(() =>
+            VmpfPartImporter.ImportNamedProp(Path, "Yari", null, new AssetImportContext(fileSystem, null), new Shogun2ImportDiagnostics()));
+    }
+
+    private static SyntheticVmpfPart NamedMulti(string name, int bone, params Vector3[] positions)
+    {
+        return new SyntheticVmpfPart
+        {
+            Name = name,
+            Bone = bone,
+            VertexBlock = SyntheticVmpfBuilder.ConcatBlocks(
+                positions.Select(p => SyntheticVmpfBuilder.RigidVertex(p, Flat, Flat, Flat, Vector2.Zero)).ToArray()),
+            Indices = new ushort[] { 0, 0, 0 },
+        };
+    }
+
     private static SkinnedVertexSpec SingleInfluence(byte bone)
     {
         return new SkinnedVertexSpec
