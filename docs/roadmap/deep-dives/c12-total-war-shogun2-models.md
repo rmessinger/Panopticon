@@ -1032,6 +1032,11 @@ Animated proof (WI-C12c-06): `SHOGUN2_PATH="/mnt/pit2/Network Storage/Transfer/S
 
 Proof lighting: the animated stage uses a flat ambient (the mean of the six `ambient_cube_*` faces of `weather\japan\land\autumn\day\dry\default_autumn_day_dry.environment` times `ambient_light_fudge_factor`) and a sun of `sun_colour` times a calibrated 1.0; the six-face cube ambient is tracked by OP #1263, and the stage's lighting is not a shared default.
 
+Weapon: the composed infantry soldier carries the prop named by `unit_stats_land.equipment_theme` (schema index 10), which is `shogun_long_yari` for `Inf_Spear_Yari_Ashigaru`.
+The match strips `shogun_` and looks up `Long_yari` in `variantmodels\equipment\mesh1.variant_part_mesh` (texture stem `variantmodels/equipment/texture1`). This rule is
+inferred from `warscape_equipment_items`, not documented; the `mesh2` fallback and its texture stem `texture2` are inferred and unconfirmed. The prop imports at LOD 1 with 341
+vertices in bone space and binds to bone 1 (`Weapon1`), so it follows the charge clip. Known gaps: the weapon takes no faction tint, and the horse and rider carry no weapon.
+
 ## 8. References
 
 - RPFM (github.com/Frodo45127/rpfm, MIT): pack layouts and DB schemas, including SHOGUN 2. The
