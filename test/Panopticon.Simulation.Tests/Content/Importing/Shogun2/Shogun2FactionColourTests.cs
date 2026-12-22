@@ -189,7 +189,7 @@ public sealed class Shogun2FactionColourTests
 
         var material = Shogun2MaterialConverter.Convert(
             Stem, "mesh", new AssetImportContext(MaskedPackage(RedMask), null), diagnostics,
-            null, Takeda, Vector3.One, new Shogun2TintBakeCache());
+            extraProperties: null, factionColours: Takeda, blend: Vector3.One, bakeCache: new Shogun2TintBakeCache());
 
         var binding = material.PbrMetallicRoughness!.BaseColorTexture!;
         Assert.Equal(ImportedImageSourceKind.EmbeddedBytes, binding.ImageSource.Kind);
@@ -199,11 +199,25 @@ public sealed class Shogun2FactionColourTests
     }
 
     [Fact]
+    public void TintedVariantMaterialStaysAlphaMaskedAtVariantCutoff()
+    {
+        var material = Shogun2MaterialConverter.Convert(
+            Stem, "mesh", new AssetImportContext(MaskedPackage(RedMask), null), new Shogun2ImportDiagnostics(),
+            extraProperties: null, alphaClip: true, factionColours: Takeda, blend: Vector3.One, bakeCache: new Shogun2TintBakeCache());
+
+        var pbr = material.PbrMetallicRoughness!;
+        Assert.True(BoolProperty(material, Shogun2MaterialConverter.TintAppliedPropertyName));
+        Assert.Equal(ImportedImageSourceKind.EmbeddedBytes, pbr.BaseColorTexture!.ImageSource.Kind);
+        Assert.Equal(ImportedAlphaMode.Mask, pbr.AlphaMode);
+        Assert.Equal(128f / 255f, pbr.AlphaCutoff);
+    }
+
+    [Fact]
     public void MaterialWithoutAMaskIsNotTinted()
     {
         var material = Shogun2MaterialConverter.Convert(
             Stem, "mesh", new AssetImportContext(PackWithBaseOnly(), null), new Shogun2ImportDiagnostics(),
-            null, Takeda, Vector3.One, new Shogun2TintBakeCache());
+            extraProperties: null, factionColours: Takeda, blend: Vector3.One, bakeCache: new Shogun2TintBakeCache());
 
         Assert.Equal(ImportedImageSourceKind.VirtualPath, material.PbrMetallicRoughness!.BaseColorTexture!.ImageSource.Kind);
         Assert.False(BoolProperty(material, Shogun2MaterialConverter.TintAppliedPropertyName));
@@ -214,7 +228,7 @@ public sealed class Shogun2FactionColourTests
     {
         var material = Shogun2MaterialConverter.Convert(
             Stem, "mesh", new AssetImportContext(MaskedPackage(RedMask), null), new Shogun2ImportDiagnostics(),
-            null, Takeda, Vector3.Zero, new Shogun2TintBakeCache());
+            extraProperties: null, factionColours: Takeda, blend: Vector3.Zero, bakeCache: new Shogun2TintBakeCache());
 
         Assert.Equal(ImportedImageSourceKind.VirtualPath, material.PbrMetallicRoughness!.BaseColorTexture!.ImageSource.Kind);
         Assert.False(BoolProperty(material, Shogun2MaterialConverter.TintAppliedPropertyName));
@@ -229,7 +243,7 @@ public sealed class Shogun2FactionColourTests
 
         var material = Shogun2MaterialConverter.Convert(
             Stem, "mesh", new AssetImportContext(fileSystem, null), new Shogun2ImportDiagnostics(),
-            null, Takeda, Vector3.One, new Shogun2TintBakeCache());
+            extraProperties: null, factionColours: Takeda, blend: Vector3.One, bakeCache: new Shogun2TintBakeCache());
 
         Assert.Equal(Stem + "_diffuse.dds", material.PbrMetallicRoughness!.BaseColorTexture!.ImageSource.VirtualPath);
         Assert.False(BoolProperty(material, Shogun2MaterialConverter.TintAppliedPropertyName));
