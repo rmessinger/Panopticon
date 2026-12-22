@@ -11,11 +11,14 @@ using Panopticon.Content;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.Shogun2;
 using Panopticon.Content.Loaders;
+using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Animation;
+using Panopticon.Graphics.Shaders;
 using Panopticon.IO;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
+using Panopticon.Settings;
 using Veldrid;
 
 namespace Panopticon.Tools.TestHarness;
@@ -607,10 +610,61 @@ internal static class Shogun2AnimatedProofStage
         return StandaloneModelCapture.GroundTransform(bounds, scale, centerX) * Matrix4x4.CreateTranslation(0f, footShift + centerY, 0f);
     }
 
+    /// <summary>
+    /// Proof-only lighting for the SHOGUN 2 stage. Source: <c>weather\japan\land\autumn\day\dry\default_autumn_day_dry.environment</c>,
+    /// LIGHTING keys. The ambient is the mean of the six <c>ambient_cube_*</c> faces times
+    /// <c>ambient_light_fudge_factor</c> (0.909091). The game uses a six-face cube; one flat ambient approximates it
+    /// (six-face cube ambient follow-up: OP #1263). The sun colour is <c>sun_colour</c> (1.0, 0.911216, 0.78481) times <see cref="ProofSunScale"/>.
+    /// The file's <c>sun_colour_scale</c> (84121.6) is in physical units and is not applied. The sun direction is the
+    /// default one. Shared render defaults are not changed.
+    /// </summary>
+    private static readonly Vector3[] AmbientCubeFaces =
+    [
+        new(0.413876f, 0.452583f, 0.531646f), // left
+        new(0.377825f, 0.402483f, 0.455696f), // right
+        new(0.728609f, 0.791894f, 0.892405f), // front
+        new(0.437631f, 0.498648f, 0.601266f), // back
+        new(0.875982f, 0.916705f, 0.974684f), // top
+        new(0.332648f, 0.405594f, 0.225738f), // bottom
+    ];
+
+    private const float AmbientLightFudgeFactor = 0.909091f;
+    private static readonly Vector3 SunColour = new(1.0f, 0.911216f, 0.78481f);
+
+    /// <summary>
+    /// Calibrated multiplier of <see cref="SunColour"/>. Not a game value: 1.0 was the smallest of 0.7, 1.0, and 1.4 that
+    /// kept the red armour readable (0.7 read as near-black maroon) while clipping under 1 percent of body pixels.
+    /// </summary>
+    private const float ProofSunScale = 1.0f;
+
+    private static readonly WorldLighting ProofLighting = CreateProofLighting();
+
+    private static WorldLighting CreateProofLighting()
+    {
+        var sum = Vector3.Zero;
+        foreach (var face in AmbientCubeFaces)
+        {
+            sum += face;
+        }
+
+        var light = new GlobalShaderResources.Light
+        {
+            Ambient = sum / AmbientCubeFaces.Length * AmbientLightFudgeFactor,
+            Direction = Vector3.Normalize(new Vector3(-0.3f, 0.2f, -0.8f)),
+            Color = SunColour * ProofSunScale,
+        };
+        var lights = new GlobalShaderResources.LightingConfiguration { Light0 = light };
+        var settings = new LightSettings(lights, lights);
+        return new WorldLighting(
+            new Dictionary<TimeOfDay, LightSettings> { { TimeOfDay.Morning, settings } },
+            TimeOfDay.Morning);
+    }
+
     private static StandaloneCaptureOptions Options(AxisAlignedBoundingBox fit)
     {
         return new StandaloneCaptureOptions(
             Background: new Mathematics.ColorRgbaF(0.2f, 0.4f, 0.9f, 1f),
+            Lighting: ProofLighting,
             CameraFitBounds: fit);
     }
 
@@ -643,6 +697,7 @@ internal static class Shogun2AnimatedProofStage
         var options = new StandaloneCaptureOptions(
             Background: new Mathematics.ColorRgbaF(0.2f, 0.4f, 0.9f, 1f),
             Camera: new StandaloneCaptureCamera(CameraOrbitRadians, CameraElevationRadians, distance, CameraFieldOfViewRadians),
+            Lighting: ProofLighting,
             CameraFitBounds: fit);
         return new FramedCamera(options, center - forward * distance, forward, right, up, tangent);
     }
