@@ -140,11 +140,20 @@ public sealed class CdlodQuadtree
 
     private void EnforceRestrictedRule(SelectionPass pass)
     {
-        var passLimit = (long)_maxNodes * (_rootLevel + 2) * 4;
-        var fixes = 0L;
-        while (fixes < passLimit && FixFirstViolation(pass))
+        // Splitting the coarse side of a violating pair grows the cut, so it runs only while capacity remains.
+        // Once a coarse side cannot be split, the finer side is merged up and splitting is disabled for this pass.
+        // Merges never grow the cut and the root alone satisfies the rule, so the loop terminates. Re-enabling
+        // splits after a merge can cycle at capacity, which is why the phases are not interleaved.
+        var mayRefine = true;
+        while (TryFindViolation(pass, out var coarse, out var fine))
         {
-            fixes++;
+            if (mayRefine && TrySplit(coarse, pass))
+            {
+                continue;
+            }
+
+            mayRefine = false;
+            MergeIntoParent(fine, pass);
         }
 
         VerifyRestrictedRule(pass);
@@ -168,7 +177,8 @@ public sealed class CdlodQuadtree
         }
     }
 
-    private bool FixFirstViolation(SelectionPass pass)
+    /// <summary>Finds a cut pair whose levels differ by two or more. <paramref name="coarse"/> is the coarser node.</summary>
+    private bool TryFindViolation(SelectionPass pass, out CdlodNode coarse, out CdlodNode fine)
     {
         foreach (var node in SortedCut(pass))
         {
@@ -176,22 +186,18 @@ public sealed class CdlodQuadtree
             {
                 foreach (var neighbour in TouchingCut(node, edge, pass))
                 {
-                    if (neighbour.Level > node.Level - 2)
+                    if (neighbour.Level <= node.Level - 2)
                     {
-                        continue;
-                    }
-
-                    if (TrySplit(neighbour, pass))
-                    {
+                        coarse = node;
+                        fine = neighbour;
                         return true;
                     }
-
-                    MergeIntoParent(node, pass);
-                    return true;
                 }
             }
         }
 
+        coarse = default;
+        fine = default;
         return false;
     }
 
@@ -202,7 +208,14 @@ public sealed class CdlodQuadtree
             return false;
         }
 
+        // A parent can pass the frustum test while all of its children fail it. Splitting into the culled
+        // children keeps the fine neighbour at its level; the culled nodes cost a patch each but are not drawn.
         var children = VisibleChildren(node, pass);
+        if (children.Count == 0)
+        {
+            children = ChildrenOf(node);
+        }
+
         if (children.Count == 0 || pass.Cut.Count + children.Count - 1 > _maxNodes)
         {
             return false;
@@ -299,7 +312,9 @@ public sealed class CdlodQuadtree
             return;
         }
 
-        if (cell.Level == 0 || !IsVisible(cell, pass))
+        // Visibility is not checked here: a culled cut node can sit under a culled ancestor, and skipping
+        // the ancestor would miss the neighbour. Recursion stays bounded because only cells overlapping the line stop.
+        if (cell.Level == 0)
         {
             return;
         }
@@ -376,7 +391,7 @@ public sealed class CdlodQuadtree
             return float.PositiveInfinity;
         }
 
-        return range * pass.Camera.ProjectedScale / distance;
+        return range * pass.Camera.ProjectedScale * _errorProvider.GetErrorScale(node) / distance;
     }
 
     private float SplitThreshold(CdlodNode node, SelectionPass pass)

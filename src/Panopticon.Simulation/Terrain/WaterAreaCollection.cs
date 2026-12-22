@@ -3,6 +3,7 @@ using System.Linq;
 using Panopticon.Content.Loaders;
 using Panopticon.Data.Map;
 using Panopticon.Graphics.Rendering;
+using Panopticon.Mathematics;
 
 namespace Panopticon.Terrain;
 
@@ -53,6 +54,8 @@ public sealed class WaterAreaCollection : DisposableBase
             }
         }
     }
+
+    internal IEnumerable<RectangleF> Bounds => _waterAreas.Select(waterArea => waterArea.Bounds);
 
     internal void BuildRenderList(RenderList renderList)
     {

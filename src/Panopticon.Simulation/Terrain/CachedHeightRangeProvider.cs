@@ -11,6 +11,7 @@ public sealed class CachedHeightRangeProvider : ICdlodErrorProvider
 {
     private readonly HeightMap _heightMap;
     private readonly Dictionary<CdlodNode, (float Min, float Max)> _cache = new();
+    private CdlodDrapeCoverage _drapeCoverage = CdlodDrapeCoverage.Empty;
 
     public int CachedCount => _cache.Count;
 
@@ -69,6 +70,27 @@ public sealed class CachedHeightRangeProvider : ICdlodErrorProvider
         var result = (min, max);
         _cache[node] = result;
         return result;
+    }
+
+    /// <summary>
+    /// Returns <see cref="CdlodDrapeCoverage.DrapeErrorScale"/> for nodes whose footprint touches a drape
+    /// footprint, so they refine to full resolution; returns 1 elsewhere.
+    /// </summary>
+    public float GetErrorScale(CdlodNode node)
+    {
+        if (_drapeCoverage.IsEmpty)
+        {
+            return 1f;
+        }
+
+        var extent = node.ClippedExtent(_heightMap.Width, _heightMap.Height);
+        return _drapeCoverage.Intersects(extent) ? CdlodDrapeCoverage.DrapeErrorScale : 1f;
+    }
+
+    internal void SetDrapeCoverage(CdlodDrapeCoverage coverage)
+    {
+        ArgumentNullException.ThrowIfNull(coverage);
+        _drapeCoverage = coverage;
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -27,6 +28,7 @@ public sealed class Road : RenderObject
     private readonly Material _material;
 
     private Vector3[] _positions;
+    private RectangleF[] _triangleBounds;
     private AxisAlignedBoundingBox _boundingBox;
 
 #if DEBUG
@@ -45,6 +47,9 @@ public sealed class Road : RenderObject
     internal int MeshBuildCount { get; private set; }
 
     internal IReadOnlyList<Vector3> Positions => _positions;
+
+    /// <summary>World-XY bounds of each mesh triangle, used to register drape footprints.</summary>
+    internal IReadOnlyList<RectangleF> TriangleBounds => _triangleBounds;
 
     internal Road(
         AssetLoadContext loadContext,
@@ -103,6 +108,7 @@ public sealed class Road : RenderObject
 
         _positions = vertices.Select(x => x.Position).ToArray();
         _boundingBox = AxisAlignedBoundingBox.CreateFromPoints(_positions);
+        _triangleBounds = CreateTriangleBounds(vertices, indices);
 
         _vertexBuffer = AddDisposable(_graphicsDevice.CreateStaticBuffer(
             vertices.ToArray(),
@@ -130,6 +136,25 @@ public sealed class Road : RenderObject
 #endif
 
         MeshBuildCount++;
+    }
+
+    private static RectangleF[] CreateTriangleBounds(List<RoadShaderResources.RoadVertex> vertices, List<ushort> indices)
+    {
+        var bounds = new RectangleF[indices.Count / 3];
+        for (var triangle = 0; triangle < bounds.Length; triangle++)
+        {
+            var a = vertices[indices[triangle * 3]].Position;
+            var b = vertices[indices[(triangle * 3) + 1]].Position;
+            var c = vertices[indices[(triangle * 3) + 2]].Position;
+
+            var minX = MathF.Min(a.X, MathF.Min(b.X, c.X));
+            var minY = MathF.Min(a.Y, MathF.Min(b.Y, c.Y));
+            var maxX = MathF.Max(a.X, MathF.Max(b.X, c.X));
+            var maxY = MathF.Max(a.Y, MathF.Max(b.Y, c.Y));
+            bounds[triangle] = new RectangleF(minX, minY, maxX - minX, maxY - minY);
+        }
+
+        return bounds;
     }
 
     public override void Render(CommandList commandList)

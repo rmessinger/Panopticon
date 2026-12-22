@@ -160,6 +160,17 @@ public sealed class WaterArea : DisposableBase
         CreateGeometry(loadContext, triggerPoints, trigger.Points[0].Z);
     }
 
+    /// <summary>World-XY bounds of the water polygon, used to register drape footprints.</summary>
+    internal RectangleF Bounds
+    {
+        get
+        {
+            var min = _boundingBox.Min;
+            var max = _boundingBox.Max;
+            return new RectangleF(min.X, min.Y, max.X - min.X, max.Y - min.Y);
+        }
+    }
+
     internal void BuildRenderList(RenderList renderList)
     {
         renderList.Water.RenderItems.Add(new RenderItem(
