@@ -7,6 +7,7 @@ using System.Linq;
 using Panopticon.Content;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.Shogun2;
+using Panopticon.Content.Importing.W3d;
 using Panopticon.Content.Loaders;
 using Panopticon.Data;
 using Panopticon.Graphics;
@@ -37,12 +38,14 @@ public static class Shogun2ProofScenario
 
     private const int ExitCheckFailed = 5;
 
-    // Generals renders in game units, not meters; the Ranger calibrates the scene.
     // A Generals infantry model is assumed to depict a 1.8 m human.
     private const float ReferenceHumanHeightMeters = 1.8f;
 
-    // Visible extent of the AIRNGR-SKN body mesh (mesh header Y span), pixel-verified
-    // against captures. See Aoe3GrannyProofScenario for the rest-pose versus visible-mesh rationale.
+    // The mesh header span is the visible body height in Generals legacy units (pixel-verified; the
+    // AoE3 proof calibrates on it too). The engine imports Generals lengths as metres (W3dLengths, 1 legacy
+    // unit = 1 foot), so the Ranger is 4.45 engine metres tall, not 14.61. Dividing the legacy value by
+    // 1.8 directly overshoots by 3.28 times. The enclosing bounds are not used: they merge authored culling
+    // bounds and came out at 5.67 m.
     private const float RangerVisibleHeightUnits = 14.61f;
 
     // A null texture stem imports a whole RMV2 or VMPF model; a stem imports a VMPF part with that texture set.
@@ -116,10 +119,12 @@ public static class Shogun2ProofScenario
             return ExitRangerMissing;
         }
 
-        var unitsPerMeter = RangerVisibleHeightUnits / ReferenceHumanHeightMeters;
+        var rangerHeightMeters = W3dLengths.ToMeters(RangerVisibleHeightUnits);
+        var unitsPerMeter = rangerHeightMeters / ReferenceHumanHeightMeters;
         reporter.Info(
-            $"Ranger visible height {RangerVisibleHeightUnits.ToString("0.0#", CultureInfo.InvariantCulture)} units; " +
-            $"{unitsPerMeter.ToString("0.0##", CultureInfo.InvariantCulture)} units per meter " +
+            $"Ranger engine height {rangerHeightMeters.ToString("0.00##", CultureInfo.InvariantCulture)} m " +
+            $"({RangerVisibleHeightUnits.ToString("0.0#", CultureInfo.InvariantCulture)} legacy units); " +
+            $"{unitsPerMeter.ToString("0.00##", CultureInfo.InvariantCulture)} engine metres per metre " +
             $"(assumes a {ReferenceHumanHeightMeters.ToString("0.0", CultureInfo.InvariantCulture)} m human).");
 
         var captures = new List<(string FileName, string Check)>();
@@ -150,7 +155,7 @@ public static class Shogun2ProofScenario
             }
         }
 
-        WriteValidationGuide(outputDirectory, captures, unitsPerMeter);
+        WriteValidationGuide(outputDirectory, captures, rangerHeightMeters, unitsPerMeter);
         reporter.Info($"Validation guide: {Path.GetFullPath(Path.Combine(outputDirectory, "validation_guide.md"))}");
         reporter.Info($"Missing textures: {missingTextures}; absent captures: {absentCaptures}.");
 
@@ -325,6 +330,7 @@ public static class Shogun2ProofScenario
     private static void WriteValidationGuide(
         string outputDirectory,
         List<(string FileName, string Check)> captures,
+        float rangerHeightMeters,
         float unitsPerMeter)
     {
         using var writer = new StreamWriter(Path.Combine(outputDirectory, "validation_guide.md"));
@@ -334,8 +340,11 @@ public static class Shogun2ProofScenario
         writer.WriteLine("Rmv2ModelImporter (ImportModel for RMV2 and VMPF models, ImportPart with an explicit");
         writer.WriteLine("texture stem for the horse body) -> ImportedModelMaterializer -> runtime Model, rendered");
         writer.WriteLine("beside a native Generals Ranger (AIRNGR_SKN) through CaptureGroundedPair.");
-        writer.WriteLine($"Scale calibration: {unitsPerMeter.ToString("0.0##", CultureInfo.InvariantCulture)} Generals units");
-        writer.WriteLine($"per meter, from the Ranger visible mesh height divided by an assumed {ReferenceHumanHeightMeters.ToString("0.0", CultureInfo.InvariantCulture)} m human.");
+        writer.WriteLine(
+            $"Scale calibration: the Ranger's visible height {rangerHeightMeters.ToString("0.00##", CultureInfo.InvariantCulture)} m " +
+            "(its 14.61 legacy-unit mesh span through W3dLengths) divided by an assumed " +
+            $"{ReferenceHumanHeightMeters.ToString("0.0", CultureInfo.InvariantCulture)} m human gives " +
+            $"{unitsPerMeter.ToString("0.00##", CultureInfo.InvariantCulture)} engine metres per metre.");
         writer.WriteLine("Missing textures must be 0 for every asset. No SHOGUN 2 asset is copied or committed.");
         writer.WriteLine();
         foreach (var (fileName, check) in captures)
