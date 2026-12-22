@@ -32,11 +32,11 @@ public static class Shogun2ProofScenario
 
     private const string RangerModelName = "AIRNGR_SKN";
 
-    private const int ExitSetupError = 1;
+    internal const int ExitSetupError = 1;
 
     private const int ExitRangerMissing = 3;
 
-    private const int ExitCheckFailed = 5;
+    internal const int ExitCheckFailed = 5;
 
     // A Generals infantry model is assumed to depict a 1.8 m human.
     private const float ReferenceHumanHeightMeters = 1.8f;
@@ -155,11 +155,18 @@ public static class Shogun2ProofScenario
             }
         }
 
-        WriteValidationGuide(outputDirectory, captures, rangerHeightMeters, unitsPerMeter);
+        var animated = Shogun2AnimatedProofStage.Run(game, ranger, unitsPerMeter, loadContext, importContext, reporter);
+
+        WriteValidationGuide(outputDirectory, captures, animated.Captures, rangerHeightMeters, unitsPerMeter);
         reporter.Info($"Validation guide: {Path.GetFullPath(Path.Combine(outputDirectory, "validation_guide.md"))}");
         reporter.Info($"Missing textures: {missingTextures}; absent captures: {absentCaptures}.");
 
-        return missingTextures > 0 || absentCaptures > 0 ? ExitCheckFailed : 0;
+        if (animated.ExitCode == ExitSetupError)
+        {
+            return ExitSetupError;
+        }
+
+        return missingTextures > 0 || absentCaptures > 0 || animated.ExitCode != 0 ? ExitCheckFailed : 0;
     }
 
     private static (bool Captured, int MissingTextures) CaptureAsset(
@@ -274,7 +281,7 @@ public static class Shogun2ProofScenario
         return (captured, missing.Count);
     }
 
-    private static IEnumerable<ImportedTextureBinding> EnumerateBindings(ImportedModel model)
+    internal static IEnumerable<ImportedTextureBinding> EnumerateBindings(ImportedModel model)
     {
         foreach (var subObject in model.SubObjects)
         {
@@ -309,7 +316,7 @@ public static class Shogun2ProofScenario
         }
     }
 
-    private static bool IsMissing(ImportedTextureBinding binding, AssetImportContext importContext)
+    internal static bool IsMissing(ImportedTextureBinding binding, AssetImportContext importContext)
     {
         return binding.ImageSource.Kind == ImportedImageSourceKind.VirtualPath
             && importContext.FileSystem.GetFile(binding.ImageSource.VirtualPath) is null;
@@ -330,6 +337,7 @@ public static class Shogun2ProofScenario
     private static void WriteValidationGuide(
         string outputDirectory,
         List<(string FileName, string Check)> captures,
+        IReadOnlyList<(string FileName, string Check)> animatedCaptures,
         float rangerHeightMeters,
         float unitsPerMeter)
     {
@@ -348,6 +356,22 @@ public static class Shogun2ProofScenario
         writer.WriteLine("Missing textures must be 0 for every asset. No SHOGUN 2 asset is copied or committed.");
         writer.WriteLine();
         foreach (var (fileName, check) in captures)
+        {
+            writer.WriteLine($"- `{fileName}`: {check}");
+        }
+
+        writer.WriteLine();
+        writer.WriteLine("## Animated squad and horse");
+        writer.WriteLine();
+        writer.WriteLine(
+            $"Squad: {Shogun2AnimatedProofStage.SquadSize} Inf_Spear_Yari_Ashigaru soldiers composed from the " +
+            $"unit's soldier variant with seed {Shogun2AnimatedProofStage.Seed}; each plays the CHARGE clip that its " +
+            "seeded pick selects from the animation table. Horse: Cav_Spear_Yari_Cavalry plays STAND_IDLE_1 through " +
+            "its mount table. Clips reach the proof only through the table, fragment, slot, and pick; the log lists each " +
+            "soldier's resolution. Frames are in `shogun2-animated-proof/frames/`.");
+        writer.WriteLine("Missing animation targets and missing textures must be 0; the squad needs at least two compositions.");
+        writer.WriteLine();
+        foreach (var (fileName, check) in animatedCaptures)
         {
             writer.WriteLine($"- `{fileName}`: {check}");
         }

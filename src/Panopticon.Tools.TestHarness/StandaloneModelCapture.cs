@@ -95,6 +95,35 @@ internal static class StandaloneModelCapture
             options);
     }
 
+    /// <summary>
+    /// Captures several models in one frame, each with its own world matrix and optional configure callback
+    /// (for example to play an animation to a fixed time). Set <see cref="StandaloneCaptureOptions.CameraFitBounds"/>
+    /// to frame the caller's union; otherwise the camera fits the transformed rest bounds of every subject.
+    /// </summary>
+    public static void Capture(
+        Game game,
+        IReadOnlyList<(Model Model, Matrix4x4 WorldMatrix, Action<ModelInstance>? ConfigureInstance)> subjects,
+        AssetLoadContext loadContext,
+        string outputPath,
+        in Size viewportSize,
+        StandaloneCaptureOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(subjects);
+        if (subjects.Count == 0)
+        {
+            throw new ArgumentException("At least one subject is required.", nameof(subjects));
+        }
+
+        var captureSubjects = new CaptureSubject[subjects.Count];
+        for (var i = 0; i < subjects.Count; i++)
+        {
+            ArgumentNullException.ThrowIfNull(subjects[i].Model);
+            captureSubjects[i] = new CaptureSubject(subjects[i].Model, subjects[i].WorldMatrix, subjects[i].ConfigureInstance);
+        }
+
+        CaptureCore(game, loadContext, outputPath, viewportSize, captureSubjects, options);
+    }
+
     /// <summary>Bind-pose comparison: common ground, matched foot depth, unchanged scale.</summary>
     public static void CaptureGroundedPair(
         Game game,
@@ -126,7 +155,7 @@ internal static class StandaloneModelCapture
             });
     }
 
-    private static AxisAlignedBoundingBox ComputeGeometryBounds(Game game, Model model, out float footDepth)
+    internal static AxisAlignedBoundingBox ComputeGeometryBounds(Game game, Model model, out float footDepth)
     {
         var points = new List<Vector3>();
         var bones = model.BoneHierarchy.Bones;
