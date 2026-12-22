@@ -570,6 +570,12 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.Shogun2Proof)
+        {
+            Environment.ExitCode = Shogun2ProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
         var plan = ScenarioBuilder.BuildReplayRun(installation, config, reporter);
         if (plan == null)
         {

@@ -740,6 +740,8 @@ Mount example, `Cav_Spear_Yari_Cavalry`: `mount_model` `shogun_horse_samurai` ha
 | horse | `variantmodels\unitparts\horse\_horseparts\body\horsebody\mesh.variant_part_mesh` | `horse_combat_idle_01`, `horse_stand_idle_01` |
 | static | castle gate piece (RMV2 v0) and Armstrong gun (RMV2 v2) | none |
 
+Static proof (WI-C12b-05): `SHOGUN2_PATH="/mnt/pit2/Network Storage/Transfer/Shogun 2 Complete Edition" dotnet run --project src/Panopticon.Tools.TestHarness -- --built-in-scenario Shogun2Proof --headless` imports the four assets through `PackFileSystem` and `Rmv2ModelImporter` and captures each beside `AIRNGR_SKN`. Per asset (meshes, vertices, triangles; bound roles each with `ChannelRemap`): castle gate piece 4, 450, 150; BaseColor x4, MetallicRoughness x2, Normal x4, Occlusion x2. Armstrong gun 6, 9,551, 7,345; BaseColor, MetallicRoughness, Normal, and Occlusion x6 each. Ashigaru head 1, 695, 944; each role x1. Horse body 1, 1,976, 3,164; each role x1. Missing textures are 0 for all four. The captures are `c12b-05-castle-gate-piece-beside-ranger-v1.png`, `c12b-05-armstrong-gun-beside-ranger-v1.png`, `c12b-05-ashigaru-head-beside-ranger-v1.png`, and `c12b-05-horse-body-beside-ranger-v1.png` on the viewer. Two clean runs produced byte-identical PNGs (SHA-256 compared). The castle and horse first failed in `ImageSharpTexture` because ImageSharp backs mip level 1 (for example 2048 x 2048 for the horse) with several buffers; the upload now copies such a level into one array.
+
 ## 8. References
 
 - RPFM (github.com/Frodo45127/rpfm, MIT): pack layouts and DB schemas, including SHOGUN 2. The
