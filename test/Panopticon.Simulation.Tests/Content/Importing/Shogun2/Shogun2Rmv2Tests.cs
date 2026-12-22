@@ -54,6 +54,8 @@ public sealed class Shogun2Rmv2Tests
         _output.WriteLine($"Entries: {entries.Count}; reader failures: {census.ReadFailures}");
         _output.WriteLine($"Versions: 0 = {census.VersionCount(0)}, 1 = {census.VersionCount(1)}, 2 = {census.VersionCount(2)}");
         _output.WriteLine($"Files imported: {census.Imported}");
+        _output.WriteLine($"Files with posed bone-bound meshes: {census.Posed}");
+        _output.WriteLine($"Files with an unposed bone-bound mesh: {census.UnposedBound}");
         _output.WriteLine($"Files with skipped meshes: {census.FilesWithSkips}");
         _output.WriteLine("Failures by reason:");
         foreach (var (reason, count) in census.Failures)
@@ -78,6 +80,8 @@ public sealed class Shogun2Rmv2Tests
         Assert.Equal(562, census.VersionCount(1));
         Assert.Equal(2690, census.VersionCount(2));
         Assert.Equal(0, census.ReadFailures);
+        Assert.Equal(130, census.Posed);
+        Assert.Equal(46, census.UnposedBound);
 
         // 155 files have no importable LOD 0 mesh (grass, empty decals, bow waves, declared-only
         // meshes); the reason split was measured by a scratch probe that agrees with these counts.
@@ -110,7 +114,8 @@ public sealed class Shogun2Rmv2Tests
         Assert.Equal(6, armstrong.SubObjects.Count);
         Assert.Equal(9551, SumVertices(armstrong));
         Assert.Equal(22035, SumIndices(armstrong));
-        AssertBox(armstrong, minX: -0.997f, maxX: 0.717f, minY: -0.848f, maxY: 0.848f, minZ: -1.878f, maxZ: 1.202f);
+        // Posed on the skeleton clip's frame 0: the wheels sit on y = 0 and the barrel lies level.
+        AssertBox(armstrong, minX: -1.202f, maxX: 1.878f, minY: -0.848f, maxY: 0.848f, minZ: -0.002f, maxZ: 1.428f);
 
         var castle = ImportRequired(CastleGatePath);
         Assert.Equal(4, castle.SubObjects.Count);
@@ -172,6 +177,10 @@ public sealed class Shogun2Rmv2Tests
 
         public int Imported { get; private set; }
 
+        public int Posed { get; private set; }
+
+        public int UnposedBound { get; private set; }
+
         public int FilesWithSkips { get; private set; }
 
         public uint LargestVertexCount { get; private set; }
@@ -231,6 +240,16 @@ public sealed class Shogun2Rmv2Tests
             }
 
             Imported++;
+            if (importer.Diagnostics.Notes.Any(note => note.Contains("bone-bound meshes posed on", StringComparison.Ordinal)))
+            {
+                Posed++;
+            }
+
+            if (importer.Diagnostics.Warnings.Any(warning => warning.Contains("imported unposed", StringComparison.Ordinal)))
+            {
+                UnposedBound++;
+            }
+
             if (importer.Diagnostics.Warnings.Count > 0)
             {
                 FilesWithSkips++;

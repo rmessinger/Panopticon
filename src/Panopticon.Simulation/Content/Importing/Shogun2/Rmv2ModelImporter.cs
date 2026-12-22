@@ -69,10 +69,12 @@ internal sealed class Rmv2ModelImporter : IModelImporter
 
         Diagnostics.Info($"RMV2 '{name}' LOD 0: imported {selected.Count} of {lod0.Meshes.Count} meshes.");
 
+        var poses = ResolvePoses(name, file, selected, context);
         var subObjects = new List<ImportedSubObject>(selected.Count);
-        foreach (var (meshIndex, mesh) in selected)
+        for (var i = 0; i < selected.Count; i++)
         {
-            subObjects.Add(BuildSubObject(name, meshIndex, mesh, context));
+            var (meshIndex, mesh) = selected[i];
+            subObjects.Add(BuildSubObject(name, meshIndex, mesh, context, poses[i]));
         }
 
         return new ImportedModel(
@@ -181,7 +183,116 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         return null;
     }
 
-    private ImportedSubObject BuildSubObject(string name, int meshIndex, Rmv2Mesh mesh, AssetImportContext context)
+    /// <summary>
+    /// One pose per selected mesh, in source space: the owning bone's frame 0 world matrix for a bone-bound
+    /// mesh whose clip resolves, otherwise null (the mesh stays in model space). The clip is read once per model.
+    /// </summary>
+    private Matrix4x4?[] ResolvePoses(
+        string name,
+        Rmv2File file,
+        List<(int Index, Rmv2Mesh Mesh)> selected,
+        AssetImportContext context)
+    {
+        var poses = new Matrix4x4?[selected.Count];
+        var clipLoaded = false;
+        IReadOnlyList<Matrix4x4>? boneWorlds = null;
+        string clipPath = string.Empty;
+        var posed = 0;
+        for (var i = 0; i < selected.Count; i++)
+        {
+            var (meshIndex, mesh) = selected[i];
+            if (mesh.BoneIndex is not int bone)
+            {
+                continue;
+            }
+
+            if (file.SkeletonName.Length == 0)
+            {
+                Diagnostics.Warn(
+                    $"RMV2 '{name}' LOD 0 mesh {meshIndex} '{mesh.ModelName}' is bound to bone {bone} but the file " +
+                    "has no skeleton name; imported unposed.");
+                continue;
+            }
+
+            if (!clipLoaded)
+            {
+                clipLoaded = true;
+                clipPath = ResolveClipPath(name, file.SkeletonName);
+                boneWorlds = LoadBoneWorlds(clipPath, context);
+            }
+
+            if (boneWorlds is null)
+            {
+                Diagnostics.Warn(
+                    $"RMV2 '{name}' LOD 0 mesh {meshIndex} '{mesh.ModelName}' is bound to bone {bone} but clip " +
+                    $"'{clipPath}' is missing; imported unposed.");
+                continue;
+            }
+
+            if (bone >= boneWorlds.Count)
+            {
+                throw new InvalidDataException(
+                    $"RMV2 '{name}' LOD 0 mesh {meshIndex} '{mesh.ModelName}' is bound to bone {bone}, but clip " +
+                    $"'{clipPath}' has {boneWorlds.Count} bones.");
+            }
+
+            poses[i] = boneWorlds[bone];
+            posed++;
+        }
+
+        if (posed > 0)
+        {
+            Diagnostics.Info($"RMV2 '{name}': {posed} bone-bound meshes posed on '{clipPath}' frame 0.");
+        }
+
+        return poses;
+    }
+
+    private static IReadOnlyList<Matrix4x4>? LoadBoneWorlds(string clipPath, AssetImportContext context)
+    {
+        var entry = context.FileSystem.GetFile(clipPath);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        // Pack entry streams are not seekable; buffer the clip so the reader can use spans.
+        using var stream = entry.Open();
+        using var buffered = new MemoryStream();
+        stream.CopyTo(buffered);
+        buffered.Position = 0;
+        var clip = AnimFile.Read(buffered, clipPath);
+        if (clip.FrameCount == 0)
+        {
+            throw new InvalidDataException($"ANIM '{clipPath}' has no frames; frame 0 is the bind pose.");
+        }
+
+        return clip.ComputeWorldTransforms(0);
+    }
+
+    /// <summary>
+    /// A skeleton name with a separator is the clip's full virtual path (the measured form); a bare name
+    /// resolves beside the model.
+    /// </summary>
+    internal static string ResolveClipPath(string modelPath, string skeletonName)
+    {
+        var normalizedSkeleton = skeletonName.Replace('\\', '/');
+        if (normalizedSkeleton.Contains('/'))
+        {
+            return normalizedSkeleton;
+        }
+
+        var normalizedModel = modelPath.Replace('\\', '/');
+        var slash = normalizedModel.LastIndexOf('/');
+        return slash < 0 ? normalizedSkeleton : normalizedModel.Substring(0, slash + 1) + normalizedSkeleton;
+    }
+
+    private ImportedSubObject BuildSubObject(
+        string name,
+        int meshIndex,
+        Rmv2Mesh mesh,
+        AssetImportContext context,
+        Matrix4x4? pose)
     {
         var pivot = mesh.Pivot ?? Vector3.Zero;
         var vertexCount = mesh.Vertices.Count;
@@ -189,13 +300,13 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         var positions = new Vector3[vertexCount];
         for (var i = 0; i < vertexCount; i++)
         {
-            positions[i] = Shogun2AxisSystem.ToEnginePosition(mesh.Vertices[i].Position + pivot);
+            positions[i] = Shogun2AxisSystem.ToEnginePosition(PosePoint(mesh.Vertices[i].Position + pivot, pose));
         }
 
         var indices = ConvertIndices(mesh.Indices);
         var normals = mesh.Vertices[0].Normal is null
             ? AccumulateFaceNormals(positions, indices)
-            : ConvertStoredNormals(mesh);
+            : ConvertStoredNormals(mesh, pose);
 
         var vertices = new ImportedVertex[vertexCount];
         for (var i = 0; i < vertexCount; i++)
@@ -204,8 +315,8 @@ internal sealed class Rmv2ModelImporter : IModelImporter
             vertices[i] = new ImportedVertex(
                 positions[i],
                 normals[i],
-                tangent: ConvertDirection(source.Tangent),
-                binormal: ConvertDirection(source.Binormal));
+                tangent: ConvertDirection(source.Tangent, pose),
+                binormal: ConvertDirection(source.Binormal, pose));
         }
 
         var box = AxisAlignedBoundingBox.CreateFromPoints(positions);
@@ -255,15 +366,27 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         return converted;
     }
 
-    private static Vector3[] ConvertStoredNormals(Rmv2Mesh mesh)
+    private static Vector3[] ConvertStoredNormals(Rmv2Mesh mesh, Matrix4x4? pose)
     {
         var normals = new Vector3[mesh.Vertices.Count];
         for (var i = 0; i < normals.Length; i++)
         {
-            normals[i] = NormalizeOrUp(Shogun2AxisSystem.ToEngineDirection(mesh.Vertices[i].Normal!.Value));
+            normals[i] = NormalizeOrUp(
+                Shogun2AxisSystem.ToEngineDirection(PoseDirection(mesh.Vertices[i].Normal!.Value, pose)));
         }
 
         return normals;
+    }
+
+    /// <summary>Source-space point on the bone's frame 0 pose; unchanged when the mesh is unbound.</summary>
+    private static Vector3 PosePoint(Vector3 point, Matrix4x4? pose)
+    {
+        return pose is { } matrix ? Vector3.Transform(point, matrix) : point;
+    }
+
+    private static Vector3 PoseDirection(Vector3 direction, Matrix4x4? pose)
+    {
+        return pose is { } matrix ? NormalizeOrUp(Vector3.TransformNormal(direction, matrix)) : direction;
     }
 
     private static Vector3[] AccumulateFaceNormals(Vector3[] positions, ushort[] indices)
@@ -294,9 +417,9 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         return length > 0.0f ? vector / length : Vector3.UnitZ;
     }
 
-    private static Vector3? ConvertDirection(Vector3? source)
+    private static Vector3? ConvertDirection(Vector3? source, Matrix4x4? pose)
     {
-        return source is { } value ? Shogun2AxisSystem.ToEngineDirection(value) : null;
+        return source is { } value ? Shogun2AxisSystem.ToEngineDirection(PoseDirection(value, pose)) : null;
     }
 
     private static Vector2[]? ExtractTextureCoordinates(

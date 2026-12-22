@@ -118,6 +118,12 @@ internal static class SyntheticRmv2Builder
         return Utf16Field(condition, 64);
     }
 
+    /// <summary>One i32 bone index tail (4 bytes): the mesh is bound to that bone.</summary>
+    public static byte[] BoneTail(int bone)
+    {
+        return Pack(writer => writer.Write(bone));
+    }
+
     /// <summary>Three f32 pivot tail (12 bytes).</summary>
     public static byte[] PivotTail(Vector3 pivot)
     {

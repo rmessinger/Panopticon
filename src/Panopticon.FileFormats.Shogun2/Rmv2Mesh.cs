@@ -31,7 +31,8 @@ public sealed class Rmv2Mesh
         Vector3? pivot,
         byte[] vertexBlock,
         IReadOnlyList<Rmv2Vertex> vertices,
-        ushort[] indices)
+        ushort[] indices,
+        int? boneIndex)
     {
         Index = index;
         Offset = offset;
@@ -52,6 +53,7 @@ public sealed class Rmv2Mesh
         VertexBlock = vertexBlock;
         Vertices = vertices;
         Indices = indices;
+        BoneIndex = boneIndex;
     }
 
     public int Index { get; }
@@ -102,6 +104,12 @@ public sealed class Rmv2Mesh
     public IReadOnlyList<Rmv2Vertex> Vertices { get; }
 
     public ushort[] Indices { get; }
+
+    /// <summary>
+    /// Skeleton bone that owns the mesh: the i32 of a 4-byte material tail when it is 0 or more, otherwise
+    /// null. Bound vertices are stored in that bone's space; the importer poses them on the clip's frame 0.
+    /// </summary>
+    public int? BoneIndex { get; }
 
     /// <summary>
     /// Layout for a mesh of the given version, material id, and stride. Table: deep dive section 3,

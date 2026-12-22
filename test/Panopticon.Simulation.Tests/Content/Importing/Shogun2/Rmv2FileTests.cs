@@ -116,6 +116,39 @@ public sealed class Rmv2FileTests
     }
 
     [Fact]
+    public void FourByteTail_BindsBoneIndex_NegativeAndPivotTailsDoNot()
+    {
+        var vertex = SyntheticRmv2Builder.Stride32Vertex(
+            new Vector3(0.5f, -1.0f, 2.0f),
+            new Vector3(0.0f, 0.0f, 1.0f),
+            new Vector3(1.0f, 0.0f, 0.0f),
+            new Vector3(0.0f, 1.0f, 0.0f),
+            new Vector2(0.125f, 0.875f),
+            new Vector2(0.5f, 0.25f));
+        SyntheticRmv2Mesh Mesh(string modelName, byte[] tail) => SyntheticRmv2Mesh.FromBlock(32, vertex) with
+        {
+            MaterialId = 54,
+            ModelName = modelName,
+            TextureSlots = new[] { $"rigidmodels/test/textures/{modelName}" },
+            Tail = tail,
+        };
+
+        var meshes = new[]
+        {
+            Mesh("bound", SyntheticRmv2Builder.BoneTail(3)),
+            Mesh("negative", SyntheticRmv2Builder.BoneTail(-1)),
+            Mesh("pivot", SyntheticRmv2Builder.PivotTail(new Vector3(1.0f, 2.0f, 3.0f))),
+        };
+
+        var file = Rmv2File.Read(new MemoryStream(SyntheticRmv2Builder.Build(1, "armstrong_gun.anim", new[] { meshes })), Path);
+
+        Assert.Equal(3, file.Lods[0].Meshes[0].BoneIndex);
+        Assert.Null(file.Lods[0].Meshes[1].BoneIndex);
+        Assert.Null(file.Lods[0].Meshes[2].BoneIndex);
+        Assert.Equal(new Vector3(1.0f, 2.0f, 3.0f), file.Lods[0].Meshes[2].Pivot);
+    }
+
+    [Fact]
     public void Version2_ReadsShaderNameAndByteVectorsInZYXOrder()
     {
         var normal = new Vector3(0.6f, 0.8f, 0.0f);

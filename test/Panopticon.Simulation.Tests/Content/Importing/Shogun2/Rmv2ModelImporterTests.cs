@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing;
@@ -12,6 +13,10 @@ namespace Panopticon.Tests.Content.Importing.Shogun2;
 public sealed class Rmv2ModelImporterTests
 {
     private const string Path = @"rigidmodels\test\synthetic.rigid_model_v2";
+
+    private const string ClipPath = @"rigidmodels\test\synthetic.anim";
+
+    private static readonly Vector3 BoneOffset = new(0.0f, 0.712f, 0.0f);
 
     [Fact]
     public void MissingFile_ReturnsNull()
@@ -208,6 +213,69 @@ public sealed class Rmv2ModelImporterTests
     }
 
     [Fact]
+    public void BoneBoundMesh_PosesOnSkeletonClipFrameZero()
+    {
+        var model = SyntheticRmv2Builder.Build(1, ClipPath, new[] { BoundTriangle(1) });
+        var importer = new Rmv2ModelImporter();
+
+        var imported = (ImportedMesh)importer.ImportModel(Path, ContextWithClip(model, TwoBoneClip(BoneOffset)))!
+            .SubObjects[0].RenderObject;
+
+        // Source (x, y, z) plus bone 1's (0, 0.712, 0) translation, then the source-to-engine conversion.
+        AssertNear(new Vector3(0.0f, -1.0f, 0.712f), imported.Vertices[0].Position);
+        AssertNear(new Vector3(0.0f, 0.0f, 2.712f), imported.Vertices[1].Position);
+        AssertNear(new Vector3(3.0f, 0.0f, 0.712f), imported.Vertices[2].Position);
+        AssertNear(new Vector3(1.0f, 0.0f, 0.0f), imported.Vertices[0].Normal);
+        Assert.Empty(importer.Diagnostics.Warnings);
+        Assert.Contains(importer.Diagnostics.Notes, note => note.Contains("1 bone-bound meshes posed on", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void BoneBoundMeshWithoutSkeletonName_ImportsUnposedWithWarning()
+    {
+        var model = SyntheticRmv2Builder.Build(1, string.Empty, new[] { BoundTriangle(1) });
+        var importer = new Rmv2ModelImporter();
+
+        var imported = (ImportedMesh)importer.ImportModel(Path, ContextWithClip(model, null))!.SubObjects[0].RenderObject;
+
+        AssertNear(new Vector3(0.0f, -1.0f, 0.0f), imported.Vertices[0].Position);
+        var warning = Assert.Single(importer.Diagnostics.Warnings);
+        Assert.Contains("mesh 0", warning, StringComparison.Ordinal);
+        Assert.Contains("no skeleton name", warning, StringComparison.Ordinal);
+        Assert.Contains("imported unposed", warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BoneBoundMeshWithMissingClip_ImportsUnposedWithWarning()
+    {
+        var model = SyntheticRmv2Builder.Build(1, ClipPath, new[] { BoundTriangle(1) });
+        var importer = new Rmv2ModelImporter();
+
+        var imported = (ImportedMesh)importer.ImportModel(Path, ContextWithClip(model, null))!.SubObjects[0].RenderObject;
+
+        AssertNear(new Vector3(0.0f, -1.0f, 0.0f), imported.Vertices[0].Position);
+        var warning = Assert.Single(importer.Diagnostics.Warnings);
+        Assert.Contains("rigidmodels/test/synthetic.anim", warning, StringComparison.Ordinal);
+        Assert.Contains("is missing", warning, StringComparison.Ordinal);
+        Assert.Contains("imported unposed", warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BoneIndexBeyondClip_ThrowsWithPathMeshBoneAndClip()
+    {
+        var model = SyntheticRmv2Builder.Build(1, ClipPath, new[] { BoundTriangle(5) });
+
+        var ex = Assert.Throws<InvalidDataException>(() =>
+            new Rmv2ModelImporter().ImportModel(Path, ContextWithClip(model, TwoBoneClip(BoneOffset))));
+
+        Assert.Contains(Path, ex.Message, StringComparison.Ordinal);
+        Assert.Contains("mesh 0", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("bone 5", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("rigidmodels/test/synthetic.anim", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("2 bones", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Factory_MapsRmv2AndKeepsGltf()
     {
         Assert.True(ExternalFormatFactory.TryCreateModelImporter(
@@ -250,6 +318,34 @@ public sealed class Rmv2ModelImporterTests
         {
             ModelName = "model",
         };
+    }
+
+    private static SyntheticRmv2Mesh BoundTriangle(int bone)
+    {
+        return TriangleMesh(1) with { Tail = SyntheticRmv2Builder.BoneTail(bone) };
+    }
+
+    /// <summary>Two-bone clip; frame 0 places bone 1 at the given translation with identity rotation.</summary>
+    private static byte[] TwoBoneClip(Vector3 bone1Translation)
+    {
+        return SyntheticAnimBuilder.Build(
+            new[] { ("root", -1), ("arm", 0) },
+            new[]
+            {
+                new[] { (Vector3.Zero, Quaternion.Identity), (bone1Translation, Quaternion.Identity) },
+            });
+    }
+
+    private static AssetImportContext ContextWithClip(byte[] model, byte[]? clip)
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(Path, model);
+        if (clip is not null)
+        {
+            fileSystem.AddFile(ClipPath, clip);
+        }
+
+        return new AssetImportContext(fileSystem, null);
     }
 
     private static AssetImportContext Context(byte[] bytes)

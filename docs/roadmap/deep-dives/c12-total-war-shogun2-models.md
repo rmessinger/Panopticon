@@ -357,6 +357,20 @@ Import census (WI-C12b-03). `Shogun2Rmv2Tests` reads all 3,317 `.rigid_model_v2`
 
 
 
+Bone-bound meshes (WI-C12b-03). A material tail of exactly 4 bytes holds an i32 bone index; 0 or more
+sets `Rmv2Mesh.BoneIndex`, and other tails leave it null. Bound vertices are stored in that bone's space,
+so the importer poses them with the bone's frame 0 world transform from the clip named by `SkeletonName`,
+before the axis conversion. The skeleton name is a full pack path (for example
+`rigidmodels\artillery\armstrong_gun\armstrong_gun.anim`), so it is the clip path; a bare name resolves
+beside the model. Measured by `/tmp/opencode/c12b/probe/rmv2_pose.py` on the Armstrong gun: unposed, the
+source-space box is x -0.848 to 0.848, y -1.878 to 1.202, z -0.997 to 0.717; posed on frame 0, it is
+x -0.848 to 0.848, y -0.002 to 1.428, z -1.202 to 1.878, with the 1.43 m wheels on the ground. Census
+`/tmp/opencode/c12b/probe/rmv2_pose_census.py`: 130 files have a skeleton name, bone-bound meshes, and the
+clip present (version 1: 9, version 2: 121). All pose with every bone index inside the clip's bone table,
+and the posed box lands on y = 0 (artillery, ships, gatling gun). The 46 version 1 files under
+`rigidmodels\campaignbuildings\` have bound meshes but an empty skeleton name; they import unposed with a
+warning. `Shogun2Rmv2Tests` asserts both counts.
+
 ## 4. Soldier parts and textures
 
 Measured 2026-12-21 by `vmpf_census.py` with the scratch walker `vmpfp.py` over all 563
@@ -782,7 +796,7 @@ after `WI-C12a-02` and `WI-C12c-02`; `WI-C12c-06` last.
   table must match the schema version, and a table without a version marker is version 0.
 - Importers: `Rmv2ModelImporter` (id `RMV2`, models and parts) and `Shogun2AnimationImporter` (id
   `ANIM`). Asset keys are pack paths, for example
-  `variantmodels\unitparts\japan\heads\ashigaru\mesh.variant_part_mesh`.
+  `variantmodels\unitparts\japan\heads\ashigaru\mesh.variant_part_mesh`. Bone-bound RMV2 meshes are posed on the model skeleton clip's frame 0 (section 3).
 - Textures: `DdsFile` gains the `DX10` extended header, and `DdsBlockDecoder` gains BC7. The
   `ImportedImageDecoder` DDS branch decodes the base mip to RGBA for imported sources and lets the
   materializer regenerate mips, the same route as C10a DDT. W3D textures keep their GPU path.

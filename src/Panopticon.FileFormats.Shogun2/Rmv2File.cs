@@ -277,7 +277,8 @@ public sealed class Rmv2File
             material.Pivot,
             vertexBlock,
             vertices,
-            indices);
+            indices,
+            material.BoneIndex);
     }
 
     private static MaterialFields ParseMaterial(ReadOnlySpan<byte> block, uint version, ushort materialId)
@@ -341,7 +342,14 @@ public sealed class Rmv2File
                 BinaryPrimitives.ReadSingleLittleEndian(tailBytes.AsSpan(8)));
         }
 
-        return new MaterialFields(modelName, shaderName, slots.ToArray(), tailBytes, conditionText, pivot);
+        int? boneIndex = null;
+        if (tailBytes.Length == 4)
+        {
+            var bone = BinaryPrimitives.ReadInt32LittleEndian(tailBytes.AsSpan(0));
+            boneIndex = bone >= 0 ? bone : null;
+        }
+
+        return new MaterialFields(modelName, shaderName, slots.ToArray(), tailBytes, conditionText, pivot, boneIndex);
     }
 
     private static Vector3 ReadVector3(ReadOnlySpan<byte> span)
@@ -371,5 +379,6 @@ public sealed class Rmv2File
         string[] TextureSlots,
         byte[] Tail,
         string? ConditionText,
-        Vector3? Pivot);
+        Vector3? Pivot,
+        int? BoneIndex);
 }
