@@ -96,6 +96,10 @@ public sealed class Scene3D : DisposableBase, IScene3D
 
     public IGameObjectCollection GameObjects => GameEngine.GameLogic;
     public bool ShowObjects { get; set; } = true;
+
+    /// <summary>Cumulative count of shadow-decal model lookups (diagnostics for culling tests).</summary>
+    internal int ShadowDecalModelLookupCount { get; private set; }
+
     public CameraCollection Cameras { get; }
     public WaypointCollection Waypoints { get; }
 
@@ -626,7 +630,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
             {
                 if (gameObject.Client is Drawable drawable)
                 {
-                    UpdateShadowDecal(drawable);
+                    UpdateShadowDecal(drawable, ShowObjects && IsInFrustum(gameObject));
                 }
             }
 
@@ -670,13 +674,25 @@ public sealed class Scene3D : DisposableBase, IScene3D
         _orderGeneratorSystem.BuildRenderList(renderList, camera, gameTime);
     }
 
-    private void UpdateShadowDecal(Drawable drawable)
+    // Mirrors the object walk's frustum rule in BuildRenderList.
+    private bool IsInFrustum(GameObject gameObject) =>
+        !FrustumCulling
+        || gameObject.Definition.KindOf.Get(ObjectKinds.NoCollide)
+        || gameObject.RoughCollider.Intersects(Camera.BoundingFrustum);
+
+    private void UpdateShadowDecal(Drawable drawable, bool inFrustum)
     {
-        if (!ShowObjects
-            || !drawable.HasRenderableModelForShadowDecal
-            || (FrustumCulling
-                && !drawable.GameObject.Definition.KindOf.Get(ObjectKinds.NoCollide)
-                && !drawable.GameObject.RoughCollider.Intersects(Camera.BoundingFrustum)))
+        // Reading Drawable.DrawModules applies pending draw-module condition-state changes. This walk is the
+        // only per-frame reader that reaches off-screen objects, so those objects keep taking the lookup while
+        // a change is pending; the change then applies in the same frame as before.
+        if (!ShowObjects || (!inFrustum && !drawable.ModelConditionFlags.BitsChanged))
+        {
+            Terrain.RemoveShadowDecal(drawable.ID);
+            return;
+        }
+
+        ShadowDecalModelLookupCount++;
+        if (!drawable.HasRenderableModelForShadowDecal || !inFrustum)
         {
             Terrain.RemoveShadowDecal(drawable.ID);
             return;
