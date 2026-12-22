@@ -37,11 +37,15 @@ public sealed class ImportedTextureBinding
 
     public ImportedTextureRole Role { get; }
 
+    /// <summary>Channel rewrite applied after decode; <see cref="ImportedChannelRemap.None"/> leaves texels as decoded.</summary>
+    public ImportedChannelRemap ChannelRemap { get; }
+
     public ImportedTextureBinding(
         ImportedImageSource imageSource,
         int uvSet,
         ImportedSampler sampler,
-        ImportedTextureRole role)
+        ImportedTextureRole role,
+        ImportedChannelRemap channelRemap = ImportedChannelRemap.None)
     {
         ArgumentNullException.ThrowIfNull(imageSource);
 
@@ -53,5 +57,6 @@ public sealed class ImportedTextureBinding
         UvSet = uvSet;
         Sampler = sampler;
         Role = role;
+        ChannelRemap = channelRemap;
     }
 }

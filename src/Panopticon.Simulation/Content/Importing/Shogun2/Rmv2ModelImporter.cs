@@ -40,6 +40,11 @@ internal sealed class Rmv2ModelImporter : IModelImporter
             return null;
         }
 
+        if (VmpfPartImporter.IsPartPath(name))
+        {
+            return VmpfPartImporter.Import(name, null, context, Diagnostics);
+        }
+
         var entry = context.FileSystem.GetFile(name);
         if (entry is null)
         {
@@ -67,7 +72,7 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         var subObjects = new List<ImportedSubObject>(selected.Count);
         foreach (var (meshIndex, mesh) in selected)
         {
-            subObjects.Add(BuildSubObject(name, meshIndex, mesh));
+            subObjects.Add(BuildSubObject(name, meshIndex, mesh, context));
         }
 
         return new ImportedModel(
@@ -76,6 +81,31 @@ internal sealed class Rmv2ModelImporter : IModelImporter
             subObjects,
             ImportedSkeletonOrigin.Default,
             context.EnabledFeatureGates);
+    }
+
+    /// <summary>
+    /// Imports one VMPF part with an explicit texture stem: forward slashes, no <c>.dds</c> suffix. The
+    /// stem is the path before <c>_basecolor.dds</c>, <c>_mra.dds</c>, and the other set suffixes.
+    /// </summary>
+    public ImportedModel? ImportPart(string meshPath, string textureStem, AssetImportContext context)
+    {
+        ArgumentNullException.ThrowIfNull(meshPath);
+        ArgumentNullException.ThrowIfNull(textureStem);
+        ArgumentNullException.ThrowIfNull(context);
+
+        if (!VmpfPartImporter.IsPartPath(meshPath))
+        {
+            throw new ArgumentException($"'{meshPath}' does not end with {VmpfPartImporter.Extension}.", nameof(meshPath));
+        }
+
+        if (textureStem.Contains('\\') || textureStem.EndsWith(".dds", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                $"Texture stem '{textureStem}' must use forward slashes and omit the .dds suffix.", nameof(textureStem));
+        }
+
+        Diagnostics.Clear();
+        return VmpfPartImporter.Import(meshPath, textureStem, context, Diagnostics);
     }
 
     public ImportedSkeleton? ImportSkeleton(string name, AssetImportContext context)
@@ -151,7 +181,7 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         return null;
     }
 
-    private static ImportedSubObject BuildSubObject(string name, int meshIndex, Rmv2Mesh mesh)
+    private ImportedSubObject BuildSubObject(string name, int meshIndex, Rmv2Mesh mesh, AssetImportContext context)
     {
         var pivot = mesh.Pivot ?? Vector3.Zero;
         var vertexCount = mesh.Vertices.Count;
@@ -203,7 +233,7 @@ internal sealed class Rmv2ModelImporter : IModelImporter
             cameraOriented: false,
             hasHouseColor: false,
             isSkinned: false,
-            materials: [CreatePlaceholderMaterial(mesh)],
+            materials: [CreateMaterial(name, mesh, context)],
             meshParts: [part]);
 
         return new ImportedSubObject(
@@ -213,7 +243,7 @@ internal sealed class Rmv2ModelImporter : IModelImporter
             importedMesh);
     }
 
-    private static ushort[] ConvertIndices(ushort[] source)
+    internal static ushort[] ConvertIndices(ushort[] source)
     {
         // The source-to-engine basis has determinant -1 (Shogun2AxisSystem), so each triangle flips.
         var converted = (ushort[])source.Clone();
@@ -258,7 +288,7 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         return sums;
     }
 
-    private static Vector3 NormalizeOrUp(Vector3 vector)
+    internal static Vector3 NormalizeOrUp(Vector3 vector)
     {
         var length = vector.Length();
         return length > 0.0f ? vector / length : Vector3.UnitZ;
@@ -287,17 +317,19 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         return coordinates;
     }
 
-    private static ImportedMaterial CreatePlaceholderMaterial(Rmv2Mesh mesh)
+    private ImportedMaterial CreateMaterial(string name, Rmv2Mesh mesh, AssetImportContext context)
     {
-        var properties = new List<ImportedMaterialProperty>();
+        // A mesh with no slot 0 path declares no texture set, so it gets the default material without a warning.
         var slot0 = mesh.TextureSlots.Count > 0 ? mesh.TextureSlots[0] : string.Empty;
+        var stem = slot0.Length == 0 ? string.Empty : Shogun2MaterialConverter.ResolveSlotStem(slot0, context);
+        var properties = new List<ImportedMaterialProperty>();
         if (slot0.Length > 0)
         {
             properties.Add(ImportedMaterialProperty.FromTextureName(TextureSetPropertyName, slot0));
         }
 
         properties.Add(ImportedMaterialProperty.FromInt32(MaterialIdPropertyName, mesh.MaterialId));
-        return ImportedMaterial.CreatePbrMetallicRoughness(new ImportedPbrMetallicRoughness(), properties);
+        return Shogun2MaterialConverter.Convert(stem, $"{name} '{mesh.ModelName}'", context, Diagnostics, properties);
     }
 
     private static ImportedSkeleton CreateDefaultSkeleton()

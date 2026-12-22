@@ -612,6 +612,17 @@ The Armstrong set resolves as `<slot>\<basename>_<suffix>.dds`. The castle set r
 Sizes above are stored sizes in `models.pack`. DDS headers are 148 bytes for DX10 formats and
 128 bytes for legacy formats.
 
+Import census (WI-C12b-04). The installed census over the 563 `.variant_part_mesh` entries imports
+557 files and fails 6: the version 0 skinned part with no skeleton name (1) and the `campaign_ship`
+parts, which have no mapped clip (5). Version 3 format 1, version 2 format 1, and version 3 format 2
+parts bind through their reference clip frame 0. Format 0 parts (55 files) import their positions as
+stored; a note records that their placement belongs to the `.unit_variant` composition. Format 2
+files group parts by prop after stripping a trailing `_lod<N>`; each prop imports its lowest LOD.
+A format 2 part is placed through its clip bone, or left in model space when its bone index is -1
+(5 parts). Head LOD 0 imports 695 vertices and 2,832 indices, with a largest two-influence gap of
+0.000078 m over 283 vertices. The horse body imports 1,976 vertices and 9,492 indices, with a largest
+gap of 0.001303 m over 1,536 vertices.
+
 ## 5. Animation
 
 Version 1 clip header: u32 version, f32 frame rate, f32 duration, u32 bone count, then per bone a
@@ -773,15 +784,22 @@ after `WI-C12a-02` and `WI-C12c-02`; `WI-C12c-06` last.
 - Textures: `DdsFile` gains the `DX10` extended header, and `DdsBlockDecoder` gains BC7. The
   `ImportedImageDecoder` DDS branch decodes the base mip to RGBA for imported sources and lets the
   materializer regenerate mips, the same route as C10a DDT. W3D textures keep their GPU path.
-- MRA maps: `WI-C12b-01` did not confirm the glTF layout (section 4: G is the roughness candidate,
-  R and B are near zero, metal and occlusion are not identified). A channel remap applied after decode,
-  not a converted copy in the pack, is needed once the order is chosen. The choice is open.
-- VMPF positions: a skinned vertex stores one position per influence, each in that bone's space
-  (section 4). A model-space point needs the bone frames. Two sources, both measured, neither chosen:
-  (a) the reference clip frame 0 (`shogun2_tpose.anim` for the man; `horse_base.anim` for the horse,
-  since no horse `tpose` clip exists), which matches the two-influence samples to 0.004 m or less;
-  (b) a geometry fit over two-influence vertices, which recovers the head to 0.0002 m but leaves two
-  of 36 horse bones unreached (too few samples).
+  Tangent frame (`tangent_handedness.py`): stored tangents and binormals follow the standard
+  UV-derived handedness on uv set 0 (100% of 7,216 Armstrong gun triangles, 93.8% or more on the
+  castle gate). Tangents and binormals pass through unchanged and G is used as stored, with no
+  green flip.
+- MRA maps: the channel roles are measured in section 4 ("Channel findings"). Metallic-roughness
+  binds `<stem>_mra.dds` as stored: G is roughness and B is metal. B is near zero in two of three
+  sets, so parts render dielectric. Occlusion binds the same file with R taken from A
+  (`OcclusionFromAlpha`). Normal binds `<stem>_normal.dds` with R taken from A, G as stored, B
+  reconstructed from X and Y, and A set to 255 (`NormalXInAlphaYInGreen`). R of MRA is not used.
+  The remap runs after decode (`ImportedChannelRemap`); the pack is not modified.
+- VMPF positions: the bind pose of a skinned (format 1) part is the frame 0 world transform of its
+  reference clip: `shogun2_tpose.anim` for the man skeleton and `horse_base.anim` for the horse
+  skeleton (section 4, "Skinning storage"). `AnimFile` is the minimal version 1 reader added by
+  WI-C12b-04 (bone table, frame access, world transforms). WI-C12c-02 extends it into the animation
+  reader. `campaign_ship` (5 files) and the version 0 skinned part with no skeleton name stay unmapped
+  and fail with a named message.
 - Colour masks: recorded, not tinted. Parts render untinted, as C9 does, until faction tint
   semantics are settled.
 - Composition: `Shogun2UnitVariantComposer` picks slot choices with a seeded `System.Random` keyed

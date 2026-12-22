@@ -45,7 +45,8 @@ internal sealed class ImportedTextureMaterializer : DisposableBase
         ImportedImageSource source,
         bool generateMipmaps = false,
         bool coveragePreservingAlpha = false,
-        bool srgbColour = false)
+        bool srgbColour = false,
+        ImportedChannelRemap channelRemap = ImportedChannelRemap.None)
     {
         if (IsDisposed)
         {
@@ -56,10 +57,10 @@ internal sealed class ImportedTextureMaterializer : DisposableBase
 
         if (source.Kind == ImportedImageSourceKind.VirtualPath)
         {
-            var pathKey = new ExternalPathKey(source.VirtualPath, generateMipmaps, coveragePreservingAlpha, srgbColour);
+            var pathKey = new ExternalPathKey(source.VirtualPath, generateMipmaps, coveragePreservingAlpha, srgbColour, channelRemap);
             if (!_externalTextures.TryGetValue(pathKey, out var texture))
             {
-                texture = CreateTexture(source, generateMipmaps, coveragePreservingAlpha, srgbColour);
+                texture = CreateTexture(source, generateMipmaps, coveragePreservingAlpha, srgbColour, channelRemap);
                 _externalTextures.Add(pathKey, texture);
             }
 
@@ -67,10 +68,10 @@ internal sealed class ImportedTextureMaterializer : DisposableBase
         }
         else
         {
-            var contentKey = new EmbeddedContentKey(source.EmbeddedBytes.ToArray(), generateMipmaps, coveragePreservingAlpha, srgbColour);
+            var contentKey = new EmbeddedContentKey(source.EmbeddedBytes.ToArray(), generateMipmaps, coveragePreservingAlpha, srgbColour, channelRemap);
             if (!_embeddedTextures.TryGetValue(contentKey, out var texture))
             {
-                texture = CreateTexture(source, generateMipmaps, coveragePreservingAlpha, srgbColour);
+                texture = CreateTexture(source, generateMipmaps, coveragePreservingAlpha, srgbColour, channelRemap);
                 _embeddedTextures.Add(contentKey, texture);
             }
 
@@ -110,12 +111,19 @@ internal sealed class ImportedTextureMaterializer : DisposableBase
         return veldridSampler;
     }
 
-    private Texture CreateTexture(ImportedImageSource source, bool generateMipmaps, bool coveragePreservingAlpha, bool srgbColour)
+    private Texture CreateTexture(
+        ImportedImageSource source,
+        bool generateMipmaps,
+        bool coveragePreservingAlpha,
+        bool srgbColour,
+        ImportedChannelRemap channelRemap)
     {
         var decoded = ImportedImageDecoder.Decode(
             source,
             _context.FileSystem,
             generateMipmaps: false);
+        var pixels = decoded.RgbaPixels.ToArray();
+        ImportedChannelRemapApplier.Apply(channelRemap, pixels, decoded.Width, decoded.Height);
 
         // CPU mip generation through the existing ImageSharp path keeps uploads deterministic
         // and device-independent. The coverage variant rebuilds the chain so the cutout
@@ -126,7 +134,7 @@ internal sealed class ImportedTextureMaterializer : DisposableBase
         configuration.PreferContiguousImageBuffers = true;
         using var image = Image.LoadPixelData<Rgba32>(
             configuration,
-            decoded.RgbaPixels.ToArray(),
+            pixels,
             decoded.Width,
             decoded.Height);
         ImageSharpTexture imageSharpTexture;
@@ -208,7 +216,12 @@ internal sealed class ImportedTextureMaterializer : DisposableBase
         base.Dispose(disposeManagedResources);
     }
 
-    private readonly record struct ExternalPathKey(string Path, bool GenerateMipmaps, bool CoverageAlpha, bool SrgbColour);
+    private readonly record struct ExternalPathKey(
+        string Path,
+        bool GenerateMipmaps,
+        bool CoverageAlpha,
+        bool SrgbColour,
+        ImportedChannelRemap ChannelRemap);
 
     private readonly record struct SamplerKey(
         ImportedAddressMode AddressModeU,
@@ -227,13 +240,20 @@ internal sealed class ImportedTextureMaterializer : DisposableBase
         private readonly bool _generateMipmaps;
         private readonly bool _coverageAlpha;
         private readonly bool _srgbColour;
+        private readonly ImportedChannelRemap _channelRemap;
 
-        public EmbeddedContentKey(byte[] bytes, bool generateMipmaps, bool coverageAlpha, bool srgbColour)
+        public EmbeddedContentKey(
+            byte[] bytes,
+            bool generateMipmaps,
+            bool coverageAlpha,
+            bool srgbColour,
+            ImportedChannelRemap channelRemap)
         {
             _bytes = bytes;
             _generateMipmaps = generateMipmaps;
             _coverageAlpha = coverageAlpha;
             _srgbColour = srgbColour;
+            _channelRemap = channelRemap;
         }
 
         public bool Equals(EmbeddedContentKey other)
@@ -241,6 +261,7 @@ internal sealed class ImportedTextureMaterializer : DisposableBase
             return _generateMipmaps == other._generateMipmaps
                 && _coverageAlpha == other._coverageAlpha
                 && _srgbColour == other._srgbColour
+                && _channelRemap == other._channelRemap
                 && _bytes.Length == other._bytes.Length
                 && _bytes.AsSpan().SequenceEqual(other._bytes);
         }
@@ -253,6 +274,7 @@ internal sealed class ImportedTextureMaterializer : DisposableBase
             hash.Add(_generateMipmaps);
             hash.Add(_coverageAlpha);
             hash.Add(_srgbColour);
+            hash.Add(_channelRemap);
             hash.AddBytes(_bytes);
             return hash.ToHashCode();
         }
