@@ -83,7 +83,7 @@ Every compressed entry in the installed packs decodes to its recorded size.
 | `boot.pack` | `0x40` | 59 | 0 | Boot textures |
 | `bp_orig.pack` | `0x1` | 26 | 0 | Not catalogued |
 | `campaign_streaming.pack` | `0x1` | 28 | 0 | Not catalogued |
-| `data.pack` | `0x21` | 24,802 | 24,793 | 4,111 `.anim`, 1,228 DB tables, 296 animation `.txt`, 99 RMV2 |
+| `data.pack` | `0x21` | 24,802 | 24,793 | 4,111 `.anim`, 1,228 DB tables, 291 animation `.txt`, 99 RMV2 |
 | `data_fots.pack` | `0x1` | 22,024 | 0 | Fall of the Samurai campaign and battle data |
 | `local_global.pack` | `0x1` | 154 | 0 | Not catalogued |
 | `models.pack` | `0x21` | 10,654 | 10,646 | 2,533 RMV2, 309 `.rigid_model`, 6,394 DDS |
@@ -745,10 +745,65 @@ across 48 bones), and `horse_combat_idle_01` has 0. In the corpus, 652 version 1
 one flip (largest: `nodachi_sync_death_05`, 261). Shortest-arc interpolation needs a dot-product sign
 check for those clips.
 
-`animations\animation_tables\animation_tables.txt` (`version 1` text) names tables such as
-`shogun_man_katana` with `skeleton_type man_shogun`, fragments, and a `mount_table`. Fragments in
-`animations\battleconfiguration\*_fragment.txt` map slots to weighted clip paths with
-`blend_in_time`. Unlike C9 these are a line grammar, not JSON.
+### Tables and fragments
+
+The 291 animation text files under `animations\` are a line grammar, not JSON. They split into
+2 table files, 62 flat fragment files (60 `animations\battleconfiguration\*_fragment.txt` plus
+2 engine slot files), 28 `matched_combat` files, and 199 marker sidecars.
+
+All 291 files use CRLF line endings and `//` comments. Files are UTF-8, with a BOM only on
+sidecars. Table, fragment, and `matched_combat` files start with `version 1`. Sidecars have no
+version line.
+
+Table file: blocks of the form `animation_table <name> { skeleton_type <type>; fragment <name>
+[default_equipment_display = <enum>, ...]; mount_table <name> }`. Members may appear in any order.
+
+Fragment file: slot lines `SLOT filename = "path.anim"`, each followed by optional attributes
+separated by whitespace or commas. The first attribute follows the path after whitespace on the
+same line, without a comma, and a comma may end a line. Two lines end with a trailing comma
+(`shogun_man_bow_fragment.txt` line 17, `sabre_yari.txt` line 57). Attributes: `blend_in_time`,
+`selection_weight`, `equipment_usage`, `special` (repeatable on one line), and the on/off booleans
+`primary_weapon`, `secondary_weapon`, `defensive`, `ambient`, and `personal`. `SLOT cancel` lines
+carry no filename. A fragment name resolves to `animations\battleconfiguration\<name>.txt`.
+
+Marker sidecars: the first token is `Marker`, `SMarker`, or `MMarker`. The last two are typos in
+one file each (`MMarker` at `horse_gallop_jump.txt` line 9). Position forms are `Ns`, `Nms`, and
+`N:N.N`, the last kept as raw text.
+
+Matched combat entries carry the keys `alliance`, `start`, `end`, `equipment_usage`, and `filename`.
+
+Override rule (inferred from file order, not confirmed at runtime): across a table's fragments in
+order, a later fragment that defines a slot replaces the earlier definition entirely. Variant lines
+for the same slot within the winning fragment accumulate. Evidence: `STAND_IDLE_1` is defined in
+`shogun_man_unarmed_fragment` and again in `shogun_man_yari_fragment`, and the later definition
+wins. A `SLOT cancel` in the winning fragment resolves to a named cancelled-slot reason (inferred).
+
+Weights: `selection_weight` appears only on single-variant lines, with values 0.02 to 1.0, never 0.
+The resolver picks with weight `selection_weight` when present, else 1, using the same seeded hash
+as the variant composer.
+
+Resolution results (measured):
+
+- 291 of 291 text files parse.
+- 4,810 of 4,810 fragment clip references resolve (case-insensitive).
+- 21 distinct `man_animations_table` values, all defined.
+- `mount_animations_table` is null in 244 of 340 rows, `shogun_mount_horse_katana` in 71, and
+  `shogun_mount_horse_yari` in 25.
+
+Proof unit `Inf_Spear_Yari_Ashigaru` (table `shogun_man_yari_pike`):
+
+- CHARGE is defined only in `shogun_man_yari_pike_combat_fragment`, as five variants
+  (`yar_charge_599cm` and `_alt1` to `_alt4`, no weights).
+- COMBAT_IDLE_1 `KAT_CR_Non_combat_Idle_1.anim`, COMBAT_GUARD_1 `KAT_CR_Combat_Idle_1.anim`,
+  STAND_IDLE_1 `YAR_S_STAND_IDLE_1.anim`.
+- Seed 1 picks for soldiers 0 to 15 of the yari charge: alt3, alt4, alt4, base, alt1, alt1, alt2,
+  alt3, alt3, alt4, alt1, alt1, alt3, alt2, alt2, alt3 (five distinct values; `base` is
+  `yar_charge_599cm`).
+- Chosen clips import with 48 of 48 and 40 of 40 bone targets present, 0 missing.
+
+Horse `shogun_mount_horse_yari` (`skeleton_type horse`): STAND_IDLE_1 `horse_stand_idle_01.anim`
+and COMBAT_IDLE_1 `horse_combat_idle_01.anim`. No CHARGE slot exists. The proof horse uses
+STAND_IDLE_1, the plain idle slot, since no slot named IDLE exists.
 
 ### Import
 
@@ -1043,6 +1098,15 @@ after `WI-C12a-02` and `WI-C12c-02`; `WI-C12c-06` last.
   are `Category=Interactive`, like the EE2 and AoE3 tests.
 - `ImportedMesh.Indices` is `ushort`: an RMV2 or `VMPF` mesh over 65,535 vertices fails with file and
   mesh name; no SHOGUN 2 split rule is needed unless the investigation finds one.
+- Animation text resolver: `AnimationTableSet`, `FragmentFile`, `MatchedCombatFile`, and
+  `AnimationMarkerFile` in `Panopticon.FileFormats.Shogun2` parse the section 5 text classes.
+  `Shogun2AnimationResolver` (`src/Panopticon.Simulation/Content/Importing/Shogun2/`) resolves a
+  unit in order: DB column, animation table, fragments, slot, then the seeded pick. Marker sidecars
+  use the lenient first-token rule of section 5.
+- Custom tables: `animations\custom_animation_tables\animation_tables.txt` is parsed but not used
+  for resolution. Its 46 tables repeat the main file with custom fragments appended, and
+  `shogun_man_donderbuss` and `shogun_man_musket_trained_sabre` exist only in the main file. The
+  main file is the resolution source, so the appended custom fragments are not loaded.
 
 ## 10. Risks
 
