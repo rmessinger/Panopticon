@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Panopticon.Content.Importing.Shogun2;
 
@@ -11,9 +12,18 @@ namespace Panopticon.Content.Importing.Shogun2;
 /// <c>_diffuse.dds</c> only. Channel roles and remaps: deep dive section 4, "Channel findings" and
 /// "Texture sets". Colour space is decided by the texture role at materialization, never by the DDS flag.
 /// </summary>
+/// <remarks>
+/// With faction colours, a stem that has both a base colour and a <c>_colour_mask.dds</c> and a non-zero blend
+/// bakes the tint into the base colour (<see cref="Shogun2TintBaker"/>); the baked image is an embedded PNG.
+/// Without faction colours the mask is recorded only. The tint properties are added only on the faction path.
+/// </remarks>
 internal static class Shogun2MaterialConverter
 {
     public const string TextureStemPropertyName = "Shogun2TextureStem";
+    public const string TintFactionPropertyName = "Shogun2TintFaction";
+    public const string ColourMaskPropertyName = "Shogun2ColourMask";
+    public const string TintBlendPropertyName = "Shogun2TintBlend";
+    public const string TintAppliedPropertyName = "Shogun2TintApplied";
 
     private const string BaseColorSuffix = "_basecolor.dds";
     private const string MetallicRoughnessSuffix = "_mra.dds";
@@ -50,13 +60,19 @@ internal static class Shogun2MaterialConverter
         return HasAnyTexture(folderForm, context) ? folderForm : plain;
     }
 
+    /// <param name="factionColours">Null for no tint (the existing behaviour).</param>
+    /// <param name="blend">Per-slot tint weights. Ignored when <paramref name="factionColours"/> is null.</param>
+    /// <param name="bakeCache">Shared bake cache; a new cache is used when null.</param>
     public static ImportedMaterial Convert(
         string textureStem,
         string meshName,
         AssetImportContext context,
         Shogun2ImportDiagnostics diagnostics,
         IReadOnlyList<ImportedMaterialProperty>? extraProperties = null,
-        bool alphaClip = false)
+        bool alphaClip = false,
+        Shogun2FactionColours? factionColours = null,
+        Vector3 blend = default,
+        Shogun2TintBakeCache? bakeCache = null)
     {
         ArgumentNullException.ThrowIfNull(textureStem);
         ArgumentNullException.ThrowIfNull(context);
@@ -77,10 +93,20 @@ internal static class Shogun2MaterialConverter
         var metallicRoughnessPath = Probe(context, textureStem, MetallicRoughnessSuffix);
         var normalPath = Probe(context, textureStem, NormalSuffix);
         var diffusePath = Probe(context, textureStem, LegacyDiffuseSuffix);
+        var maskPath = Probe(context, textureStem, ColourMaskSuffix);
 
-        if (Probe(context, textureStem, ColourMaskSuffix) is not null)
+        ImportedImageSource? tintedBaseColor = null;
+        if (factionColours is null)
         {
-            diagnostics.Info($"mesh '{meshName}': colour mask recorded, not applied.");
+            if (maskPath is not null)
+            {
+                diagnostics.Info($"mesh '{meshName}': colour mask recorded, not applied.");
+            }
+        }
+        else
+        {
+            tintedBaseColor = BakeTint(
+                textureStem, meshName, baseColorPath, maskPath, factionColours, blend, context, diagnostics, bakeCache, properties);
         }
 
         if (baseColorPath is null && metallicRoughnessPath is null && normalPath is null && diffusePath is null)
@@ -95,7 +121,9 @@ internal static class Shogun2MaterialConverter
 
         var sampler = new ImportedSampler();
         var payload = new ImportedPbrMetallicRoughness(
-            baseColorTexture: Binding(baseColorPath ?? diffusePath, sampler, ImportedTextureRole.BaseColor, ImportedChannelRemap.None),
+            baseColorTexture: tintedBaseColor is not null
+                ? BindingOf(tintedBaseColor, sampler, ImportedTextureRole.BaseColor, ImportedChannelRemap.None)
+                : Binding(baseColorPath ?? diffusePath, sampler, ImportedTextureRole.BaseColor, ImportedChannelRemap.None),
             metallicRoughnessTexture: Binding(metallicRoughnessPath, sampler, ImportedTextureRole.MetallicRoughness, ImportedChannelRemap.None),
             normalTexture: Binding(normalPath, sampler, ImportedTextureRole.Normal, ImportedChannelRemap.NormalXInAlphaYInGreen),
             occlusionTexture: Binding(metallicRoughnessPath, sampler, ImportedTextureRole.Occlusion, ImportedChannelRemap.OcclusionFromAlpha),
@@ -103,6 +131,62 @@ internal static class Shogun2MaterialConverter
             alphaCutoff: alphaClip ? VariantAlphaCutoff : 0.5f);
 
         return ImportedMaterial.CreatePbrMetallicRoughness(payload, properties);
+    }
+
+    /// <summary>
+    /// Bakes the base colour when the stem has a base colour, a mask, and a non-zero blend. Adds the tint properties
+    /// to <paramref name="properties"/> and returns the baked image, or null when the tint is not applied.
+    /// </summary>
+    private static ImportedImageSource? BakeTint(
+        string textureStem,
+        string meshName,
+        string? baseColorPath,
+        string? maskPath,
+        Shogun2FactionColours factionColours,
+        Vector3 blend,
+        AssetImportContext context,
+        Shogun2ImportDiagnostics diagnostics,
+        Shogun2TintBakeCache? bakeCache,
+        List<ImportedMaterialProperty> properties)
+    {
+        properties.Add(ImportedMaterialProperty.FromTextureName(TintFactionPropertyName, factionColours.FactionKey));
+        properties.Add(ImportedMaterialProperty.FromBool(ColourMaskPropertyName, maskPath is not null));
+        properties.Add(ImportedMaterialProperty.FromVector3(TintBlendPropertyName, blend));
+
+        string? skipReason = null;
+        if (maskPath is null)
+        {
+            skipReason = "no colour mask";
+        }
+        else if (baseColorPath is null)
+        {
+            skipReason = "no base colour";
+        }
+        else if (blend == Vector3.Zero)
+        {
+            skipReason = "blend is zero";
+        }
+
+        if (skipReason is not null)
+        {
+            properties.Add(ImportedMaterialProperty.FromBool(TintAppliedPropertyName, false));
+            diagnostics.Info($"mesh '{meshName}' stem '{textureStem}': tint not applied ({skipReason}).");
+            return null;
+        }
+
+        var result = (bakeCache ?? new Shogun2TintBakeCache()).GetOrBake(
+            baseColorPath!, maskPath!, factionColours, blend, context);
+        properties.Add(ImportedMaterialProperty.FromBool(TintAppliedPropertyName, true));
+        if (result.MaskResampled)
+        {
+            diagnostics.Info($"mesh '{meshName}' stem '{textureStem}': colour mask resampled to the base colour size.");
+        }
+
+        diagnostics.Info($"mesh '{meshName}' stem '{textureStem}': tint {factionColours.FactionKey} applied.");
+        return ImportedImageSource.CreateEmbeddedBytes(
+            result.PngBytes,
+            "image/png",
+            $"{baseColorPath} tinted {factionColours.FactionKey}");
     }
 
     private static ImportedTextureBinding? Binding(
@@ -116,12 +200,16 @@ internal static class Shogun2MaterialConverter
             return null;
         }
 
-        return new ImportedTextureBinding(
-            ImportedImageSource.CreateVirtualPath(virtualPath),
-            uvSet: 0,
-            sampler,
-            role,
-            remap);
+        return BindingOf(ImportedImageSource.CreateVirtualPath(virtualPath), sampler, role, remap);
+    }
+
+    private static ImportedTextureBinding BindingOf(
+        ImportedImageSource source,
+        ImportedSampler sampler,
+        ImportedTextureRole role,
+        ImportedChannelRemap remap)
+    {
+        return new ImportedTextureBinding(source, uvSet: 0, sampler, role, remap);
     }
 
     private static string? Probe(AssetImportContext context, string stem, string suffix)

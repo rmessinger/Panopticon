@@ -28,6 +28,12 @@ internal static class VmpfPartImporter
     private const string MaterialNamePropertyName = "Shogun2MaterialName";
     private const string EquipPrefix = "rigid_equip_";
     private const string MissingClipMessage = "no reference clip mapped for skeleton";
+
+    /// <summary>
+    /// File-level vec4 that carries the per-slot tint weights. <c>fac</c> and <c>facti</c> are not read; their
+    /// meaning is not established (known gap, deep dive section 4).
+    /// </summary>
+    private const string FactionColourParameter = "faction_col";
     private static readonly Regex LodSuffix = new(
         @"^(?<prop>.*)_lod(?<lod>\d+)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -45,11 +51,15 @@ internal static class VmpfPartImporter
         return slash < 0 ? TextureStemFolder : normalized.Substring(0, slash + 1) + TextureStemFolder;
     }
 
+    /// <param name="factionColours">Null for no tint. Otherwise the tint is baked per part (see <see cref="Shogun2MaterialConverter"/>).</param>
+    /// <param name="bakeCache">Shared bake cache; a new cache is used when null.</param>
     public static ImportedModel? Import(
         string name,
         string? textureStem,
         AssetImportContext context,
-        Shogun2ImportDiagnostics diagnostics)
+        Shogun2ImportDiagnostics diagnostics,
+        Shogun2FactionColours? factionColours = null,
+        Shogun2TintBakeCache? bakeCache = null)
     {
         var entry = context.FileSystem.GetFile(name);
         if (entry is null)
@@ -61,7 +71,7 @@ internal static class VmpfPartImporter
         var stem = textureStem ?? SiblingTextureStem(name);
         if (file.VertexFormat == 1)
         {
-            var (skeleton, skinned) = ImportSkinnedPart(name, file, stem, context, diagnostics);
+            var (skeleton, skinned) = ImportSkinnedPart(name, file, stem, context, diagnostics, factionColours, bakeCache);
             return new ImportedModel(
                 name,
                 skeleton,
@@ -71,8 +81,8 @@ internal static class VmpfPartImporter
         }
 
         var subObjects = file.VertexFormat == 2
-            ? ImportNamedParts(name, file, stem, context, diagnostics)
-            : new List<ImportedSubObject> { ImportRigidFirstPart(name, file, stem, context, diagnostics) };
+            ? ImportNamedParts(name, file, stem, context, diagnostics, factionColours, bakeCache)
+            : new List<ImportedSubObject> { ImportRigidFirstPart(name, file, stem, context, diagnostics, factionColours, bakeCache) };
 
         if (subObjects.Count == 0)
         {
@@ -92,7 +102,9 @@ internal static class VmpfPartImporter
         VmpfFile file,
         string stem,
         AssetImportContext context,
-        Shogun2ImportDiagnostics diagnostics)
+        Shogun2ImportDiagnostics diagnostics,
+        Shogun2FactionColours? factionColours,
+        Shogun2TintBakeCache? bakeCache)
     {
         var part = RequireFirstPart(name, file);
         RequireVertexLimit(name, part);
@@ -104,7 +116,9 @@ internal static class VmpfPartImporter
         var clip = LoadClip(file.SkeletonName, name, context);
         var skeleton = Shogun2SkeletonImporter.CreateSkeleton(file.SkeletonName, clip);
         var influences = part.GetInfluenceBindPose(clip.ComputeWorldTransforms(0));
-        var material = Shogun2MaterialConverter.Convert(stem, name, context, diagnostics, alphaClip: true);
+        var material = Shogun2MaterialConverter.Convert(
+            stem, name, context, diagnostics, extraProperties: null, alphaClip: true,
+            factionColours: factionColours, blend: ResolveBlend(file), bakeCache: bakeCache);
         var mesh = BuildSkinnedMesh(part, influences, material);
         return (skeleton, new ImportedSubObject($"{name}.0.part", "part", 0, mesh));
     }
@@ -114,7 +128,9 @@ internal static class VmpfPartImporter
         VmpfFile file,
         string stem,
         AssetImportContext context,
-        Shogun2ImportDiagnostics diagnostics)
+        Shogun2ImportDiagnostics diagnostics,
+        Shogun2FactionColours? factionColours,
+        Shogun2TintBakeCache? bakeCache)
     {
         var part = RequireFirstPart(name, file);
         RequireVertexLimit(name, part);
@@ -127,7 +143,9 @@ internal static class VmpfPartImporter
         var tangents = part.Vertices.Select(v => v.Tangent0).ToArray();
         var binormals = part.Vertices.Select(v => v.Binormal0).ToArray();
 
-        var material = Shogun2MaterialConverter.Convert(stem, name, context, diagnostics, alphaClip: true);
+        var material = Shogun2MaterialConverter.Convert(
+            stem, name, context, diagnostics, extraProperties: null, alphaClip: true,
+            factionColours: factionColours, blend: ResolveBlend(file), bakeCache: bakeCache);
         var mesh = BuildMesh(part, positions, normals, tangents, binormals, material);
         return new ImportedSubObject($"{name}.0.part", "part", 0, mesh);
     }
@@ -147,7 +165,9 @@ internal static class VmpfPartImporter
         VmpfFile file,
         string stem,
         AssetImportContext context,
-        Shogun2ImportDiagnostics diagnostics)
+        Shogun2ImportDiagnostics diagnostics,
+        Shogun2FactionColours? factionColours,
+        Shogun2TintBakeCache? bakeCache)
     {
         var lodByProp = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var part in file.Parts)
@@ -193,7 +213,8 @@ internal static class VmpfPartImporter
             }
 
             var material = Shogun2MaterialConverter.Convert(
-                stem, part.Name, context, diagnostics, NamedPartMaterialProperties(part), alphaClip: true);
+                stem, part.Name, context, diagnostics, NamedPartMaterialProperties(part), alphaClip: true,
+                factionColours: factionColours, blend: ResolveBlend(file), bakeCache: bakeCache);
             var displayName = part.Name.Length == 0 ? "part" : part.Name;
             var mesh = BuildMesh(part, positions, normals, tangents, binormals, material);
             subObjects.Add(new ImportedSubObject($"{name}.{part.Index}.{displayName}", displayName, 0, mesh));
@@ -448,6 +469,24 @@ internal static class VmpfPartImporter
             isSkinned: isSkinned,
             materials: [material],
             meshParts: [meshPart]);
+    }
+
+    /// <summary>
+    /// Per-slot tint weights: the xyz of the file's <c>faction_col</c> vec4. A file without that parameter gets
+    /// <c>(1,1,1)</c>, so the tint applies to every slot. ASSUMPTION: the default-on value is inferred from the
+    /// shader rule and is not confirmed against a game file that lacks the parameter.
+    /// </summary>
+    internal static Vector3 ResolveBlend(VmpfFile file)
+    {
+        foreach (var parameter in file.Vector4Parameters)
+        {
+            if (string.Equals(parameter.Name, FactionColourParameter, StringComparison.OrdinalIgnoreCase))
+            {
+                return new Vector3(parameter.Value.X, parameter.Value.Y, parameter.Value.Z);
+            }
+        }
+
+        return Vector3.One;
     }
 
     private static IReadOnlyList<Matrix4x4> LoadBoneWorlds(string skeletonName, string meshName, AssetImportContext context)

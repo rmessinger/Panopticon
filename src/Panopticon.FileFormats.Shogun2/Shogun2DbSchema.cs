@@ -90,6 +90,34 @@ public static class Shogun2DbSchema
         new("officer_filename", DbColumnType.OptionalStringU16), new("standard_bearer_filename", DbColumnType.OptionalStringU16), new("musician_filename", DbColumnType.OptionalStringU16), new("imposter_sharing", DbColumnType.OptionalStringU16),
     });
 
+    /// <summary>
+    /// Faction colour triples per faction key. Each row holds three sRGB triples (0 to 255) in the order
+    /// <c>Colour0</c>, <c>Colour1</c>, <c>Colour2</c>. The slot names are generic: the mapping of slot 0, 1, 2 to
+    /// primary, secondary, tertiary (R, G, B in community naming) is inferred from table order, not measured.
+    /// The file has no GUID and no version marker, so the version is 0.
+    /// </summary>
+    public static DbSchema FactionUniformColours { get; } = new("faction_uniform_colours_tables", 0, new DbColumn[]
+    {
+        new("faction", DbColumnType.StringU16),
+        new("Colour0R", DbColumnType.Int32), new("Colour0G", DbColumnType.Int32), new("Colour0B", DbColumnType.Int32),
+        new("Colour1R", DbColumnType.Int32), new("Colour1G", DbColumnType.Int32), new("Colour1B", DbColumnType.Int32),
+        new("Colour2R", DbColumnType.Int32), new("Colour2G", DbColumnType.Int32), new("Colour2B", DbColumnType.Int32),
+    });
+
+    /// <summary>
+    /// Faction colour triples per uniform name and role, overriding <c>faction_uniform_colours</c> for that uniform.
+    /// <c>faction</c> narrows a row to one faction (null applies to all). Slot naming as in
+    /// <see cref="FactionUniformColours"/>. Version 2.
+    /// </summary>
+    public static DbSchema UniformToFactionColours { get; } = new("uniform_to_faction_colours_tables", 2, new DbColumn[]
+    {
+        new("uniform_name", DbColumnType.StringU16), new("faction", DbColumnType.OptionalStringU16),
+        new("Colour0R", DbColumnType.Int32), new("Colour0G", DbColumnType.Int32), new("Colour0B", DbColumnType.Int32),
+        new("Colour1R", DbColumnType.Int32), new("Colour1G", DbColumnType.Int32), new("Colour1B", DbColumnType.Int32),
+        new("Colour2R", DbColumnType.Int32), new("Colour2G", DbColumnType.Int32), new("Colour2B", DbColumnType.Int32),
+        new("role", DbColumnType.StringU16),
+    });
+
     /// <summary>The schemas keyed by the <c>db\&lt;name&gt;</c> directory that holds the table files.</summary>
     public static IReadOnlyDictionary<string, DbSchema> Tables { get; } = new Dictionary<string, DbSchema>(StringComparer.Ordinal)
     {
@@ -98,10 +126,12 @@ public static class Shogun2DbSchema
         ["battle_entities_tables"] = BattleEntities,
         ["mount_variants_tables"] = MountVariants,
         ["uniforms_tables"] = Uniforms,
+        ["faction_uniform_colours_tables"] = FactionUniformColours,
+        ["uniform_to_faction_colours_tables"] = UniformToFactionColours,
     };
 
     /// <summary>Returns the schema for the <c>db\&lt;name&gt;</c> directory <paramref name="tableName"/>, for example <c>units_tables</c>.</summary>
-    /// <returns>True and the schema when the directory is one of the five tables; false otherwise.</returns>
+    /// <returns>True and the schema when the directory is one of the seven tables; false otherwise.</returns>
     public static bool TryGet(string tableName, [MaybeNullWhen(false)] out DbSchema schema)
     {
         ArgumentNullException.ThrowIfNull(tableName);

@@ -1090,8 +1090,17 @@ after `WI-C12a-02` and `WI-C12c-02`; `WI-C12c-06` last.
   WI-C12b-04 (bone table, frame access, world transforms). WI-C12c-02 extends it into the animation
   reader. `campaign_ship` (5 files) and the version 0 skinned part with no skeleton name stay unmapped
   and fail with a named message.
-- Colour masks: recorded, not tinted. Parts render untinted, as C9 does, until faction tint
-  semantics are settled.
+- Colour masks: the faction tint is baked into the base colour texture at import. A part is tinted
+  when its stem has a base colour, a `_colour_mask.dds`, a non-zero blend, and a faction is requested.
+  The rule is the game shader's per-slot lerp, `c = lerp(c, F<n>*c, mask.<channel>*blend.<n>)` for
+  `n` = 0, 1, 2, applied in sequence on linear values (`fx__variantstandardfragments.hlsl` lines 87 to
+  96). Faction triples come from `faction_uniform_colours` (per faction) and `uniform_to_faction_colours`
+  (per uniform and role, overriding the faction row). Slot order 0, 1, 2 equals table order and is
+  inferred. The blend is the xyz of the part's `faction_col` vec4, or (1, 1, 1) when the part has none
+  (assumption). The baked image is an embedded PNG; legacy `_diffuse` sets and parts without a mask
+  are unchanged. Known gaps: `fac` and `facti` are not read; the distance fade tint
+  (`faction_colours[4]`) is not applied; a bake runs on the CPU, and in the proof run a single bake
+  took up to 2.18 s (not optimised).
 - Composition: `Shogun2UnitVariantComposer` picks each slot's choice uniformly (duplicates in a
   slot weight a choice naturally) by a `System.Random` seeded with FNV-1a 32-bit over the UTF-8
   bytes of `{seed}|{unitKey}|{role}|{soldierIndex}`. Mount variants use the real `mount_variants`

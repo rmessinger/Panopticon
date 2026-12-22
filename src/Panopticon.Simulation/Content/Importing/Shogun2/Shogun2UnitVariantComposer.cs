@@ -83,6 +83,7 @@ internal static class Shogun2UnitVariantComposer
         return choice.TextureStem.Replace('\\', '/');
     }
 
+    /// <param name="factionColours">Null composes untinted parts (the existing behaviour).</param>
     public static Shogun2ComposedSoldier Compose(
         string variantPath,
         string unitKey,
@@ -90,7 +91,8 @@ internal static class Shogun2UnitVariantComposer
         int soldierIndex,
         int seed,
         AssetImportContext context,
-        Shogun2PartCache cache)
+        Shogun2PartCache cache,
+        Shogun2FactionColours? factionColours = null)
     {
         ArgumentNullException.ThrowIfNull(variantPath);
         ArgumentNullException.ThrowIfNull(unitKey);
@@ -113,7 +115,7 @@ internal static class Shogun2UnitVariantComposer
         var subObjects = new List<ImportedSubObject>();
         foreach (var pick in picks)
         {
-            var part = cache.GetOrImport(pick.MeshPath, pick.TextureStem, context);
+            var part = cache.GetOrImport(pick.MeshPath, pick.TextureStem, context, factionColours);
             if (part.SkeletonOrigin == ImportedSkeletonOrigin.Embedded)
             {
                 if (skinnedSkeleton is null)

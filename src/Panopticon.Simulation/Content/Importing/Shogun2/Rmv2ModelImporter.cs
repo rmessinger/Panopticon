@@ -88,8 +88,15 @@ internal sealed class Rmv2ModelImporter : IModelImporter
     /// <summary>
     /// Imports one VMPF part with an explicit texture stem: forward slashes, no <c>.dds</c> suffix. The
     /// stem is the path before <c>_basecolor.dds</c>, <c>_mra.dds</c>, and the other set suffixes.
+    /// <paramref name="factionColours"/> null imports the part untinted; otherwise the colour mask is baked into the
+    /// base colour when the part allows it.
     /// </summary>
-    public ImportedModel? ImportPart(string meshPath, string textureStem, AssetImportContext context)
+    public ImportedModel? ImportPart(
+        string meshPath,
+        string textureStem,
+        AssetImportContext context,
+        Shogun2FactionColours? factionColours = null,
+        Shogun2TintBakeCache? bakeCache = null)
     {
         ArgumentNullException.ThrowIfNull(meshPath);
         ArgumentNullException.ThrowIfNull(textureStem);
@@ -107,7 +114,7 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         }
 
         Diagnostics.Clear();
-        return VmpfPartImporter.Import(meshPath, textureStem, context, Diagnostics);
+        return VmpfPartImporter.Import(meshPath, textureStem, context, Diagnostics, factionColours, bakeCache);
     }
 
     /// <summary>

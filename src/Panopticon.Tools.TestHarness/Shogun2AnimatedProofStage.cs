@@ -36,6 +36,8 @@ internal static class Shogun2AnimatedProofStage
     private const string HorseUnitKey = "Cav_Spear_Yari_Cavalry";
     private const string HorseRole = "mount";
     private const string HorseSlot = "STAND_IDLE_1";
+    private const string FactionKey = "takeda";
+    private const double TintBakeBudgetMs = 1000.0;
     private const string OutputDirectoryName = "shogun2-animated-proof";
     private const string FramesDirectoryName = "frames";
     private const string SquadStillPrefix = "c12c-squad-charge";
@@ -139,12 +141,34 @@ internal static class Shogun2AnimatedProofStage
                 $"Idle: {HorseUnitKey} table {idle.Slot.TableName} (skeleton {idle.Slot.SkeletonType}), " +
                 $"fragment {idle.Slot.WinningFragment}, slot {idle.Slot.Slot}, {idle.Slot.Variants.Count} variants.");
 
+            subject = $"resolving faction colours of '{FactionKey}'";
+            var tintDiagnostics = new Shogun2ImportDiagnostics();
+            var squadFaction = Shogun2FactionColours.Resolve(importContext.FileSystem, FactionKey, squadSet.UniformName, SquadRole, tintDiagnostics);
+            var horseUniformName = variants.Resolve(HorseUnitKey, faction: null).UniformName;
+            var horseFaction = Shogun2FactionColours.Resolve(importContext.FileSystem, FactionKey, horseUniformName, HorseRole, tintDiagnostics);
+            foreach (var warning in tintDiagnostics.Warnings)
+            {
+                reporter.Info($"Warning: {warning}");
+            }
+
+            reporter.Info(
+                $"Faction colours {FactionKey}: soldier [{squadFaction?.Key ?? "none"}] (uniform '{squadSet.UniformName}'), " +
+                $"horse [{horseFaction?.Key ?? "none"}] (uniform '{horseUniformName}').");
+
             subject = $"composing the squad from '{squadSet.Soldier.Path}'";
+            // Untinted composition first, as the timing baseline; its cache is not used afterwards.
+            var untintedCache = new Shogun2PartCache();
+            var untinted = MeasureSquad(squadSet.Soldier.Path, importContext, untintedCache, charge.Slot, faction: null);
+            LogSquadTiming("without tint", untinted, untintedCache, reporter);
+
             var cache = new Shogun2PartCache();
-            var squad = ComposeSquad(squadSet.Soldier.Path, importContext, cache, charge.Slot);
+            var tinted = MeasureSquad(squadSet.Soldier.Path, importContext, cache, charge.Slot, squadFaction);
+            LogSquadTiming($"with tint {FactionKey}", tinted, cache, reporter);
+            var squad = tinted.Picks;
+            LogTintBakes(cache.TintBakes, reporter);
 
             // The repeat uses a fresh cache so the comparison covers the whole composition path.
-            var repeat = ComposeSquad(squadSet.Soldier.Path, importContext, new Shogun2PartCache(), charge.Slot);
+            var repeat = ComposeSquad(squadSet.Soldier.Path, importContext, new Shogun2PartCache(), charge.Slot, squadFaction);
             for (var i = 0; i < squad.Count; i++)
             {
                 if (!string.Equals(squad[i].Composed.Signature, repeat[i].Composed.Signature, StringComparison.Ordinal)
@@ -158,7 +182,7 @@ internal static class Shogun2AnimatedProofStage
             subject = $"composing the horse from '{mount.File.Path}'";
             var horseTimer = Stopwatch.GetTimestamp();
             var horseComposed = Shogun2UnitVariantComposer.Compose(
-                mount.File.Path, HorseUnitKey, HorseRole, 0, Seed, importContext, cache);
+                mount.File.Path, HorseUnitKey, HorseRole, 0, Seed, importContext, cache, horseFaction);
             var horseComposeMs = Stopwatch.GetElapsedTime(horseTimer).TotalMilliseconds;
             var horseVariant = Shogun2AnimationResolver.Pick(idle.Slot, Seed, HorseUnitKey, 0);
 
@@ -242,6 +266,13 @@ internal static class Shogun2AnimatedProofStage
                 $"missing textures {horseTextures}; missing targets {horseMissingTargets}.");
             reporter.Info($"Missing animation targets: {tally.MissingTargets}; missing textures: {tally.MissingTextures}.");
             reporter.Info($"Determinism: {tally.DeterminismMismatches} mismatches across two compositions.");
+
+            ReportTint(
+                squadFaction ?? horseFaction,
+                horseComposed,
+                squad.Skip(FrontRowFirstIndex).ToList(),
+                reporter,
+                tally);
 
             if (tally.MissingTargets > 0)
             {
@@ -377,21 +408,168 @@ internal static class Shogun2AnimatedProofStage
             || tally.DeterminismMismatches > 0
             || tally.Absent > 0
             || tally.LayoutFailures > 0
+            || tally.BindingFailures > 0
+            || tally.TintFailures > 0
             || gifFailed;
         return new Outcome(failed ? ExitCheckFailed : 0, tally.Captures);
+    }
+
+    /// <summary>
+    /// One squad composition with its wall time and managed memory. The heap delta is the live heap after a forced
+    /// collection minus the live heap before it; the allocated figure is the total bytes allocated during the call.
+    /// </summary>
+    private static SquadMeasurement MeasureSquad(
+        string variantPath,
+        AssetImportContext importContext,
+        Shogun2PartCache cache,
+        ResolvedAnimationSlot charge,
+        Shogun2FactionColours? faction)
+    {
+        var heapBefore = GC.GetTotalMemory(forceFullCollection: true);
+        var allocatedBefore = GC.GetTotalAllocatedBytes();
+        var started = Stopwatch.GetTimestamp();
+        var picks = ComposeSquad(variantPath, importContext, cache, charge, faction);
+        var wallMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var allocated = GC.GetTotalAllocatedBytes() - allocatedBefore;
+        var heapAfter = GC.GetTotalMemory(forceFullCollection: true);
+        return new SquadMeasurement(picks, wallMs, heapAfter - heapBefore, allocated);
+    }
+
+    private static void LogSquadTiming(string label, SquadMeasurement measurement, Shogun2PartCache cache, ITestHarnessReporter reporter)
+    {
+        reporter.Info(
+            $"Timing, squad composition {label}: wall {Ms(measurement.WallMs)} ms for {measurement.Picks.Count} soldiers; " +
+            $"managed heap delta {Mib(measurement.HeapDeltaBytes)} MiB; allocated {Mib(measurement.AllocatedBytes)} MiB; " +
+            $"part cache {cache.Hits} hits, {cache.Imports} imports.");
+    }
+
+    private static void LogTintBakes(Shogun2TintBakeCache bakes, ITestHarnessReporter reporter)
+    {
+        reporter.Info(
+            $"Tint bakes: {bakes.Bakes} bakes, {bakes.Hits} hits, total {Ms(bakes.TotalBakeMs)} ms, " +
+            $"max single bake {Ms(bakes.MaxBakeMs)} ms.");
+        if (bakes.MaxBakeMs > TintBakeBudgetMs)
+        {
+            reporter.Info(
+                $"Warning: a single tint bake took {Ms(bakes.MaxBakeMs)} ms, above the {Ms(TintBakeBudgetMs)} ms budget for a 4096 atlas.");
+        }
+    }
+
+    /// <summary>
+    /// Logs the bound textures, colour mask, tint state, and blend of every part of the horse and of soldiers
+    /// 08-15, then the summary. Sets an error for a texture stem without a BaseColor binding, and for a mask with a
+    /// non-zero blend and faction colours that was not tinted.
+    /// </summary>
+    private static void ReportTint(
+        Shogun2FactionColours? faction,
+        Shogun2ComposedSoldier horse,
+        List<SquadPick> front,
+        ITestHarnessReporter reporter,
+        Tally tally)
+    {
+        var tinted = 0;
+        var maskBlendZero = 0;
+        var parts = new List<(string Label, Shogun2ComposedSoldier Composed)> { ("horse", horse) };
+        parts.AddRange(front.Select(pick => ($"soldier {pick.Index:00}", pick.Composed)));
+        foreach (var (label, composed) in parts)
+        {
+            foreach (var subObject in composed.Model.SubObjects)
+            {
+                if (subObject.RenderObject is not ImportedMesh mesh)
+                {
+                    continue;
+                }
+
+                var slot = composed.Picks.FirstOrDefault(pick =>
+                    subObject.FullName.StartsWith($"{pick.Slot}.{pick.ChoiceIndex}.", StringComparison.OrdinalIgnoreCase))?.Slot ?? "?";
+                foreach (var material in mesh.Materials)
+                {
+                    var pbr = material.PbrMetallicRoughness;
+                    var stem = TextProperty(material, Shogun2MaterialConverter.TextureStemPropertyName) ?? string.Empty;
+                    var mask = BoolProperty(material, Shogun2MaterialConverter.ColourMaskPropertyName);
+                    var applied = BoolProperty(material, Shogun2MaterialConverter.TintAppliedPropertyName);
+                    var hasFaction = TextProperty(material, Shogun2MaterialConverter.TintFactionPropertyName) is not null;
+                    var blend = Vector3Property(material, Shogun2MaterialConverter.TintBlendPropertyName);
+                    var blendNonZero = blend is { } b && b != Vector3.Zero;
+                    var blendText = blend is { } v ? $"({v.X:0.###}, {v.Y:0.###}, {v.Z:0.###})" : "n/a";
+
+                    reporter.Info(
+                        $"Part {label} {subObject.FullName}: slot {slot}; stem '{stem}'; " +
+                        $"bound BaseColor {Bound(pbr?.BaseColorTexture)}, MetallicRoughness {Bound(pbr?.MetallicRoughnessTexture)}, " +
+                        $"Normal {Bound(pbr?.NormalTexture)}, Occlusion {Bound(pbr?.OcclusionTexture)}; " +
+                        $"colour mask {(mask ? "present" : "absent")}; tint {(applied ? "applied" : "not applied")}; blend {blendText}.");
+
+                    if (stem.Length > 0 && pbr?.BaseColorTexture is null)
+                    {
+                        reporter.Error($"Part {label} {subObject.FullName}: texture stem '{stem}' has no BaseColor binding.");
+                        tally.BindingFailures++;
+                    }
+
+                    if (applied)
+                    {
+                        tinted++;
+                    }
+                    else if (mask && hasFaction && !blendNonZero)
+                    {
+                        maskBlendZero++;
+                    }
+
+                    if (mask && hasFaction && blendNonZero && !applied)
+                    {
+                        reporter.Error($"Part {label} {subObject.FullName}: colour mask with blend {blendText} was not tinted.");
+                        tally.TintFailures++;
+                    }
+                }
+            }
+        }
+
+        reporter.Info($"Tint scope: horse and soldiers {FrontRowFirstIndex:00}-{SquadSize - 1:00}.");
+        reporter.Info(
+            $"Tint: faction {faction?.FactionKey ?? "none"}, {tinted} parts tinted, " +
+            $"{maskBlendZero} parts with a mask not tinted (blend zero).");
+        tally.TintedParts += tinted;
+        tally.MaskBlendZeroParts += maskBlendZero;
+    }
+
+    private static string Bound(ImportedTextureBinding? binding)
+    {
+        return binding is null ? "no" : "yes";
+    }
+
+    private static string? TextProperty(ImportedMaterial material, string name)
+    {
+        return material.Properties.FirstOrDefault(p => p.Name == name && p.Kind == ImportedMaterialPropertyKind.TextureName)?.TextureName;
+    }
+
+    private static bool BoolProperty(ImportedMaterial material, string name)
+    {
+        var property = material.Properties.FirstOrDefault(p => p.Name == name && p.Kind == ImportedMaterialPropertyKind.Bool);
+        return property is not null && property.BoolValue;
+    }
+
+    private static Vector3? Vector3Property(ImportedMaterial material, string name)
+    {
+        var property = material.Properties.FirstOrDefault(p => p.Name == name && p.Kind == ImportedMaterialPropertyKind.Vector3);
+        return property?.Vector3Value;
+    }
+
+    private static string Mib(long bytes)
+    {
+        return (bytes / (1024.0 * 1024.0)).ToString("F1", CultureInfo.InvariantCulture);
     }
 
     private static List<SquadPick> ComposeSquad(
         string variantPath,
         AssetImportContext importContext,
         Shogun2PartCache cache,
-        ResolvedAnimationSlot charge)
+        ResolvedAnimationSlot charge,
+        Shogun2FactionColours? faction)
     {
         var picks = new List<SquadPick>(SquadSize);
         for (var i = 0; i < SquadSize; i++)
         {
             var started = Stopwatch.GetTimestamp();
-            var composed = Shogun2UnitVariantComposer.Compose(variantPath, SquadUnitKey, SquadRole, i, Seed, importContext, cache);
+            var composed = Shogun2UnitVariantComposer.Compose(variantPath, SquadUnitKey, SquadRole, i, Seed, importContext, cache, faction);
             var composeMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             var variant = Shogun2AnimationResolver.Pick(charge, Seed, SquadUnitKey, i);
             picks.Add(new SquadPick(i, composed, composeMs, variant));
@@ -908,6 +1086,8 @@ internal static class Shogun2AnimatedProofStage
 
     private sealed record SquadPick(int Index, Shogun2ComposedSoldier Composed, double ComposeMs, AnimationVariant Variant);
 
+    private sealed record SquadMeasurement(List<SquadPick> Picks, double WallMs, long HeapDeltaBytes, long AllocatedBytes);
+
     /// <summary>Capture options plus the pose they produce, so projections match the rendered frame.</summary>
     private sealed record FramedCamera(
         StandaloneCaptureOptions Options,
@@ -935,6 +1115,10 @@ internal static class Shogun2AnimatedProofStage
         public int Absent;
         public int DeterminismMismatches;
         public int LayoutFailures;
+        public int BindingFailures;
+        public int TintFailures;
+        public int TintedParts;
+        public int MaskBlendZeroParts;
         public readonly List<double> SquadComposeMs = [];
         public readonly List<(string FileName, string Check)> Captures = [];
     }
