@@ -57,6 +57,9 @@
   
   <ItemGroup>
     <ProjectReference Include="..\..\src\Panopticon.FileFormats.Bar\Panopticon.FileFormats.Bar.csproj" />
+    <ProjectReference Include="..\..\src\Panopticon.FileFormats.Lz4\Panopticon.FileFormats.Lz4.csproj" />
+    <ProjectReference Include="..\..\src\Panopticon.FileFormats.Pack\Panopticon.FileFormats.Pack.csproj" />
+    <ProjectReference Include="..\..\src\Panopticon.FileFormats.Shogun2\Panopticon.FileFormats.Shogun2.csproj" />
     <ProjectReference Include="..\..\src\Panopticon.FileFormats.Casc\Panopticon.FileFormats.Casc.csproj" />
     <ProjectReference Include="..\..\src\Panopticon.FileFormats.Granny\Panopticon.FileFormats.Granny.csproj" />
     <ProjectReference Include="..\..\src\Panopticon.FileFormats.Nif\Panopticon.FileFormats.Nif.csproj" />

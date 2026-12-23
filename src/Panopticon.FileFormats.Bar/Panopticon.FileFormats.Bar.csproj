@@ -5,6 +5,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Panopticon.FileFormats.Lz4\Panopticon.FileFormats.Lz4.csproj" />
     <ProjectReference Include="..\Panopticon.FileFormats\Panopticon.FileFormats.csproj" />
   </ItemGroup>
 
