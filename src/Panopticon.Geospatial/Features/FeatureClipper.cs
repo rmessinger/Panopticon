@@ -33,9 +33,10 @@ public static class FeatureClipper
         ICoordinateTransformer transformer,
         GeoDiagnosticBag diagnostics,
         GeospatialImportLimits? limits = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<string>? retainClippedBuildings = null)
     {
-        return Clip(features, grid, transformer, diagnostics, limits, cancellationToken, beforeOverlay: null);
+        return Clip(features, grid, transformer, diagnostics, limits, cancellationToken, beforeOverlay: null, retainClippedBuildings);
     }
 
     /// <summary>
@@ -50,7 +51,8 @@ public static class FeatureClipper
         GeoDiagnosticBag diagnostics,
         GeospatialImportLimits? limits,
         CancellationToken cancellationToken,
-        Action? beforeOverlay)
+        Action? beforeOverlay,
+        IReadOnlySet<string>? retainClippedBuildings = null)
     {
         ArgumentNullException.ThrowIfNull(features);
         ArgumentNullException.ThrowIfNull(grid);
@@ -58,7 +60,7 @@ public static class FeatureClipper
         ArgumentNullException.ThrowIfNull(diagnostics);
         limits ??= new GeospatialImportLimits();
 
-        var context = new ClipContext(grid, transformer, diagnostics, limits, cancellationToken, beforeOverlay);
+        var context = new ClipContext(grid, transformer, diagnostics, limits, cancellationToken, beforeOverlay, retainClippedBuildings);
         foreach (var feature in features)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -95,6 +97,9 @@ public static class FeatureClipper
 
         private readonly Action? _beforeOverlay;
 
+        // Keys of final-cut buildings packaging retains clipped; null retains nothing.
+        private readonly IReadOnlySet<string>? _retainClippedBuildings;
+
         private readonly List<LocalFeature> _results = [];
 
         private readonly IReadOnlyList<LocalFeature> _resultsView;
@@ -130,7 +135,8 @@ public static class FeatureClipper
             GeoDiagnosticBag diagnostics,
             GeospatialImportLimits limits,
             CancellationToken cancellationToken,
-            Action? beforeOverlay)
+            Action? beforeOverlay,
+            IReadOnlySet<string>? retainClippedBuildings)
         {
             Grid = grid;
             _transformer = transformer;
@@ -138,9 +144,10 @@ public static class FeatureClipper
             _limits = limits;
             _cancellationToken = cancellationToken;
             _beforeOverlay = beforeOverlay;
+            _retainClippedBuildings = retainClippedBuildings;
             _resultsView = _results.AsReadOnly();
-            MapWidthGameUnits = grid.ChunksX * (double)ChunkLayout.ChunkSpanGameUnits;
-            MapHeightGameUnits = grid.ChunksY * (double)ChunkLayout.ChunkSpanGameUnits;
+            MapWidthGameUnits = grid.MapWidthGameUnits;
+            MapHeightGameUnits = grid.MapHeightGameUnits;
             _mapRectangle = (Polygon)_factory.ToGeometry(new Envelope(0d, MapWidthGameUnits, 0d, MapHeightGameUnits));
         }
 
@@ -1092,12 +1099,17 @@ public static class FeatureClipper
                 }
 
                 _emittedPositions += positions;
+                var edgeCut = _partEdgeCuts[i];
+                var retainClipped = edgeCut
+                    && _retainClippedBuildings is not null
+                    && _retainClippedBuildings.Contains(feature.SourceId + "/" + feature.FeatureId);
                 _results.Add(
                     new LocalFeature(
                         _parts[i],
                         feature,
                         feature.SourceId + "/" + feature.FeatureId + "#" + i.ToString(CultureInfo.InvariantCulture),
-                        _partEdgeCuts[i]));
+                        edgeCut,
+                        retainClipped));
             }
         }
 

@@ -68,8 +68,10 @@ public static class GeneratedBuildingBuilder
         }
 
         // Omitted buildings leave before grouping so their heights never feed the height medians.
+        // Retained clipped buildings stay, so their heights do feed the medians.
         var omissions = new List<GeneratedMapPackageNotice>();
-        var parts = WithoutEdgeCutBuildings(collectedParts, omissions);
+        var retentions = new List<GeneratedMapPackageNotice>();
+        var parts = WithoutEdgeCutBuildings(collectedParts, omissions, retentions);
         var omittedPartCount = collectedParts.Count - parts.Count;
 
         var buildings = GroupPartsIntoBuildings(parts, conflicts);
@@ -92,8 +94,8 @@ public static class GeneratedBuildingBuilder
         }
 
         var transform = grid.Transform;
-        var latticeWidth = (grid.ChunksX * IntervalsPerChunk) + 1;
-        var latticeHeight = (grid.ChunksY * IntervalsPerChunk) + 1;
+        var latticeWidth = grid.LatticeWidth;
+        var latticeHeight = grid.LatticeHeight;
         var chunkLookup = chunks.ToDictionary(chunk => (chunk.Key.Cx, chunk.Key.Cy));
 
         var pendingBuildings = new List<PendingBuilding>(buildings.Count);
@@ -254,12 +256,16 @@ public static class GeneratedBuildingBuilder
         var omittedClause = omissions.Count > 0
             ? $"; omitted: {omissions.Count} edge-cut building(s) from {omittedPartCount} source parts"
             : string.Empty;
+        var retainedClause = retentions.Count > 0
+            ? $"; retained clipped: {retentions.Count} building(s)"
+            : string.Empty;
         var summary = string.Create(
             CultureInfo.InvariantCulture,
-            $"Generated {layerBuildings.Length} buildings from {parts.Count} source parts ({sourceHeights} source heights, {usageFallbacks} usage-median fallbacks, {globalFallbacks} global-median fallbacks; roofs: {gabledCount} gabled, {flatCount} flat; triangles: {triangleCount}; mesh chunks: {meshChunks.Count}{omittedClause}).");
+            $"Generated {layerBuildings.Length} buildings from {parts.Count} source parts ({sourceHeights} source heights, {usageFallbacks} usage-median fallbacks, {globalFallbacks} global-median fallbacks; roofs: {gabledCount} gabled, {flatCount} flat; triangles: {triangleCount}; mesh chunks: {meshChunks.Count}{omittedClause}{retainedClause}).");
 
         var diagnostics = new List<GeneratedMapPackageNotice> { new(GeneratedMapPackageDiagnosticCodes.BuildingGenerated, summary) };
         diagnostics.AddRange(omissions);
+        diagnostics.AddRange(retentions);
 
         var layer = layerBuildings.Length == 0 ? null : new BuildingLayerSet(layerBuildings, meshChunks);
 
@@ -552,7 +558,7 @@ public static class GeneratedBuildingBuilder
                 continue;
             }
 
-            parts.Add(stableId, new BuildingPartSource(stableId, feature.SourceId, feature.FeatureId, feature.Attributes, feature.Geometry, geometryText, feature.EdgeCut));
+            parts.Add(stableId, new BuildingPartSource(stableId, feature.SourceId, feature.FeatureId, feature.Attributes, feature.Geometry, geometryText, feature.EdgeCut, feature.RetainClipped));
         }
 
         return parts.Values.ToList();
@@ -560,9 +566,13 @@ public static class GeneratedBuildingBuilder
 
     /// <summary>
     /// Omits every building with an edge-cut part as a whole, one notice per omitted building in
-    /// (SourceId, FeatureId) order. Returns the kept parts in their input order.
+    /// (SourceId, FeatureId) order. A building with a part marked for clipped retention is kept whole
+    /// and gets a retention notice instead. Returns the kept parts in their input order.
     /// </summary>
-    private static List<BuildingPartSource> WithoutEdgeCutBuildings(List<BuildingPartSource> parts, List<GeneratedMapPackageNotice> omissions)
+    private static List<BuildingPartSource> WithoutEdgeCutBuildings(
+        List<BuildingPartSource> parts,
+        List<GeneratedMapPackageNotice> omissions,
+        List<GeneratedMapPackageNotice> retentions)
     {
         var groups = new Dictionary<(string SourceId, string FeatureId), List<BuildingPartSource>>();
 
@@ -592,8 +602,17 @@ public static class GeneratedBuildingBuilder
                 continue;
             }
 
-            omittedKeys.Add(key);
             var stableIds = group.Select(part => part.StableId).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+            if (group.Any(part => part.RetainClipped))
+            {
+                retentions.Add(new GeneratedMapPackageNotice(
+                    GeneratedMapPackageDiagnosticCodes.BuildingRetainedClipped,
+                    $"Retained clipped building '{key.SourceId}/{key.FeatureId}': {cutCount.ToString(CultureInfo.InvariantCulture)} of {group.Count.ToString(CultureInfo.InvariantCulture)} part(s) cross the map edge; the import edge-extension decision retains this building clipped, so it is drawn.",
+                    stableIds));
+                continue;
+            }
+
+            omittedKeys.Add(key);
             omissions.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.BuildingEdgeCutOmitted,
                 $"Omitted building '{key.SourceId}/{key.FeatureId}': {cutCount.ToString(CultureInfo.InvariantCulture)} of {group.Count.ToString(CultureInfo.InvariantCulture)} part(s) cross the map edge; structures cut by the map edge are not drawn.",
@@ -2031,7 +2050,8 @@ public static class GeneratedBuildingBuilder
         IReadOnlyDictionary<string, string> Attributes,
         GeoGeometry Geometry,
         string GeometryText,
-        bool EdgeCut);
+        bool EdgeCut,
+        bool RetainClipped);
 
     private sealed class BuildingSource(string sourceId, string featureId, IReadOnlyDictionary<string, string> attributes)
     {

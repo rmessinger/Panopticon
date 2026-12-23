@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Threading;
 using Panopticon.Geospatial.Generation;
 using Panopticon.Geospatial.Grid;
@@ -26,7 +27,8 @@ internal sealed record ImportGenerationPlan
         SamplingOptions samplingOptions,
         SlopeThresholds slopeThresholds,
         PayloadGridDefinition gridDefinition,
-        ReadOnlyCollection<PayloadSourceProvenance> provenance)
+        ReadOnlyCollection<PayloadSourceProvenance> provenance,
+        EdgeExtensionPlan? edgeExtension)
     {
         Sources = sources;
         Transformer = transformer;
@@ -36,6 +38,7 @@ internal sealed record ImportGenerationPlan
         SlopeThresholds = slopeThresholds;
         GridDefinition = gridDefinition;
         Provenance = provenance;
+        EdgeExtension = edgeExtension;
     }
 
     /// <summary>The exact prepared snapshot this plan was built from; never rebuilt or copied.</summary>
@@ -65,13 +68,22 @@ internal sealed record ImportGenerationPlan
     public IReadOnlyList<PayloadSourceProvenance> Provenance { get; }
 
     /// <summary>
+    /// Edge decisions and final-cut building keys when edge extension was requested; null otherwise.
+    /// <see cref="Grid"/> is the extended grid in that case.
+    /// </summary>
+    public EdgeExtensionPlan? EdgeExtension { get; }
+
+    /// <summary>
     /// Builds from the selected polygon, returning diagnostics for invalid generation policies.
+    /// With <paramref name="edgeExtension"/> set, plans outward edge offsets for very-large
+    /// buildings, extends the grid by them, and reports the decisions as Info diagnostics.
     /// </summary>
     public static ImportGenerationPlan? Create(
         PreparedImportSources sources,
         GeoDiagnosticBag diagnostics,
         GeospatialImportLimits? limits = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        EdgeExtensionOptions? edgeExtension = null)
     {
         ArgumentNullException.ThrowIfNull(sources);
         ArgumentNullException.ThrowIfNull(diagnostics);
@@ -81,7 +93,7 @@ internal sealed record ImportGenerationPlan
         var manifest = sources.LoadedManifest;
         var transformer = new WgsTransverseMercatorTransformer();
 
-        var grid = LocalMapGrid.Create(
+        var originalGrid = LocalMapGrid.Create(
             sources.SelectedExtent.Polygon,
             sources.SelectedExtent.Feature.CoordinateSystem,
             manifest,
@@ -89,9 +101,42 @@ internal sealed record ImportGenerationPlan
             diagnostics,
             limits);
 
-        if (grid is null)
+        if (originalGrid is null)
         {
             return null;
+        }
+
+        var grid = originalGrid;
+        EdgeExtensionPlan? edgeExtensionPlan = null;
+
+        if (edgeExtension is not null)
+        {
+            edgeExtensionPlan = EdgeExtensionPlanner.Plan(
+                sources.VectorFeatures,
+                originalGrid,
+                transformer,
+                edgeExtension,
+                diagnostics,
+                cancellationToken);
+
+            if (edgeExtensionPlan is null)
+            {
+                return null;
+            }
+
+            var west = edgeExtensionPlan.Edge(EdgeExtensionEdge.West).Steps;
+            var east = edgeExtensionPlan.Edge(EdgeExtensionEdge.East).Steps;
+            var south = edgeExtensionPlan.Edge(EdgeExtensionEdge.South).Steps;
+            var north = edgeExtensionPlan.Edge(EdgeExtensionEdge.North).Steps;
+            var extended = originalGrid.Extend(west, east, south, north, diagnostics, limits);
+
+            if (extended is null)
+            {
+                return null;
+            }
+
+            grid = extended;
+            AddEdgeExtensionDiagnostics(edgeExtensionPlan, diagnostics);
         }
 
         MaterialPalette palette;
@@ -171,7 +216,9 @@ internal sealed record ImportGenerationPlan
                 payloadTransform,
                 grid.PlayableArea,
                 imageryPixelsPerSample,
-                slopeThresholds);
+                slopeThresholds,
+                grid.LatticeWidth,
+                grid.LatticeHeight);
         }
         catch (ArgumentException ex)
         {
@@ -191,8 +238,44 @@ internal sealed record ImportGenerationPlan
             samplingOptions,
             slopeThresholds,
             gridDefinition,
-            provenance);
+            provenance,
+            edgeExtensionPlan);
     }
+
+    private static void AddEdgeExtensionDiagnostics(EdgeExtensionPlan plan, GeoDiagnosticBag diagnostics)
+    {
+        foreach (var edge in plan.EdgeDecisions)
+        {
+            ImportGenerationPlanDiagnostics.AddInfo(
+                diagnostics,
+                ImportGenerationPlanDiagnostics.EdgeExtensionEdgeCode,
+                $"Edge extension {EdgeLabel(edge.Edge)}: steps={edge.Steps.ToString(CultureInfo.InvariantCulture)}; "
+                + $"meters={edge.ExtensionMeters.ToString("0.###", CultureInfo.InvariantCulture)}; "
+                + $"capped={FormatBool(edge.Capped)}.");
+        }
+
+        foreach (var building in plan.BuildingDecisions)
+        {
+            ImportGenerationPlanDiagnostics.AddInfo(
+                diagnostics,
+                ImportGenerationPlanDiagnostics.EdgeExtensionBuildingCode,
+                $"Edge extension building '{building.SourceId}/{building.FeatureId}': "
+                + $"areaSquareMeters={building.UnclippedAreaSquareMeters.ToString("0.###", CultureInfo.InvariantCulture)}; "
+                + $"originalCut={FormatBool(building.OriginallyCut)}; "
+                + $"finalCut={FormatBool(building.FinallyCut)}; "
+                + $"decision={(building.Disposition == EdgeExtensionBuildingDisposition.Clipped ? "clipped" : "captured")}.");
+        }
+    }
+
+    private static string EdgeLabel(EdgeExtensionEdge edge) => edge switch
+    {
+        EdgeExtensionEdge.West => "W",
+        EdgeExtensionEdge.East => "E",
+        EdgeExtensionEdge.South => "S",
+        _ => "N",
+    };
+
+    private static string FormatBool(bool value) => value ? "true" : "false";
 
     private static SamplingOptions BuildSamplingOptions(RasterPolicy policy)
     {

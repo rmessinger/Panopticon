@@ -595,7 +595,8 @@ public static class FeatureMapper
                     kind == GeneratedFeatureKind.Passability ? rule!.Passable : null,
                     kind == GeneratedFeatureKind.Buildability ? rule!.Buildable : null,
                     rule?.Coverage,
-                    feature.EdgeCut));
+                    feature.EdgeCut,
+                    feature.RetainClipped));
             _emittedCoordinates += _partPositions;
             return true;
         }

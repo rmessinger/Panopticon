@@ -110,8 +110,8 @@ public static class GeneratedMapPackageConverter
                 $"The fill counts ({sampling.OutsideFillCount} outside, {sampling.NoDataFillCount} no-data) exceed the report's integer range.")]);
         }
 
-        var latticeWidth = grid.ChunksX * ChunkLayout.IntervalsPerChunk + 1;
-        var latticeHeight = grid.ChunksY * ChunkLayout.IntervalsPerChunk + 1;
+        var latticeWidth = grid.LatticeWidth;
+        var latticeHeight = grid.LatticeHeight;
         var mapArea = (long)latticeWidth * latticeHeight;
 
         if (mapArea > uint.MaxValue)
@@ -152,6 +152,12 @@ public static class GeneratedMapPackageConverter
                 GeneratedMapPackageDiagnosticCodes.HeightQuantization,
                 $"{heightQuantizer.RejectedCount} of {heightQuantizer.SampleCount} terrain samples are non-finite or outside the range the resident height grid represents; no package was written.")]);
         }
+
+        // The payload stores fixed full-size chunks; the interchange and package layers are
+        // partial-core sized on the east and north edge chunks, so trim those layers to the
+        // layout's core sizes before any consumer indexes them. Full-size chunks stay
+        // untouched, byte for byte.
+        TrimPartialEdgeLayers(chunks, latticeWidth, latticeHeight);
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -1178,7 +1184,65 @@ public static class GeneratedMapPackageConverter
             shifted,
             grid.PlayableArea,
             grid.ImageryPixelsPerSample,
-            grid.SlopeThresholds);
+            grid.SlopeThresholds,
+            grid.LatticeWidth,
+            grid.LatticeHeight);
+    }
+
+    // The payload keeps every chunk fixed full-size (131 stored height points and 129 core
+    // points per axis); the interchange and package validators expect the east and north
+    // edge chunks partial-core sized from Layout.LatticeWidth/Height. Trimming copies the
+    // leading (core + 2) stored height block, whose apron columns still come from the
+    // payload's own apron samples, and the leading core block of materials and masks.
+    private static void TrimPartialEdgeLayers(List<Chunk> chunks, int latticeWidth, int latticeHeight)
+    {
+        for (var index = 0; index < chunks.Count; index++)
+        {
+            var chunk = chunks[index];
+            var coreWidth = Math.Min(ChunkLayout.PointsPerChunkAxis, latticeWidth - (chunk.Key.Cx * ChunkLayout.IntervalsPerChunk));
+            var coreHeight = Math.Min(ChunkLayout.PointsPerChunkAxis, latticeHeight - (chunk.Key.Cy * ChunkLayout.IntervalsPerChunk));
+
+            if (coreWidth == ChunkLayout.PointsPerChunkAxis && coreHeight == ChunkLayout.PointsPerChunkAxis)
+            {
+                continue;
+            }
+
+            var storedWidth = coreWidth + 2;
+            var storedHeight = coreHeight + 2;
+            var sourceHeights = chunk.Heights.Samples;
+            var heights = new float[storedWidth * storedHeight];
+
+            for (var row = 0; row < storedHeight; row++)
+            {
+                for (var column = 0; column < storedWidth; column++)
+                {
+                    heights[(row * storedWidth) + column] = sourceHeights[(row * ChunkLayout.StoredPointsPerChunkAxis) + column];
+                }
+            }
+
+            chunks[index] = chunk with
+            {
+                Heights = new HeightLayer(heights),
+                Materials = new MaterialLayer(TrimCore(chunk.Materials!.Indices, coreWidth, coreHeight)),
+                Masks = new MaskLayer(TrimCore(chunk.Masks!.Flags, coreWidth, coreHeight)),
+                BaselineMasks = new MaskLayer(TrimCore(chunk.BaselineMasks!.Flags, coreWidth, coreHeight)),
+            };
+        }
+    }
+
+    private static byte[] TrimCore(IReadOnlyList<byte> source, int coreWidth, int coreHeight)
+    {
+        var trimmed = new byte[coreWidth * coreHeight];
+
+        for (var row = 0; row < coreHeight; row++)
+        {
+            for (var column = 0; column < coreWidth; column++)
+            {
+                trimmed[(row * coreWidth) + column] = source[(row * ChunkLayout.PointsPerChunkAxis) + column];
+            }
+        }
+
+        return trimmed;
     }
 
     private static void ShiftChunkHeights(List<Chunk> chunks, int shiftUnits)
@@ -1232,7 +1296,8 @@ public static class GeneratedMapPackageConverter
                 feature.Passable,
                 feature.Buildable,
                 feature.Coverage,
-                feature.EdgeCut));
+                feature.EdgeCut,
+                feature.RetainClipped));
         }
 
         return shifted;

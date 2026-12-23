@@ -51,6 +51,23 @@ public class LocalMapGridTests
     }
 
     [Fact]
+    public void DefaultCreate_CarriesTheChunkRoundedLatticeDimensions()
+    {
+        var extent = ProjectedSquare(100000d, 6000000d, 2560d, 1280d);
+        var grid = CreateGrid(extent, Tm4);
+
+        Assert.NotNull(grid);
+        Assert.Equal(2, grid!.ChunksX);
+        Assert.Equal(1, grid.ChunksY);
+        Assert.Equal(257, grid.LatticeWidth);
+        Assert.Equal(129, grid.LatticeHeight);
+        Assert.Equal(2560d, grid.MapWidthGameUnits);
+        Assert.Equal(1280d, grid.MapHeightGameUnits);
+        Assert.Equal(10d, grid.SampleSpacingMeters);
+        Assert.Equal(100000d + 2560d, grid.SampleToProjected(grid.LatticeWidth - 1, 0).X, MeterPrecision);
+    }
+
+    [Fact]
     public void Wgs84RoundTripSquareRoundsOutwardOnTheAxisBeyondTheUlpBudget()
     {
         // The extent is the WGS84 image of a 1280 m projected square. Inverse-then-forward

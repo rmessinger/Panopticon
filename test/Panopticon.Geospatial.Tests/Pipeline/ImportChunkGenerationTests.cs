@@ -15,6 +15,7 @@ using Panopticon.Geospatial.Payload.Models;
 using Panopticon.Geospatial.Payload.Storage;
 using Panopticon.Geospatial.Pipeline.Generation;
 using Panopticon.Geospatial.Sampling;
+using Panopticon.Geospatial.Tests.Features;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
@@ -599,5 +600,29 @@ public class ImportChunkGenerationTests
         {
             yield return imagery.Sha256Hex;
         }
+    }
+
+    [Fact]
+    public void HeightSampler_ForAnExtendedGrid_DoesNotSampleThePaddedTailBeyondTheActualEdge()
+    {
+        // Extending west by five steps makes the actual east edge 1330 game units from the
+        // origin, while the chunk-padded edge is 2560: the padded tail must not be sampled.
+        var grid = FeatureMappingTestSupport.CreateGrid(1, 1).Extend(5, 0, 0, 0, new GeoDiagnosticBag());
+        Assert.NotNull(grid);
+        Assert.Equal(134, grid!.LatticeWidth);
+
+        var sampler = ImportChunkGeneration.CreateHeightSampler(
+            grid,
+            static (cx, cy) => FeatureMappingTestSupport.BuildChunk(cx, cy));
+
+        Assert.True(sampler.TrySample(1330d, 0d, out _));
+        Assert.False(sampler.TrySample(1335d, 0d, out _));
+
+        // The chunk-count constructor the import used before accepts the padded tail, which is the regression guarded here.
+        var paddedSampler = new TerrainChunkHeightSampler(
+            grid.ChunksX,
+            grid.ChunksY,
+            static (cx, cy) => FeatureMappingTestSupport.BuildChunk(cx, cy));
+        Assert.True(paddedSampler.TrySample(1335d, 0d, out _));
     }
 }

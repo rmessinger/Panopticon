@@ -26,4 +26,13 @@ namespace Panopticon.Geospatial.Features;
 /// positive-length portion outside the map rectangle, or a polygon with a vertex strictly
 /// outside it. A part that only touches the boundary is not cut.
 /// </param>
-public sealed record LocalFeature(GeoGeometry Geometry, GeospatialFeature SourceFeature, string PartId, bool EdgeCut = false);
+/// <param name="RetainClipped">
+/// True when packaging keeps this edge-cut part of a final-cut very-large building clipped instead
+/// of omitting it. Set by the clipper only; never true without <paramref name="EdgeCut"/>.
+/// </param>
+public sealed record LocalFeature(
+    GeoGeometry Geometry,
+    GeospatialFeature SourceFeature,
+    string PartId,
+    bool EdgeCut = false,
+    bool RetainClipped = false);

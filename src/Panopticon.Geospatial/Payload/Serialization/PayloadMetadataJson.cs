@@ -107,7 +107,15 @@ internal static class PayloadMetadataJson
             Require(grid.ImpassableSlopeDegrees, "grid.slopeThresholds.impassableDegrees"),
             Require(grid.UnbuildableSlopeDegrees, "grid.slopeThresholds.unbuildableDegrees"));
 
-        return new PayloadGridDefinition(chunksX, chunksY, transform, playableArea, grid.ImageryPixelsPerSample, thresholds);
+        return new PayloadGridDefinition(
+            chunksX,
+            chunksY,
+            transform,
+            playableArea,
+            grid.ImageryPixelsPerSample,
+            thresholds,
+            grid.LatticeWidth,
+            grid.LatticeHeight);
     }
 
     private static void ValidateLayout(PayloadLayoutDto layout)
@@ -353,7 +361,8 @@ internal static class PayloadMetadataJson
             placement,
             feature.Passable,
             feature.Buildable,
-            edgeCut: feature.EdgeCut ?? false);
+            edgeCut: feature.EdgeCut ?? false,
+            retainClipped: feature.RetainClipped ?? false);
     }
 
     private static List<PayloadSourceProvenance> BuildProvenance(List<PayloadSourceProvenanceDto> provenance)
@@ -469,6 +478,15 @@ internal static class PayloadMetadataJson
 
         writer.WriteNumber("chunksX", grid.ChunksX);
         writer.WriteNumber("chunksY", grid.ChunksY);
+
+        // Written only when the actual lattice differs from the chunk-rounded default, so
+        // payloads without explicit dimensions keep their historical bytes.
+        if (grid.LatticeWidth != (grid.ChunksX * ChunkLayout.IntervalsPerChunk) + 1
+            || grid.LatticeHeight != (grid.ChunksY * ChunkLayout.IntervalsPerChunk) + 1)
+        {
+            writer.WriteNumber("latticeWidth", grid.LatticeWidth);
+            writer.WriteNumber("latticeHeight", grid.LatticeHeight);
+        }
 
         writer.WritePropertyName("layout");
         writer.WriteStartObject();
@@ -793,6 +811,12 @@ internal static class PayloadMetadataJson
         if (feature.EdgeCut)
         {
             writer.WriteBoolean("edgeCut", true);
+        }
+
+        // Follows edgeCut and is written only when true, so edge-cut-only payloads keep their bytes.
+        if (feature.RetainClipped)
+        {
+            writer.WriteBoolean("retainClipped", true);
         }
 
         writer.WriteEndObject();

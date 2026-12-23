@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using Panopticon.Geospatial.Pipeline.GenerationPlanning;
 
 namespace Panopticon.Geospatial.Pipeline;
 
@@ -15,7 +16,8 @@ public sealed record GeoImportOptions
         bool force = false,
         GeospatialImportLimits? limits = null,
         IEnumerable<IStagedPayloadValidator>? stagedValidators = null,
-        string? imageryCacheDirectory = null)
+        string? imageryCacheDirectory = null,
+        EdgeExtensionOptions? edgeExtension = null)
     {
         Limits = limits ?? new GeospatialImportLimits();
         if (imageryCacheDirectory is not null)
@@ -45,6 +47,7 @@ public sealed record GeoImportOptions
 
         Force = force;
         ImageryCacheDirectory = imageryCacheDirectory;
+        EdgeExtension = edgeExtension;
         StagedValidators = new ReadOnlyCollection<IStagedPayloadValidator>(copiedValidators);
     }
 
@@ -59,6 +62,12 @@ public sealed record GeoImportOptions
 
     /// <summary>Optional directory for input-keyed encoded imagery chunks.</summary>
     public string? ImageryCacheDirectory { get; }
+
+    /// <summary>
+    /// Opt-in large-building edge extension. Null, the default, leaves the grid and its
+    /// diagnostics unchanged.
+    /// </summary>
+    public EdgeExtensionOptions? EdgeExtension { get; }
 
     /// <summary>Copied ordered staged validators; empty when none are declared.</summary>
     public IReadOnlyList<IStagedPayloadValidator> StagedValidators { get; }
