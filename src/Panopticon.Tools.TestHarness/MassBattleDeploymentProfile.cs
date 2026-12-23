@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using Panopticon.Content.Importing.Units.Materialization;
 
 namespace Panopticon.Tools.TestHarness;
 
@@ -132,7 +133,7 @@ public sealed record MassBattleCapacityProfile
 
     public float SpacingFactor { get; init; } = 2.0f;
 
-    public float MinPitch { get; init; } = 25f;
+    public float MinPitch { get; init; } = 25f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     public List<MassBattleUnitBlock> Blocks { get; init; } = new();
 
@@ -158,7 +159,7 @@ public sealed record MassBattleAircraftProfile
 public sealed record MassBattleReachabilityProfile
 {
     /// <summary>TargetPoints empty plus a final position within this radius of the target is an arrival.</summary>
-    public float ArrivalRadius { get; init; } = 60f;
+    public float ArrivalRadius { get; init; } = 60f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     /// <summary>Frame budget = distance / MaxSpeed times this factor, plus MinTimeoutFrames.</summary>
     public float MaxSpeedSafetyFactor { get; init; } = 2.0f;
