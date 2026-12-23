@@ -1585,6 +1585,89 @@ public class PayloadSerializationTests
         }
     }
 
+    [Fact]
+    public void FeatureEdgeCut_RoundTripsAndIsWrittenOnlyWhenTrue()
+    {
+        var bytes = WriteMetadataBytes(WithFeatures(Metadata(), EdgeCutCandidate("cut", 0d, edgeCut: true), EdgeCutCandidate("plain", 300d)));
+
+        var json = Text(bytes);
+        Assert.Equal(1, CountOccurrences(json, "\"edgeCut\":true"));
+        Assert.Equal(0, CountOccurrences(json, "\"edgeCut\":false"));
+
+        var read = ReadMetadata(bytes);
+
+        Assert.NotNull(read);
+        Assert.True(read!.Features[0].EdgeCut);
+        Assert.False(read.Features[1].EdgeCut);
+        Assert.Equal(bytes, WriteMetadataBytes(read));
+    }
+
+    [Fact]
+    public void FeatureEdgeCut_AbsentMemberReadsAsUncut()
+    {
+        var withCut = Text(WriteMetadataBytes(WithFeatures(Metadata(), EdgeCutCandidate("cut", 0d, edgeCut: true), EdgeCutCandidate("plain", 300d))));
+        var uncut = Text(WriteMetadataBytes(WithFeatures(Metadata(), EdgeCutCandidate("cut", 0d), EdgeCutCandidate("plain", 300d))));
+
+        // edgeCut is the last feature member, so removing its text recovers the uncut writer output.
+        var stripped = withCut.Replace(",\"edgeCut\":true", string.Empty, StringComparison.Ordinal);
+
+        Assert.Equal(uncut, stripped);
+        var read = ReadMetadata(BytesOf(stripped));
+
+        Assert.NotNull(read);
+        Assert.All(read!.Features, feature => Assert.False(feature.EdgeCut));
+    }
+
+    [Fact]
+    public void FeatureEdgeCut_OnPointGeometry_IsRejected()
+    {
+        var error = Assert.Throws<ArgumentException>(() => GeneratedFeature.CreateShared(
+            GeneratedFeatureKind.Waypoint,
+            new GeoPointGeometry(Position(640d, 640d, 100d)),
+            "vectors",
+            "wp",
+            "vectors/wp#0",
+            -1,
+            null,
+            new GamePosition(640d, 640d, 100d),
+            null,
+            null,
+            null,
+            edgeCut: true));
+        Assert.Equal("edgeCut", error.ParamName);
+
+        var pointJson = "{\"kind\":\"waypoint\",\"geometry\":{\"type\":\"point\",\"position\":{\"x\":640,\"y\":640}},\"sourceId\":\"v\",\"featureId\":\"f\",\"partId\":\"p\",\"ruleIndex\":-1,\"position\":{\"x\":640,\"y\":640,\"z\":100},\"edgeCut\":true}";
+        var diagnostics = new GeoDiagnosticBag();
+
+        Assert.Null(ReadMetadata(Encoding.UTF8.GetBytes(MetadataJsonWithFeature(pointJson)), diagnostics: diagnostics));
+
+        var diagnostic = Assert.Single(diagnostics.Items);
+        Assert.Equal(PayloadDiagnosticCodes.PayloadValueInvalid, diagnostic.Code);
+        Assert.Contains("never edge-cut", diagnostic.Message, StringComparison.Ordinal);
+    }
+
+    private static GeneratedFeature EdgeCutCandidate(string featureId, double originX, bool edgeCut = false)
+    {
+        return GeneratedFeature.CreateShared(
+            GeneratedFeatureKind.Water,
+            new GeoPolygon(Ring((originX, 0d), (originX + 100d, 0d), (originX + 100d, 100d), (originX, 100d), (originX, 0d))),
+            "vectors",
+            featureId,
+            "vectors/" + featureId + "#0",
+            -1,
+            null,
+            null,
+            null,
+            null,
+            null,
+            edgeCut: edgeCut);
+    }
+
+    private static GeneratedMapPayloadMetadata WithFeatures(GeneratedMapPayloadMetadata source, params GeneratedFeature[] features)
+    {
+        return new GeneratedMapPayloadMetadata(source.Grid, source.Palette, features, source.ManifestSha256Hex, source.Provenance, source.Chunks);
+    }
+
     private static string Text(byte[] bytes)
     {
         return Encoding.UTF8.GetString(bytes);

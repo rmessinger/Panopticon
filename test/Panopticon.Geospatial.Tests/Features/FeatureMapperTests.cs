@@ -406,6 +406,35 @@ public class FeatureMapperTests
     }
 
     [Fact]
+    public void EdgeCutFlagPropagatesFromTheClippedPartToEveryMappedFeature()
+    {
+        var roadRules = new List<FeatureMappingRule>
+        {
+            new("vectors", ManifestFeatureTarget.Road, ManifestFeatureGeometry.Line),
+        };
+        var regionRules = new List<FeatureMappingRule>
+        {
+            new("vectors", ManifestFeatureTarget.Water, ManifestFeatureGeometry.Polygon),
+        };
+        var sampler = FeatureMappingTestSupport.ConstantSampler(7d);
+
+        // The default-constructed part is uncut; the cut copy differs only in its flag.
+        var cutRoad = FeatureMappingTestSupport.LinePart([(10d, 10d), (200d, 10d)], featureId: "road-cut") with { EdgeCut = true };
+        var uncutRoad = FeatureMappingTestSupport.LinePart([(10d, 10d), (200d, 10d)], featureId: "road-uncut");
+        var cutRoadResults = FeatureMapper.Map([cutRoad], roadRules, sampler, new GeoDiagnosticBag());
+        var uncutRoadResults = FeatureMapper.Map([uncutRoad], roadRules, sampler, new GeoDiagnosticBag());
+        Assert.True(Assert.Single(cutRoadResults).EdgeCut);
+        Assert.False(Assert.Single(uncutRoadResults).EdgeCut);
+
+        var cutRegion = FeatureMappingTestSupport.PolygonPart(100d, 100d, 900d, 900d, featureId: "water-cut") with { EdgeCut = true };
+        var uncutRegion = FeatureMappingTestSupport.PolygonPart(100d, 100d, 900d, 900d, featureId: "water-uncut");
+        var cutRegionResults = FeatureMapper.Map([cutRegion], regionRules, sampler, new GeoDiagnosticBag());
+        var uncutRegionResults = FeatureMapper.Map([uncutRegion], regionRules, sampler, new GeoDiagnosticBag());
+        Assert.True(Assert.Single(cutRegionResults).EdgeCut);
+        Assert.False(Assert.Single(uncutRegionResults).EdgeCut);
+    }
+
+    [Fact]
     public void OutputIsAReadOnlyViewOverCopiedAttributes()
     {
         var attributes = new Dictionary<string, string> { ["name"] = "hill" };

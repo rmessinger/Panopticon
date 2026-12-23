@@ -60,12 +60,17 @@ public static class GeneratedBuildingBuilder
         bool structures = true)
     {
         var conflicts = new List<GeneratedMapPackageNotice>();
-        var parts = CollectParts(features, conflicts);
+        var collectedParts = CollectParts(features, conflicts);
 
         if (conflicts.Count > 0)
         {
             return (null, [], conflicts, null);
         }
+
+        // Omitted buildings leave before grouping so their heights never feed the height medians.
+        var omissions = new List<GeneratedMapPackageNotice>();
+        var parts = WithoutEdgeCutBuildings(collectedParts, omissions);
+        var omittedPartCount = collectedParts.Count - parts.Count;
 
         var buildings = GroupPartsIntoBuildings(parts, conflicts);
 
@@ -74,7 +79,7 @@ public static class GeneratedBuildingBuilder
             return (null, [], conflicts, null);
         }
 
-        if (buildings.Count == 0)
+        if (buildings.Count == 0 && omissions.Count == 0)
         {
             return (null, [], conflicts, null);
         }
@@ -246,11 +251,19 @@ public static class GeneratedBuildingBuilder
 
         var layerBuildings = pendingBuildings.Select(pending => ToGeneratedBuilding(pending, segmentBases)).ToArray();
 
+        var omittedClause = omissions.Count > 0
+            ? $"; omitted: {omissions.Count} edge-cut building(s) from {omittedPartCount} source parts"
+            : string.Empty;
         var summary = string.Create(
             CultureInfo.InvariantCulture,
-            $"Generated {layerBuildings.Length} buildings from {parts.Count} source parts ({sourceHeights} source heights, {usageFallbacks} usage-median fallbacks, {globalFallbacks} global-median fallbacks; roofs: {gabledCount} gabled, {flatCount} flat; triangles: {triangleCount}; mesh chunks: {meshChunks.Count}).");
+            $"Generated {layerBuildings.Length} buildings from {parts.Count} source parts ({sourceHeights} source heights, {usageFallbacks} usage-median fallbacks, {globalFallbacks} global-median fallbacks; roofs: {gabledCount} gabled, {flatCount} flat; triangles: {triangleCount}; mesh chunks: {meshChunks.Count}{omittedClause}).");
 
-        return (new BuildingLayerSet(layerBuildings, meshChunks), [new GeneratedMapPackageNotice(GeneratedMapPackageDiagnosticCodes.BuildingGenerated, summary)], conflicts, kitTotals?.Summary());
+        var diagnostics = new List<GeneratedMapPackageNotice> { new(GeneratedMapPackageDiagnosticCodes.BuildingGenerated, summary) };
+        diagnostics.AddRange(omissions);
+
+        var layer = layerBuildings.Length == 0 ? null : new BuildingLayerSet(layerBuildings, meshChunks);
+
+        return (layer, diagnostics, conflicts, kitTotals?.Summary());
     }
 
     private static PendingPart AppendPartRuns(
@@ -539,10 +552,55 @@ public static class GeneratedBuildingBuilder
                 continue;
             }
 
-            parts.Add(stableId, new BuildingPartSource(stableId, feature.SourceId, feature.FeatureId, feature.Attributes, feature.Geometry, geometryText));
+            parts.Add(stableId, new BuildingPartSource(stableId, feature.SourceId, feature.FeatureId, feature.Attributes, feature.Geometry, geometryText, feature.EdgeCut));
         }
 
         return parts.Values.ToList();
+    }
+
+    /// <summary>
+    /// Omits every building with an edge-cut part as a whole, one notice per omitted building in
+    /// (SourceId, FeatureId) order. Returns the kept parts in their input order.
+    /// </summary>
+    private static List<BuildingPartSource> WithoutEdgeCutBuildings(List<BuildingPartSource> parts, List<GeneratedMapPackageNotice> omissions)
+    {
+        var groups = new Dictionary<(string SourceId, string FeatureId), List<BuildingPartSource>>();
+
+        foreach (var part in parts)
+        {
+            var key = (part.SourceId, part.FeatureId);
+            if (!groups.TryGetValue(key, out var group))
+            {
+                group = [];
+                groups.Add(key, group);
+            }
+
+            group.Add(part);
+        }
+
+        var omittedKeys = new HashSet<(string SourceId, string FeatureId)>();
+        var orderedKeys = groups.Keys
+            .OrderBy(key => key.SourceId, StringComparer.Ordinal)
+            .ThenBy(key => key.FeatureId, StringComparer.Ordinal);
+
+        foreach (var key in orderedKeys)
+        {
+            var group = groups[key];
+            var cutCount = group.Count(part => part.EdgeCut);
+            if (cutCount == 0)
+            {
+                continue;
+            }
+
+            omittedKeys.Add(key);
+            var stableIds = group.Select(part => part.StableId).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+            omissions.Add(new GeneratedMapPackageNotice(
+                GeneratedMapPackageDiagnosticCodes.BuildingEdgeCutOmitted,
+                $"Omitted building '{key.SourceId}/{key.FeatureId}': {cutCount.ToString(CultureInfo.InvariantCulture)} of {group.Count.ToString(CultureInfo.InvariantCulture)} part(s) cross the map edge; structures cut by the map edge are not drawn.",
+                stableIds));
+        }
+
+        return parts.Where(part => !omittedKeys.Contains((part.SourceId, part.FeatureId))).ToList();
     }
 
     private static bool IsBuildingCandidate(GeneratedFeature feature) =>
@@ -1972,7 +2030,8 @@ public static class GeneratedBuildingBuilder
         string FeatureId,
         IReadOnlyDictionary<string, string> Attributes,
         GeoGeometry Geometry,
-        string GeometryText);
+        string GeometryText,
+        bool EdgeCut);
 
     private sealed class BuildingSource(string sourceId, string featureId, IReadOnlyDictionary<string, string> attributes)
     {

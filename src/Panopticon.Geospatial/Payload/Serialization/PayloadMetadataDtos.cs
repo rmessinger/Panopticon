@@ -69,7 +69,8 @@ internal sealed record PayloadFeatureDto(
     string? ObjectDefinition = null,
     double? OrientationDegrees = null,
     bool? Passable = null,
-    bool? Buildable = null);
+    bool? Buildable = null,
+    bool? EdgeCut = null);
 
 internal sealed record PayloadFeaturesDto(
     List<PayloadAttributeTableDto>? AttributeTables = null,

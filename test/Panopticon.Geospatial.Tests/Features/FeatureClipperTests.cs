@@ -651,6 +651,110 @@ public class FeatureClipperTests
         Assert.Contains("maxCoordinateCount", diagnostic.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void PolygonStraddlingTheCorner_IsMarkedEdgeCut()
+    {
+        var results = ClipFeatures(
+            Polygon(Ring((-640d, -640d), (640d, -640d), (640d, 640d), (-640d, 640d))));
+
+        Assert.True(Assert.Single(results).EdgeCut);
+    }
+
+    [Fact]
+    public void PolygonTouchingTheEdgeFromInside_IsNotEdgeCut()
+    {
+        var westSide = ClipFeatures(Polygon(Ring((0d, 100d), (640d, 100d), (640d, 700d), (0d, 700d))));
+        var southSide = ClipFeatures(Polygon(Ring((100d, 0d), (700d, 0d), (700d, 10d), (100d, 10d))));
+
+        Assert.False(Assert.Single(westSide).EdgeCut);
+        Assert.False(Assert.Single(southSide).EdgeCut);
+    }
+
+    [Fact]
+    public void PolygonInside_IsNotEdgeCut()
+    {
+        var results = ClipFeatures(Polygon(Ring((100d, 100d), (600d, 100d), (600d, 600d), (100d, 600d))));
+
+        Assert.False(Assert.Single(results).EdgeCut);
+    }
+
+    [Fact]
+    public void LineCrossingTheEdge_MarksEveryPartEdgeCut()
+    {
+        var crossing = ClipFeatures(Line((-1280d, 640d, null), (1280d, 640d, null)));
+        Assert.True(Assert.Single(crossing).EdgeCut);
+
+        // Leaves through the east edge and re-enters, so the one child line yields two parts.
+        var reentering = ClipFeatures(
+            Line(
+                (100d, 100d, null),
+                (1380d, 100d, null),
+                (1380d, 1500d, null),
+                (100d, 1536d, null),
+                (100d, 512d, null),
+                (300d, 512d, null)));
+
+        Assert.Equal(2, reentering.Count);
+        Assert.All(reentering, part => Assert.True(part.EdgeCut));
+    }
+
+    [Fact]
+    public void LineEndingOnTheEdge_IsNotEdgeCut()
+    {
+        var diagonal = ClipFeatures(Line((0d, 0d, null), (1280d, 1280d, null)));
+        var alongEdge = ClipFeatures(Line((100d, 100d, null), (1280d, 100d, null)));
+
+        Assert.False(Assert.Single(diagonal).EdgeCut);
+        Assert.False(Assert.Single(alongEdge).EdgeCut);
+    }
+
+    [Fact]
+    public void LineWithAnOutsideStub_IsEdgeCut()
+    {
+        var results = ClipFeatures(Line((-100d, 640d, null), (0d, 640d, null), (640d, 640d, null)));
+
+        var part = Assert.Single(results);
+        var line = Assert.IsType<GeoLineString>(part.Geometry);
+        Assert.Equal(2, line.Positions.Count);
+        Assert.Equal(0d, line.Positions[0].Coordinate.X);
+        Assert.Equal(640d, line.Positions[0].Coordinate.Y);
+        Assert.Equal(640d, line.Positions[1].Coordinate.X);
+        Assert.Equal(640d, line.Positions[1].Coordinate.Y);
+        Assert.True(part.EdgeCut);
+    }
+
+    [Fact]
+    public void MultiPolygonWithOnePieceCrossing_KeepsPerPieceFlags()
+    {
+        var results = ClipFeatures(
+            new GeoMultiGeometry(
+            [
+                Polygon(Ring((100d, 100d), (300d, 100d), (300d, 300d), (100d, 300d))),
+                Polygon(Ring((-100d, 400d), (200d, 400d), (200d, 600d), (-100d, 600d))),
+            ]));
+
+        Assert.Equal(2, results.Count);
+        var crossing = Assert.Single(results, part => ReachesWestEdge(part));
+        var inside = Assert.Single(results, part => !ReachesWestEdge(part));
+        Assert.True(crossing.EdgeCut);
+        Assert.False(inside.EdgeCut);
+    }
+
+    [Fact]
+    public void PointOnTheBoundary_IsNotEdgeCut()
+    {
+        var west = ClipFeatures(Point(0d, 640d));
+        var east = ClipFeatures(Point(1280d, 640d));
+
+        Assert.False(Assert.Single(west).EdgeCut);
+        Assert.False(Assert.Single(east).EdgeCut);
+    }
+
+    private static bool ReachesWestEdge(LocalFeature part)
+    {
+        return ((GeoPolygon)part.Geometry).OuterRing.Positions.Any(position => position.Coordinate.X == 0d);
+    }
+
     private static IReadOnlyList<LocalFeature> ClipFeatures(
         GeoGeometry geometry,
         GeoDiagnosticBag? diagnostics = null,

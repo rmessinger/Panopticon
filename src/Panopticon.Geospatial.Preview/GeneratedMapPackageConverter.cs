@@ -1231,7 +1231,8 @@ public static class GeneratedMapPackageConverter
                 feature.ObjectPlacement,
                 feature.Passable,
                 feature.Buildable,
-                feature.Coverage));
+                feature.Coverage,
+                feature.EdgeCut));
         }
 
         return shifted;
@@ -1328,8 +1329,10 @@ public static class GeneratedMapPackageConverter
 
         foreach (var feature in features)
         {
+            // An edge-cut line is omitted from the bridge pass, so it gets no landing ramp either.
             if (MatchBridgeRule(rules, feature) is not { } rule
                 || UsesRuntimePathPlan(rule)
+                || feature.EdgeCut
                 || feature.Geometry is not GeoLineString line
                 || line.Positions.Count != 2)
             {
@@ -1463,6 +1466,7 @@ public static class GeneratedMapPackageConverter
         var pathPlanPairs = 0;
         var skipped = new List<(string StableId, string Text)>();
         var duplicates = new List<string>();
+        var omitted = new List<string>();
         // Default tuple equality is ordinal per string member: exactly the identity
         // comparison this dedupe needs.
         var seen = new HashSet<(string SourceId, string StableId)>();
@@ -1493,6 +1497,13 @@ public static class GeneratedMapPackageConverter
             if (line.Positions.Count != 2)
             {
                 skipped.Add((StableIdOf(feature), $"{StableIdOf(feature)} ({line.Positions.Count}-point line)"));
+                continue;
+            }
+
+            // A span that crosses the map edge is omitted whole, not clipped into a shorter bridge.
+            if (feature.EdgeCut)
+            {
+                omitted.Add(StableIdOf(feature));
                 continue;
             }
 
@@ -1561,11 +1572,14 @@ public static class GeneratedMapPackageConverter
             pairs++;
         }
 
-        if (pairs > 0)
+        if (pairs > 0 || omitted.Count > 0)
         {
+            var omittedClause = omitted.Count > 0
+                ? $"; omitted {omitted.Count.ToString(CultureInfo.InvariantCulture)} edge-cut bridge line(s)"
+                : string.Empty;
             diagnostics.Add(new GeneratedMapPackageNotice(
                 GeneratedMapPackageDiagnosticCodes.BridgePairsEmitted,
-                $"Emitted {pairs} bridge pair(s) ({pairs * 2} placed objects) from the bridge rules."));
+                $"Emitted {pairs} bridge pair(s) ({pairs * 2} placed objects) from the bridge rules{omittedClause}."));
         }
 
         if (pathPlanPairs > 0)
@@ -1592,6 +1606,14 @@ public static class GeneratedMapPackageConverter
                 GeneratedMapPackageDiagnosticCodes.BridgeDuplicatesIgnored,
                 $"Ignored {duplicates.Count} duplicate bridge emission(s) for source parts already bridged: {string.Join(", ", distinctDuplicates)}.",
                 distinctDuplicates));
+        }
+
+        foreach (var stableId in omitted)
+        {
+            diagnostics.Add(new GeneratedMapPackageNotice(
+                GeneratedMapPackageDiagnosticCodes.BridgeEdgeCutOmitted,
+                $"Omitted bridge '{stableId}': its source line crosses the map edge; structures cut by the map edge are not drawn.",
+                [stableId]));
         }
 
         return true;

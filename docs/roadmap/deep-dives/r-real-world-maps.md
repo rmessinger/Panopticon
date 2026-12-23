@@ -414,8 +414,10 @@ global manifest order across features. Material rules are evaluated independentl
 generator. A feature with no authoring or region match remains an annotation.
 
 Generated points sample terrain Z after terrain creation. Lines and polygons are clipped to the
-selected extent before rasterization. Stable source IDs and attributes remain attached to
-generated authoring records for diagnostics.
+selected extent before rasterization. Clipping records an edge-cut flag on each part whose source
+geometry crosses the map rectangle; a part that only touches the boundary is not cut. The flag
+travels in the payload and is written only when set. Stable source IDs and attributes remain
+attached to generated authoring records for diagnostics.
 
 Generation order: terrain, clipped and mapped features, then materials and masks. Water sets both
 mask bits; subsequent passability and buildability rules change only their respective bit.
@@ -452,6 +454,11 @@ positions from the line and Z from the quantized terrain heights; the engine ren
 bridge model between the endpoints. Polyline, multi-segment, and non-line features are
 skipped with a diagnostic; zero-length lines fail the conversion. Placement is visual only:
 the engine traversal layers are stubbed, so bridges carry no passability or pathfinding.
+
+Structures cut by the map edge are omitted rather than clipped. A building is omitted when any of its
+parts is edge cut, and a bridge span when its line is edge cut. Each omission is reported (GEO-PKG-046,
+GEO-PKG-047) and counted in the building summary and the bridge notice. Terrain, water, roads,
+sidewalks, paved overlays, and material layers keep clipping.
 
 #### 5.4.1 Candidate content sources
 
