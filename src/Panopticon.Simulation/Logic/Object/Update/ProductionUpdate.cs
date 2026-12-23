@@ -56,6 +56,13 @@ public sealed class ProductionUpdate : UpdateModule
         // _currentDoorState = DoorState.WaitingOpen;
     }
 
+    // With an empty queue, a Closed door and no ActivelyConstructing bit, Update() only re-clears an already-clear bit.
+    internal override bool IsPureIdleNoOp =>
+        GetType() == typeof(ProductionUpdate)
+        && _productionQueue.Count == 0
+        && GetDoorStatus().DoorState == DoorState.Closed
+        && !GameObject.ModelConditionFlags.Get(ModelConditionFlag.ActivelyConstructing);
+
     public override UpdateSleepTime Update()
     {
         var (currentDoorState, doorStateEndFrame) = GetDoorStatus();

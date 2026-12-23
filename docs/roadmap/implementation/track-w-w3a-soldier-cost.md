@@ -140,3 +140,236 @@ Validation commands:
 CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" dotnet test test/Panopticon.Simulation.Tests/Panopticon.Simulation.Tests.csproj --configuration Release --filter Category!=Interactive
 dotnet src/Panopticon.Benchmarks.Simulation/bin/Release/net10.0/Panopticon.Benchmarks.Simulation.dll --soldier-cost --count 40000 --measured-frames 30 --json soldier-cost-40000.json
 ```
+
+## OP #1232 results
+
+Target: 40,000 soldiers, Release mean below 100 ms per logic frame. Status: not met at `05dc4430d`.
+Measured with the Method conditions (seed 1, 5 warm-up frames, 30 measured frames).
+Raw JSON and logs: `~/log/wp1232`.
+
+Final build `05dc4430d`, 40,000 soldiers, three repeats:
+
+| Run | Mean ms | Median ms | Max frame ms |
+|---|---|---|---|
+| r1 | 177.8005967 | 153.7463 | 840.2061 |
+| r2 | 173.3398733 | 149.5661 | 835.9077 |
+| r3 | 166.4681100 | 143.4502 | 802.9555 |
+| Repeat mean | 172.5361933 | | |
+| Mean of medians | | 148.9208667 | |
+
+Peak RSS 7.77 GiB. Allocation 0.5636 MB per frame (0.5375 MiB). Measured GC per run: 1 gen0, 1 gen1, 0 gen2.
+
+Final build, 10,000 soldiers, three repeats: mean 39.6130011 ms, mean of medians 37.2577167 ms.
+
+Projection (extrapolated, not measured): 172.5361933 ms x 6.48 million frames = 12.94 days per seed.
+This is below the 14-day budget (186.67 ms per frame) and above the 100 ms target. No 160,000-soldier run was made for OP #1232.
+
+### Per-pass comparison
+
+Repeat mean and mean of medians, in ms. Each row adds one pass to the row above. The 40k defect baseline is the three-repeat set `defects-40000-r1..r3`.
+
+| Build | Commit | 10k mean | 10k mean of medians | 40k mean | 40k mean of medians |
+|---|---|---|---|---|---|
+| Defect baseline | 6846eddde | 42.4955878 | 37.5694333 | 194.0494044 | 170.3621833 |
+| Quadtree | 3334ee018 | 41.5852544 | 37.9702167 | 184.6288878 | 162.0433500 |
+| Weapon | 5761409e8 | 41.5626844 | 36.6528667 | 196.3479700 | 170.0796500 |
+| Helpers | 9822c423c | 40.0283278 | 36.0366667 | 186.0441444 | 159.6344000 |
+| Infantry elision | 05dc4430d | 39.6130011 | 37.2577167 | 172.5361933 | 148.9208667 |
+
+The intermediate runs overlapped background hash and test work and are non-monotonic. The 40k weapon row is above the defect baseline. No clean per-pass delta is claimed. Only the final three-repeat comparison is the acceptance measurement.
+
+The single preliminary 40k defect baseline run (`defects-40000-prelim`) measured 183.118 ms mean and 159.089 ms median.
+
+### State-hash gates
+
+Probe: seed 7, 10,000 soldiers, 300 measured frames, attack-move at frame 150. Canonical comparison excludes `skirmishSettings`.
+
+| Step | Lines | Canonical differences | Raw differences |
+|---|---|---|---|
+| True baseline `b9ad1e6d5` to defect fix `6846eddde` | 300/300 | 0 | 291 (`skirmishSettings` only) |
+| Defect fix to quadtree `3334ee018` | 300/300 | 0 | 0 |
+| Quadtree to weapon `5761409e8` | 300/300 | 0 | 0 |
+| Weapon to helpers `9822c423c` | 300/300 | 0 | 0 |
+| Helpers to infantry `05dc4430d` | 300/300 | 0 | 0 |
+
+The true baseline has two `skirmishSettings` digests (9 frames, then 291 frames). Builds from `6846eddde` onward have one digest across all 300 frames. The probe still excludes `skirmishSettings` from canonical comparison for compatibility. It can be included now that OP #1230 is fixed on this branch.
+
+### Defect evidence
+
+- OP #1228, `79ecb8266`: stale quadtree entries. The regression test failed before the fix with 2 entries per object and passes with 1. Probe entries and objects at 40k: 40,553 and 40,553. At 10k: 10,553 and 10,553. The true baseline at 10k had 21,086 entries for 10,553 objects.
+- OP #1229, `bc7b7523d`: order-dependent rule-based AI selection. Six exact-order regressions failed before the fix and pass after it, with `Player.Id` and `ObjectId` order canonicalized.
+- OP #1230, `6846eddde`: enum read past storage in checkpoint writes, fixed with width-aware conversion. 18 wire tests pass and 300-frame settings evidence is stable. The unit tests did not reproduce the stack residue on this JIT.
+
+### Validation
+
+- `Panopticon.Tools.ReplaySketch.Tests`, Release, `Category!=Interactive`: 540 passed, 0 failed (`final-replaysketch-tests.log`).
+- `Panopticon.Simulation.Tests`, Release, targeted infantry and scheduler tests: 26 passed, 0 failed (`review-infantry-tests.log`).
+- `Panopticon.Simulation.Tests`, combined quadtree, weapon and scheduler filter: 58 passed, 0 failed (`review-perf1-tests.log`).
+- `Panopticon.Simulation.Tests`, Release, `Category!=Interactive`, full suite: 4734 passed, 9 failed, 11 skipped (`helpers-simulation-tests-full.log`, helpers stage). All nine failing tests are listed in `test/known-failures.json`. The full-suite run for `05dc4430d` is not in the log set.
+
+### Final 40k profile
+
+Sampled CPU profile of `05dc4430d` at 40k (`infantry-profile40k.analysis.txt`). Shares are of `GameLogic.Update` inclusive time:
+
+| Component | Share |
+|---|---|
+| `GameLogic.Update` self | 58.2% |
+| `HordeUpdate.Update` | 16.8% |
+| `SleepyUpdateList.RebalanceChild` | 16.7% |
+
+The per-frame figures from the brief (about 128 ms, 37 ms and 37 ms) imply about 70 profiled frames. The analysis file does not record the frame count. These are profile-share estimates, not independent timings.
+
+### Remaining options
+
+No option below is authorized.
+
+1. Horde pass staggering or timing changes. Profile upper bound about 37 ms per frame mean at 40k. Changes behavior timing.
+2. Module sleep, merge or timing changes, or a scheduler redesign for the loop and requeue cost. Profile components about 128 ms and 37 ms per frame. These are not additive, and the saving is not guaranteed.
+
+State-identical micro-optimizations were tried and did not reach the target. A root-requeue and `Peek` cleanup (`cddd6bfbc`) was removed after back-to-back runs showed no speedup.
+
+## OP #1232 approved timing follow-up
+
+Head: `1c2e18df5`. Commits in this follow-up: `3a4ab7101` (Horde stagger), `e8e249ded` (permanent sleep),
+`9509e1487` (slow-death sleep), `b71154f2f` (reverts the Horde stagger), `5fa6d782e` (outcome report),
+`1c2e18df5` (attack-move banding). Raw JSON, logs and hash files: `~/log/wp1232`.
+
+### Final measurement at 1c2e18df5
+
+Target: 40,000 soldiers, mean below 100 ms per logic frame. Status: met. Conditions as in Method.
+
+| Scale | Repeat means (ms) | Repeat mean (ms) | Repeat SD (ms) | Mean of medians (ms) | Mean frame SD (ms) | Mean of per-run max (ms) |
+|---|---|---|---|---|---|---|
+| 40,000 | 75.977510, 76.727187, 75.110373 | 75.938357 | 0.809 | 52.617 | 121.185 | 716.923 |
+| 10,000 | 18.164953, 18.099790, 17.259093 | 17.841 | 0.505 | 12.064 | 32.295 | 188.685 |
+
+Projection (extrapolated, not measured): 75.938 ms x 6.48 million frames = 5.70 days per seed, against the
+14-day budget (186.67 ms per frame). No 160,000-soldier run was made.
+
+### Timing passes
+
+Each row adds one change to the row above, except the no-Horde row, which removes the Horde stagger from the
+slow-death build. Intermediate rows were measured with background hash and test work running and are labelled
+contended. The final row is the acceptance measurement.
+
+| Build | Commit | 40k mean (ms) | 40k mean of medians (ms) | 40k repeat SD (ms) | 40k mean of per-run max (ms) | 10k mean (ms) |
+|---|---|---|---|---|---|---|
+| Pre-timing | `05dc4430d` | 172.536 | 148.921 | 5.709 | 826.356 | 39.613 |
+| Horde stagger | `3a4ab7101` | 188.353 | 185.742 | 3.676 | 216.792 | 39.346 |
+| Permanent sleep | `e8e249ded` | 153.411 | 146.441 | 14.760 | 235.032 | 27.897 |
+| Slow-death sleep | `9509e1487` | 94.074 | 90.562 | 1.496 | 117.305 | 20.919 |
+| No-Horde comparison | `9509e1487` without stagger | 77.381 | 52.608 | 4.942 | 718.931 | 19.031 |
+| Final | `1c2e18df5` | 75.938 | 52.617 | 0.809 | 716.923 | 17.841 |
+
+The pre-timing per-run maxima are 840.206, 835.908 and 802.956 ms.
+
+### Horde stagger finding
+
+Staggering removed the largest frame spikes at 40k (mean of per-run max from 826.356 ms to 216.792 ms), but raised
+the 40k mean from 172.536 ms to 188.353 ms. Measured profiles (70 measured frames, 40k):
+
+| Profile | `HordeUpdate.Update` inclusive | Self |
+|---|---|---|
+| `infantry-profile40k` (`05dc4430d`) | 2.59 s | 1.12 s |
+| `horde-profile40k` (`3a4ab7101`) | 6.41 s | 3.06 s |
+
+Other measurements:
+
+- Allocation rose from 0.5375 MiB to 2.8129 MiB per frame. Measured GC per run rose from 1 gen0 and 1 gen1 to
+  6 gen0 and 5 gen1.
+- Matched interleaved runs, block size 31: mean 181.997 ms. Modulo comparison arm: mean 209.143 ms. The block
+  arm is about 13% lower. This supports a spatial or cache locality explanation. No hardware counters were
+  collected, so it is not proof.
+- Supplied, not measured: no query-result sharing exists between Horde passes, and total quadtree heap visits are
+  unchanged.
+- The stagger was combined with slow-death sleep. The combined build measured 94.074 ms at 40k. The same build
+  without the stagger measured 77.381 ms. `b71154f2f` reverted the stagger. The spike-removal result above is
+  kept as evidence for any future staggering design. The final build does not include it.
+
+### Acquisition A
+
+Attack-move from spawn, 10,000 soldiers, 30 measured frames. Baseline is the build before banding (`5fa6d782e`,
+inferred from build gate order; the log does not record the commit). New is `1c2e18df5`.
+
+| Metric | Baseline (ms) | New (ms) | Change |
+|---|---|---|---|
+| Mean | 1265.504 | 769.423 | -39.2% |
+| Median | 18.684 | 583.118 | median rose |
+| Max | 20557.116 | 4402.085 | -78.6% |
+
+The median rose because units that keep a target scan locally in more frames. Forced full-range scan microbenchmark
+(one search per sampled unit, 64 units): mean 1.054 ms to 0.964 ms; visited 10198 to 10199; returned 4294 to 4224.
+The microbenchmark still scans full range by design. Stationary 40k with the same build measures 75.938 ms.
+
+Supplied rule, not in JSON: an attack-move command near scan runs immediately on the normal command update. Near
+scans repeat every 10 frames. The full weapon-range scan runs at `frame % 60 == ObjectId % 60`, so each unit waits
+0 to 59 frames and then repeats every 60 frames. A full scan replaces a near scan and never runs twice in one frame.
+Equal-distance ties go to the lower ObjectId.
+
+### Divergence and outcome evidence
+
+Each build has two 300-line runs for self-determinism. Canonical comparison excludes `skirmishSettings`.
+
+| Comparison | Result |
+|---|---|
+| Horde, permanent, slow-death, baseline A and new A (each vs its own second run) | 0 raw and 0 canonical differences |
+| Horde vs permanent, permanent vs slow-death, Horde vs slow-death | First difference frame 6, `CHUNK_GameLogic`, from wake schedules; all 300 lines differ |
+| Baseline A vs new A | First difference frame 156, `CHUNK_GameLogic` and `random`; 150 of 300 lines differ |
+
+Outcome at the end of the 300 measured frames (logic frame 305), 10,000 units:
+
+- Unit set: identical across both builds.
+- Target choices: 5617 differ. 39 acquired a target, 558 lost one, 5020 retargeted.
+- Casualties 210 to 600 (+390). Survivors 9790 to 9400 (-390). Engaged survivors 9721 to 9202 (-519).
+- Each build's two runs produce identical target maps and counts.
+
+The changed acquisition timing alters downstream targeting and random draws. This is measured divergence, not a
+determinism failure.
+
+### Latency bounds
+
+Supplied, not in JSON:
+
+- Permanently empty static modules sleep `Forever`. They have zero observable latency and persist their wake. An
+  external wake runs the module, which then parks again.
+- Functional equal-key pop order changed at pop 37 (ref 62, candidate 17). No pops were lost or duplicated, and
+  same-build hashes are stable.
+- Slow-death `Initial` effects run synchronously. A parked `OnDie` wake occurs at exactly N+1 ticks, adding at most
+  one logic tick (33.3 ms at 30 Hz). Nonzero wake times show no drift. Active death remains per-frame.
+- The active slow-death save and load mismatch that predates this work remains. It is not fixed here.
+
+### Validation at 1c2e18df5
+
+| Command or log | Result |
+|---|---|
+| `Panopticon.Simulation.Tests`, Release, `Category!=Interactive` (`final2-simulation-tests.log`) | 4768 passed, 9 failed, 11 skipped |
+| Failing tests | Exactly TF-01 to TF-09 in `test/known-failures.json` |
+| `Panopticon.Tools.ReplaySketch.Tests`, Release, `Category!=Interactive` (`final2-replaysketch-tests.log`) | 540 passed, 0 failed |
+| Targeted: DistanceBanded and AIUpdate filter | 4 passed, 0 failed |
+| Targeted: PermanentIdleSleep, SlowDeathScheduling, InfantryIdleElision filter | 17 passed, 0 failed |
+| `dotnet format --verify-no-changes` on the three touched projects | Exit 0 for each |
+
+Verification of the numbers in this section:
+
+```sh
+python3 -I ~/log/wp1232/final-doc/verify-final.py
+```
+
+### Proposal B: event-driven acquisition (not implemented)
+
+No implementation is authorized here. A ticket for this work requires operator approval.
+
+Design: replace periodic acquisition scans with awareness events.
+
+- Keep the immediate near scan on an attack-move command.
+- Emit enemy-enter awareness events in stable ObjectId order.
+- Bound the reaction to the next AI tick.
+- Keep a deterministic 60-frame fallback scan.
+- Handle spawn, move, teleport, death, ownership change and range change events completely.
+- Add save and load tests.
+
+Expected gain: removes many periodic scans. Additional acquisition cost reduction estimated at 50 to 80%. Not
+measured. Attack-move mean at 10k remains 769 ms under Acquisition A.
+
+Risks: missed events and stale awareness; event-order nondeterminism; target-timing divergence; realism of the
+awareness sources; checkpoint compatibility.

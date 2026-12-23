@@ -9,6 +9,13 @@ public abstract class UpdateModule : BehaviorModule, IUpdateModule
 
     protected virtual UpdateOrder UpdateOrder => UpdateOrder.Order2;
 
+    // True only for modules whose Update() is a pure no-op returning UpdateSleepTime.None.
+    // GameLogic keeps such modules in the heap but skips their Update() and disabled check.
+    internal virtual bool IsPureIdleNoOp => false;
+
+    // Wake delay applied after a pure no-op pass. Only consulted when IsPureIdleNoOp is true.
+    internal virtual UpdateSleepTime IdleWakeDelay => UpdateSleepTime.None;
+
     UpdateOrder IUpdateModule.UpdatePhase => UpdateOrder;
 
     // These properties are used for sleepy update stuff in GameLogic.

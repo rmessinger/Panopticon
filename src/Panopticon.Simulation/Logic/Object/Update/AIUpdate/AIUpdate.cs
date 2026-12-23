@@ -39,6 +39,12 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
     private Vector3? _targetDirection;
     private bool _ignoreWeaponTargetForMovement;
     internal const uint AttackMoveSearchIntervalFrames = 10;
+
+    /// <summary>Full weapon-range scans occur on frames congruent to the ObjectId phase modulo this interval.</summary>
+    internal const uint AttackMoveFarIntervalFrames = 60;
+
+    /// <summary>Radius of the repeat scans between full-range opportunities.</summary>
+    internal const float AttackMoveNearRange = 300f;
     private readonly Predicate<GameObject> _attackMoveCandidateFilter;
     private uint _nextAttackMoveSearchFrame;
 
@@ -382,19 +388,43 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         _nextAttackMoveSearchFrame = frame + AttackMoveSearchIntervalFrames
             - (frame + AttackMoveSearchIntervalFrames - phase) % AttackMoveSearchIntervalFrames;
 
-        GameObject nearest = null;
-        var nearestDistance = float.MaxValue;
-        var enemies = GameObject.Owner?.Enemies;
-        if (enemies == null)
+        if (GameObject.Owner?.Enemies == null)
         {
             return;
         }
 
+        // Full-range phases are a subset of the 10-frame phase because 60 is a multiple of 10. A full
+        // scan therefore replaces the near scan due on that frame and never adds a second query.
+        var fullRange = frame % AttackMoveFarIntervalFrames == GameObject.Id.Index % AttackMoveFarIntervalFrames;
+        var searchRange = fullRange
+            ? weapon.Template.AttackRange
+            : MathF.Min(AttackMoveNearRange, weapon.Template.AttackRange);
+        SearchAttackMoveTarget(weapon, searchRange);
+    }
+
+    /// <summary>
+    /// Targets the nearest enemy within <paramref name="searchRange"/> that the weapon can hit. Equal distances
+    /// resolve to the lower ObjectId so quadtree enumeration order cannot choose the target.
+    /// </summary>
+    private void SearchAttackMoveTarget(Weapon weapon, float searchRange)
+    {
+        GameObject nearest = null;
+        var nearestDistance = float.MaxValue;
         var translation = GameObject.Translation;
-        foreach (var candidate in GameEngine.Quadtree.FindNearby(GameObject, GameObject.Transform, weapon.Template.AttackRange, _attackMoveCandidateFilter))
+        foreach (var candidate in GameEngine.Quadtree.FindNearby(GameObject, GameObject.Transform, searchRange, _attackMoveCandidateFilter))
         {
             var distance = Vector3.DistanceSquared(translation, candidate.Translation);
-            if (distance < nearestDistance && weapon.IsObjectInRange(candidate))
+            if (distance > nearestDistance)
+            {
+                continue;
+            }
+
+            if (nearest != null && distance == nearestDistance && candidate.Id.Index > nearest.Id.Index)
+            {
+                continue;
+            }
+
+            if (weapon.IsObjectInRange(candidate))
             {
                 nearest = candidate;
                 nearestDistance = distance;

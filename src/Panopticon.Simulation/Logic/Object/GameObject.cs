@@ -778,13 +778,17 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
     public void UpdateColliders()
     {
+        // The quadtree locates entries by their current bounds, so the entry must be removed before
+        // the colliders move. Re-inserting afterwards indexes the new bounds.
+        _gameEngine.Quadtree.Remove(this);
+
         RoughCollider.Update(Transform);
         foreach (var collider in Colliders)
         {
             collider.Update(Transform);
         }
 
-        _gameEngine.Quadtree.Update(this);
+        _gameEngine.Quadtree.Insert(this);
     }
 
     internal void LogicTick(in TimeInterval time)
@@ -801,18 +805,14 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
             _objectMoved = false;
         }
 
-        if (ModelConditionFlags.Get(ModelConditionFlag.Attacking)
-            || ActiveWeaponSet.Weapons.Any(w => w?.CurrentTarget != null))
+        if (ModelConditionFlags.Get(ModelConditionFlag.Attacking) || ActiveWeaponSet.HasAnyWeaponTarget())
         {
             // Every filled slot ticks, not just the current one: each weapon runs its own state
             // machine, so a secondary weapon holding a target (e.g. the Humvee's TOW) fires
             // independently of whichever slot is current. The Attacking flag alone is not the
             // gate: a turret AI managing the primary weapon clears it while scanning, which
             // would starve other slots that do hold targets.
-            foreach (var weapon in ActiveWeaponSet.Weapons)
-            {
-                weapon?.LogicTick();
-            }
+            ActiveWeaponSet.LogicTickFilledSlots();
         }
 
         if (ModelConditionFlags.Get(ModelConditionFlag.Sold))
