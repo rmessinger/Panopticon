@@ -123,7 +123,8 @@ partial class ModelMesh
             textureMaterializer.GetTexture(
                 binding.ImageSource,
                 generateMipmaps: binding.Sampler.MipFilter != ImportedFilterMode.Nearest,
-                srgbColour: linearColourSpace && isColour),
+                srgbColour: linearColourSpace && isColour,
+                channelRemap: binding.ChannelRemap),
             textureMaterializer.GetSampler(binding.Sampler));
     }
 

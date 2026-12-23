@@ -48,8 +48,10 @@ C12 rejects or defers:
 
 - `.rigid_model` (`0x12345678` signature), `.animatable_rigid_model`, and
   `.rigid_model_animation` families: deferred, explicit failure with path;
-- `VMPF` versions 0 and 2 (12 files) and `VRNT` version 0 (268 files): explicit failure until a
-  sample is decoded;
+- `VMPF` versions 0 and 2 (12 files) are not rejected: version 2 holds the horse body proof part,
+  and versions 0, 2, and 3 share the header, part, and vertex layouts (section 4 gives the trailer
+  differences);
+- `VRNT` version 0 (268 files): explicit failure until a sample is decoded;
 - the 53 `.anim` files that start with a frame rate instead of a version word;
 - terrain, vegetation (`.tree_mesh`, `.tree_list`), audio (`.bnk`), and Bink movies;
 - rider and mount pairing on one clip clock, which C9d designs; C12c stops at independent rider
@@ -99,35 +101,550 @@ data back to back, and compression is per entry.
 
 ## 3. RMV2 models
 
-| Version | Files | Example |
+Measured 2026-12-21 by `census_rmv2.py` with the scratch walker `rmv2p.py` over all 3,317
+`.rigid_model_v2` entries in the 15 packs. Every file walks to exactly its end of file, every
+index block ends at its section end, and every index count is a multiple of 3.
+
+| Version | Files | `data`, `models`, `terrain` | Other packs | Example |
+|---|---|---|---|---|
+| 0 | 65 | 62 | 3 (`bp_orig`) | `rigidmodels\buildings\castle_01_gate\castle_01_gate_piece09_destruct01_gate_closed.rigid_model_v2` |
+| 1 | 562 | 561 | 1 (`models2`) | `rigidmodels\buildings\castle_02_keep_01\castle_02_keep_01_piece19_destruct01.rigid_model_v2` |
+| 2 | 2,690 | 2,689 | 1 (`data_fots`) | `rigidmodels\artillery\armstrong_gun\armstrong_gun.rigid_model_v2` |
+
+Paths are unique across packs. The earlier counts (62, 561, 2,688) omitted the three
+uncatalogued packs, and the version 2 count was one short within the catalogued packs.
+
+File header: 12 bytes, `RMV2`, u32 version, u32 LOD count. LOD count histogram: version 0 has
+1 LOD in 60 files and 3 in 5; version 1 has 0 in 3, 1 in 336, 2 in 26, 3 in 196, 4 in 1;
+version 2 has 0 in 19, 1 in 711, 2 in 257, 3 in 1,385, 4 in 149, 5 in 169.
+
+LOD table: 20 bytes per LOD in all three versions.
+
+| Offset | Type | Field |
 |---|---|---|
-| 0 | 62 | `rigidmodels\buildings\castle_01_gate\castle_01_gate_piece09_destruct01_gate_closed.rigid_model_v2` |
-| 1 | 561 | `rigidmodels\buildings\1meterblock\1meterblock_piece01_destruct01.rigid_model_v2` |
-| 2 | 2,688 | `rigidmodels\artillery\armstrong_gun\armstrong_gun.rigid_model_v2` |
+| 0 | u32 | mesh count |
+| 4 | u32 | total vertex bytes (sum of mesh vertex blocks) |
+| 8 | u32 | total index bytes |
+| 12 | u32 | first mesh offset, absolute |
+| 16 | f32 | LOD distance (Armstrong gun: 100, 400, 1000) |
 
-- Header: `RMV2`, u32 version, u32 LOD count (0-5, usually 1 or 3), then per-LOD records; strings
-  are UTF-16 (mesh names, texture directories, skeleton names such as `armstrong_gun.anim`).
-- The layout differs from the C9 version 7 and 8 header, so no C9 reader code is shared.
-- 6 files over 3 MB were not sampled.
+Versions 1 and 2 only: after the LOD table comes a u32 (0 in all 3,252 files) and a 512-byte
+UTF-16LE skeleton name (`armstrong_gun.anim`). LOD 0 first mesh offset equals
+12 + 20 x lodCount + 516 in all 3,230 files with LODs. Files with zero LODs end at byte 528.
 
-Mesh headers, vertex formats, and strides are not decoded yet; C12b's first card records them.
+Version 0: no u32 and no name. LOD 0 first mesh offset equals 12 + 20 x lodCount (castle gate
+piece: 32). A 16-byte LOD record does not walk: the first offset is wrong in all 65 version 0
+files.
+
+The total vertex and index byte fields match the mesh blocks in every LOD except the 31 bow
+wave LODs (`rigidmodels\naval\*\bow_wave.rigid_model_v2`, version 1 and 2), which declare 0
+bytes while their single mesh holds 2,592 vertex bytes and 216 index bytes.
+
+Mesh section: common header, material block, vertex block, index block. The next mesh starts
+at this mesh offset plus `sectionSize`.
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u16 | material id |
+| 2 | u16 | render flags (0 except 14 version 2 meshes) |
+| 4 | u32 | section size |
+| 8 | u32 | vertex offset, relative to the mesh start |
+| 12 | u32 | vertex count |
+| 16 | u32 | index offset, relative to the mesh start |
+| 20 | u32 | index count |
+| 24 | 6 x f32 | bounding box, min xyz then max xyz, model space |
+
+Material block: from offset 48 to the vertex offset.
+
+| Version | Layout |
+|---|---|
+| 0 | 64-byte model name, 512-byte texture slots, tail |
+| 1 | 64-byte model name, 512-byte texture slots, tail |
+| 2 | 64-byte shader name (`rigid_default`), 64-byte model name, 512-byte texture slots, tail |
+
+Exceptions: version 0 material 7 is one 512-byte path with no name field. Version 1 and 2
+material 14 start with a condition string (`night=on;`). Version 1 material 22 has an empty
+block. Version 2 material 22 is a 64-byte shader name only.
+
+Material tails by id (measured). Id, meshes, block bytes, texture slots, tail bytes, and what
+the tail holds:
+
+| Version | Id | Meshes | Block bytes | Slots | Tail bytes | Tail content |
+|---|---|---|---|---|---|---|
+| 0 | 0, 5 | 11 each | 748 | 1 | 172 | 124 bytes of condition text, then 12 f32 of 1.0 |
+| 0 | 9, 31 | 41, 1 | 748 | 1 | 172 | 124 zero bytes, then 12 f32 of 1.0 |
+| 0 | 10, 12 | 7, 7 | 748 | 1 | 172 | condition text, then 12 f32 of 1.0 |
+| 0 | 7 | 15 | 512 | 0 | 0 | none (one path) |
+| 1 | 4, 5, 17, 27 | 2, 2, 2, 1 | 1,088 | 2 | 0 | none |
+| 1 | 14 | 188 | 128 | 0 | 64 | zero bytes |
+| 1 | 15 | 26 | 640 | 1 | 64 | zero bytes |
+| 1 | 20 | 24 | 608 | 1 | 32 | f32 values |
+| 1 | 21 | 57 | 1,092 | 2 | 4 | i32 bone index |
+| 1 | 22 | 19 | 0 | 0 | 0 | bow wave, no block |
+| 1 | 26 | 6 | 112 | 0 | 48 | declared vertices, no block |
+| 1 | 30 | 1 | 576 | 1 | 0 | none |
+| 1 | 32, 37, 38, 40, 41 | 2,723, 380, 24, 85, 14 | 1,088 | 2 | 0 | none |
+| 1 | 39 | 6 | 1,600 | 3 | 0 | none |
+| 1 | 34, 35, 36 | 104, 1,139, 639 | 1,152 | 2 | 64 | zero bytes, no vertex block |
+| 1 | 45 | 110 | 1,036 | 1 | 460 | Lantern light text, no vertex block |
+| 1 | 54 | 56 | 1,100 | 2 | 12 | three f32 |
+| 2 | 3, 8 | 189, 436 | 576 | 0 | 448 | vertex blocks, grass and tree billboard |
+| 2 | 14 | 105 | 192 | 0 | 64 | zero bytes |
+| 2 | 15 | 104 | 704 | 1 | 64 | zero bytes |
+| 2 | 21 | 1,310 | 1,156 | 2 | 4 | i32 bone index |
+| 2 | 22 | 12 | 64 | 0 | 0 | shader name only, bow wave |
+| 2 | 26 | 237 | 176 | 0 | 48 | declared vertices, no block |
+| 2 | 29, 30 | 6, 6 | 640 | 1 | 0 | none |
+| 2 | 33, 37, 38, 41, 52, 53, 58, 61 | 48, 342, 33, 94, 6, 2, 293, 22 | 1,164 | 2 | 12 | three f32 |
+| 2 | 40 | 250 | 1,152 | 2 | 0 | none |
+| 2 | 43, 44 | 970, 1,322 | 672 | 1 | 32 | f32 values |
+| 2 | 45 | 227 | 1,100 | 1 | 460 | declared vertices, no block |
+| 2 | 54 | 5,389 | 1,164 | 2 | 12 | three f32 |
+| 2 | 55, 56, 57 | 461, 1,685, 650 | 1,228 | 2 | 76 | no vertex block |
+| 2 | 59 | 5,990 | 1,668 | 3 | 4 | i32 bone index |
+| 2 | 60 | 1 | 1,300 | 2 | 148 | none |
+| 2 | 62 | 1,087 | 1,668 | 3 | 4 | i32 bone index (`-1` or other) |
+
+Material tail pivot. Version 1 id 54 and version 2 ids 33, 37, 38, 41, 52, 53, 54, 58, and 61
+carry a 12-byte tail of three f32. For these ids, the decoded positions of a mesh match the
+header box only after the tail is added to every position. Counts per id (`probe_C2.py`,
+`out/probe_C2.txt`, 2026-12-21). Exact and inside are defined in the stride section.
+
+| Version | Id | Meshes | Exact without tail | Exact only with tail | Exact with tail | Inside with tail | Outside without tail | Tail nonzero |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 54 | 56 | 0 | 17 | 17 | 39 | 56 | 56 |
+| 2 | 33 | 48 | 2 | 19 | 21 | 27 | 46 | 46 |
+| 2 | 37 | 342 | 0 | 342 | 342 | 0 | 342 | 342 |
+| 2 | 38 | 33 | 0 | 30 | 30 | 3 | 32 | 33 |
+| 2 | 41 | 94 | 0 | 91 | 91 | 3 | 94 | 94 |
+| 2 | 52 | 6 | 0 | 6 | 6 | 0 | 6 | 6 |
+| 2 | 53 | 2 | 0 | 2 | 2 | 0 | 2 | 2 |
+| 2 | 54 | 5,389 | 33 | 3,325 | 3,358 | 2,031 | 5,190 | 5,364 |
+| 2 | 58 | 293 | 55 | 238 | 293 | 0 | 238 | 292 |
+| 2 | 61 | 22 | 18 | 4 | 22 | 0 | 4 | 22 |
+
+Rule: the 12-byte tail is a pivot. Its value is added to every decoded position of the mesh
+before the box test. Every listed id with a nonzero tail matches its header box with the tail
+added. The box test does not check individual vertices. Of the 6,011 stride 32 meshes that are
+outside without the tail, 6,010 belong to the ids above (`round2.py`, `out/round2_a.txt`).
+
+Condition text. The condition string is the tail (version 0: first 124 bytes of the 172-byte
+tail; versions 1 and 2: the 64-byte tail), decoded as UTF-16LE up to the first NUL
+(`round2b.py`, `out/round2b.txt`).
+
+| Version | Id | Meshes | Condition string |
+|---|---|---|---|
+| 0 | 0 | 11 | `burning=off;` |
+| 0 | 5 | 11 | `rain=off;burning=on` |
+| 0 | 10 | 7 | `dry=off;rain=off;snow=off;` |
+| 0 | 12 | 4 | `dry=off;rain=on;snow=off;` |
+| 0 | 12 | 3 | empty |
+| 1 | 14 | 188 | empty |
+| 2 | 14 | 105 | empty |
+
+Materials 0 and 5 of the castle gate piece (version 0, `rigidmodels\buildings\castle_01_gate\castle_01_gate_piece09`)
+share vertex blocks, index blocks, bounding boxes, and texture slots. Id 0 has 11 meshes, all
+`burning=off;`. Id 5 has 11 meshes, all `rain=off;burning=on`. Neither string is unconditional,
+so id 5 is a condition, not the always case. Id 0 is conditional too. The importer rule for this
+pair is not decided here.
+
+Texture slots: slot 0 holds a texture set path with forward slashes. Empty slots are zero.
+Measured: the Armstrong gun uses slot 0 `rigidmodels/artillery/textures/armstrong_gun` on
+every mesh, slot 1 is empty. The castle gate uses `rigidmodels/buildings/textures/castle_01b`.
+Renderable textured ids (slot 0 holds a path and the mesh has vertices): version 1 ids 4, 5, 17,
+20, 21, 27, 32, 37 to 41, 54; version 2 ids 15 (3 meshes only), 21, 33, 37, 38, 40, 41, 43, 44,
+52, 53, 54, 58, 59, 60, 61, 62; version 0 ids 0, 5, 7. Ids with vertices and no path: version 1
+14, 15, 22, 30; version 2 3, 8, 14, 15, 22, 29, 30, 40. Ids with no vertex block: version 0 9,
+10, 12, 31; version 1 34, 35, 36; version 2 55, 56, 57.
+
+Vertex stride. Meshes with a vertex block, by stride. Each layout is checked by decoding the
+positions and comparing the min and max with the bounding box within half-float tolerance
+(2^-10 of the box extent, plus 0.001). Byte vectors use `b / 255 x 2 - 1` in z, y, x order;
+the literal x, y, z reading agreed with the geometric normal in 72% of triangles, the reversed
+reading in 100% (`winding2.py`, armstrong_gun barrel).
+
+Exact and inside. Tolerance per axis is 2^-10 times max(|bound|, 1), plus 0.001. Exact: the
+decoded minimum and maximum both match the header box faces within the tolerance. Inside: every
+decoded position lies within the header box expanded by the tolerance, and the box is not exact.
+Outside: neither. Where a 12-byte material tail applies, the pivot (material tail section) is added
+before the test.
+
+| Stride | Meshes | Layout by byte offset | Checks (2026-12-21) |
+|---|---|---|---|
+| 12 | 420 (version 1: 214, version 2: 206) | 0 to 7 half4 position (w scales xyz when nonzero); 8 to 11 half2 uv | 420 of 420 boxes exact |
+| 16 | 3 (version 2, id 14) | 0 to 7 half4 position; 8 to 15 not decoded | 3 of 3 boxes exact |
+| 24 | 31 (bow wave, ids 22) | 0 to 7 half4 first position; 8 to 15 half4 second position; 16 to 19 half2 uv and 20 to 23 f32, not checked | 31 of 31 boxes exact using bytes 8 to 15; first position inside box |
+| 28 | 638 | Three layouts. Grass (id 3): byte vectors at 16 and 20 are unit length in every vertex, the vector at 12 is not. Tree billboard (id 8): half3 at 8 is unit length in every vertex. Flags (ids 29, 30): half2 uv at 8, byte vectors at 12, 16, 20 | 638 of 638 boxes exact |
+| 32 | 17,079 (version 1: 3,299, version 2: 13,780) | 0 to 7 half4 position; 8 to 11 half2 uv; 12 to 15 half2 uv2; 16 normal; 20 tangent; 24 binormal; 28 colour, 4 bytes | Without pivot: 4,450 exact, 6,618 inside, 6,011 outside. With pivot on meshes that have a 12-byte tail: 8,525 exact, 8,554 inside, 0 outside. Normal unit in 99.97% of vertices, tangent 95.8%, binormal 92.4% |
+| 40 | 1,087 (version 2, id 62; all in `rigidmodels\naval`, largest depth-3 folders `nihon_maru` 120, `o_ataka_bune` 91, `siege_tower_bune` 75) | 0 to 7 half4 position (w = 1, constant); 8 to 15 not a position (values -12.6 to 79.4), not decoded; 16 to 19 half2, first -2.85 to 6.25, second -0.28 to 1.17 (tile range, uv candidate); 20 to 22 normal, 23 zero; 24 to 26 tangent, 27 zero; 28 to 30 binormal, 31 zero; 32 to 34 is 255 in 1,078 meshes, 35 constant in 1,059 (colour candidate); 36 to 39 zero in all meshes | 1,087 of 1,087 pass (525 exact, 562 inside). Normal unit 99.99%, tangent and binormal 98.1%. Bytes 16 to 19 are the only uv candidate: every vertex lies in [0,1] in 721 meshes only. Bytes 22, 26, 30 are the third bytes of 3-byte vectors, not floats. Two uv sets: not established |
+| 44 | 75 (version 0: 22, version 1: 53; `rigidmodels\campaignbuildings` 46, `rigidmodels\buildings` 28, `rigidmodels\skybox` 1) | 0 to 11 f32 x3 position; 12 f32 uv u, range -0.105 to 1.041, in [0,1] for 26 meshes; 16 f32 uv v, range 0 to 1, in [0,1] for all 75; 20 to 27 f32 x2 uv2, zero in all 75 meshes; 28 to 30 normal, 31 zero; 32 to 34 tangent, 35 zero; 36 to 38 binormal, 39 zero; 40 to 43 colour | 75 of 75 exact. Normal unit 100%, tangent and binormal 97.7%. No second uv set: uv2 is zero |
+| 52 | 2,331 (version 0: 15, version 1: 24, version 2: 2,292; all version 2 in `battleterrain\vegetation\climate`) | 0 to 7 half4 position (w = 1, constant); 8 to 13 half3 normal, 14 zero; 16 to 21 half3 tangent, 22 zero; 24 to 29 half3 binormal, 30 zero; 32 to 35 half2 uv, first -4.16 to 5.0, second -17.39 to 4.83 (tile range, in [0,1] for 820 and 648 meshes); 36 to 51 eight half values, each in [0,1] in all 2,292 meshes: halves at 40 and 42 take only 0 and 1, the other six vary; byte 40 is zero in all meshes | 2,331 of 2,331 exact. Normal unit 99.98%, tangent and binormal 99.95%. Two uv sets: not established (36 to 51 may be a second uv set or colour) |
+
+Vertices with a 4th byte above 0 in byte vectors: the 4th byte is 0 or 255 in all stride 28, 44,
+and 52 vectors. In version 1 material 40 binormals it is above 0 in 25,952 vertices, and the
+scaled vector is unit length in 290 of 50,946 vertices. The W scale rule is not confirmed for
+that mesh.
+
+Stride 0 (declared vertices, no block): version 1 116 meshes, version 2 464 meshes (bow wave
+ids 26 and 45). No vertex block: version 0 56, version 1 1,882, version 2 2,796 meshes.
+
+Mesh totals: 93 (version 0), 5,608 (version 1), 21,277 (version 2), 26,978 in all.
+
+Index block: u16, index count multiple of 3 in every mesh, every index below the vertex count.
+
+Failures: none after the walker was corrected. The first pass failed for 65 version 0 files
+(16-byte LOD record) and for 22 zero-LOD files (walker end check). No file fails the walk.
+
+Largest mesh: 56,019 vertices (`rigidmodels\buildings\fmv_castle_01_keep_01\fmv_castle_01_keep_01_piece01_destruct01.rigid_model_v2`,
+version 1, LOD 0, id 32). No RMV2 mesh exceeds 65,535 vertices.
+
+Files over 3 MB: 30 (22 version 2, 8 version 1), all sampled. The largest is
+`rigidmodels\buildings\cinematics_win_scene_buildings\cinematics_win_scene_buildings_piece01_destruct01.rigid_model_v2`
+at 10,613,112 bytes (version 1, 20 meshes, 311,466 vertices).
+
+Model space: left-handed, Y-up, metres (units inferred, no unit field).
+
+Handedness. World positions at frame 0 (parent x local, `probe_A.py`, `out/probe_A.txt`,
+2026-12-21). Both characters face +z: the man's toe bones (16, 19) are at z 0.137 and the foot
+bones (12, 13) at z -0.035; the horse's head bone (30) is at z 1.107 and its tail bone (24) at
+z -1.695. In both, Left bones sit at negative x and Right bones at positive x.
+
+| Clip | Bone (index) | x | y | z |
+|---|---|---|---|---|
+| man | LeftUpLeg (5) | -0.0970 | 0.9589 | 0.0063 |
+| man | RightUpLeg (6) | 0.0965 | 0.9589 | 0.0063 |
+| man | LeftArm (22) | -0.1820 | 1.4054 | 0.0135 |
+| man | RightArm (23) | 0.1820 | 1.4054 | 0.0135 |
+| man | Left_Brow (27) | -0.0170 | 1.6472 | 0.0637 |
+| man | Right_Brow (30) | 0.0167 | 1.6472 | 0.0637 |
+| man | Left_Mouth (28) | -0.0050 | 1.5575 | 0.0836 |
+| man | Right_Mouth (31) | 0.0048 | 1.5575 | 0.0836 |
+| man | LeftToeBase (16) | -0.1107 | 0.0251 | 0.1372 |
+| man | RightToeBase (19) | 0.1102 | 0.0251 | 0.1372 |
+| horse | LeftUpLeg (1) | -0.1683 | 1.6580 | -0.6465 |
+| horse | RightUpLeg (2) | 0.1683 | 1.6580 | -0.6465 |
+| horse | LeftForearm (31) | -0.1190 | 0.6656 | 0.6612 |
+| horse | RightForearm (32) | 0.1171 | 0.6657 | 0.6616 |
+| horse | LeftEar (34) | -0.0955 | 2.4275 | 1.2453 |
+| horse | RightEar (36) | 0.0955 | 2.4275 | 1.2453 |
+
+In a right-handed Y-up space, a character facing +z has its left side at +x (left = up x forward).
+The Left bones sit at -x, so the space is left-handed. This relies on the bone names being
+anatomical.
+
+Evidence:
+
+| Evidence | Measurement | Reading |
+|---|---|---|
+| Horse body, skinned (`horse_base.anim` frame 0) | x -0.368 to 0.368, y -0.004 to 2.671, z -2.043 to 1.701 | Longest span z (3.74), height y (2.68): forward axis z, up axis y |
+| Ashigaru head, skinned (`shogun2_tpose.anim` frame 0) | x -0.093 to 0.093, y 1.395 to 1.757, z -0.051 to 0.169 | Centre about 1.58 along y, near 0 along x and z |
+| Keeps and towers (174 files) | Tallest along y in 143, along z in 29, along x in 2 | Tallest along y |
+| Buildings (1,019 files) | Minimum along y within 0.5 of 0 in 60%; along x 13%; along z 15% | Base on the y plane |
+| Battleterrain trees and shrubs (619 files) | Minimum along y within 0.5 of 0 in 83%; along x 2%; along z 3% | Base on the y plane, tallest along y in 329 |
+| Cloud cards (`cloudcard_a` to `_d`) | Extents x 200 to 400, y 200, z 0 | Upright billboards in Y-up |
+
+Files whose base lies on the z plane but not the y plane (22 files): mostly flat planes and
+cards (cloud cards, flags, effects). `rigidmodels\buildings\paddy_field_a\paddy_field_a_piece01_destruct01.rigid_model_v2`
+has its base on z = 0 with extents x 97, y 27, z 150. Its orientation is not settled by
+these measurements. No file shows a complete Z-up set.
+
+Winding: front faces are counter-clockwise. Stored normals point outward, and the geometric
+normal of each triangle (cross product of edges 1 to 0 and 2 to 0) agrees in sign with the
+stored normal of its first vertex in 100% of triangles of `barrel_lod01` (1,094 triangles),
+`bits_lod01` (4,080), and the left wheel (528).
+
+Import census (WI-C12b-03). `Shogun2Rmv2Tests` reads all 3,317 `.rigid_model_v2` entries (versions 0, 1, and 2: 65, 562, and 2,690) and imports LOD 0 of each with `Rmv2ModelImporter`. 3,140 files import, and 665 of them skip meshes: 1,720 with no geometry, 306 with an unsupported vertex layout, and 67 duplicates. 177 files fail: 22 with no LODs and 155 with no importable LOD 0 mesh (grass with stride 28 and id 3, empty decals, bow waves with stride 24, and declared-only meshes with stride 0 and id 26). The largest imported mesh has 56,019 vertices. Stored-normal agreement over the imported triangles is 98.91% for stride 32, 99.87% for stride 40, and 99.85% for stride 44. For stride 52, the half3 vectors agree in 66.97% of 646,107 triangles when read in stored order (x, y, z) and in 53.55% when reversed (z, y, x), so the stored order is used. A 400-mesh scratch sample gave 66.15% and 52.80%. Neither order reaches the 95% level met by the other strides, so the stride 52 normal orientation is not established.
+
+
+
+Bone-bound meshes (WI-C12b-03). A material tail of exactly 4 bytes holds an i32 bone index; 0 or more
+sets `Rmv2Mesh.BoneIndex`, and other tails leave it null. Bound vertices are stored in that bone's space,
+so the importer poses them with the bone's frame 0 world transform from the clip named by `SkeletonName`,
+before the axis conversion. The skeleton name is a full pack path (for example
+`rigidmodels\artillery\armstrong_gun\armstrong_gun.anim`), so it is the clip path; a bare name resolves
+beside the model. Measured by `/tmp/opencode/c12b/probe/rmv2_pose.py` on the Armstrong gun: unposed, the
+source-space box is x -0.848 to 0.848, y -1.878 to 1.202, z -0.997 to 0.717; posed on frame 0, it is
+x -0.848 to 0.848, y -0.002 to 1.428, z -1.202 to 1.878, with the 1.43 m wheels on the ground. Census
+`/tmp/opencode/c12b/probe/rmv2_pose_census.py`: 130 files have a skeleton name, bone-bound meshes, and the
+clip present (version 1: 9, version 2: 121). All pose with every bone index inside the clip's bone table,
+and the posed box lands on y = 0 (artillery, ships, gatling gun). The 46 version 1 files under
+`rigidmodels\campaignbuildings\` have bound meshes but an empty skeleton name; they import unposed with a
+warning. `Shogun2Rmv2Tests` asserts both counts.
 
 ## 4. Soldier parts and textures
 
-`.variant_part_mesh` files start `VMPF`, version 3 in 551 of 563 files. Parts live under
-`variantmodels\unitparts\<culture>\<slot>\<part>\mesh.variant_part_mesh` with a sibling `tex\`
-folder. Positions are half floats. Each part also has an empty `mesh_noclip4` entry.
+Measured 2026-12-21 by `vmpf_census.py` with the scratch walker `vmpfp.py` over all 563
+`.variant_part_mesh` entries (`models2.pack` 562, `bp_orig.pack` 1). Every file walks to exactly
+its end of file. Parts live under `variantmodels\unitparts\<culture>\<slot>\<part>\mesh.variant_part_mesh`
+with a sibling `tex\` folder.
 
-| Map | Files | Encoding |
+| Version | Format 0 (rigid) | Format 1 (skinned) | Format 2 (named) | Files |
+|---|---|---|---|---|
+| 0 | 0 | 1 | 0 | 1 |
+| 2 | 1 | 10 | 0 | 11 |
+| 3 | 54 | 484 | 13 | 551 |
+
+Attachment flag set in 63 files, all version 3 format 1. Part count histogram: 1 (136 files),
+2 (10), 3 (9), 4 (404), and one file each with 20, 33, 131, and 142 parts. Parameter counts
+(floats, vec4): 0, 0 in 551 files; 13, 3 in 6; 9, 2 in 3; and one file each of 33, 3; 31, 3;
+15, 3.
+
+Header: 36 bytes.
+
+| Offset | Type | Field |
 |---|---|---|
-| `texture_basecolor` | 547 | DX10 BC7 sRGB (99) or BC7 (98) |
-| `texture_mra` | 556 | DX10 BC7 (98) or BC3 (77) |
-| `texture_normal` | 634 | DX10 BC3 (77), legacy DXT5 |
-| `texture_colour_mask` | 637 | DXT1 or DX10 BC1 sRGB (72) |
-| `texture_diffuse` | 235 | DXT5 or DXT1, legacy parts only |
+| 0 | char x4 | `VMPF` |
+| 4 | u32 | version (0, 2, 3) |
+| 8 | u32 | vertex format (0, 1, 2) |
+| 12 | u32 | attachment flag |
+| 16 | u32 | part count |
+| 20 | u32 | total vertices (0 in 2 files) |
+| 24 | u32 | total indices (0 in 2 files) |
+| 28 | u32 | float parameter count |
+| 32 | u32 | vec4 parameter count |
 
-Open: the `mra` channel order (metal, roughness, ambient occlusion is assumed from the name), the
-normal-map swizzle, and the colour-mask tint semantics are confirmed empirically in C12b.
+The part sums are authoritative where the header totals are 0 (`campaign_euro_general`, version 2;
+horse, version 0).
+
+Part record: u32 vertex count, u32 index count, vertex block, u16 indices. Format 2 prefixes each
+part with 276 bytes (80-byte UTF-16 name, i32 bone index, three 64-byte material names).
+
+Vertex format 0 (stride 64, version 3 format 0 measured):
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | f32 x3 | position |
+| 12 | f32 | w (0 in the sampled file) |
+| 16, 20, 24 | 3 bytes each, then 1 zero byte | normal, tangent, binormal (z, y, x order) |
+| 28 | f32 x2 | uv |
+| 36 | 8 zero bytes | |
+| 44 | 4 bytes | colour |
+| 48 | 8 zero bytes | |
+| 56 | f32 x2 | constant (1, 1) |
+
+Vertex format 1 (stride 48, version 0 stride 40). Measured on the head and horse parts:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | half x3 | position for influence 0, in bone 0 space |
+| 6 | half | uv u |
+| 8 | half x3 | position for influence 1, in bone 1 space (zero for single-influence vertices, except as noted in section 4 skinning) |
+| 14 | half | uv v |
+| 16 | half x4 | constant (0, 1 values) |
+| 24, 28 | 3 bytes each, then 1 bone byte | normal for influence 0 and 1 (bone at 27, 31) |
+| 32, 36, 40, 44 | 3 bytes each, then 1 byte | tangent 0, binormal 0, tangent 1, binormal 1; the byte at 35 is weight0 |
+| 39, 43, 47 | 1 byte each | zero |
+
+Version 0 stride 40 omits the tangent 1 and binormal 1 group (bytes 40 to 47).
+
+Format 2 stride 64: parts are named. Measured on the 13 format 2 files (101,592 vertices,
+`probe_F2.py`, `round2c.py`). The 3-byte vectors at 16, 20, 24 are unit length (tolerance 0.03) in
+100% of vertices at offset 16 and 91.0% at offsets 20 and 24, under both the z, y, x and the x, y, z
+reading. A norm does not depend on component order, so this test does not select the byte order.
+Part positions are in the bone's own space: for the 78 parts whose bone lies away from the origin in
+the `shogun2_tpose.anim` frame 0 pose, the vertex centroid is nearer the origin than the bone in
+78 of 78. The other 252 parts use bones 1, 2, and 3, whose frame 0 world translation is the origin
+(bone 1 transform is the identity), so they do not discriminate. Five parts have no bone index.
+
+Trailer, in order:
+
+| Item | Size | Present when |
+|---|---|---|
+| Attachment | 100 bytes: 32-byte name, 16 f32, u32 bone | Attachment flag set, format not 2 (version 3 format 1, 63 files) |
+| Float parameters | 68 bytes each: 64-byte name, f32 | Always |
+| Vec4 parameters | Version 0: 66 + 2n + 16 bytes (name, count n, name repeated, 4 f32). Versions 2 and 3: 80 bytes (64-byte name, 4 f32) | Always |
+| Name slots, format 0 and 1 | 64 bytes each. Version 3: 4 (skeleton, then three material sets). Version 2: 1. Version 0: 0 | Always |
+| Skeleton name, format 2 | 80 bytes | Format 2 only |
+
+Version 0 has no name slot. The brief's candidate (one slot) does not walk: the horse file ends
+exactly after its vec4 records.
+
+Skinning storage (format 1). A vertex stores its position once per influence, in that bone's
+space. Model-space point is w0 x M(bone0) x p0 + (1 - w0) x M(bone1) x p1, with w0 = weight0 /
+255. Bone indices address the bone table of the reference clip. Measured with `skin_run.py`,
+`skin_check.py` (xyzw quaternions, untransposed, world = parent x local):
+
+| Part | Vertices, LOD 0 | Bone 0 histogram | Two-influence vertices (weight0 below 255) | Single-influence with position1 zero |
+|---|---|---|---|---|
+| `variantmodels\unitparts\japan\heads\ashigaru\mesh.variant_part_mesh` (version 3) | 695 | 14: 42, 17: 51, 21: 431, 24: 18, 25: 101, 27: 4, 28: 22, 30: 4, 31: 22 | 283 | 412 of 412 |
+| `variantmodels\unitparts\horse\_horseparts\body\horsebody\mesh.variant_part_mesh` (version 2) | 1,976 | 31 bones, most often 30 (558) and 0 (128) | 1,536 | 372 of 440 |
+
+Horse single-influence vertices with non-zero position1: 68, with bone 1 in {18, 22, 27, 33, 34,
+36}. The brief's claim that single-influence vertices always zero position1 holds for the head only.
+Two-influence vertices never have position1 zero. Median distance between position0 and
+position1 for two-influence vertices: 0.112 (head), 0.383 (horse), in bone space.
+
+Head LOD 0 bone pairs (bone 0, bone 1): 20 pairs in total; the most frequent are (25, 21) 56,
+(17, 14) 42, (14, 17) 39, (21, 24) 16.
+
+Skin check against the reference clips (frame 0, the bind pose): the head max gap between
+M0 x p0 and M1 x p1 over two-influence vertices is 0.00008 m, 0.017% of the skinned box diagonal
+(0.462 m). The horse max gap is 0.00130 m, 0.028% of the diagonal (4.660 m). Frame 0, frame 1,
+and the last frame are identical in both clips (`skin_run.py`, `animp.py`).
+
+Reference clips. The man clip is `animations\shogun_animation\battle\men\reference\shogun2_tpose.anim`
+(`data.pack`). The horse has no clip named `tpose`. The clip used is
+`animations\shogun_animation\battle\animals\horse\reference\horse_base.anim` (`data.pack`).
+
+Skeleton census (`probe_B.py`, `probe_B3.py`, `out/probe_B.txt`, `out/probe_B3.txt`, 2026-12-21).
+Name is slot 0 for versions 2 and 3 formats 0 and 1, and the 80-byte skeleton name for format 2.
+Bones needed is the maximum bone index used by a skeleton's skinned or named parts, plus 1. Format 0
+parts carry no bone index, so the need comes from the same name's other formats. Version 0 has no
+name slot.
+
+| Version, format | Name | Files | Bones needed | Reference clips with enough bones |
+|---|---|---|---|---|
+| 0, 1 | none | 1 | 40 | 3 |
+| 2, 0 | `man_shogun` | 1 | 48 | 2 |
+| 2, 1 | `horse` | 9 | 40 | 3 |
+| 2, 1 | `man` | 1 | 41 | 2 |
+| 3, 0 | `man_shogun` | 54 | 48 | 2 |
+| 3, 1 | `man_shogun` | 464 | 48 | 2 |
+| 3, 1 | `horse` | 3 | 40 | 3 |
+| 3, 1 | `bird` | 5 | 8 | 9 |
+| 3, 1 | `deer` | 5 | 28 | 7 |
+| 3, 1 | `bear` | 1 | 28 | 7 |
+| 3, 1 | `whale` | 1 | 32 | 4 |
+| 3, 1 | `campaign_ship` | 5 | 6 | 9 |
+| 3, 2 | `man_shogun` | 13 | 48 | 2 |
+
+Reference clips (version 1, all frames identical, EOF exact), all under `animations\shogun_animation\`:
+
+| Path | Bones | Frames |
+|---|---|---|
+| `battle\men\reference\shogun2_tpose.anim` | 48 | 67 |
+| `campaign\reference\cam_reference.anim` | 48 | 101 |
+| `battle\animals\horse\reference\horse_base.anim` | 40 | 13 |
+| `battle\animals\whale\reference\whale_ref_skel.anim` | 32 | 67 |
+| `battle\animals\deer\reference\deer_ref_skel.anim` | 28 | 67 |
+| `campaign\animals\deer\reference\deer_ref_skel.anim` | 28 | 67 |
+| `campaign\animals\bear\reference\bear_ref_skel.anim` | 28 | 101 |
+| `battle\animals\birds\reference\birds_ref_skel.anim` | 8 | 67 |
+| `campaign\animals\birds\reference\birds_ref_skel.anim` | 8 | 67 |
+
+`battle\animals\bear\reference\bear_ref_skel.anim` also parses to EOF with 0 bones and 101 frames.
+It is excluded. Static non-reference clips with enough bones (all frames identical) number 23 for
+`man_shogun`, 23 for `man`, 24 for `horse`, 26 for `bear` and `deer`, 28 for `bird`, 24 for `whale`,
+and 43 for `campaign_ship`. Their paths are in `out/clips_v1.json`.
+
+Every skeleton has at least one reference clip with enough bones, so no skeleton lacks one. The test
+checks bone count and static frames only. Bone names and hierarchy are not compared, except that the
+man and horse clips were matched to geometry in the bind-pose fit below.
+
+Head bone names by index: 0 Hips, 14 Spine2, 17 Neck, 21 Head, 24 Eyes, 25 Jaw, 27 Left_Brow,
+28 Left_Mouth, 30 Right_Brow, 31 Right_Mouth.
+
+Bind pose from geometry alone (`bindgeo.py`). Edges are fitted with a rigid map from position0
+to position1 for each bone pair with at least 6 samples. The head graph has 16 edges over 9 bones,
+all connected to bone 21 (Head). Max relative residual 0.0054 of the point spread. Frames agree with
+the clip to 0.0002 m translation and 0.003 rotation matrix difference. The horse graph has 57 edges over 36 bones. Bones 10 and 14
+(shoulders) have 2 samples each and stay unreached; the other 34 bones agree with the clip to 0.004 m.
+Max relative residual 0.0022.
+
+Texture sets (versions in the head folder). Decoded base mips with `texsem.py`, which
+converts texture2ddecoder output (BGRA) to RGBA. The decoder returns BGRA: a crafted BC1 block of
+pure red gives bytes `00 00 ff ff`.
+
+| Set | Map | Size | Mips | Format | R mean (min, max) | G mean | B mean | A mean |
+|---|---|---|---|---|---|---|---|---|
+| Head | basecolor | 1152 x 1152 | 11 | BC7 sRGB (99) | 100.1 (0, 255) | 73.1 | 65.0 | 252.9 |
+| Head | mra | 1152 x 1152 | 11 | BC7 (98) | 2.5 (0, 18) | 178.2 | 0.0 (0, 4) | 207.2 |
+| Head | normal | 1152 x 1152 | 10 | BC3 (77) | 0.0 (0, 0) | 127.3 | 0.0 (0, 0) | 127.8 |
+| Head | colour mask | 1152 x 1152 | 10 | DXT1 | 0 | 0 | 0 | 255 |
+| Armstrong | basecolor | 2048 x 2048 | 12 | BC7 sRGB (99) | 65.8 (15, 206) | 57.6 | 50.7 | 254.9 |
+| Armstrong | mra | 2048 x 2048 | 12 | BC3 (77) | 0.0 (0, 0) | 241.6 | 0.0 (0, 0) | 182.6 |
+| Armstrong | normal | 2048 x 2048 | 12 | BC3 (77) | 0.0 (0, 0) | 125.1 | 0.0 (0, 0) | 128.8 |
+| Castle 01b | basecolor | 2048 x 4096 | 13 | BC7 sRGB (99) | 120.4 | 115.7 | 102.2 | 4.3 |
+| Castle 01b | mra | 2048 x 4096 | 13 | BC7 (98) | 0.4 (0, 255) | 188.0 | 0.0 (0, 16) | 254.7 |
+| Castle 01b | normal | 2048 x 4096 | 13 | BC3 (77) | 0.0 (0, 0) | 125.9 | 0.0 (0, 0) | 126.5 |
+
+Channel findings from the table above:
+
+MRA. G carries the varying, mid-to-high signal in all three sets, so G is the roughness candidate.
+R and B are near zero in the head and Armstrong sets. A varies in the head and Armstrong sets and is
+near 255 in the castle set. R is sparse (mostly 0 with some 255) in the castle set. The sample does
+not identify the metal or occlusion channel. The glTF layout (occlusion R, roughness G, metal B)
+is not confirmed: R would have to be mostly bright for occlusion, and B would have to vary for metal.
+
+Normal. X is in A and Y is in G, both centred near 128 (signed components). R and B are constant 0,
+so Z is not stored. This is the X in alpha layout. The brief's test (A near 255) does not apply
+because signed components centre at 128.
+
+Colour mask. The head mask decodes to a single RGB colour over all 1,152 x 1,152 texels, so no
+channel varies in the sample. The Armstrong and castle sets have no colour mask file in their sets.
+
+Castle alpha. Castle basecolor A is mostly 0 (mean 4.3) with 256 distinct values, not a constant.
+
+Preview PNGs (written to `/tmp/opencode/c12b/probe/out/`): `head_basecolor.png`, `head_normal.png`,
+`head_colour_mask.png`, `head_mra_R.png`, `head_mra_G.png`, `head_mra_B.png`, `head_mra_A.png`,
+`armstrong_basecolor.png`, `armstrong_normal.png`, `armstrong_mra_R.png`, `armstrong_mra_G.png`,
+`armstrong_mra_B.png`, `armstrong_mra_A.png`, `castle_basecolor.png`, `castle_normal.png`,
+`castle_mra_R.png`, `castle_mra_G.png`, `castle_mra_B.png`, `castle_mra_A.png`.
+
+Texture files per part folder (562 folders, measured with `final2.py`). Map files: basecolor 438
+(BC7 sRGB 250, BC7 188), mra 438 (BC7 265, BC3 167, BC7 sRGB 6), normal 473 (BC3 431, DXT5 37, BC7 5),
+colour mask 383 (DXT1 166, BC1 sRGB 123, BC7 94), diffuse 35 (DXT5 21, DXT1 14). The earlier
+counts (547, 556, 634, 637, 235) were not reproduced by this method.
+
+Texture map counts (`probe_G.py`, `probe_G2.py`, `probe_G3.py`, `out/probe_G*.txt`). Files named
+exactly `texture_<map>.dds` across all 15 packs, duplicates across packs counted: basecolor 559,
+mra 570, normal 649, colour mask 636, diffuse 224. Under `variantmodels` (exact name): 543, 554,
+632, 635, 212. Part folders holding a `tex` file of that name: 438, 438, 473, 383, 35. Earlier values:
+547, 556, 634, 637, 235. No tested method reproduces all five. The nearest method (name prefix or
+substring under `variantmodels`) gives 543, 554, 635, 635, 213. The earlier method is not recorded,
+so the folder counts above are the measured values.
+
+DDS census over all 12,298 entries (`probe_G.py`, `out/dds_census.json`): `models.pack` 6,394,
+`models2.pack` 2,756, `terrain.pack` 3,148.
+
+| Format | Kind | Entries |
+|---|---|---|
+| DXT5 | FourCC | 3,286 |
+| DXT1 | FourCC | 3,083 |
+| BC3 UNORM (dxgi 77) | DX10 | 1,639 |
+| uncompressed RGB | none | 1,376 |
+| BC7 UNORM SRGB (dxgi 99) | DX10 | 934 |
+| BC7 UNORM (dxgi 98) | DX10 | 823 |
+| DXT3 | FourCC | 728 |
+| BC1 UNORM SRGB (dxgi 72) | DX10 | 233 |
+| BC3 UNORM SRGB (dxgi 78) | DX10 | 195 |
+| BC6H UF16 (dxgi 95) | DX10 | 1 |
+
+Names follow the DXGI format enumeration. The dxgi values were read from the headers, not matched to
+names by a lookup table.
+
+RMV2 texture path storage for the proof models (`final_stats.py`, `texsem.py`):
+
+| Model | Slot 0 value | Files for the stem |
+|---|---|---|
+| Armstrong gun (version 2) | `rigidmodels/artillery/textures/armstrong_gun` (slot 1 empty) | Folder form: `rigidmodels\artillery\textures\armstrong_gun\armstrong_gun_basecolor.dds` (BC7 sRGB 99, 2048 x 2048, 12 mips, 5,113,317 bytes), `_mra.dds` (BC3 77, 4,581,754 bytes), `_normal.dds` (BC3 77, 4,799,349 bytes). Legacy, one level up: `armstrong_gun_diffuse.dds` (DXT1), `armstrong_gun_gloss_map.dds` (DXT1), `armstrong_gun_normal.dds` (DXT5) |
+| Castle gate piece (version 0) | `rigidmodels/buildings/textures/castle_01b` | `castle_01b_basecolor.dds` (BC7 sRGB 99, 2048 x 4096, 13 mips, 10,782,816 bytes), `_mra.dds` (BC7 98, 8,134,004 bytes), `_normal.dds` (BC3 77, 10,777,113 bytes), legacy `_diffuse.dds` (DXT5), `_gloss_map.dds` (DXT1) |
+
+The Armstrong set resolves as `<slot>\<basename>_<suffix>.dds`. The castle set resolves as
+`<slot>_<suffix>.dds`. Both forms exist in the packs.
+
+Sizes above are stored sizes in `models.pack`. DDS headers are 148 bytes for DX10 formats and
+128 bytes for legacy formats.
+
+Import census (WI-C12b-04). The installed census over the 563 `.variant_part_mesh` entries imports
+557 files and fails 6: the version 0 skinned part with no skeleton name (1) and the `campaign_ship`
+parts, which have no mapped clip (5). Version 3 format 1, version 2 format 1, and version 3 format 2
+parts bind through their reference clip frame 0. Format 0 parts (55 files) import their positions as
+stored; a note records that their placement belongs to the `.unit_variant` composition. Format 2
+files group parts by prop after stripping a trailing `_lod<N>`; each prop imports its lowest LOD.
+A format 2 part is placed through its clip bone, or left in model space when its bone index is -1
+(5 parts). Head LOD 0 imports 695 vertices and 2,832 indices, with a largest two-influence gap of
+0.000078 m over 283 vertices. The horse body imports 1,976 vertices and 9,492 indices, with a largest
+gap of 0.001303 m over 1,536 vertices.
+
+UV convention. Stored VMPF and RMV2 uv values are top-origin. The importers write UV0 (and UV1 where
+the layout has it) as `(u, 1 - v)`, the flip `NifSceneConverter` applies
+(`src/Panopticon.Simulation/Content/Importing/Nif/NifSceneConverter.cs:494`). The PBR shaders flip v
+again on every sample (`src/Panopticon.Simulation/Assets/Shaders/PbrMetallicRoughness.frag:69`,
+`SelectUV`), so the imported value and the shader flip cancel. Raw format reads (`VmpfFile`,
+`Rmv2File`) keep the stored values. The conversion is `Rmv2ModelImporter.ToEngineUv`.
+
+VMPF part materials import as `Mask` with cutoff 128/255 (`variantmesh_alpha_ref`, `fx\variantcommon.hlsl:26`). This is likely the game's clip but not confirmed: the main-pass clip depends on `allow_clip` (`variantstandardfragments.hlsl:80-85`), whose setter is not identified. RMV2 materials stay `Opaque`.
 
 ## 5. Animation
 
@@ -246,11 +763,15 @@ Mount example, `Cav_Spear_Yari_Cavalry`: `mount_model` `shogun_horse_samurai` ha
 | horse | `variantmodels\unitparts\horse\_horseparts\body\horsebody\mesh.variant_part_mesh` | `horse_combat_idle_01`, `horse_stand_idle_01` |
 | static | castle gate piece (RMV2 v0) and Armstrong gun (RMV2 v2) | none |
 
+Static proof (WI-C12b-05): `SHOGUN2_PATH="/mnt/pit2/Network Storage/Transfer/Shogun 2 Complete Edition" CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" dotnet run --project src/Panopticon.Tools.TestHarness -- --built-in-scenario Shogun2Proof --headless` imports the four assets through `PackFileSystem` and `Rmv2ModelImporter` and captures each beside `AIRNGR_SKN`. Per asset (meshes, vertices, triangles; bound roles each with its remap): castle gate piece 4, 450, 150; BaseColor, MetallicRoughness, Normal, and Occlusion x4, x2, x4, x2. Armstrong gun 6, 9,551, 7,345; each role x6. Ashigaru head 1, 695, 944; each role x1. Horse body 1, 1,976, 3,164; each role x1. Missing textures are 0 for all four. Scale: the Ranger's 14.61 legacy units are 4.4531 m through `W3dLengths.ToMeters`, so 2.474 engine metres per metre (assumes a 1.8 m human). The v2 captures are `c12b-05-castle-gate-piece-beside-ranger-v2.png` (144,655 bytes), `c12b-05-armstrong-gun-beside-ranger-v2.png` (53,037 bytes), `c12b-05-ashigaru-head-beside-ranger-v2.png` (22,388 bytes), and `c12b-05-horse-body-beside-ranger-v2.png` (46,330 bytes) on the viewer; the v1 files (uncalibrated, 3.3 times the wrong scale) stay. Two clean runs produced byte-identical PNGs and validation guide (SHA-256 compared). The castle and horse first failed in `ImageSharpTexture` because ImageSharp backs mip level 1 with several buffers; the upload now copies such a level into one array. The Armstrong gun is posed on its skeleton clip (section 3) and stands on its wheels with the barrel level.
+
 ## 8. References
 
 - RPFM (github.com/Frodo45127/rpfm, MIT): pack layouts and DB schemas, including SHOGUN 2. The
   schema subset may be ported with credit.
 - AssetEditor (github.com/donkeyProgramming/TheAssetEditor): factual reference only, as in C9.
+- `robert-d-schultz/rmv2_anim_blender_import_export` (GPL-3.0): factual reference for the RMV2,
+  VMPF, and version 1 anim layouts only; no code is copied.
 - No Total War asset is committed.
 
 ## 9. Phase split
@@ -284,13 +805,26 @@ after `WI-C12a-02` and `WI-C12c-02`; `WI-C12c-06` last.
   table must match the schema version, and a table without a version marker is version 0.
 - Importers: `Rmv2ModelImporter` (id `RMV2`, models and parts) and `Shogun2AnimationImporter` (id
   `ANIM`). Asset keys are pack paths, for example
-  `variantmodels\unitparts\japan\heads\ashigaru\mesh.variant_part_mesh`.
+  `variantmodels\unitparts\japan\heads\ashigaru\mesh.variant_part_mesh`. Bone-bound RMV2 meshes are posed on the model skeleton clip's frame 0 (section 3).
 - Textures: `DdsFile` gains the `DX10` extended header, and `DdsBlockDecoder` gains BC7. The
   `ImportedImageDecoder` DDS branch decodes the base mip to RGBA for imported sources and lets the
   materializer regenerate mips, the same route as C10a DDT. W3D textures keep their GPU path.
-- MRA maps: if `WI-C12b-01` confirms an order other than the glTF layout (roughness in G, metal in
-  B, occlusion in R), `WI-C12b-04` adds a channel remap applied after decode, not a converted copy
-  in the pack.
+  Tangent frame (`tangent_handedness.py`): stored tangents and binormals follow the standard
+  UV-derived handedness on uv set 0 (100% of 7,216 Armstrong gun triangles, 93.8% or more on the
+  castle gate). Tangents and binormals pass through unchanged and G is used as stored, with no
+  green flip.
+- MRA maps: the channel roles are measured in section 4 ("Channel findings"). Metallic-roughness
+  binds `<stem>_mra.dds` as stored: G is roughness and B is metal. B is near zero in two of three
+  sets, so parts render dielectric. Occlusion binds the same file with R taken from A
+  (`OcclusionFromAlpha`). Normal binds `<stem>_normal.dds` with R taken from A, G as stored, B
+  reconstructed from X and Y, and A set to 255 (`NormalXInAlphaYInGreen`). R of MRA is not used.
+  The remap runs after decode (`ImportedChannelRemap`); the pack is not modified.
+- VMPF positions: the bind pose of a skinned (format 1) part is the frame 0 world transform of its
+  reference clip: `shogun2_tpose.anim` for the man skeleton and `horse_base.anim` for the horse
+  skeleton (section 4, "Skinning storage"). `AnimFile` is the minimal version 1 reader added by
+  WI-C12b-04 (bone table, frame access, world transforms). WI-C12c-02 extends it into the animation
+  reader. `campaign_ship` (5 files) and the version 0 skinned part with no skeleton name stay unmapped
+  and fail with a named message.
 - Colour masks: recorded, not tinted. Parts render untinted, as C9 does, until faction tint
   semantics are settled.
 - Composition: `Shogun2UnitVariantComposer` picks slot choices with a seeded `System.Random` keyed

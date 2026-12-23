@@ -1112,7 +1112,7 @@ See [`track-c-external-assets.md`](track-c-external-assets.md). Gated on Track P
     recorded per-pack counts and case-insensitive paths; LZ4 block entries decode to their recorded
     sizes; unknown pack types and flags fail with pack and path; the DB reader resolves the yari
     ashigaru unit and the columns leading to its animation table are recorded.
-- [ ] C12b SHOGUN 2 static models and parts
+- [x] C12b SHOGUN 2 static models and parts
       ([deep dive](deep-dives/c12-total-war-shogun2-models.md)); cards `WI-C12b-01..05`.
   - AC: `RMV2` version 0 to 2 mesh headers and vertex formats are recorded and import through C1;
     `VMPF` version 3 parts import in bind pose; base colour, MRA, normal, and colour-mask maps land

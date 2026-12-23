@@ -24,9 +24,45 @@ internal static class DdsBlockDecoder
             DdsImageFormat.Bc1 => DecodeBc1(baseMip),
             DdsImageFormat.Bc2 => DecodeBc2(baseMip),
             DdsImageFormat.Bc3 => DecodeBc3(baseMip),
+            DdsImageFormat.Bc7 => DecodeBc7(baseMip),
             _ => throw new NotSupportedException(
                 $"Cutout mip rebuild requires a BC1/BC2/BC3 base mip; {format} textures are never cutout."),
         };
+    }
+
+    private static Image<Rgba32> DecodeBc7(TextureMipMapData mip)
+    {
+        var image = new Image<Rgba32>((int)mip.Width, (int)mip.Height);
+        var block = new byte[16];
+        var rgba = new byte[64];
+        var blocksPerRow = (int)((mip.Width + 3) / 4);
+        var offset = 0;
+        image.ProcessPixelRows(accessor =>
+        {
+            for (var blockY = 0; blockY < (mip.Height + 3) / 4; blockY++)
+            {
+                for (var blockX = 0; blockX < blocksPerRow; blockX++)
+                {
+                    Array.Copy(mip.Data, offset, block, 0, 16);
+                    Bc7Decoder.DecodeBlock(block, rgba);
+                    offset += 16;
+                    for (var pixel = 0; pixel < 16; pixel++)
+                    {
+                        var x = blockX * 4 + pixel % 4;
+                        var y = blockY * 4 + pixel / 4;
+                        if (x < mip.Width && y < mip.Height)
+                        {
+                            accessor.GetRowSpan((int)y)[x] = new Rgba32(
+                                rgba[pixel * 4],
+                                rgba[pixel * 4 + 1],
+                                rgba[pixel * 4 + 2],
+                                rgba[pixel * 4 + 3]);
+                        }
+                    }
+                }
+            }
+        });
+        return image;
     }
 
     private static Image<Rgba32> DecodeBc1(TextureMipMapData mip)

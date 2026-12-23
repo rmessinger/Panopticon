@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -92,12 +93,7 @@ public class ImageSharpTexture
         for (uint level = 0; level < MipLevels; level++)
         {
             Image<Rgba32> image = Images[level];
-            if (!image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> pixelSpan))
-            {
-                throw new VeldridException("Unable to get image pixelspan.");
-            }
-
-            using (var pin = pixelSpan.Pin())
+            using (var pin = PinLevelPixels(image))
             {
                 MappedResource map = gd.Map(staging, MapMode.Write, level);
                 uint rowWidth = (uint)(image.Width * 4);
@@ -141,12 +137,7 @@ public class ImageSharpTexture
         for (int level = 0; level < MipLevels; level++)
         {
             Image<Rgba32> image = Images[level];
-            if (!image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> pixelSpan))
-            {
-                throw new VeldridException("Unable to get image pixelspan.");
-            }
-
-            using (var pin = pixelSpan.Pin())
+            using (var pin = PinLevelPixels(image))
             {
                 gd.UpdateTexture(
                     tex,
@@ -164,5 +155,21 @@ public class ImageSharpTexture
         }
 
         return tex;
+    }
+
+    /// <summary>
+    /// Pins one mip level's RGBA8 pixels for upload. ImageSharp may back a large image with several
+    /// buffers, so when no single span exists the pixels are copied into one contiguous array.
+    /// </summary>
+    private static MemoryHandle PinLevelPixels(Image<Rgba32> image)
+    {
+        if (image.DangerousTryGetSinglePixelMemory(out Memory<Rgba32> pixelSpan))
+        {
+            return pixelSpan.Pin();
+        }
+
+        var pixels = new byte[image.Width * image.Height * 4];
+        image.CopyPixelDataTo(pixels);
+        return pixels.AsMemory().Pin();
     }
 }

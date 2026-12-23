@@ -29,6 +29,7 @@ public enum BuiltInScenario
     PathfindingLoad,
     NavigationDeadlock,
     BehavioralParity,
+    Shogun2Proof,
 }
 
 

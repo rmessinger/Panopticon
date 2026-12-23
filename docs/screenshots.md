@@ -377,13 +377,16 @@ git worktree add /tmp/opencode/<phase-proof> <pr-branch-tip> --detach
 cd /tmp/opencode/<phase-proof>
 CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
 EMPIRE_EARTH_II_PATH="/home/rmessinger/dev/Empire Earth II Gold" \
+SHOGUN2_PATH="/mnt/pit2/Network Storage/Transfer/Shogun 2 Complete Edition" \
   dotnet run --project src/Panopticon.Tools.TestHarness -- \
   --headless --built-in-scenario <PhaseProofScenario>
 git worktree remove --force /tmp/opencode/<phase-proof>
 ```
 
 Verified example (C4h, commit of PR #134): `Ee2ParticleProof` writes nine 512 px PNGs (three
-effects at 0.0/0.5/1.0 s) plus `validation_guide.md` into `ee2-particle-proof/`. Deterministic
+effects at 0.0/0.5/1.0 s) plus `validation_guide.md` into `ee2-particle-proof/`.
+`Shogun2Proof` (WI-C12b-05) writes four 512 px PNGs plus `validation_guide.md` into
+`shogun2-static-proof/`, with `SHOGUN2_PATH` set as in the environment list above. Deterministic
 seed scope means reruns reproduce identical frames. Assemble one GIF per effect and share:
 
 ```sh
