@@ -149,8 +149,34 @@ public static class CaptureProfileValidator
                     $"Command '{command.Describe()}' frame {command.Frame} is outside 0..{profile.DurationFrames - 1}.");
             }
 
+            if (!string.IsNullOrWhiteSpace(command.AfterDeathOf))
+            {
+                if (!actorIds.Contains(command.AfterDeathOf))
+                {
+                    errors.Add($"Command '{command.Describe()}' waits for the death of unknown actor '{command.AfterDeathOf}'.");
+                }
+
+                if (command.Frame < 1)
+                {
+                    errors.Add($"Command '{command.Describe()}' needs a Frame of at least 1 after the death of '{command.AfterDeathOf}'.");
+                }
+            }
+
             switch (command)
             {
+                case CaptureWeaponImpactCommand impact:
+                    if (!actorIds.Contains(impact.TargetActorId))
+                    {
+                        errors.Add($"WeaponImpact command references unknown actor '{impact.TargetActorId}'.");
+                    }
+
+                    if (string.IsNullOrWhiteSpace(impact.WeaponName))
+                    {
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' needs a WeaponName.");
+                    }
+
+                    break;
+
                 case CaptureAttackCommand attack:
                     if (!actorIds.Contains(attack.SourceActorId))
                     {

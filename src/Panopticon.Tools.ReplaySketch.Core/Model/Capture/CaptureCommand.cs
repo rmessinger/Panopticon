@@ -12,10 +12,17 @@ namespace Panopticon.Tools.ReplaySketch.Model.Capture;
 [JsonDerivedType(typeof(CaptureApplyImpulseCommand), "ApplyImpulse")]
 [JsonDerivedType(typeof(CaptureMoveCommand), "Move")]
 [JsonDerivedType(typeof(CaptureGrantUpgradeCommand), "GrantUpgrade")]
+[JsonDerivedType(typeof(CaptureWeaponImpactCommand), "WeaponImpact")]
 public abstract class CaptureCommand
 {
     /// <summary>Capture-relative logic frame to execute on; 0 is the first captured tick.</summary>
     public int Frame { get; set; } = 0;
+
+    /// <summary>
+    /// Actor ID whose finished death animation becomes frame 0 for <see cref="Frame"/>, which must
+    /// then be at least 1. Empty keeps <see cref="Frame"/> capture-relative.
+    /// </summary>
+    public string AfterDeathOf { get; set; } = "";
 
     public abstract string Describe();
 }
@@ -110,4 +117,19 @@ public sealed class CaptureGrantUpgradeCommand : CaptureCommand
     public string UpgradeName { get; set; } = "";
 
     public override string Describe() => $"GrantUpgrade {UpgradeName} to {ActorId}";
+}
+
+/// <summary>
+/// Detonates one round of a projectile weapon on the ground at an actor's position, with the
+/// weapon's own damage, crater, and detonation FX. The projectile never flies, so nothing is
+/// visible before the impact. Once an <see cref="CaptureCommand.AfterDeathOf"/> actor finishes dying,
+/// impacts on it land at the centre of its corpse.
+/// </summary>
+public sealed class CaptureWeaponImpactCommand : CaptureCommand
+{
+    public string TargetActorId { get; set; } = "";
+
+    public string WeaponName { get; set; } = "";
+
+    public override string Describe() => $"WeaponImpact {WeaponName} on {TargetActorId}";
 }

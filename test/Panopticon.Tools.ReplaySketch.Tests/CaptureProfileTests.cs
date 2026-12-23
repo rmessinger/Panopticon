@@ -404,6 +404,57 @@ public class CaptureProfileTests
     }
 
     [Fact]
+    public void Schedule_AfterDeathCommands_CountFromTheResolvedFrame()
+    {
+        var schedule = new CaptureSchedule(new CaptureProfile
+        {
+            Commands =
+            [
+                new CaptureWeaponImpactCommand { Frame = 5, AfterDeathOf = "a", TargetActorId = "a", WeaponName = "W" },
+                new CaptureWeaponImpactCommand { Frame = 5, AfterDeathOf = "b", TargetActorId = "b", WeaponName = "W" },
+            ],
+        });
+
+        Assert.Empty(schedule.DueAt(5));
+        Assert.Equal(2, schedule.AwaitingDeath.Count);
+
+        schedule.ResolveDeath("a", 20);
+
+        var due = Assert.IsType<CaptureWeaponImpactCommand>(Assert.Single(schedule.DueAt(25)));
+        Assert.Equal("a", due.TargetActorId);
+        Assert.Equal("b", Assert.Single(schedule.AwaitingDeath).AfterDeathOf);
+    }
+
+    [Fact]
+    public void WeaponImpactAndKeepCorpse_RoundTrip()
+    {
+        var profile = ValidProfile();
+        profile.Actors[0].KeepCorpse = true;
+        profile.Commands = [new CaptureWeaponImpactCommand { Frame = 5, AfterDeathOf = "tank", TargetActorId = "tank", WeaponName = "W" }];
+        Assert.Empty(CaptureProfileValidator.Validate(profile));
+
+        var loaded = RoundTrip(profile);
+        Assert.True(loaded.Actors[0].KeepCorpse);
+        var impact = Assert.IsType<CaptureWeaponImpactCommand>(Assert.Single(loaded.Commands));
+        Assert.Equal("tank", impact.AfterDeathOf);
+        Assert.Equal("tank", impact.TargetActorId);
+        Assert.Equal("W", impact.WeaponName);
+    }
+
+    [Fact]
+    public void Validator_RejectsBrokenWeaponImpacts()
+    {
+        var profile = ValidProfile();
+        profile.Commands = [new CaptureWeaponImpactCommand { Frame = 0, AfterDeathOf = "ghost", TargetActorId = "missing" }];
+
+        var errors = CaptureProfileValidator.Validate(profile);
+        Assert.Contains(errors, e => e.Contains("death of unknown actor 'ghost'"));
+        Assert.Contains(errors, e => e.Contains("Frame of at least 1"));
+        Assert.Contains(errors, e => e.Contains("unknown actor 'missing'"));
+        Assert.Contains(errors, e => e.Contains("needs a WeaponName"));
+    }
+
+    [Fact]
     public void Validator_AcceptsFollowCamera()
     {
         var profile = ValidProfile();

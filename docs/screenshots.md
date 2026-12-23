@@ -277,6 +277,12 @@ crater radius (the ejecta ring), wider than the actors, so `scripts/annotate_cap
 needs `--padding 320` on this profile for the crop to keep the whole ring and the road corner;
 the default padding crops to the actors and projectile.
 
+Corpse barrage: `capture-missile-corpse.json` kills a lone Ranger with one off-screen burst and
+lands 15 `WeaponImpact` missiles on its corpse. Infantry models are about 2.5 times life size
+(a Ranger is 4.45 m tall in engine metres), so a shot meant to look like a real person seen from
+10 m needs the camera about 25 m away. Run it with `--fixed-render-clock` so the death animation
+plays at simulation speed.
+
 Repeat hits: `capture-crater-repeat.json` lands the same 15 m stamp on one spot at three frames,
 so one capture shows the bowl deepening to 1, 1.41, and 1.73 times the single depth with a growing
 rim. A and B are the last captured frame before the first stamp and the final frame. The scripted

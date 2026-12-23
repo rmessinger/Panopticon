@@ -9,20 +9,49 @@ namespace Panopticon.Tools.ReplaySketch.Model.Capture;
 public sealed class CaptureSchedule
 {
     private readonly Dictionary<int, List<CaptureCommand>> _commandsByFrame;
+    private readonly List<CaptureCommand> _awaitingDeath = [];
+
+    /// <summary>Commands whose <see cref="CaptureCommand.AfterDeathOf"/> actor has not finished dying.</summary>
+    public IReadOnlyList<CaptureCommand> AwaitingDeath => _awaitingDeath;
 
     public CaptureSchedule(CaptureProfile profile)
     {
         _commandsByFrame = [];
         foreach (var command in profile.Commands)
         {
-            if (!_commandsByFrame.TryGetValue(command.Frame, out var due))
+            if (!string.IsNullOrWhiteSpace(command.AfterDeathOf))
             {
-                due = [];
-                _commandsByFrame[command.Frame] = due;
+                _awaitingDeath.Add(command);
+                continue;
             }
 
-            due.Add(command);
+            Add(command.Frame, command);
         }
+    }
+
+    /// <summary>Schedules the commands anchored to this actor, counting their frames from <paramref name="frame"/>.</summary>
+    public void ResolveDeath(string actorId, int frame)
+    {
+        foreach (var command in _awaitingDeath)
+        {
+            if (command.AfterDeathOf == actorId)
+            {
+                Add(frame + command.Frame, command);
+            }
+        }
+
+        _awaitingDeath.RemoveAll(command => command.AfterDeathOf == actorId);
+    }
+
+    private void Add(int frame, CaptureCommand command)
+    {
+        if (!_commandsByFrame.TryGetValue(frame, out var due))
+        {
+            due = [];
+            _commandsByFrame[frame] = due;
+        }
+
+        due.Add(command);
     }
 
     /// <summary>Commands due before the tick of the given capture-relative frame, in declaration order.</summary>

@@ -124,6 +124,28 @@ public sealed class SlowDeathSchedulingTests : MockedGameTest
     }
 
     [Fact]
+    public void KeepCorpse_NeverSinksOrDestroys()
+    {
+        var data = new SlowDeathBehaviorModuleData();
+        data.DestructionDelay = new LogicFrameSpan(10);
+        SetPrivate(data, "SinkDelay", new LogicFrameSpan(4));
+        SetPrivate(data, "SinkRate", 0.5f);
+
+        var obj = CreateObject(SlowDeathTag, data);
+        var slowDeath = obj.BehaviorModules.OfType<SlowDeathBehavior>().Single();
+        slowDeath.KeepCorpse = true;
+        Advance(2);
+
+        slowDeath.OnDie(new DamageInfoInput());
+        Advance(30);
+
+        Assert.True(Field<bool>(slowDeath, "_passedMidpoint"));
+        Assert.True(obj.ModelConditionFlags.Get(ModelConditionFlag.Dying));
+        Assert.Equal(0f, obj.VerticalOffset);
+        Assert.False(obj.IsDestroyed);
+    }
+
+    [Fact]
     public void ActiveDeath_ResumesOneFrameUpdates()
     {
         var data = new SlowDeathBehaviorModuleData();

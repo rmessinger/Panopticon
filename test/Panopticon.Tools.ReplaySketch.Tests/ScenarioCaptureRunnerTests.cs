@@ -44,6 +44,21 @@ public class ScenarioCaptureRunnerTests
         Assert.Contains(outcome.ExpectationResults, e => e.Passed && e.Expectation.Contains("completes"));
     }
 
+    [Fact]
+    public async System.Threading.Tasks.Task MissileCorpseProfile_HitsTheCorpseWithoutVisibleProjectiles()
+    {
+        var outcome = await RunProfileAsync("capture-missile-corpse.json", "missile-corpse-test");
+
+        if (outcome == null)
+        {
+            return;
+        }
+
+        Assert.Equal(0, outcome.ExitCode);
+        Assert.Equal(0, outcome.FramesWithProjectiles);
+        Assert.Equal(15, outcome.CommandResults.Count(c => c.Status == "Dispatched" && c.Command.StartsWith("WeaponImpact")));
+    }
+
     private static async System.Threading.Tasks.Task<CaptureRunResult?> RunProfileAsync(string embeddedName, string directorySuffix)
     {
         var installationService = new GeneralsInstallationService();

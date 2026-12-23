@@ -7,6 +7,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Panopticon.Client;
 using Panopticon.Content.Importing.Units;
 using Panopticon.Content.Importing.Units.Packages;
 using Panopticon.Content.Translation;
@@ -264,6 +265,16 @@ public static class ScenarioCaptureRunner
 
             var owner = ResolveOwner(game, actor.Owner, profile);
             var spawned = Spawn(game, definition, owner, actor);
+            if (actor.MaxHealth > 0f)
+            {
+                spawned.BodyModule?.SetMaxHealth(actor.MaxHealth, MaxHealthChangeType.FullyHeal);
+            }
+
+            foreach (var slowDeath in spawned.BehaviorModules.OfType<SlowDeathBehavior>())
+            {
+                slowDeath.KeepCorpse = actor.KeepCorpse;
+            }
+
             actors[actor.Id] = new ActorState(actor, spawned)
             {
                 Label = string.IsNullOrWhiteSpace(actor.Label) ? DisplayNameOf(spawned) : actor.Label!,
@@ -383,6 +394,14 @@ public static class ScenarioCaptureRunner
 
             Step(game);
 
+            foreach (var state in actors.Values)
+            {
+                if (state.Spec.KeepCorpse && state.Corpse is { } corpse)
+                {
+                    state.Object.VerticalOffset = MeanGroundHeight(game, corpse.Footprint) - corpse.GroundHeight;
+                }
+            }
+
             settings.BeforeRender?.Invoke(game, frame);
 
             // Follow mode: pan every logic frame so the subject stays centered; the fitted
@@ -468,10 +487,30 @@ public static class ScenarioCaptureRunner
 
             ObserveActors(actors);
 
+            foreach (var (actorId, state) in actors)
+            {
+                if (state.Corpse == null
+                    && (state.Spec.KeepCorpse || schedule.AwaitingDeath.Any(command => command.AfterDeathOf == actorId))
+                    && HasFinishedDying(state, frame))
+                {
+                    var footprint = FindCorpseFootprint(state.Object);
+                    state.Corpse = new Corpse(footprint, MeanGroundHeight(game, footprint));
+                    reporter.Info($"Actor '{actorId}' died at frame {state.DeathFrame} and finished its death animation at frame {frame}; its corpse rests at {state.Corpse.Centre}.");
+                    schedule.ResolveDeath(actorId, frame);
+                }
+            }
+
             if (stopActor != null && (stopActor.IsEffectivelyDead || stopActor.BodyModule is { Health: <= 0f }))
             {
                 break;
             }
+        }
+
+        var missed = profile.Commands.Count - commandResults.Count;
+        if (missed > 0 && stopActor == null)
+        {
+            reporter.Error($"{missed} command(s) never ran; raise DurationFrames or check their AfterDeathOf actor.");
+            return new CaptureRunResult(5, outputDirectory, null, frames.Count, framesWithProjectiles, commandResults, [], null);
         }
 
         var expectationResults = EvaluateExpectations(profile, actors, projectileObserved, frames);
@@ -902,6 +941,30 @@ public static class ScenarioCaptureRunner
                     return (Dispatched(command), null);
                 }
 
+            case CaptureWeaponImpactCommand impact:
+                {
+                    var template = game.AssetStore.WeaponTemplates.GetByName(impact.WeaponName);
+                    var nugget = template?.Nuggets.OfType<ProjectileNugget>().FirstOrDefault();
+                    if (template == null || nugget == null)
+                    {
+                        return (Failed(command, $"Weapon '{impact.WeaponName}' does not exist or fires no projectile."), 1);
+                    }
+
+                    var targetState = actors[impact.TargetActorId];
+                    var target = targetState.Object;
+                    var planar = targetState.Corpse?.Centre ?? new Vector2(target.Translation.X, target.Translation.Y);
+                    var ground = new Vector3(planar, game.Scene3D.Terrain.GetGroundHeight(planar) ?? 0f);
+
+                    // Created, detonated, and destroyed before the next tick, so it is never rendered.
+                    var projectile = game.GameLogic.CreateObject(nugget.ProjectileTemplate.Value, target.Owner);
+                    projectile.UpdateTransform(ground, Quaternion.Identity);
+                    projectile.SetWarhead(nugget.CreateWarheadTemplate());
+                    projectile.CurrentWeapon.SetTarget(new WeaponTarget(ground));
+                    BezierProjectileBehavior.DeliverWarhead(projectile, game.GameEngine, template.ProjectileDetonationFX?.Value);
+                    projectile.Destroy();
+                    return (Dispatched(command), null);
+                }
+
             case CaptureGrantUpgradeCommand grant:
                 {
                     var actor = actors[grant.ActorId].Object;
@@ -1038,6 +1101,62 @@ public static class ScenarioCaptureRunner
 
     private static CommandResultRecord Failed(CaptureCommand command, string detail) =>
         new(command.Describe(), command.Frame, "Failed", detail);
+
+    /// <summary>
+    /// True once a dead actor's draw modules have no clip left to play. The frame of death itself
+    /// never counts: the death clip only replaces the previous one on the following update.
+    /// </summary>
+    private static bool HasFinishedDying(ActorState state, int frame)
+    {
+        var obj = state.Object;
+        if (obj.IsDestroyed)
+        {
+            state.DeathFrame ??= frame;
+            return true;
+        }
+
+        if (!obj.IsEffectivelyDead && obj.BodyModule is not { Health: <= 0f })
+        {
+            return false;
+        }
+
+        state.DeathFrame ??= frame;
+        if (frame - state.DeathFrame < 2)
+        {
+            return false;
+        }
+
+        foreach (var draw in ((Drawable)obj.Client).DrawModules)
+        {
+            if (draw is W3dModelDraw { ActiveModelInstanceOrNull: { } model }
+                && model.AnimationInstances.Any(animation => animation.IsPlaying))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Bone positions of the posed corpse. Death clips throw the body clear of the object's own
+    /// origin, which stays where the unit stood.
+    /// </summary>
+    private static Vector2[] FindCorpseFootprint(GameObject obj)
+    {
+        foreach (var draw in ((Drawable)obj.Client).DrawModules)
+        {
+            if (draw is W3dModelDraw { ActiveModelInstanceOrNull: { AbsoluteBoneTransforms.Length: > 0 } model })
+            {
+                return [.. model.AbsoluteBoneTransforms.Select(bone => new Vector2(bone.Translation.X, bone.Translation.Y))];
+            }
+        }
+
+        return [new Vector2(obj.Translation.X, obj.Translation.Y)];
+    }
+
+    private static float MeanGroundHeight(Game game, Vector2[] points) =>
+        points.Average(point => game.Scene3D.Terrain.GetGroundHeight(point) ?? 0f);
 
     private static void ObserveActors(Dictionary<string, ActorState> actors)
     {
@@ -1628,8 +1747,17 @@ public static class ScenarioCaptureRunner
         NLog.LogManager.ReconfigExistingLoggers();
     }
 
+    /// <summary>Where a body came to rest, and the mean ground height under it at that moment.</summary>
+    private sealed record Corpse(Vector2[] Footprint, float GroundHeight)
+    {
+        public Vector2 Centre { get; } = Footprint.Aggregate(Vector2.Zero, (sum, point) => sum + point) / Footprint.Length;
+    }
+
     private sealed class ActorState(CaptureActor spec, GameObject obj)
     {
+        public int? DeathFrame { get; set; }
+        public Corpse? Corpse { get; set; }
+
         public CaptureActor Spec { get; } = spec;
         public GameObject Object { get; } = obj;
         public string Label { get; init; } = "";

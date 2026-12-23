@@ -115,7 +115,12 @@ building binds to the command's result ID and is tracked), `ApplyImpulse` (mass-
 delta velocity via `PhysicsBehavior.ApplyForce`), `Move` (real pathfinded move order through
 `AIUpdate.SetTargetPoint`; raises the MOVING condition flag on dispatch, clears on arrival),
 `GrantUpgrade` (researches an upgrade for the actor's owner and refreshes its upgrade modules,
-flipping weapon sets; schedule it a frame before an `Attack` that names an upgraded weapon).
+flipping weapon sets; schedule it a frame before an `Attack` that names an upgraded weapon),
+`WeaponImpact` (detonates one round of the projectile weapon `WeaponName` at `TargetActorId`, or
+at the centre of its corpse, with the weapon's own damage, crater, and FX; no projectile is ever
+visible).
+Any command with `AfterDeathOf` counts its `Frame` (at least 1) from the end of that actor's death
+animation; a command that never runs fails the capture with exit code 5.
 Camera modes: `AutoFit` (one-time fit of subjects + framing points; the camera never moves),
 `Explicit` (fixed `LookAt` + `Height`), `Follow` (fits like AutoFit, or honors
 `InitialCameraHeight` when the follow subject is the lone subject, then pans every logic frame
@@ -142,7 +147,10 @@ belongs in the profile's `SettleFrames`. A profile selects the physics backend f
 with `"PhysicsBackend": "Bepu"` (example: `capture-impulse-bepu.json`), and actor `"Z"` spawns
 at an absolute world height; omit it to place the actor on terrain. Actor
 `PitchDegrees`/`RollDegrees` orient the
-spawn (roll 180 = upside down; example: `capture-car-flipped.json`). `DiskFileSystem` resolves
+spawn (roll 180 = upside down; example: `capture-car-flipped.json`). Actor `MaxHealth` replaces
+the definition's health at spawn, and `KeepCorpse` stops the corpse from sinking and disappearing
+while keeping it on the ground when craters form under it
+(example for both: `capture-missile-corpse.json`). `DiskFileSystem` resolves
 loose override files case-insensitively, so patched models dropped into `<install>/Art/W3D/`
 load regardless of query casing.
 

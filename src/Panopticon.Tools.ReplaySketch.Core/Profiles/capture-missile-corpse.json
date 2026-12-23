@@ -1,0 +1,50 @@
+{
+  // A lone unit is killed by one off-screen Ranger burst at 1 s. From 3 s after its death
+  // animation ends, 15 missiles hit the corpse's spot over 5 s, unseen until impact. To swap the
+  // unit, change the victim's Definition; MaxHealth 15 is one three-round Ranger burst. Infantry
+  // models are about 2.5 times life size, so the camera sits 25 m away to look like 10 m. Run with:
+  //   dotnet run --project src/Panopticon.Tools.TestHarness -- --headless --fixed-render-clock \
+  //     --built-in-scenario ScenarioCapture --scenario capture-missile-corpse.json
+  "UnitSchema": "metric-v1",
+  "Name": "missile-corpse",
+  "MapPath": "maps/alpine assault/alpine assault.map",
+  "DurationFrames": 450,
+  "SettleFrames": 30,
+  "CaptureStride": 1,
+  "HideHud": true,
+  "Players": [
+    { "Id": "usa", "Side": "FactionAmerica", "Name": "USA" },
+    { "Id": "gla", "Side": "FactionGLA", "Name": "GLA" }
+  ],
+  "Actors": [
+    { "Id": "victim", "Definition": "AmericaInfantryRanger", "Owner": "usa", "X": 222, "Y": 193, "FacingDegrees": 185, "MaxHealth": 15, "KeepCorpse": true, "Role": "subject" },
+    { "Id": "shooter", "Definition": "AmericaInfantryRanger", "Owner": "usa", "X": 247, "Y": 193, "FacingDegrees": 180, "Tracked": false }
+  ],
+  "Camera": {
+    "Mode": "Explicit",
+    "AngleDegrees": 0,
+    "LookAt": { "X": 220.8, "Y": 195, "Z": 0 },
+    "Height": 16.4
+  },
+  "Commands": [
+    { "Type": "Attack", "Frame": 29, "SourceActorId": "shooter", "TargetActorId": "victim" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 90, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 101, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 111, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 122, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 133, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 144, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 154, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 165, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 176, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 186, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 197, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 208, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 219, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 229, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 240, "TargetActorId": "victim", "WeaponName": "ComancheAntiTankMissileWeapon" }
+  ],
+  "Expectations": [
+    { "Type": "ActorDestroyed", "ActorId": "victim" }
+  ]
+}

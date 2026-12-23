@@ -160,6 +160,12 @@ public class CaptureActor
 
     /// <summary>Max health forced onto the actor; 0 keeps the definition's value.</summary>
     public float MaxHealth { get; set; } = 0f;
+
+    /// <summary>
+    /// Leave the actor's corpse on the ground after death instead of letting it sink and disappear.
+    /// It is drawn lower or higher as craters reshape the ground under it. Aircraft crash deaths ignore it.
+    /// </summary>
+    public bool KeepCorpse { get; set; } = false;
 }
 
 public enum CaptureCameraMode
