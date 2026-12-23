@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text;
+using Panopticon.Content.Importing;
 
 namespace Panopticon.Tests.Content.Importing.Shogun2;
 
@@ -250,6 +251,70 @@ internal static class SyntheticVmpfBuilder
         }
 
         return bytes;
+    }
+
+    /// <summary>Engine world of each skeleton bone at its bind local transform (parents first, row-vector).</summary>
+    public static Matrix4x4[] BindWorlds(ImportedSkeleton skeleton)
+    {
+        var worlds = new Matrix4x4[skeleton.Bones.Count];
+        for (var b = 0; b < worlds.Length; b++)
+        {
+            var bone = skeleton.Bones[b];
+            worlds[b] = bone.ParentIndex < 0 ? bone.BindLocalMatrix : bone.BindLocalMatrix * worlds[bone.ParentIndex];
+        }
+
+        return worlds;
+    }
+
+    /// <summary>
+    /// World of each bone as the runtime composes it: AnimatedOffset * bind from the channels (identity when a bone
+    /// has none), then the parent world. Channels are matched by canonical bone name.
+    /// </summary>
+    public static Matrix4x4[] ComposeRuntimeWorlds(ImportedAnimation animation, ImportedSkeleton bind, int frame)
+    {
+        var worlds = new Matrix4x4[bind.Bones.Count];
+        for (var b = 0; b < bind.Bones.Count; b++)
+        {
+            var bone = bind.Bones[b];
+            var translation = new Vector3(
+                FloatAt(animation, bone.Name, ImportedAnimationChannelType.TranslationX, frame),
+                FloatAt(animation, bone.Name, ImportedAnimationChannelType.TranslationY, frame),
+                FloatAt(animation, bone.Name, ImportedAnimationChannelType.TranslationZ, frame));
+            var rotation = QuaternionAt(animation, bone.Name, frame);
+            var offset = Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(translation);
+            var animated = offset * bone.BindLocalMatrix;
+            worlds[b] = bone.ParentIndex < 0 ? animated : animated * worlds[bone.ParentIndex];
+        }
+
+        return worlds;
+    }
+
+    /// <summary>One point skinned by one bone: the runtime skin matrix InverseBind * world, row-vector.</summary>
+    public static Vector3 SkinPoint(ImportedSkeleton skeleton, IReadOnlyList<Matrix4x4> worlds, uint boneIndex, Vector3 point)
+    {
+        var bone = skeleton.Bones[(int)boneIndex];
+        return Vector3.Transform(point, bone.InverseBindMatrix * worlds[(int)boneIndex]);
+    }
+
+    /// <summary>Vertex position as the shader blends it: w0 * skin(BoneIndex0, Position) + w1 * skin(BoneIndex1, Position1).</summary>
+    public static Vector3 SkinVertex(ImportedSkeleton skeleton, IReadOnlyList<Matrix4x4> worlds, ImportedVertex vertex)
+    {
+        var secondary = vertex.SecondaryPosition ?? vertex.Position;
+        return SkinPoint(skeleton, worlds, vertex.BoneIndex0, vertex.Position) * vertex.BoneWeight0
+            + SkinPoint(skeleton, worlds, vertex.BoneIndex1, secondary) * vertex.BoneWeight1;
+    }
+
+    private static float FloatAt(ImportedAnimation animation, string bone, ImportedAnimationChannelType type, int frame)
+    {
+        var channel = animation.Channels.FirstOrDefault(c => c.Target.BoneName == bone && c.ChannelType == type);
+        return channel is null ? 0.0f : channel.Keyframes[frame].FloatValue;
+    }
+
+    private static Quaternion QuaternionAt(ImportedAnimation animation, string bone, int frame)
+    {
+        var channel = animation.Channels.FirstOrDefault(
+            c => c.Target.BoneName == bone && c.ChannelType == ImportedAnimationChannelType.Quaternion);
+        return channel is null ? Quaternion.Identity : channel.Keyframes[frame].QuaternionValue;
     }
 
     private static void WriteHalf3(byte[] bytes, int offset, Vector3 value)

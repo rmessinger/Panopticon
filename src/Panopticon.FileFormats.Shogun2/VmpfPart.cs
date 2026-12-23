@@ -31,6 +31,24 @@ public sealed class VmpfBindPose
 }
 
 /// <summary>
+/// One skinned vertex split per influence, in model space at bind. Position0 and Normal0 are in the bind of
+/// <see cref="BoneIndex0"/>; Position1 and Normal1 in the bind of <see cref="BoneIndex1"/>. A single-influence
+/// vertex repeats influence 0 in the second slot with <see cref="Weight0"/> 1. Tangent and binormal are the
+/// weight-blended bind directions.
+/// </summary>
+public readonly record struct VmpfInfluenceVertex(
+    Vector3 Position0,
+    Vector3 Position1,
+    Vector3 Normal0,
+    Vector3 Normal1,
+    Vector3 Tangent,
+    Vector3 Binormal,
+    byte BoneIndex0,
+    byte BoneIndex1,
+    float Weight0,
+    bool SingleInfluence);
+
+/// <summary>
 /// One VMPF part: vertex block and 16-bit index block. Format 2 parts also carry a name, a bone
 /// index (-1 when absent), and three material names; formats 0 and 1 leave them empty or -1.
 /// </summary>
@@ -134,6 +152,46 @@ public sealed class VmpfPart
         }
 
         return new VmpfBindPose(positions, normals, tangents, binormals);
+    }
+
+    /// <summary>
+    /// Per-influence bind geometry in model space for a skinned (format 1) part, one entry per vertex. The same
+    /// bone worlds as <see cref="GetBindPose"/>; its blended tangents and binormals are used unchanged.
+    /// </summary>
+    public IReadOnlyList<VmpfInfluenceVertex> GetInfluenceBindPose(IReadOnlyList<Matrix4x4> boneWorlds)
+    {
+        ArgumentNullException.ThrowIfNull(boneWorlds);
+        var blend = GetBindPose(boneWorlds);
+        var result = new VmpfInfluenceVertex[Vertices.Count];
+        for (var i = 0; i < result.Length; i++)
+        {
+            var v = Vertices[i];
+            var bone0 = RequireBone(boneWorlds, i, v.BoneIndex0);
+            var position0 = Vector3.Transform(v.Position0, bone0);
+            var normal0 = NormalizeOr(Vector3.TransformNormal(v.Normal0, bone0), Vector3.UnitZ);
+            if (v.Weight0 == 255)
+            {
+                result[i] = new VmpfInfluenceVertex(
+                    position0, position0, normal0, normal0, blend.Tangents[i], blend.Binormals[i],
+                    v.BoneIndex0, 0, 1.0f, SingleInfluence: true);
+                continue;
+            }
+
+            var bone1 = RequireBone(boneWorlds, i, v.BoneIndex1);
+            result[i] = new VmpfInfluenceVertex(
+                position0,
+                Vector3.Transform(v.Position1, bone1),
+                normal0,
+                NormalizeOr(Vector3.TransformNormal(v.Normal1, bone1), normal0),
+                blend.Tangents[i],
+                blend.Binormals[i],
+                v.BoneIndex0,
+                v.BoneIndex1,
+                v.Weight0 / 255.0f,
+                SingleInfluence: false);
+        }
+
+        return result;
     }
 
     private Vector3 BlendDirection(

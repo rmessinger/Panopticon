@@ -66,7 +66,7 @@ internal static class HarnessScenarioCatalog
         if (scenario is BuiltInScenario.MassBattleDeployment or BuiltInScenario.MassBattleCapacityProbe) codes[5] = "unmet acceptance or engagement check";
         if (scenario == BuiltInScenario.VisualRegression) { codes[2] = "visual regression or chrome audit failure"; codes[5] = "silhouette failure"; codes[6] = "host mismatch"; }
         if (scenario == BuiltInScenario.TerrainZoomProof) codes[2] = "temporal texture error worsened";
-        if (scenario == BuiltInScenario.Shogun2Proof) { codes[3] = "Generals Ranger model missing"; codes[5] = "missing texture or absent capture"; }
+        if (scenario == BuiltInScenario.Shogun2Proof) { codes[3] = "Generals Ranger model missing"; codes[5] = "missing texture, absent capture, missing animation target, or failed squad composition or determinism check"; }
         var summary = scenario switch
         {
             BuiltInScenario.AlpineAssaultUSAvGLA => "Replay a USA versus GLA assault on Alpine Assault.",
@@ -85,7 +85,7 @@ internal static class HarnessScenarioCatalog
             BuiltInScenario.RenderingScaleProbe => "Measure rendering cost for a repeated-model field.",
             BuiltInScenario.PathfindingLoad => "Measure multi-unit order pathfinding cost by case.",
             BuiltInScenario.NavigationDeadlock => "Reproduce each navigation deadlock mechanism and record the baseline.",
-            BuiltInScenario.Shogun2Proof => "Capture SHOGUN 2 static models and parts textured beside a Generals Ranger.",
+            BuiltInScenario.Shogun2Proof => "Capture SHOGUN 2 static models and parts textured beside a Generals Ranger, then animate a seeded yari squad charge and horse idle through the animation tables.",
             _ => $"Capture and validate {id.Replace("Proof", string.Empty, StringComparison.Ordinal)} rendering features.",
         };
         return new HarnessScenarioDescriptor(id, category, summary, headlessOnly ? HarnessRunModes.Headless : HarnessRunModes.Headless | HarnessRunModes.Windowed, input, profiles, codes, index);

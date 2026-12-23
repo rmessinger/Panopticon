@@ -5,26 +5,31 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
+using System.Text;
 
 namespace Panopticon.FileFormats.Shogun2;
 
-/// <summary>One bone of a version 1 clip. <see cref="ParentIndex"/> is -1 for a root.</summary>
+/// <summary>One bone of a clip. <see cref="ParentIndex"/> is -1 for a root.</summary>
 public sealed record AnimBone(string Name, int ParentIndex);
 
 /// <summary>Local transform of one bone in one frame: translation, then rotation about the origin.</summary>
 public sealed record AnimLocalPose(Vector3 Translation, Quaternion Rotation);
 
 /// <summary>
-/// Minimal reader for SHOGUN 2 version 1 animation clips: bone table, frame data, and bind-pose
-/// world transforms. Layout: deep dive section 5 and the animation reader notes in section 4
-/// ("Reference clips"). Events are walked and bounds-checked but not decoded. WI-C12b-04 adds the
-/// header, bone table, and frame access needed for the bind pose; WI-C12c-02 extends it into the
-/// animation reader.
+/// Reader for SHOGUN 2 animation clips: bone table, frame data, events, and bind-pose world transforms.
+/// Two layouts are read. Version 1 starts with the version word 1 and stores 28 bytes per bone per frame.
+/// The frame-rate-first layout (53 clips, all in data.pack) starts with the frame rate instead, and stores
+/// 40 bytes per bone per frame; its last 12 bytes are not decoded and are skipped. Layout: deep dive
+/// section 5. Events are decoded to their strings. Frame access and the bind pose are in
+/// <see cref="GetLocalPose"/> and <see cref="ComputeWorldTransforms"/>; the animation importer builds on them.
 /// </summary>
 public sealed class AnimFile
 {
     private const uint SupportedVersion = 1;
     private const int FrameBytesPerBone = 28;
+    private const int FrameRateFirstBytesPerBone = 40;
+    private const int VersionOneHeaderOffset = 4;
+    private const int FrameRateFirstHeaderOffset = 0;
 
     private readonly byte[] _frames;
 
@@ -34,7 +39,9 @@ public sealed class AnimFile
         float durationSeconds,
         IReadOnlyList<AnimBone> bones,
         int frameCount,
-        int eventCount,
+        IReadOnlyList<IReadOnlyList<string>> events,
+        bool isFrameRateFirst,
+        int recordBytes,
         byte[] frames)
     {
         Path = path;
@@ -42,7 +49,9 @@ public sealed class AnimFile
         DurationSeconds = durationSeconds;
         Bones = bones;
         FrameCount = frameCount;
-        EventCount = eventCount;
+        Events = events;
+        IsFrameRateFirst = isFrameRateFirst;
+        RecordBytes = recordBytes;
         _frames = frames;
     }
 
@@ -56,7 +65,16 @@ public sealed class AnimFile
 
     public int FrameCount { get; }
 
-    public int EventCount { get; }
+    /// <summary>Decoded event block: one entry per event, holding its strings in file order.</summary>
+    public IReadOnlyList<IReadOnlyList<string>> Events { get; }
+
+    public int EventCount => Events.Count;
+
+    /// <summary>True for the layout with the frame rate at offset 0 and no version word.</summary>
+    public bool IsFrameRateFirst { get; }
+
+    /// <summary>Bytes per bone per frame in the file: 28 for version 1, 40 for the frame-rate-first layout.</summary>
+    public int RecordBytes { get; }
 
     public static AnimFile Read(Stream stream, string path)
     {
@@ -66,71 +84,22 @@ public sealed class AnimFile
         var data = ReadAll(stream);
         Require(data, path, 0, 4, "version");
         var version = BinaryPrimitives.ReadUInt32LittleEndian(data);
-        if (version != SupportedVersion)
+        if (version == SupportedVersion)
+        {
+            return Parse(data, path, isFrameRateFirst: false);
+        }
+
+        try
+        {
+            return Parse(data, path, isFrameRateFirst: true);
+        }
+        catch (InvalidDataException ex)
         {
             throw new NotSupportedException(
-                $"ANIM '{path}' has version {version} at offset 0; only version {SupportedVersion} is supported.");
+                $"ANIM '{path}' has version {version} at offset 0; only version {SupportedVersion} and the " +
+                "frame-rate-first layout are supported.",
+                ex);
         }
-
-        Require(data, path, 4, 12, "header");
-        var frameRate = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(4));
-        var duration = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(8));
-        var boneCount = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(12));
-
-        long position = 16;
-        var bones = new List<AnimBone>();
-        var parentOffsets = new List<long>();
-        for (var b = 0; b < boneCount; b++)
-        {
-            Require(data, path, position, 2, $"bone {b} name length");
-            var characters = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan((int)position));
-            position += 2;
-            Require(data, path, position, 2L * characters + 4, $"bone {b} name and parent");
-            var name = System.Text.Encoding.Unicode.GetString(data, (int)position, 2 * characters);
-            position += 2L * characters;
-            parentOffsets.Add(position);
-            var parent = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan((int)position));
-            position += 4;
-            bones.Add(new AnimBone(name, parent));
-        }
-
-        ValidateParents(path, bones, parentOffsets);
-
-        Require(data, path, position, 4, "frame count");
-        var frameCount = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)position));
-        position += 4;
-
-        var frameBytes = (long)frameCount * boneCount * FrameBytesPerBone;
-        Require(data, path, position, frameBytes, $"frame data for {frameCount} frames of {boneCount} bones");
-        var frames = data.AsSpan((int)position, (int)frameBytes).ToArray();
-        position += frameBytes;
-
-        Require(data, path, position, 4, "event count");
-        var eventCount = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)position));
-        position += 4;
-        for (var e = 0; e < eventCount; e++)
-        {
-            Require(data, path, position, 4, $"event {e} string count");
-            var stringCount = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)position));
-            position += 4;
-            for (var s = 0; s < stringCount; s++)
-            {
-                Require(data, path, position, 2, $"event {e} string {s} length");
-                var characters = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan((int)position));
-                position += 2;
-                Require(data, path, position, 2L * characters, $"event {e} string {s}");
-                position += 2L * characters;
-            }
-        }
-
-        return new AnimFile(
-            path,
-            frameRate,
-            duration,
-            bones,
-            checked((int)frameCount),
-            checked((int)eventCount),
-            frames);
     }
 
     /// <summary>Local transform of a bone in a frame, as stored (the quaternion is not normalized here).</summary>
@@ -141,7 +110,7 @@ public sealed class AnimFile
         ArgumentOutOfRangeException.ThrowIfNegative(boneIndex);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(boneIndex, Bones.Count);
 
-        var offset = (frameIndex * Bones.Count + boneIndex) * FrameBytesPerBone;
+        var offset = checked((int)(((long)frameIndex * Bones.Count + boneIndex) * RecordBytes));
         var span = _frames.AsSpan(offset, FrameBytesPerBone);
         var translation = new Vector3(
             BinaryPrimitives.ReadSingleLittleEndian(span),
@@ -173,6 +142,92 @@ public sealed class AnimFile
         }
 
         return worlds;
+    }
+
+    private static AnimFile Parse(byte[] data, string path, bool isFrameRateFirst)
+    {
+        var headerOffset = isFrameRateFirst ? FrameRateFirstHeaderOffset : VersionOneHeaderOffset;
+        var recordBytes = isFrameRateFirst ? FrameRateFirstBytesPerBone : FrameBytesPerBone;
+
+        Require(data, path, headerOffset, 12, "header");
+        var frameRate = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(headerOffset));
+        var duration = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(headerOffset + 4));
+        var boneCount = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(headerOffset + 8));
+
+        long position = headerOffset + 12;
+        var bones = new List<AnimBone>();
+        var parentOffsets = new List<long>();
+        for (var b = 0L; b < boneCount; b++)
+        {
+            Require(data, path, position, 2, $"bone {b} name length");
+            var characters = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan((int)position));
+            position += 2;
+            Require(data, path, position, 2L * characters + 4, $"bone {b} name and parent");
+            var name = Encoding.Unicode.GetString(data, (int)position, 2 * characters);
+            position += 2L * characters;
+            parentOffsets.Add(position);
+            var parent = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan((int)position));
+            position += 4;
+            bones.Add(new AnimBone(name, parent));
+        }
+
+        ValidateParents(path, bones, parentOffsets);
+
+        Require(data, path, position, 4, "frame count");
+        var frameCount = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)position));
+        position += 4;
+
+        var recordsPerFrame = (long)boneCount * recordBytes;
+        var frameBytes = recordsPerFrame == 0
+            ? 0L
+            : frameCount > (data.Length - position) / recordsPerFrame
+                ? data.Length - position + 1
+                : (long)frameCount * recordsPerFrame;
+        Require(data, path, position, frameBytes, $"frame data for {frameCount} frames of {boneCount} bones");
+        var frames = data.AsSpan((int)position, (int)frameBytes).ToArray();
+        position += frameBytes;
+
+        Require(data, path, position, 4, "event count");
+        var eventCount = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)position));
+        position += 4;
+        var events = new List<IReadOnlyList<string>>();
+        for (var e = 0L; e < eventCount; e++)
+        {
+            Require(data, path, position, 4, $"event {e} string count");
+            var stringCount = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)position));
+            position += 4;
+            var strings = new List<string>();
+            for (var s = 0L; s < stringCount; s++)
+            {
+                Require(data, path, position, 2, $"event {e} string {s} length");
+                var characters = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan((int)position));
+                position += 2;
+                Require(data, path, position, 2L * characters, $"event {e} string {s}");
+                strings.Add(Encoding.Unicode.GetString(data, (int)position, 2 * characters));
+                position += 2L * characters;
+            }
+
+            events.Add(strings);
+        }
+
+        // Version 1 clips may carry trailing bytes after the event block (14 cinematic clips do). The
+        // frame-rate-first layout is only recognized when the walk reaches EOF exactly.
+        if (isFrameRateFirst && position != data.Length)
+        {
+            throw new InvalidDataException(
+                $"ANIM '{path}' frame-rate-first walk ends at offset {position}; the file has {data.Length} bytes.");
+        }
+
+        return new AnimFile(
+            path,
+            frameRate,
+            duration,
+            bones,
+            checked((int)frameCount),
+            events,
+            isFrameRateFirst,
+            recordBytes,
+            frames);
     }
 
     private void ComputeWorld(int frameIndex, int boneIndex, Matrix4x4[] worlds, bool[] computed)

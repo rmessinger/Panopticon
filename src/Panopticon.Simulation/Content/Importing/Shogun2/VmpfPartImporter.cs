@@ -14,10 +14,10 @@ namespace Panopticon.Content.Importing.Shogun2;
 
 /// <summary>
 /// Static importer for SHOGUN 2 VMPF part files (<c>.variant_part_mesh</c>). Formats 0 and 1 import
-/// part 0, the most detailed LOD. Format 1 is skinned and bound through the frame 0 world transforms of
-/// its reference clip. Format 0 is rigid and imported as stored. Format 2 imports the lowest LOD of each
-/// named prop, each part placed through its reference clip bone. Layout and axis rules: deep dive
-/// section 4.
+/// part 0, the most detailed LOD. Format 1 is skinned: each vertex keeps its two influences in bind space
+/// and binds by index to the clip skeleton of its skeleton name (embedded origin). Format 0 is rigid and
+/// imported as stored. Format 2 imports the lowest LOD of each named prop, each part placed through its
+/// reference clip bone. Layout and axis rules: deep dive section 4.
 /// </summary>
 internal static class VmpfPartImporter
 {
@@ -28,6 +28,12 @@ internal static class VmpfPartImporter
     private const string MaterialNamePropertyName = "Shogun2MaterialName";
     private const string EquipPrefix = "rigid_equip_";
     private const string MissingClipMessage = "no reference clip mapped for skeleton";
+
+    /// <summary>
+    /// File-level vec4 that carries the per-slot tint weights. <c>fac</c> and <c>facti</c> are not read; their
+    /// meaning is not established (known gap, deep dive section 4).
+    /// </summary>
+    private const string FactionColourParameter = "faction_col";
     private static readonly Regex LodSuffix = new(
         @"^(?<prop>.*)_lod(?<lod>\d+)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -45,11 +51,15 @@ internal static class VmpfPartImporter
         return slash < 0 ? TextureStemFolder : normalized.Substring(0, slash + 1) + TextureStemFolder;
     }
 
+    /// <param name="factionColours">Null for no tint. Otherwise the tint is baked per part (see <see cref="Shogun2MaterialConverter"/>).</param>
+    /// <param name="bakeCache">Shared bake cache; a new cache is used when null.</param>
     public static ImportedModel? Import(
         string name,
         string? textureStem,
         AssetImportContext context,
-        Shogun2ImportDiagnostics diagnostics)
+        Shogun2ImportDiagnostics diagnostics,
+        Shogun2FactionColours? factionColours = null,
+        Shogun2TintBakeCache? bakeCache = null)
     {
         var entry = context.FileSystem.GetFile(name);
         if (entry is null)
@@ -59,9 +69,20 @@ internal static class VmpfPartImporter
 
         var file = ReadFile(entry, name);
         var stem = textureStem ?? SiblingTextureStem(name);
+        if (file.VertexFormat == 1)
+        {
+            var (skeleton, skinned) = ImportSkinnedPart(name, file, stem, context, diagnostics, factionColours, bakeCache);
+            return new ImportedModel(
+                name,
+                skeleton,
+                new List<ImportedSubObject> { skinned },
+                ImportedSkeletonOrigin.Embedded,
+                context.EnabledFeatureGates);
+        }
+
         var subObjects = file.VertexFormat == 2
-            ? ImportNamedParts(name, file, stem, context, diagnostics)
-            : new List<ImportedSubObject> { ImportFirstPart(name, file, stem, context, diagnostics) };
+            ? ImportNamedParts(name, file, stem, context, diagnostics, factionColours, bakeCache)
+            : new List<ImportedSubObject> { ImportRigidFirstPart(name, file, stem, context, diagnostics, factionColours, bakeCache) };
 
         if (subObjects.Count == 0)
         {
@@ -76,52 +97,67 @@ internal static class VmpfPartImporter
             context.EnabledFeatureGates);
     }
 
-    private static ImportedSubObject ImportFirstPart(
+    private static (ImportedSkeleton Skeleton, ImportedSubObject SubObject) ImportSkinnedPart(
         string name,
         VmpfFile file,
         string stem,
         AssetImportContext context,
-        Shogun2ImportDiagnostics diagnostics)
+        Shogun2ImportDiagnostics diagnostics,
+        Shogun2FactionColours? factionColours,
+        Shogun2TintBakeCache? bakeCache)
+    {
+        var part = RequireFirstPart(name, file);
+        RequireVertexLimit(name, part);
+        if (file.Version == 0 && file.SkeletonName.Length == 0)
+        {
+            throw new NotSupportedException($"VMPF '{name}': version 0 skinned part has no skeleton name.");
+        }
+
+        var clip = LoadClip(file.SkeletonName, name, context);
+        var skeleton = Shogun2SkeletonImporter.CreateSkeleton(file.SkeletonName, clip);
+        var influences = part.GetInfluenceBindPose(clip.ComputeWorldTransforms(0));
+        var material = Shogun2MaterialConverter.Convert(
+            stem, name, context, diagnostics, extraProperties: null, alphaClip: true,
+            factionColours: factionColours, blend: ResolveBlend(file), bakeCache: bakeCache);
+        var mesh = BuildSkinnedMesh(part, influences, material);
+        return (skeleton, new ImportedSubObject($"{name}.0.part", "part", 0, mesh));
+    }
+
+    private static ImportedSubObject ImportRigidFirstPart(
+        string name,
+        VmpfFile file,
+        string stem,
+        AssetImportContext context,
+        Shogun2ImportDiagnostics diagnostics,
+        Shogun2FactionColours? factionColours,
+        Shogun2TintBakeCache? bakeCache)
+    {
+        var part = RequireFirstPart(name, file);
+        RequireVertexLimit(name, part);
+
+        diagnostics.Info(
+            $"VMPF '{name}' part 0: rigid format 0 positions imported as stored; placement belongs to the " +
+            ".unit_variant composition (WI-C12c-04).");
+        var positions = part.Vertices.Select(v => v.Position0).ToArray();
+        var normals = part.Vertices.Select(v => v.Normal0).ToArray();
+        var tangents = part.Vertices.Select(v => v.Tangent0).ToArray();
+        var binormals = part.Vertices.Select(v => v.Binormal0).ToArray();
+
+        var material = Shogun2MaterialConverter.Convert(
+            stem, name, context, diagnostics, extraProperties: null, alphaClip: true,
+            factionColours: factionColours, blend: ResolveBlend(file), bakeCache: bakeCache);
+        var mesh = BuildMesh(part, positions, normals, tangents, binormals, material);
+        return new ImportedSubObject($"{name}.0.part", "part", 0, mesh);
+    }
+
+    private static VmpfPart RequireFirstPart(string name, VmpfFile file)
     {
         if (file.Parts.Count == 0)
         {
             throw new NotSupportedException($"VMPF '{name}' has no parts.");
         }
 
-        var part = file.Parts[0];
-        RequireVertexLimit(name, part);
-
-        Vector3[] positions;
-        Vector3[] normals;
-        Vector3[] tangents;
-        Vector3[] binormals;
-        if (file.VertexFormat == 1)
-        {
-            if (file.Version == 0 && file.SkeletonName.Length == 0)
-            {
-                throw new NotSupportedException($"VMPF '{name}': version 0 skinned part has no skeleton name.");
-            }
-
-            var pose = part.GetBindPose(LoadBoneWorlds(file.SkeletonName, name, context));
-            positions = pose.Positions.ToArray();
-            normals = pose.Normals.ToArray();
-            tangents = pose.Tangents.ToArray();
-            binormals = pose.Binormals.ToArray();
-        }
-        else
-        {
-            diagnostics.Info(
-                $"VMPF '{name}' part 0: rigid format 0 positions imported as stored; placement belongs to the " +
-                ".unit_variant composition (WI-C12c-04).");
-            positions = part.Vertices.Select(v => v.Position0).ToArray();
-            normals = part.Vertices.Select(v => v.Normal0).ToArray();
-            tangents = part.Vertices.Select(v => v.Tangent0).ToArray();
-            binormals = part.Vertices.Select(v => v.Binormal0).ToArray();
-        }
-
-        var material = Shogun2MaterialConverter.Convert(stem, name, context, diagnostics, alphaClip: true);
-        var mesh = BuildMesh(part, positions, normals, tangents, binormals, material);
-        return new ImportedSubObject($"{name}.0.part", "part", 0, mesh);
+        return file.Parts[0];
     }
 
     private static List<ImportedSubObject> ImportNamedParts(
@@ -129,7 +165,9 @@ internal static class VmpfPartImporter
         VmpfFile file,
         string stem,
         AssetImportContext context,
-        Shogun2ImportDiagnostics diagnostics)
+        Shogun2ImportDiagnostics diagnostics,
+        Shogun2FactionColours? factionColours,
+        Shogun2TintBakeCache? bakeCache)
     {
         var lodByProp = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var part in file.Parts)
@@ -175,7 +213,8 @@ internal static class VmpfPartImporter
             }
 
             var material = Shogun2MaterialConverter.Convert(
-                stem, part.Name, context, diagnostics, NamedPartMaterialProperties(part), alphaClip: true);
+                stem, part.Name, context, diagnostics, NamedPartMaterialProperties(part), alphaClip: true,
+                factionColours: factionColours, blend: ResolveBlend(file), bakeCache: bakeCache);
             var displayName = part.Name.Length == 0 ? "part" : part.Name;
             var mesh = BuildMesh(part, positions, normals, tangents, binormals, material);
             subObjects.Add(new ImportedSubObject($"{name}.{part.Index}.{displayName}", displayName, 0, mesh));
@@ -253,7 +292,7 @@ internal static class VmpfPartImporter
 
         var lowestLod = matches.Min(m => m.Lod);
         var stem = textureStem ?? SiblingTextureStem(name);
-        var clip = ReadReferenceClip(file.SkeletonName, name, context);
+        var clip = LoadClip(file.SkeletonName, name, context);
         var subObjects = new List<ImportedSubObject>();
         foreach (var (part, _, lod) in matches)
         {
@@ -329,6 +368,9 @@ internal static class VmpfPartImporter
         return (partName, 0);
     }
 
+    /// <summary>
+    /// Rigid mesh in engine model space. The bounding box covers the given positions.
+    /// </summary>
     private static ImportedMesh BuildMesh(
         VmpfPart part,
         Vector3[] positions,
@@ -338,9 +380,8 @@ internal static class VmpfPartImporter
         ImportedMaterial material)
     {
         var count = part.VertexCount;
-        var enginePositions = new Vector3[count];
         var vertices = new ImportedVertex[count];
-        var uvs = new Vector2[count];
+        var enginePositions = new Vector3[count];
         for (var i = 0; i < count; i++)
         {
             enginePositions[i] = Shogun2AxisSystem.ToEnginePosition(positions[i]);
@@ -349,11 +390,64 @@ internal static class VmpfPartImporter
                 Rmv2ModelImporter.NormalizeOrUp(Shogun2AxisSystem.ToEngineDirection(normals[i])),
                 tangent: Shogun2AxisSystem.ToEngineDirection(tangents[i]),
                 binormal: Shogun2AxisSystem.ToEngineDirection(binormals[i]));
+        }
+
+        return CreateMesh(part, vertices, enginePositions, isSkinned: false, material);
+    }
+
+    /// <summary>
+    /// Skinned mesh. Position and Normal hold influence 0 in model space at bind; SecondaryPosition and
+    /// SecondaryNormal hold influence 1. Weights are w0 and 1 - w0, so the runtime blend at bind returns the
+    /// stored bind geometry. The bounding box covers the weight-blended bind positions.
+    /// </summary>
+    private static ImportedMesh BuildSkinnedMesh(
+        VmpfPart part,
+        IReadOnlyList<VmpfInfluenceVertex> influences,
+        ImportedMaterial material)
+    {
+        var count = part.VertexCount;
+        var vertices = new ImportedVertex[count];
+        var bindPositions = new Vector3[count];
+        for (var i = 0; i < count; i++)
+        {
+            var v = influences[i];
+            var position0 = Shogun2AxisSystem.ToEnginePosition(v.Position0);
+            var position1 = Shogun2AxisSystem.ToEnginePosition(v.Position1);
+            var normal0 = Rmv2ModelImporter.NormalizeOrUp(Shogun2AxisSystem.ToEngineDirection(v.Normal0));
+            var normal1 = Rmv2ModelImporter.NormalizeOrUp(Shogun2AxisSystem.ToEngineDirection(v.Normal1));
+            var weight1 = 1.0f - v.Weight0;
+            bindPositions[i] = Vector3.Lerp(position0, position1, weight1);
+            vertices[i] = new ImportedVertex(
+                position0,
+                normal0,
+                secondaryPosition: v.SingleInfluence ? null : position1,
+                secondaryNormal: v.SingleInfluence ? null : normal1,
+                tangent: Shogun2AxisSystem.ToEngineDirection(v.Tangent),
+                binormal: Shogun2AxisSystem.ToEngineDirection(v.Binormal),
+                boneIndex0: v.BoneIndex0,
+                boneIndex1: v.SingleInfluence ? 0u : v.BoneIndex1,
+                boneWeight0: v.Weight0,
+                boneWeight1: weight1);
+        }
+
+        return CreateMesh(part, vertices, bindPositions, isSkinned: true, material);
+    }
+
+    private static ImportedMesh CreateMesh(
+        VmpfPart part,
+        ImportedVertex[] vertices,
+        Vector3[] boundedPositions,
+        bool isSkinned,
+        ImportedMaterial material)
+    {
+        var uvs = new Vector2[vertices.Length];
+        for (var i = 0; i < uvs.Length; i++)
+        {
             uvs[i] = Rmv2ModelImporter.ToEngineUv(part.Vertices[i].Uv);
         }
 
         var indices = Rmv2ModelImporter.ConvertIndices(part.Indices.ToArray());
-        var box = AxisAlignedBoundingBox.CreateFromPoints(enginePositions);
+        var box = AxisAlignedBoundingBox.CreateFromPoints(boundedPositions);
         var center = (box.Min + box.Max) / 2.0f;
         var sphere = new BoundingSphere(center, Vector3.Distance(center, box.Max));
         var meshPart = new ImportedMeshPart(
@@ -372,17 +466,36 @@ internal static class VmpfPartImporter
             hidden: false,
             cameraOriented: false,
             hasHouseColor: false,
-            isSkinned: false,
+            isSkinned: isSkinned,
             materials: [material],
             meshParts: [meshPart]);
     }
 
-    private static IReadOnlyList<Matrix4x4> LoadBoneWorlds(string skeletonName, string meshName, AssetImportContext context)
+    /// <summary>
+    /// Per-slot tint weights: the xyz of the file's <c>faction_col</c> vec4. A file without that parameter gets
+    /// <c>(1,1,1)</c>, so the tint applies to every slot. ASSUMPTION: the default-on value is inferred from the
+    /// shader rule and is not confirmed against a game file that lacks the parameter.
+    /// </summary>
+    internal static Vector3 ResolveBlend(VmpfFile file)
     {
-        return ReadReferenceClip(skeletonName, meshName, context).ComputeWorldTransforms(0);
+        foreach (var parameter in file.Vector4Parameters)
+        {
+            if (string.Equals(parameter.Name, FactionColourParameter, StringComparison.OrdinalIgnoreCase))
+            {
+                return new Vector3(parameter.Value.X, parameter.Value.Y, parameter.Value.Z);
+            }
+        }
+
+        return Vector3.One;
     }
 
-    private static AnimFile ReadReferenceClip(string skeletonName, string meshName, AssetImportContext context)
+    private static IReadOnlyList<Matrix4x4> LoadBoneWorlds(string skeletonName, string meshName, AssetImportContext context)
+    {
+        return LoadClip(skeletonName, meshName, context).ComputeWorldTransforms(0);
+    }
+
+    /// <summary>The reference clip of a skeleton, read and checked to have frame 0 (the bind pose).</summary>
+    private static AnimFile LoadClip(string skeletonName, string meshName, AssetImportContext context)
     {
         if (!Shogun2ReferencePoses.TryGet(skeletonName, out var clipPath))
         {

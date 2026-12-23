@@ -38,7 +38,10 @@ C12b supports:
 C12c supports:
 
 - version 1 `.anim` clips with their embedded bone tables as runtime bone hierarchies;
+- the 53 frame-rate-first `.anim` files (40-byte bone records, section 5);
 - `VMPF` skin weights;
+- `VRNT` (`.unit_variant`) versions 0 and 2: version 0 uses the 20-byte-header layout (268 of 268
+  files parse), version 2 the 24-byte-header layout (974 of 974);
 - `.unit_variant` composition: slots, per-slot mesh and texture choices, and a seeded per-soldier
   pick;
 - animation tables and battle-configuration fragments binding slots such as `RIDER_COMBAT_READY`
@@ -51,8 +54,6 @@ C12 rejects or defers:
 - `VMPF` versions 0 and 2 (12 files) are not rejected: version 2 holds the horse body proof part,
   and versions 0, 2, and 3 share the header, part, and vertex layouts (section 4 gives the trailer
   differences);
-- `VRNT` version 0 (268 files): explicit failure until a sample is decoded;
-- the 53 `.anim` files that start with a frame rate instead of a version word;
 - terrain, vegetation (`.tree_mesh`, `.tree_list`), audio (`.bnk`), and Bink movies;
 - rider and mount pairing on one clip clock, which C9d designs; C12c stops at independent rider
   and horse clips.
@@ -82,7 +83,7 @@ Every compressed entry in the installed packs decodes to its recorded size.
 | `boot.pack` | `0x40` | 59 | 0 | Boot textures |
 | `bp_orig.pack` | `0x1` | 26 | 0 | Not catalogued |
 | `campaign_streaming.pack` | `0x1` | 28 | 0 | Not catalogued |
-| `data.pack` | `0x21` | 24,802 | 24,793 | 4,111 `.anim`, 1,228 DB tables, 296 animation `.txt`, 99 RMV2 |
+| `data.pack` | `0x21` | 24,802 | 24,793 | 4,111 `.anim`, 1,228 DB tables, 291 animation `.txt`, 99 RMV2 |
 | `data_fots.pack` | `0x1` | 22,024 | 0 | Fall of the Samurai campaign and battle data |
 | `local_global.pack` | `0x1` | 154 | 0 | Not catalogued |
 | `models.pack` | `0x21` | 10,654 | 10,646 | 2,533 RMV2, 309 `.rigid_model`, 6,394 DDS |
@@ -652,24 +653,271 @@ Version 1 clip header: u32 version, f32 frame rate, f32 duration, u32 bone count
 u16 length, a UTF-16 name, and an i32 parent index. Each clip carries its own bone table; no
 separate skeleton files exist.
 
-- 3,756 clips are version 1; 3,666 run at 20 fps and 90 at 30 fps.
-- 3,242 man clips have 48 bones (`Hips`, `Weapon1`-`Weapon3`, `Armor_Front`, `LeftUpLeg`, `Spine`, ...).
-- Horse clips have 40 bones.
-- Frame data after the bone table is not decoded yet; C12c's first card records it.
+Frame block (version 1, measured on animated clips): u32 frame count, then for each frame every bone
+in table order, 28 bytes per record. Record: f32 `tx`, `ty`, `tz` (bytes 0 to 11), then f32 `qx`,
+`qy`, `qz`, `qw` (bytes 12 to 27). Quaternions are xyzw. The event block follows: u32 event count,
+then per event a u32 string count, and per string a u16 character count and UTF-16LE characters.
 
-`animations\animation_tables\animation_tables.txt` (`version 1` text) names tables such as
-`shogun_man_katana` with `skeleton_type man_shogun`, fragments, and a `mount_table`. Fragments in
-`animations\battleconfiguration\*_fragment.txt` map slots to weighted clip paths with
-`blend_in_time`. Unlike C9 these are a line grammar, not JSON.
+Worked example: `animations\shogun_animation\battle\men\yari\yari_charge\yar_charge_599cm.anim`
+(18,752 bytes, 48 bones, 20 fps, duration 0.6, 13 frames). The frame block starts at offset 1,276.
+Frame 0, bone 0 (`Hips`, parent -1) at 1,276 is `15 22 b3 bb f9 8a 51 3f 63 92 fe 3c f8 fe 44 3f
+e2 fb 1c 3f fd 52 16 3e 40 6e cf bd`, which decodes to translation (-0.005467, 0.818527, 0.031076)
+and quaternion (0.769516, 0.613218, 0.146801, -0.101285). Frame 0, bone 1 (`Weapon1`) at 1,304 has
+translation (0.171376, 0.917122, 0.799140). The frame block ends at 18,748, the event count there is
+0, and the walk ends at EOF (18,752).
+
+Census (scratch `census.py`, 2026-12-21; per-clip outputs in `out/anim_census.md`):
+
+| `.anim` entries | data.pack | models.pack | Result |
+|---|---|---|---|
+| Version 1, parses to EOF | 4,044 | 138 | Exact |
+| Version 1, 4 trailing bytes | 14 | 0 | The `testdata\cinematic` clips |
+| Version 1, exception | 0 | 0 | None |
+| Frame rate first | 53 | 0 | Decoded, see below |
+
+Version 1 total: 4,196 (4,058 in data.pack at 20 fps, 138 in models.pack at 30 fps). The earlier
+figures (3,756 clips; 3,666 at 20 fps, 90 at 30 fps) did not reproduce. Every `.anim` path lives in
+one pack, so the winning pack is unambiguous.
+
+Skeleton tables: 73 distinct (names, parents) tables among version 1 clips. The largest groups are
+48 bones (3,703 clips, most men clips), 40 bones (171, horse), 48 bones (64, the `shogun2_tpose`
+tree), 28 bones (38, deer), and 7 bones (18, Armstrong gun). The two 48-bone men tables differ only
+in the spelling of the roll bones: `shogun2_tpose` uses `LeftForearmRoll` and `RightForearmRoll`,
+the other clips use `LeftForeArmRoll` and `RightForeArmRoll`. Exact name comparison splits them.
+
+Frame rate first (53 files, all in data.pack, 32 under `animations\engine` and 21 under
+`animations\campaignpieces`). Decision: supported.
+
+- Header: f32 frame rate at 0, f32 duration at 4, u32 bone count at 8, bone table from 12 as in
+  version 1, u32 frame count. Frame and event blocks follow the version 1 walk.
+- Record: 40 bytes per bone per frame. Bytes 0 to 27 are the version 1 record. Bytes 28 to 39 are
+  three f32 per bone. They are undecoded: the reader skips them and does not decode them. They are
+  constant (0.001) in 18 files and vary in 35 (standard deviation 0.001 to 0.014).
+- Evidence: the 40-byte walk reaches EOF exactly in 53 of 53 files, with the header frame count.
+  The 28-byte record reaches EOF in 0 of 53. `frames == round(duration x rate) + 1` holds in 53
+  of 53. Quaternion |norm - 1| is at most 0.0024.
+- Risk: if the three undecoded floats affect pose, these clips need a re-review. They include the
+  campaign ship and engine cannon clips that C12b reports as unmapped.
+
+Proof clips (all in data.pack, under `animations\shogun_animation\battle\`):
+
+| Proof clip | Path | Bound by |
+|---|---|---|
+| `yari_charge` | `men\yari\yari_charge\yar_charge_599cm.anim` (`_alt1` to `_alt4` also exist) | `CHARGE` in `shogun_man_yari_combat_fragment` and `shogun_man_yari_pike_combat_fragment`, which name `YAR_CHARGE_599cm` and `_ALT1` to `_ALT4`. `yari_charge.anim` in the same folder is not referenced. |
+| `yari_combat_idle1` | `men\yari\yari_combat_ready\yari_combat_idle1.anim` | `COMBAT_GUARD_1` in `shogun_man_yari_combat_fragment` |
+| `yar_banzai_cheer01` | `men\yari\yari_celebrate\yar_banzai_cheer01.anim` | None. No animation text file names it; the `yari_celebrate` fragments name `YAR_Banzai_Cheer04` and `_Cheer05`. |
+| `horse_combat_idle_01` | `animals\horse\horse_combat_idle_01.anim` | `COMBAT_IDLE_1` in `shogun_horse_fragment`, `shogun_horse_katana_combat_fragment`, and `shogun_horse_yari_combat_fragment` |
+| `horse_stand_idle_01` | `animals\horse\horse_stand_idle_01.anim` | `STAND_IDLE_1` in `shogun_horse_fragment` |
+
+The animated proof uses the resolved charge variant and `horse_stand_idle_01`, and `yar_banzai_cheer01` is unbound.
+
+Frame count and duration: `frames == round(duration x frame rate) + 1` holds in all 4,196 version
+1 clips and in all 53 frame-rate-first clips. The other rules fail often: `floor + 1` holds in
+2,682 clips and `ceil + 1` in 2,611. The five proof clips have 0 events. Frame-rate-first clips do
+carry events (for example `FIRE_TIME` with values `1.00`, `0.90`, `0.80`, `0.70`).
+
+Stored quaternions are not unit length in animated clips. Max over frames and bones of |norm(q) - 1|:
+`yar_charge_599cm` 0.0619, `yari_combat_idle1` 0.0623, `yar_banzai_cheer01` 0.137,
+`horse_combat_idle_01` 1.0e-6, `horse_stand_idle_01` 1.9e-7. Corpus: maximum 0.474
+(`men\nodachi\nodachi_stand\nod_cw45.anim`), and 3,524 of 4,195 clips exceed 1e-3. The error sits
+mostly on face and limb bones and changes between frames. The static tpose reference is exact. The
+importer normalizes quaternions, so rotations are unit length after normalization. The cause of the
+stored non-unit norms is open.
+
+Bind consistency (frame 0 against the reference clips):
+
+- Men: the parent table matches `shogun2_tpose` in all 48 bones. Names differ in two entries, the
+  roll bones (`ForearmRoll` in the tpose, `ForeArmRoll` in the clips).
+- Horse: names and parents match `horse_base` in all 40 bones.
+- `yari_combat_idle1` and `yari_charge` differ from the tpose translation by up to 1.13 m on the
+  weapon bones and 0.22 m on `Hips`. Apart from the animated bones, the largest translation
+  difference is 0.034 m (`Right_Brow`). Rotations differ from the tpose on 44 to 46 bones (max
+  178.5 degrees), so the tpose is not a rest pose for rotation.
+- Horse frame 0 differs from `horse_base` by up to 39.4 degrees on 34 bones. The `Hips` translation
+  differs by 0.65 m, and every other bone by under 4e-7 m.
+
+Animated channels (bones whose translation changes over the clip): `yar_charge_599cm` and
+`yari_combat_idle1` animate 4 bones (`Hips`, `Weapon1` to `Weapon3`), `horse_combat_idle_01`
+animates 1 (`Hips`), and `yar_banzai_cheer01` animates 39. Rotations change on 29 of 48 bones
+(`yar_charge_599cm`), 37 of 48 (`yari_combat_idle1`), 39 of 48 (`yar_banzai_cheer01`), and 36 of 40
+(`horse_combat_idle_01`).
+
+Sign continuity: `yar_charge_599cm` has 0 sign flips in 576 consecutive-frame pairs (12 pairs
+across 48 bones), and `horse_combat_idle_01` has 0. In the corpus, 652 version 1 clips have at least
+one flip (largest: `nodachi_sync_death_05`, 261). Shortest-arc interpolation needs a dot-product sign
+check for those clips.
+
+### Tables and fragments
+
+The 291 animation text files under `animations\` are a line grammar, not JSON. They split into
+2 table files, 62 flat fragment files (60 `animations\battleconfiguration\*_fragment.txt` plus
+2 engine slot files), 28 `matched_combat` files, and 199 marker sidecars.
+
+All 291 files use CRLF line endings and `//` comments. Files are UTF-8, with a BOM only on
+sidecars. Table, fragment, and `matched_combat` files start with `version 1`. Sidecars have no
+version line.
+
+Table file: blocks of the form `animation_table <name> { skeleton_type <type>; fragment <name>
+[default_equipment_display = <enum>, ...]; mount_table <name> }`. Members may appear in any order.
+
+Fragment file: slot lines `SLOT filename = "path.anim"`, each followed by optional attributes
+separated by whitespace or commas. The first attribute follows the path after whitespace on the
+same line, without a comma, and a comma may end a line. Two lines end with a trailing comma
+(`shogun_man_bow_fragment.txt` line 17, `sabre_yari.txt` line 57). Attributes: `blend_in_time`,
+`selection_weight`, `equipment_usage`, `special` (repeatable on one line), and the on/off booleans
+`primary_weapon`, `secondary_weapon`, `defensive`, `ambient`, and `personal`. `SLOT cancel` lines
+carry no filename. A fragment name resolves to `animations\battleconfiguration\<name>.txt`.
+
+Marker sidecars: the first token is `Marker`, `SMarker`, or `MMarker`. The last two are typos in
+one file each (`MMarker` at `horse_gallop_jump.txt` line 9). Position forms are `Ns`, `Nms`, and
+`N:N.N`, the last kept as raw text.
+
+Matched combat entries carry the keys `alliance`, `start`, `end`, `equipment_usage`, and `filename`.
+
+Override rule (inferred from file order, not confirmed at runtime): across a table's fragments in
+order, a later fragment that defines a slot replaces the earlier definition entirely. Variant lines
+for the same slot within the winning fragment accumulate. Evidence: `STAND_IDLE_1` is defined in
+`shogun_man_unarmed_fragment` and again in `shogun_man_yari_fragment`, and the later definition
+wins. A `SLOT cancel` in the winning fragment resolves to a named cancelled-slot reason (inferred).
+
+Weights: `selection_weight` appears only on single-variant lines, with values 0.02 to 1.0, never 0.
+The resolver picks with weight `selection_weight` when present, else 1, using the same seeded hash
+as the variant composer.
+
+Resolution results (measured):
+
+- 291 of 291 text files parse.
+- 4,810 of 4,810 fragment clip references resolve (case-insensitive).
+- 21 distinct `man_animations_table` values, all defined.
+- `mount_animations_table` is null in 244 of 340 rows, `shogun_mount_horse_katana` in 71, and
+  `shogun_mount_horse_yari` in 25.
+
+Proof unit `Inf_Spear_Yari_Ashigaru` (table `shogun_man_yari_pike`):
+
+- CHARGE is defined only in `shogun_man_yari_pike_combat_fragment`, as five variants
+  (`yar_charge_599cm` and `_alt1` to `_alt4`, no weights).
+- COMBAT_IDLE_1 `KAT_CR_Non_combat_Idle_1.anim`, COMBAT_GUARD_1 `KAT_CR_Combat_Idle_1.anim`,
+  STAND_IDLE_1 `YAR_S_STAND_IDLE_1.anim`.
+- Seed 1 picks for soldiers 0 to 15 of the yari charge: alt3, alt4, alt4, base, alt1, alt1, alt2,
+  alt3, alt3, alt4, alt1, alt1, alt3, alt2, alt2, alt3 (five distinct values; `base` is
+  `yar_charge_599cm`).
+- Chosen clips import with 48 of 48 and 40 of 40 bone targets present, 0 missing.
+
+Horse `shogun_mount_horse_yari` (`skeleton_type horse`): STAND_IDLE_1 `horse_stand_idle_01.anim`
+and COMBAT_IDLE_1 `horse_combat_idle_01.anim`. No CHARGE slot exists. The proof horse uses
+STAND_IDLE_1, the plain idle slot, since no slot named IDLE exists.
+
+### Import
+
+AnimFile reads both record sizes (28 and 40 bytes) and decodes events. Trailing bytes after the event
+block are accepted.
+
+`Shogun2AnimationImporter` (id `ANIM`) imports each clip as `ImportedAnimation` with bone-name
+channels `TranslationX`, `TranslationY`, `TranslationZ`, and `Quaternion`. Key time is frame / frame
+rate.
+
+Channels are offsets on the reference bind. Offset = `local * inverse(bind local)` in engine space,
+because the runtime composes `AnimatedOffset * bind`. The bind is frame 0 of the reference clip whose
+canonicalized bone names and parents match: 3,979 clips use a reference (`man_shogun`, `horse`,
+`whale`, `deer`, `bear`, `bird`). 203 clips match no reference and use their own frame 0, so their
+offsets are identity at frame 0.
+
+Axis conversion: rotations are conjugated as matrices by the (x,y,z) to (z,-x,y) basis change.
+Translations go through `Shogun2AxisSystem`. Measured world position error against
+`ToEnginePosition` of the source world is 2.4e-7 to 1.3e-6 m at every frame of the man and horse
+references and the four proof clips. Quaternions are normalized and kept in one hemisphere between
+frames.
+
+Bone-name canonicalization: `LeftForearmRoll` and `RightForearmRoll` map to `LeftForeArmRoll` and
+`RightForeArmRoll`. One shared function in `Shogun2SkeletonImporter` performs this.
+
+Skeleton import from the clip bone table (frame 0 as bind, inverse bind = inverse of the engine world
+matrix) is reachable through `Rmv2ModelImporter.ImportSkeleton`, given a skeleton name (`man_shogun`,
+`man`, `horse`, ...) or a clip path.
+
+Corpus import census (4,249 `.anim` entries):
+
+| Outcome | Clips | Notes |
+|---|---|---|
+| Imports with channels | 4,182 | 53 frame-rate-first; 3,979 on a reference bind; 203 on their own frame 0 |
+| Gap: duplicate bone names after canonicalization | 56 | Rigid building and prop clips. Name-bound channels cannot address them. |
+| Gap: non-finite translation | 10 | `campaign\men\missionary\walk\sho_mis_*`. `Weapon3` translation is NaN in frame 0. |
+| Gap: no bones | 1 | `bear_ref_skel.anim` in `battle\animals\bear\reference` |
+| Unnamed failures | 0 | None |
+
+Total: 4,182 + 56 + 10 + 1 = 4,249.
 
 ## 6. Unit binding
 
-- `.unit_variant` files start `VRNT`, version 2 in 974 of 1,242 files.
+- `.unit_variant` files start `VRNT`: version 2 in 974 of 1,242 files, version 0 in 268 files.
 - Files are named `<variant>.<role>.unit_variant`: roles include `soldier` (182), `officer`
   (170), `standard_bearer` (66), and `musician` (12). Horse and advisor files such as
   `horse_shogun_cav_samurai_chestnut.unit_variant` have no role part (518 files).
-- A variant lists slots (`heads`, `hands`, `legs`, `torsos`, `shoulders`, `arms`, `helmets`), each
-  with weighted `mesh` and `tex/texture` choices as UTF-16 paths.
+- `.unit_variant` files carry no weights. Each slot lists mesh and texture-stem choices as UTF-16
+  paths. The composer picks one choice per slot uniformly by a seeded hash. The game's own
+  selection rule is unknown from the files.
+
+### Variant file layout
+
+Version 2 header, 24 bytes, u32 little-endian (ashigaru soldier value in the last column):
+
+| Offset | Type | Field | Value |
+|---|---|---|---|
+| 0x00 | char[4] | signature `VRNT` | `VRNT` |
+| 0x04 | u32 | version | 2 |
+| 0x08 | u32 | category count | 16 |
+| 0x0C | u32 | category table offset | 24 in all version 2 files |
+| 0x10 | u32 | mesh table offset | 8,472 (24 + 16 x 528); equals 24 + count x 528 in all 974 files |
+| 0x14 | u32 | unknown header word | 1 in 973 files, 0 in 1 |
+
+Category record, 528 bytes, at 24 + 528 x i:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u16[256] | slot name, UTF-16LE, NUL-padded, lowercase in this data |
+| 512 | u32 | index, unknown meaning; equals the position in 12,613 of 12,713 categories, differs in 100 (91 files) |
+| 516 | u32 | unknown; 0 in all 12,713 version 2 category rows |
+| 520 | u32 | mesh count (0 allowed) |
+| 524 | u32 | first mesh, index into the mesh table |
+
+Mesh record, 1,026 bytes, at mesh table offset + 1,026 x m:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u16[256] | part mesh path, UTF-16LE, no extension, pack-root relative, mixed `/` and `\` separators |
+| 512 | u16[256] | texture stem, UTF-16LE, no suffix |
+| 1,024 | u16 | kind, unknown meaning; 0 in all 9,867 version 2 records |
+
+Version 0 uses a 20-byte header instead of 24. All 268 version 0 files parse to EOF. Its records
+are read by the scratch parser `probe/vrnt0.py` and are not documented here beyond the census
+below; the kind field is 0 in all 2,966 version 0 records.
+
+Path rules: a mesh path resolves as `<path>.variant_part_mesh`, lowercase, with `\` separators.
+A texture stem has no suffix. It resolves by appending `_basecolor`, `_normal`, `_mra`, or
+`_colour_mask` and the `.dds` extension.
+
+Census (version 2 and version 0):
+
+- 974 version 2 and 268 version 0 files parse, with 0 failures.
+- 9,867 version 2 records and 12,833 choices in total (version 2 and version 0).
+- 0 unresolved mesh paths.
+- 6 unresolved texture stems, all in `variantmodels/units/horse_cav_.unit_variant`, stem
+  `VariantModels/UnitParts/HORSE/_HorseParts/tex1_is/texture`. This is a dangling reference in
+  the install data.
+- 16 distinct slot names: heads, legs, arms, helmets, hands, torsos, shoulders, crests, masks,
+  thigh_armours, campaign, back, body, hat, head, saddle. Horse files use body, hat, head, and
+  saddle.
+- Duplicates: 86 version 2 files repeat a mesh path within one slot, and 22 repeat a texture stem.
+
+Part placement:
+
+- All 15 mesh records of the ashigaru soldier are VMPF version 3, vertex format 1 (skinned), on
+  skeleton `man_shogun`.
+- Of the 339 distinct chosen part files, 19 are rigid (VMPF format 0). A rigid part stores no bone
+  index. These are imported as stored and not attached. Placement of rigid crests, horns, and
+  `noble_head_kabuki` is a named gap.
+- The Head bone is index 21, at (0.000, 1.543, 0.034) in the frame 0 world transform of
+  `shogun2_tpose.anim`.
 
 ### DB table layout
 
@@ -735,6 +983,10 @@ and every `mount_variants.display_key` (24 rows) names a pack entry. One `office
 artillery, cavalry, and general units, plus `Special_Inf_tercos`) name files that the installed
 packs do not hold; the engine fallback for those is not recorded.
 
+Uniforms census by role: soldier files exist for 331 of 331 rows. Officer files exist for 329
+rows, and 2 rows are missing. Standard bearer files exist for 153 rows, and 30 rows are missing.
+Musician files exist for 11 rows. Distinct missing files: 15 (1 officer, 14 standard bearer).
+
 Observed values for the proof unit `Inf_Spear_Yari_Ashigaru`:
 
 | Column | Value |
@@ -755,15 +1007,37 @@ Mount example, `Cav_Spear_Yari_Cavalry`: `mount_model` `shogun_horse_samurai` ha
 `mount_animations_table` `shogun_mount_horse_yari`. Its rider rows are `man_entity`
 `shogun_inf_samurai` and `man_animations_table` `shogun_man_yari`.
 
+The horse texture stem and body mesh come from the `body` slot of the mount variant file, for
+example `horse_shogun_cav_samurai_chestnut.unit_variant` (version 0), stem
+`VariantModels/UnitParts/HORSE/_HorseParts/Chestnut/texture`.
+
+Composition proof numbers (seed 1): 16 ashigaru soldiers compose to 16 distinct signatures. Each
+has 48 bones, 7 skinned picks, and 0 rigid picks. The squad makes 15 part imports and 97 cache
+hits (15 distinct keys). Per-soldier time is 0.14 ms minimum, 2.74 ms mean, and 22.91 ms maximum.
+Repeats with the same seed are identical. The Chestnut horse composes with 40 bones and 4
+sub-objects. The mount pick at seed 1 for `Cav_Spear_Yari_Cavalry` is
+`Horse_Shogun_Cav_Samurai_Tan`.
+
 ## 7. Proof units
 
 | Unit | Mesh | Clips |
 |---|---|---|
-| `ashigaru_inf_yari_ashigaru` soldier | `variantmodels\units\ashigaru_inf_yari_ashigaru.soldier.unit_variant`, part `variantmodels\unitparts\japan\heads\ashigaru\mesh.variant_part_mesh` | `yari_combat_idle1`, `yari_charge`, `yar_banzai_cheer01` |
-| horse | `variantmodels\unitparts\horse\_horseparts\body\horsebody\mesh.variant_part_mesh` | `horse_combat_idle_01`, `horse_stand_idle_01` |
+| `ashigaru_inf_yari_ashigaru` soldier | `variantmodels\units\ashigaru_inf_yari_ashigaru.soldier.unit_variant`, part `variantmodels\unitparts\japan\heads\ashigaru\mesh.variant_part_mesh` | `yari_charge` from table resolution (slot CHARGE, five variants), `yari_combat_idle1` |
+| horse | `variantmodels\unitparts\horse\_horseparts\body\horsebody\mesh.variant_part_mesh` | `horse_stand_idle_01` from table resolution (slot STAND_IDLE_1) |
 | static | castle gate piece (RMV2 v0) and Armstrong gun (RMV2 v2) | none |
 
 Static proof (WI-C12b-05): `SHOGUN2_PATH="/mnt/pit2/Network Storage/Transfer/Shogun 2 Complete Edition" CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" dotnet run --project src/Panopticon.Tools.TestHarness -- --built-in-scenario Shogun2Proof --headless` imports the four assets through `PackFileSystem` and `Rmv2ModelImporter` and captures each beside `AIRNGR_SKN`. Per asset (meshes, vertices, triangles; bound roles each with its remap): castle gate piece 4, 450, 150; BaseColor, MetallicRoughness, Normal, and Occlusion x4, x2, x4, x2. Armstrong gun 6, 9,551, 7,345; each role x6. Ashigaru head 1, 695, 944; each role x1. Horse body 1, 1,976, 3,164; each role x1. Missing textures are 0 for all four. Scale: the Ranger's 14.61 legacy units are 4.4531 m through `W3dLengths.ToMeters`, so 2.474 engine metres per metre (assumes a 1.8 m human). The v2 captures are `c12b-05-castle-gate-piece-beside-ranger-v2.png` (144,655 bytes), `c12b-05-armstrong-gun-beside-ranger-v2.png` (53,037 bytes), `c12b-05-ashigaru-head-beside-ranger-v2.png` (22,388 bytes), and `c12b-05-horse-body-beside-ranger-v2.png` (46,330 bytes) on the viewer; the v1 files (uncalibrated, 3.3 times the wrong scale) stay. Two clean runs produced byte-identical PNGs and validation guide (SHA-256 compared). The castle and horse first failed in `ImageSharpTexture` because ImageSharp backs mip level 1 with several buffers; the upload now copies such a level into one array. The Armstrong gun is posed on its skeleton clip (section 3) and stands on its wheels with the barrel level.
+
+Animated proof (WI-C12c-06): `SHOGUN2_PATH="/mnt/pit2/Network Storage/Transfer/Shogun 2 Complete Edition" CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" dotnet run --project src/Panopticon.Tools.TestHarness -- --built-in-scenario Shogun2Proof --headless` runs at seed 1. Each of the 16 `Inf_Spear_Yari_Ashigaru` soldiers resolves through table `shogun_man_yari_pike` and fragment `shogun_man_yari_pike_combat_fragment` to slot CHARGE, which has five variants (`yar_charge_599cm` and `_alt1` to `_alt4`). The squad has 5 distinct charge variants and 16 distinct compositions. Composition takes 25.0 ms for 16 soldiers, from 0.1 ms to 9.8 ms per soldier. The part cache has 97 hits and 19 imports for 19 distinct parts. Missing animation targets and missing textures are 0. The horse, `Cav_Spear_Yari_Cavalry`, resolves through table `shogun_mount_horse_yari` and fragment `shogun_horse_fragment` to slot STAND_IDLE_1, the plain idle slot since no slot named IDLE exists, and plays clip `horse_stand_idle_01.anim`. Its mount composition is body 0, hat 1, head 0, saddle 0, composed in 6.6 ms with 0 missing textures and 0 missing targets. Two same-seed runs produced identical SHA-256 lines for all 43 files. The stage composes twice and compares signatures and variant paths, with 0 mismatches. Captures: squad stills at 1280 x 1280 at 0.00, 0.30, and 0.60 s; a closeup of soldiers 08 to 15 at 1280 x 1280; horse stills at 512 x 512 at 0.00, 0.50, and 1.00 s; and two GIFs. Viewer files: `c12c-squad-charge-t0.00-v1.png`, `c12c-squad-charge-t0.30-v1.png`, `c12c-squad-charge-t0.60-v1.png`, `c12c-squad-composition-closeup-v1.png`, `c12c-horse-idle-t0.00-v1.png`, `c12c-horse-idle-t0.50-v1.png`, `c12c-horse-idle-t1.00-v1.png`, `c12c-squad-charge-v1.gif`, `c12c-horse-idle-v1.gif`, and the frames under `frames/c12c-animated-v1/`. Vision review of the closeup found about four visibly distinct looks, differing in face and neck, chest panel, shoulders, sleeves, forearm wraps, and legs. Ranger placement is the grid candidate (offset -2 m, -4 m from the grid centre) with the smallest minimum screen gap over 357 candidates, measured from the stage projection: 15.5 px at 0.00 s, 129.7 px at 0.30 s, and 259.2 px at 0.60 s. Vision review measured silhouette gaps of 52, 174, and 305 px. The scale is 2.474 engine metres per metre, as in the static proof.
+
+Proof lighting: the animated stage uses a flat ambient (the mean of the six `ambient_cube_*` faces of `weather\japan\land\autumn\day\dry\default_autumn_day_dry.environment` times `ambient_light_fudge_factor`) and a sun of `sun_colour` times a calibrated 1.0; the six-face cube ambient is tracked by OP #1263, and the stage's lighting is not a shared default.
+
+Weapon: the composed infantry soldier carries the prop named by `unit_stats_land.equipment_theme` (schema index 10), which is `shogun_long_yari` for `Inf_Spear_Yari_Ashigaru`.
+The match strips `shogun_` and looks up `Long_yari` in `variantmodels\equipment\mesh1.variant_part_mesh` (texture stem `variantmodels/equipment/texture1`). This rule is
+inferred from `warscape_equipment_items`, not documented; the `mesh2` fallback and its texture stem `texture2` are inferred and unconfirmed. The prop imports at LOD 1 with 341
+vertices in bone space and binds to bone 1 (`Weapon1`), so it follows the charge clip. Known gaps: the weapon takes no faction tint, and the horse and rider carry no weapon.
+
+Closeup views: `squad-composition-closeup` (orbit -pi/4), `squad-composition-closeup-side` (orbit -pi/2, camera on -Y, +X to screen right), and `squad-composition-closeup-front` (orbit 0, camera at +X). The side and front views use elevation 0. The stage asserts the drawn weapon axis angle to +X below 20 degrees for each closeup soldier.
 
 ## 8. References
 
@@ -825,15 +1099,37 @@ after `WI-C12a-02` and `WI-C12c-02`; `WI-C12c-06` last.
   WI-C12b-04 (bone table, frame access, world transforms). WI-C12c-02 extends it into the animation
   reader. `campaign_ship` (5 files) and the version 0 skinned part with no skeleton name stay unmapped
   and fail with a named message.
-- Colour masks: recorded, not tinted. Parts render untinted, as C9 does, until faction tint
-  semantics are settled.
-- Composition: `Shogun2UnitVariantComposer` picks slot choices with a seeded `System.Random` keyed
-  by unit key, role, and soldier index, then merges parts into one `ImportedModel` on the clip
-  skeleton. Composition runs once per soldier, never per frame.
+- Colour masks: the faction tint is baked into the base colour texture at import. A part is tinted
+  when its stem has a base colour, a `_colour_mask.dds`, a non-zero blend, and a faction is requested.
+  The rule is the game shader's per-slot lerp, `c = lerp(c, F<n>*c, mask.<channel>*blend.<n>)` for
+  `n` = 0, 1, 2, applied in sequence on linear values (`fx__variantstandardfragments.hlsl` lines 87 to
+  96). Faction triples come from `faction_uniform_colours` (per faction) and `uniform_to_faction_colours`
+  (per uniform and role, overriding the faction row). Slot order 0, 1, 2 equals table order and is
+  inferred. The blend is the xyz of the part's `faction_col` vec4, or (1, 1, 1) when the part has none
+  (assumption). The baked image is an embedded uncompressed 32-bit TGA (no PNG encode); legacy `_diffuse` sets
+  and parts without a mask are unchanged. Known gaps: `fac` and `facti` are not read; the distance fade tint
+  (`faction_colours[4]`) is not applied; the bake loop is about 20 ms per atlas; texture decode
+  (DDS block decode through the shared decoder) is the floor, about 3.5 s for the 14 bakes of the squad
+  in the proof run, so the squad composition with tint takes about 3.8 s. The decode cost is tracked by OP #1262 (cut the SHOGUN 2 tint bake decode cost below 1 s per squad).
+- Composition: `Shogun2UnitVariantComposer` picks each slot's choice uniformly (duplicates in a
+  slot weight a choice naturally) by a `System.Random` seeded with FNV-1a 32-bit over the UTF-8
+  bytes of `{seed}|{unitKey}|{role}|{soldierIndex}`. Mount variants use the real `mount_variants`
+  weights with role `mount`. Parts are cached per composition batch. The merged `ImportedModel`
+  carries the reference clip skeleton with Embedded origin. Composition runs once per soldier,
+  never per frame.
 - Install discovery: `SHOGUN2_PATH` names the install root that holds `data/`. Tests that need it
   are `Category=Interactive`, like the EE2 and AoE3 tests.
 - `ImportedMesh.Indices` is `ushort`: an RMV2 or `VMPF` mesh over 65,535 vertices fails with file and
   mesh name; no SHOGUN 2 split rule is needed unless the investigation finds one.
+- Animation text resolver: `AnimationTableSet`, `FragmentFile`, `MatchedCombatFile`, and
+  `AnimationMarkerFile` in `Panopticon.FileFormats.Shogun2` parse the section 5 text classes.
+  `Shogun2AnimationResolver` (`src/Panopticon.Simulation/Content/Importing/Shogun2/`) resolves a
+  unit in order: DB column, animation table, fragments, slot, then the seeded pick. Marker sidecars
+  use the lenient first-token rule of section 5.
+- Custom tables: `animations\custom_animation_tables\animation_tables.txt` is parsed but not used
+  for resolution. Its 46 tables repeat the main file with custom fragments appended, and
+  `shogun_man_donderbuss` and `shogun_man_musket_trained_sabre` exist only in the main file. The
+  main file is the resolution source, so the appended custom fragments are not loaded.
 
 ## 10. Risks
 

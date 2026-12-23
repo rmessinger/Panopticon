@@ -37,56 +37,149 @@ public sealed class VmpfPartImporterTests
     }
 
     [Fact]
-    public void SkinnedPartBindsTwoInfluenceAndSingleInfluenceVerticesInModelSpace()
+    public void SkinnedPartKeepsInfluencePositionsInModelSpaceAtBind()
     {
-        // Vertex 0: weight 204 (0.8), p0 = origin in bone 0 -> (1,0,0); p1 = (1,0,0) in bone 1 -> (0,1,0).
-        //   Blend 0.8 * (1,0,0) + 0.2 * (0,1,0) = (0.8, 0.2, 0); engine (z, -x, y) = (0, -0.8, 0.2).
-        // Vertex 1: weight 255, p0 = (1,0,0) in bone 1 -> (0,1,0); position1 (5,5,5) is ignored.
-        //   Engine (0, 0, 1).
+        // Vertex 0: weight 204 (0.8), p0 = origin in bone 0 -> model (1,0,0) -> engine (0,-1,0);
+        //   p1 = (1,0,0) in bone 1 -> model (0,1,0) -> engine (0,0,1). Blend 0.8 / 0.2 gives (0,-0.8,0.2).
+        // Vertex 1: weight 255, p0 = (1,0,0) in bone 1 -> engine (0,0,1); position1 (5,5,5) is ignored.
         var fileSystem = new MemoryFileSystem();
         fileSystem.AddFile(ManClip, TwoBoneClip());
-        fileSystem.AddFile(Path, SkinnedFile(new[]
-        {
-            new SkinnedVertexSpec
-            {
-                Position0 = Vector3.Zero,
-                Position1 = new Vector3(1, 0, 0),
-                Uv = new Vector2(0.5f, 0.25f),
-                Normal0 = Flat,
-                Normal1 = Flat,
-                Bone0 = 0,
-                Bone1 = 1,
-                Weight0 = 204,
-                Tangent0 = Flat,
-                Binormal0 = Flat,
-                Tangent1 = Flat,
-                Binormal1 = Flat,
-            },
-            new SkinnedVertexSpec
-            {
-                Position0 = new Vector3(1, 0, 0),
-                Position1 = new Vector3(5, 5, 5),
-                Uv = Vector2.Zero,
-                Normal0 = Flat,
-                Normal1 = Flat,
-                Bone0 = 1,
-                Bone1 = 0,
-                Weight0 = 255,
-                Tangent0 = Flat,
-                Binormal0 = Flat,
-                Tangent1 = Flat,
-                Binormal1 = Flat,
-            },
-        }, indices: new ushort[] { 0, 1, 1 }));
+        fileSystem.AddFile(Path, SkinnedFile(TwoVertices(), indices: new ushort[] { 0, 1, 1 }));
 
         var model = new Rmv2ModelImporter().ImportModel(Path, new AssetImportContext(fileSystem, null));
 
         var mesh = (ImportedMesh)model!.SubObjects.Single().RenderObject;
-        AssertNear(new Vector3(0.0f, -0.8f, 0.2f), mesh.Vertices[0].Position);
+        Assert.True(mesh.IsSkinned);
+        AssertNear(new Vector3(0.0f, -1.0f, 0.0f), mesh.Vertices[0].Position);
+        AssertNear(new Vector3(0.0f, 0.0f, 1.0f), mesh.Vertices[0].SecondaryPosition!.Value);
         AssertNear(new Vector3(0.0f, 0.0f, 1.0f), mesh.Vertices[1].Position);
-        Assert.False(mesh.IsSkinned);
         AssertNearUv(new Vector2(0.5f, 0.75f), mesh.MeshParts[0].TextureCoordinates0![0]);
         AssertNearUv(new Vector2(0.0f, 1.0f), mesh.MeshParts[0].TextureCoordinates0![1]);
+        Assert.Null(mesh.Vertices[1].SecondaryPosition);
+    }
+
+    [Fact]
+    public void SingleInfluenceVertexBindsWeightOneToItsBone()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        fileSystem.AddFile(Path, SkinnedFile(new[] { SingleInfluence(1) }, new ushort[] { 0, 0, 0 }));
+
+        var model = new Rmv2ModelImporter().ImportModel(Path, new AssetImportContext(fileSystem, null));
+
+        var mesh = (ImportedMesh)model!.SubObjects.Single().RenderObject;
+        var vertex = mesh.Vertices[0];
+        Assert.True(mesh.IsSkinned);
+        Assert.Equal(ImportedSkeletonOrigin.Embedded, model.SkeletonOrigin);
+        Assert.Equal(2, model.Skeleton.Bones.Count);
+        Assert.Equal(1u, vertex.BoneIndex0);
+        Assert.Equal(1.0f, vertex.BoneWeight0);
+        Assert.Equal(0.0f, vertex.BoneWeight1);
+        Assert.Null(vertex.SecondaryPosition);
+    }
+
+    [Fact]
+    public void TwoInfluenceVertexSplitsWeightsAndSetsSecondaryPosition()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        fileSystem.AddFile(Path, SkinnedFile(TwoVertices(), indices: new ushort[] { 0, 1, 1 }));
+
+        var model = new Rmv2ModelImporter().ImportModel(Path, new AssetImportContext(fileSystem, null));
+
+        var vertex = ((ImportedMesh)model!.SubObjects.Single().RenderObject).Vertices[0];
+        Assert.Equal(0u, vertex.BoneIndex0);
+        Assert.Equal(1u, vertex.BoneIndex1);
+        AssertWithin(204.0f / 255.0f, vertex.BoneWeight0, 1e-6f);
+        AssertWithin(1.0f - 204.0f / 255.0f, vertex.BoneWeight1, 1e-6f);
+        AssertWithin(1.0f, vertex.BoneWeight0 + vertex.BoneWeight1, 1e-6f);
+        Assert.NotNull(vertex.SecondaryPosition);
+    }
+
+    [Fact]
+    public void SkinningAtBindReproducesInfluencePositionsAndTheStaticBlend()
+    {
+        var clip = AnimFile.Read(new MemoryStream(TwoBoneClip()), ManClip);
+        var skeleton = Shogun2SkeletonImporter.CreateSkeleton("man_shogun", clip);
+        var worlds = SyntheticVmpfBuilder.BindWorlds(skeleton);
+        var skinnedBytes = SkinnedFile(TwoVertices(), indices: new ushort[] { 0, 1, 1 });
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        fileSystem.AddFile(Path, skinnedBytes);
+
+        var model = new Rmv2ModelImporter().ImportModel(Path, new AssetImportContext(fileSystem, null));
+
+        var mesh = (ImportedMesh)model!.SubObjects.Single().RenderObject;
+        var oracle = VmpfFile.Read(new MemoryStream(skinnedBytes), Path).Parts[0].GetBindPose(clip.ComputeWorldTransforms(0));
+        for (var i = 0; i < mesh.Vertices.Count; i++)
+        {
+            var vertex = mesh.Vertices[i];
+            AssertNear(vertex.Position, SyntheticVmpfBuilder.SkinPoint(skeleton, worlds, vertex.BoneIndex0, vertex.Position), 1e-4f);
+            if (vertex.SecondaryPosition is { } secondary)
+            {
+                AssertNear(secondary, SyntheticVmpfBuilder.SkinPoint(skeleton, worlds, vertex.BoneIndex1, secondary), 1e-4f);
+            }
+
+            var blended = SyntheticVmpfBuilder.SkinVertex(skeleton, worlds, vertex);
+            AssertNear(Shogun2AxisSystem.ToEnginePosition(oracle.Positions[i]), blended, 1e-4f);
+        }
+    }
+
+    [Fact]
+    public void PosedFrameMovesSkinnedVerticesWhileBindStaysFixed()
+    {
+        // Frame 1 rotates bone 1 from 90 to 180 degrees about Z; bone 0 is unchanged.
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneTwoFrameClip());
+        fileSystem.AddFile(Path, SkinnedFile(TwoVertices(), indices: new ushort[] { 0, 1, 1 }));
+        var context = new AssetImportContext(fileSystem, null);
+
+        var model = new Rmv2ModelImporter().ImportModel(Path, context);
+        var animation = new Shogun2AnimationImporter().ImportAnimation(ManClip, context);
+
+        var mesh = (ImportedMesh)model!.SubObjects.Single().RenderObject;
+        var bindWorlds = SyntheticVmpfBuilder.ComposeRuntimeWorlds(animation!, model.Skeleton, 0);
+        var posedWorlds = SyntheticVmpfBuilder.ComposeRuntimeWorlds(animation!, model.Skeleton, 1);
+        var maxMove = 0.0f;
+        for (var i = 0; i < mesh.Vertices.Count; i++)
+        {
+            var bind = SyntheticVmpfBuilder.SkinVertex(model.Skeleton, bindWorlds, mesh.Vertices[i]);
+            var posed = SyntheticVmpfBuilder.SkinVertex(model.Skeleton, posedWorlds, mesh.Vertices[i]);
+            Assert.True(float.IsFinite(posed.X) && float.IsFinite(posed.Y) && float.IsFinite(posed.Z));
+            maxMove = MathF.Max(maxMove, Vector3.Distance(bind, posed));
+        }
+
+        Assert.True(maxMove > 0.01f, $"max displacement {maxMove}");
+        AssertNear(new Vector3(0.0f, -1.0f, 0.0f), mesh.Vertices[0].Position);
+    }
+
+    [Fact]
+    public void SkinnedPartRequiresInfluenceBonesWithinTheClip()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ManClip, TwoBoneClip());
+        var spec = new SkinnedVertexSpec
+        {
+            Position0 = new Vector3(1, 0, 0),
+            Position1 = new Vector3(1, 0, 0),
+            Normal0 = Flat,
+            Normal1 = Flat,
+            Bone0 = 0,
+            Bone1 = 7,
+            Weight0 = 128,
+            Tangent0 = Flat,
+            Binormal0 = Flat,
+            Tangent1 = Flat,
+            Binormal1 = Flat,
+        };
+        fileSystem.AddFile(Path, SkinnedFile(new[] { spec }, new ushort[] { 0, 0, 0 }));
+
+        var ex = Assert.Throws<InvalidDataException>(() =>
+            new Rmv2ModelImporter().ImportModel(Path, new AssetImportContext(fileSystem, null)));
+
+        Assert.Contains("part 0", ex.Message);
+        Assert.Contains("vertex 0", ex.Message);
+        Assert.Contains("bone 7", ex.Message);
     }
 
     [Fact]
@@ -189,6 +282,9 @@ public sealed class VmpfPartImporterTests
 
         var mesh = (ImportedMesh)model!.SubObjects.Single().RenderObject;
         AssertNear(new Vector3(3, -1, 2), mesh.Vertices[0].Position);
+        Assert.False(mesh.IsSkinned);
+        Assert.Equal(ImportedSkeletonOrigin.Default, model.SkeletonOrigin);
+        Assert.Equal("[Default]", model.Skeleton.Name);
         Assert.Contains(importer.Diagnostics.Notes, n => n.Contains("stored"));
     }
 
@@ -270,10 +366,77 @@ public sealed class VmpfPartImporterTests
 
         var lod0 = (ImportedMesh)model.SubObjects[0].RenderObject;
         AssertNear(new Vector3(0, -1, 0), lod0.Vertices[0].Position);
+        Assert.False(lod0.IsSkinned);
+        Assert.Equal(ImportedSkeletonOrigin.Default, model.SkeletonOrigin);
         AssertNearUv(new Vector2(0.0f, 1.0f), lod0.MeshParts[0].TextureCoordinates0![0]);
 
         var bonePart = (ImportedMesh)model.SubObjects[2].RenderObject;
         AssertNear(new Vector3(0, 0, 1), bonePart.Vertices[0].Position);
+        Assert.False(bonePart.IsSkinned);
+    }
+
+    /// <summary>Vertex 0: two influences, weight 0.8 on bone 0 and 0.2 on bone 1. Vertex 1: single influence on bone 1.</summary>
+    private static SkinnedVertexSpec[] TwoVertices()
+    {
+        return new[]
+        {
+            new SkinnedVertexSpec
+            {
+                Position0 = Vector3.Zero,
+                Position1 = new Vector3(1, 0, 0),
+                Uv = new Vector2(0.5f, 0.25f),
+                Normal0 = Flat,
+                Normal1 = Flat,
+                Bone0 = 0,
+                Bone1 = 1,
+                Weight0 = 204,
+                Tangent0 = Flat,
+                Binormal0 = Flat,
+                Tangent1 = Flat,
+                Binormal1 = Flat,
+            },
+            new SkinnedVertexSpec
+            {
+                Position0 = new Vector3(1, 0, 0),
+                Position1 = new Vector3(5, 5, 5),
+                Uv = Vector2.Zero,
+                Normal0 = Flat,
+                Normal1 = Flat,
+                Bone0 = 1,
+                Bone1 = 0,
+                Weight0 = 255,
+                Tangent0 = Flat,
+                Binormal0 = Flat,
+                Tangent1 = Flat,
+                Binormal1 = Flat,
+            },
+        };
+    }
+
+    /// <summary>Same bind as <see cref="TwoBoneClip"/> with a second frame in which bone 1 is rotated 180 degrees about Z.</summary>
+    private static byte[] TwoBoneTwoFrameClip()
+    {
+        var root = new Vector3(1, 0, 0);
+        return SyntheticAnimBuilder.Build(
+            new[] { ("bone0", -1), ("bone1", -1) },
+            new[]
+            {
+                new[]
+                {
+                    (root, Quaternion.Identity),
+                    (Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2.0f)),
+                },
+                new[]
+                {
+                    (root, Quaternion.Identity),
+                    (Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI)),
+                },
+            });
+    }
+
+    private static void AssertWithin(float expected, float actual, float tolerance)
+    {
+        Assert.InRange(actual, expected - tolerance, expected + tolerance);
     }
 
     [Fact]

@@ -1119,7 +1119,7 @@ See [`track-c-external-assets.md`](track-c-external-assets.md). Gated on Track P
     on C3 PBR with the MRA channel order and normal swizzle recorded; captures place a castle gate
     piece, the Armstrong gun, an ashigaru head, and a horse body beside a Generals Ranger; other
     versions fail with context.
-- [ ] C12c SHOGUN 2 animation and composite soldiers
+- [x] C12c SHOGUN 2 animation and composite soldiers
       ([deep dive](deep-dives/c12-total-war-shogun2-models.md)); cards `WI-C12c-01..06`.
   - AC: version 1 clips import their embedded bone tables as runtime hierarchies and their frames
     as C1 TRS channels; `VMPF` skins import with up to four influences; animation tables and

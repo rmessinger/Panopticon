@@ -88,8 +88,15 @@ internal sealed class Rmv2ModelImporter : IModelImporter
     /// <summary>
     /// Imports one VMPF part with an explicit texture stem: forward slashes, no <c>.dds</c> suffix. The
     /// stem is the path before <c>_basecolor.dds</c>, <c>_mra.dds</c>, and the other set suffixes.
+    /// <paramref name="factionColours"/> null imports the part untinted; otherwise the colour mask is baked into the
+    /// base colour when the part allows it.
     /// </summary>
-    public ImportedModel? ImportPart(string meshPath, string textureStem, AssetImportContext context)
+    public ImportedModel? ImportPart(
+        string meshPath,
+        string textureStem,
+        AssetImportContext context,
+        Shogun2FactionColours? factionColours = null,
+        Shogun2TintBakeCache? bakeCache = null)
     {
         ArgumentNullException.ThrowIfNull(meshPath);
         ArgumentNullException.ThrowIfNull(textureStem);
@@ -107,12 +114,34 @@ internal sealed class Rmv2ModelImporter : IModelImporter
         }
 
         Diagnostics.Clear();
-        return VmpfPartImporter.Import(meshPath, textureStem, context, Diagnostics);
+        return VmpfPartImporter.Import(meshPath, textureStem, context, Diagnostics, factionColours, bakeCache);
     }
 
+    /// <summary>
+    /// Skeleton of a reference skeleton name (see <see cref="Shogun2ReferencePoses"/>) or of a clip path ending
+    /// <c>.anim</c>. Null for an unknown name or a missing clip.
+    /// </summary>
     public ImportedSkeleton? ImportSkeleton(string name, AssetImportContext context)
     {
-        return null;
+        ArgumentNullException.ThrowIfNull(context);
+
+        if (string.IsNullOrEmpty(name))
+        {
+            return null;
+        }
+
+        string clipPath;
+        if (name.EndsWith(".anim", StringComparison.OrdinalIgnoreCase))
+        {
+            clipPath = name.Replace('\\', '/');
+        }
+        else if (!Shogun2ReferencePoses.TryGet(name, out clipPath))
+        {
+            return null;
+        }
+
+        var clip = Shogun2AnimationImporter.TryReadClip(clipPath, context);
+        return clip is null ? null : Shogun2SkeletonImporter.CreateSkeleton(name, clip);
     }
 
     private static Rmv2File ReadFile(FileSystemEntry entry, string name)
