@@ -1,3 +1,4 @@
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using Panopticon.Logic;
@@ -205,6 +206,122 @@ public sealed class SlowDeathSchedulingTests : MockedGameTest
         logic.Update();
         Assert.Equal(UpdateSleepTime.SleepForever, slowDeath.NextCallFrame.Value);
         Assert.True(slowDeath.IndexInLogic >= 0);
+    }
+
+    // Control run and restored run share the same frame and object layout. The control keeps
+    // dying while the restored copy is loaded from real StateWriter/StateReader bytes at the checkpoint.
+    [Theory]
+    [InlineData(4)]  // Before midpoint: midpoint at +10, sink at +14, destruction at +20.
+    [InlineData(11)] // After midpoint, before sink.
+    [InlineData(16)] // During sink, before destruction.
+    public void SaveDuringSlowDeath_RestoresDyingState(int framesAfterOnDie)
+    {
+        const int destructionDelay = 20;
+        var data = new SlowDeathBehaviorModuleData();
+        data.DestructionDelay = new LogicFrameSpan(destructionDelay);
+        SetPrivate(data, "SinkDelay", new LogicFrameSpan(14));
+        SetPrivate(data, "SinkRate", 0.5f);
+
+        var control = ZeroHour;
+        var restored = new TestGame(SageGame.CncGeneralsZeroHour);
+        var controlObj = CreateSlowDeathObjectIn(control, data);
+        var restoredObj = CreateSlowDeathObjectIn(restored, data);
+        var controlModule = controlObj.BehaviorModules.OfType<SlowDeathBehavior>().Single();
+        var restoredModule = restoredObj.BehaviorModules.OfType<SlowDeathBehavior>().Single();
+
+        AdvanceGame(control, 2);
+        AdvanceGame(restored, 2);
+
+        controlModule.OnDie(new DamageInfoInput());
+        var onDieFrame = control.GameLogic.CurrentFrame.Value;
+        AdvanceGame(control, framesAfterOnDie);
+        var checkpointFrame = control.GameLogic.CurrentFrame.Value;
+        var saved = SaveObject(control, controlObj);
+
+        AdvanceGame(restored, framesAfterOnDie);
+        Assert.Equal(checkpointFrame, restored.GameLogic.CurrentFrame.Value);
+        LoadObject(restored, restoredObj, saved);
+
+        // The restored module must match the control's dying state, absolute timers and wake frame.
+        Assert.True(restoredObj.ModelConditionFlags.Get(ModelConditionFlag.Dying));
+        Assert.False(restoredModule.IsPureIdleNoOp);
+        Assert.Equal(Field<SlowDeathPhase?>(controlModule, "_phase"), Field<SlowDeathPhase?>(restoredModule, "_phase"));
+        Assert.Equal(Field<bool>(controlModule, "_passedMidpoint"), Field<bool>(restoredModule, "_passedMidpoint"));
+        Assert.Equal(Field<LogicFrame>(controlModule, "_midpointTime").Value, Field<LogicFrame>(restoredModule, "_midpointTime").Value);
+        Assert.Equal(Field<LogicFrame>(controlModule, "_sinkStartTime").Value, Field<LogicFrame>(restoredModule, "_sinkStartTime").Value);
+        Assert.Equal(onDieFrame + destructionDelay, Field<LogicFrame>(restoredModule, "_destructionTime").Value);
+        Assert.Equal(controlModule.NextCallFrame.Value, restoredModule.NextCallFrame.Value);
+
+        // Step both runs in lockstep. Destruction must land on the absolute frame in both.
+        uint controlDestroyedAt = uint.MaxValue;
+        uint restoredDestroyedAt = uint.MaxValue;
+        for (var step = 0; step < destructionDelay + 5; step++)
+        {
+            var frame = control.GameLogic.CurrentFrame.Value;
+            Assert.Equal(frame, restored.GameLogic.CurrentFrame.Value);
+
+            var controlBefore = controlObj.VerticalOffset;
+            var restoredBefore = restoredObj.VerticalOffset;
+
+            control.GameLogic.Update();
+            restored.GameLogic.Update();
+
+            Assert.Equal(controlObj.VerticalOffset - controlBefore, restoredObj.VerticalOffset - restoredBefore);
+            Assert.Equal(controlObj.IsDestroyed, restoredObj.IsDestroyed);
+
+            if (controlObj.IsDestroyed && controlDestroyedAt == uint.MaxValue)
+            {
+                controlDestroyedAt = frame;
+            }
+
+            if (restoredObj.IsDestroyed && restoredDestroyedAt == uint.MaxValue)
+            {
+                restoredDestroyedAt = frame;
+            }
+        }
+
+        Assert.True(restoredObj.IsDestroyed);
+        Assert.Equal(onDieFrame + destructionDelay, controlDestroyedAt);
+        Assert.Equal(controlDestroyedAt, restoredDestroyedAt);
+    }
+
+    private static GameObject CreateSlowDeathObjectIn(TestGame game, BehaviorModuleData data)
+    {
+        var definition = new ObjectDefinition("SlowDeathScheduling_Unit");
+        definition.Behaviors.Add(SlowDeathTag, new ModuleDataContainer(SlowDeathTag, data, ModuleInheritanceMode.Default, inherited: false));
+        var owner = game.PlayerManager.GetPlayerByIndex(0);
+        return game.GameLogic.CreateObject(definition, owner);
+    }
+
+    private static void AdvanceGame(TestGame game, int frames)
+    {
+        for (var i = 0; i < frames; i++)
+        {
+            game.GameLogic.Update();
+        }
+    }
+
+    private static byte[] SaveObject(TestGame game, GameObject gameObject)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new StateWriter(stream, game))
+        {
+            writer.PersistObject(gameObject, "Object");
+        }
+
+        return stream.ToArray();
+    }
+
+    private static void LoadObject(TestGame game, GameObject gameObject, byte[] bytes)
+    {
+        using (var reader = new StateReader(new MemoryStream(bytes), game))
+        {
+            reader.PersistObject(gameObject, "Object");
+        }
+
+        // GameLogic.Persist remakes the sleepy heap after restoring objects; mirror that step here.
+        var list = (SleepyUpdateList)typeof(GameLogic).GetField("_sleepyUpdates", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(game.GameLogic)!;
+        list.Remake();
     }
 
     private GameObject CreateObject(string tag, BehaviorModuleData data)

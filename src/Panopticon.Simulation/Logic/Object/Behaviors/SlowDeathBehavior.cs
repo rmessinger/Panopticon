@@ -178,11 +178,65 @@ public class SlowDeathBehavior : UpdateModule, IDieModule
         base.Load(reader);
         reader.EndObject();
 
+        // The version-1 layout stores the dying timeline in the _frame* fields and _flags. The runtime
+        // state lives in the _*Time/_isDying/_passedMidpoint fields, so map between them around the persist.
+        if (reader.Mode == StatePersistMode.Write)
+        {
+            CopyRuntimeStateToPersisted();
+        }
+
         reader.PersistFrame(ref _frameSinkStart);
         reader.PersistFrame(ref _frameMidpoint);
         reader.PersistFrame(ref _frameDestruction);
         reader.PersistSingle(ref _slowDeathScale);
         reader.PersistEnumFlags(ref _flags);
+
+        if (reader.Mode == StatePersistMode.Read)
+        {
+            CopyPersistedStateToRuntime();
+        }
+    }
+
+    private void CopyRuntimeStateToPersisted()
+    {
+        _frameSinkStart = _sinkStartTime.Value;
+        _frameMidpoint = _midpointTime.Value;
+        _frameDestruction = _destructionTime.Value;
+
+        _flags = SlowDeathBehaviorFlags.None;
+        if (_isDying)
+        {
+            _flags |= SlowDeathBehaviorFlags.BegunSlowDeath;
+        }
+
+        if (_passedMidpoint)
+        {
+            _flags |= SlowDeathBehaviorFlags.ReachedMidpoint;
+        }
+    }
+
+    private void CopyPersistedStateToRuntime()
+    {
+        _sinkStartTime = new LogicFrame(_frameSinkStart);
+        _midpointTime = new LogicFrame(_frameMidpoint);
+        _destructionTime = new LogicFrame(_frameDestruction);
+
+        _isDying = _flags.HasFlag(SlowDeathBehaviorFlags.BegunSlowDeath);
+        _passedMidpoint = _flags.HasFlag(SlowDeathBehaviorFlags.ReachedMidpoint);
+
+        if (_isDying)
+        {
+            // Dying flags and phase are not persisted with the module, so rebuild them from the timeline.
+            _phase = _passedMidpoint ? SlowDeathPhase.Midpoint : SlowDeathPhase.Initial;
+            GameObject.ModelConditionFlags.Set(ModelConditionFlag.Dying, true);
+
+            // A dying module must not stay parked. This is a no-op when the persisted wake is already the next frame.
+            SetWakeFrame(UpdateSleepTime.None);
+        }
+        else
+        {
+            _phase = null;
+        }
     }
 
     [Flags]
