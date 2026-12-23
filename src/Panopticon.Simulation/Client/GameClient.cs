@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Numerics;
 using Panopticon.FX;
+using Panopticon.Graphics;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
@@ -27,7 +28,10 @@ internal sealed class GameClient : DisposableBase, IPersistableObject
         _objectDefinitionLookupTable = new ObjectDefinitionLookupTable(game.AssetStore.ObjectDefinitions);
 
         Random = game.CreateRandom();
+        ProjectileModelInstances = AddDisposable(new ProjectileModelInstancePool());
     }
+
+    internal ProjectileModelInstancePool ProjectileModelInstances { get; }
 
     public void AddScorch(Vector3 position, float radius, TerrainScorchType type)
     {
@@ -109,6 +113,7 @@ internal sealed class GameClient : DisposableBase, IPersistableObject
     public void Reset()
     {
         DestroyAllDrawablesNow();
+        ProjectileModelInstances.Clear();
 
         NextDrawableId = 1;
     }

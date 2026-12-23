@@ -2265,8 +2265,8 @@ Dependency: M1. Independent of X1. [Evidence and cards](implementation/track-x-x
 
 - [x] X2-1 Bound temporary graphics-upload resource lifetimes (`WI-X2-01`).
   - AC: repeated uploads have bounded temporary ownership, correct destination contents, safe cleanup, and before/after D3D11 native-memory and frame-time evidence.
-- [ ] X2-2 Reduce measured combat FX/model resource recreation (`WI-X2-02`).
-  - AC: post-X2-1 stacks identify one recreation owner; compatible resources are reused with bounded retention, reset/disposal coverage, fewer constructions, and preserved visuals.
+- [x] X2-2 Reduce measured combat FX/model resource recreation (`WI-X2-02`).
+  - AC: projectile drawables reuse per-owner ModelInstances with bounded retention and complete reset/disposal coverage; construction counts fall from 868 to 268 with identical battle destruction counts, and before/after visuals preserve projectile flight and effects.
 
 ### X3: Cursor modernization
 

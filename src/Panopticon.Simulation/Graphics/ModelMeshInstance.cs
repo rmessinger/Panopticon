@@ -254,6 +254,13 @@ internal sealed class ModelMeshInstance : DisposableBase
 
     private Vector4 _appliedUvOffset = new(0f, 0f, 1f, 0f);
 
+    internal void ResetForReuse()
+    {
+        RenderItemConstantsBufferVS.Value.UVOffset = new Vector4(0f, 0f, 1f, 0f);
+        _appliedUvOffset = new Vector4(0f, 0f, 1f, 0f);
+        ResetMorphWeightsToDefault();
+    }
+
     /// <summary>
     /// Sets the morph weight vector for this mesh's primitive (one weight per target, target
     /// order) and rebuilds the CPU-deformed vertices. The dynamic buffer uploads on the next

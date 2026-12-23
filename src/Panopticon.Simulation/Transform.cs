@@ -62,6 +62,13 @@ public sealed class Transform
         _isMatrixInverseDirty = true;
     }
 
+    internal void ResetToIdentity()
+    {
+        Translation = Vector3.Zero;
+        Rotation = Quaternion.Identity;
+        Scale = 1f;
+    }
+
     public Transform(in Vector3 translation, in Quaternion rotation, float scale = 1f)
     {
         Translation = translation;

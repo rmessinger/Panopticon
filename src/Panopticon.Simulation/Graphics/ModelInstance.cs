@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading;
 using ImGuiNET;
 using Panopticon.Content.Loaders;
 using Panopticon.Graphics.Animation;
@@ -15,7 +17,11 @@ namespace Panopticon.Graphics;
 
 public sealed class ModelInstance : DisposableBase
 {
+    private static int ConstructionCountValue;
+    /// <summary>Number of ModelInstance objects constructed in this process.</summary>
+    public static int ConstructionCount => Volatile.Read(ref ConstructionCountValue);
     private readonly GraphicsDevice _graphicsDevice;
+    internal bool IsDisposedForReuseTests => IsDisposed;
 
     internal readonly ModelMeshInstance[] MeshInstances;
 
@@ -85,6 +91,7 @@ public sealed class ModelInstance : DisposableBase
 
     internal ModelInstance(Model model, AssetLoadContext loadContext)
     {
+        Interlocked.Increment(ref ConstructionCountValue);
         Model = model;
 
         _graphicsDevice = loadContext.GraphicsDevice;
@@ -170,6 +177,45 @@ public sealed class ModelInstance : DisposableBase
         }
 
         UnknownBools = new bool[model.SubObjects.Length];
+    }
+
+    internal void ResetForReuse()
+    {
+        AnimationInstances.Clear();
+        PropertyState.Reset();
+        Array.Clear(UnknownBools);
+        Array.Fill(BoneVisibilities, true);
+        Array.Fill(BoneFrameVisibilities, true);
+        foreach (var bone in ModelBoneInstances)
+        {
+            bone.ResetForReuse();
+        }
+
+        HouseColor = default;
+        RenderItemConstantsBufferPS.Value = new MeshShaderResources.RenderItemConstantsPS
+        {
+            HouseColor = Vector3.One,
+            Opacity = 1f,
+            TintColor = Vector3.One
+        };
+        RenderItemConstantsBufferPS.Update(_graphicsDevice);
+        _worldMatrix = Matrix4x4.Identity;
+        for (var i = 0; i < Model.BoneHierarchy.Bones.Length; i++)
+        {
+            var bone = Model.BoneHierarchy.Bones[i];
+            var parent = bone.Parent != null ? RelativeBoneTransforms[bone.Parent.Index] : Matrix4x4.Identity;
+            RelativeBoneTransforms[i] = ModelBoneInstances[i].Matrix * parent;
+            AbsoluteBoneTransforms[i] = RelativeBoneTransforms[i];
+            ModelBoneInstances[i].ResetDirty();
+        }
+
+        foreach (var mesh in MeshInstances)
+        {
+            if (mesh != null)
+            {
+                mesh.ResetForReuse();
+            }
+        }
     }
 
     /// <summary>

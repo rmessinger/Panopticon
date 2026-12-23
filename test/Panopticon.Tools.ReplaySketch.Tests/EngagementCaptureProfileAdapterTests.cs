@@ -50,6 +50,19 @@ public class EngagementCaptureProfileAdapterTests
     }
 
     [Fact]
+    public void LegacyOptions_DisableCloudShadowsByDefault()
+    {
+        var options = new EngagementCaptureOptions();
+        Assert.False(options.CloudShadows);
+
+        var settings = EngagementCaptureRunner.ToRunSettings(options, new TestHarnessConfig());
+        Assert.False(settings.CloudShadows);
+
+        options.CloudShadows = true;
+        Assert.True(EngagementCaptureRunner.ToRunSettings(options, new TestHarnessConfig()).CloudShadows);
+    }
+
+    [Fact]
     public void LegacyOptions_RespectSeparationFloor()
     {
         var options = new EngagementCaptureOptions { Separation = 0.5f, CenterX = 30.48f, CenterY = 30.48f };

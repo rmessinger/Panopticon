@@ -68,6 +68,12 @@ public sealed class EngagementCaptureOptions
     /// </summary>
     public float MaxCameraHeight { get; set; } = 800f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
+    /// <summary>
+    /// Renders simulated cloud shadows. Off by default: moving cloud shadows defeat GIF frame
+    /// differencing in evidence captures.
+    /// </summary>
+    public bool CloudShadows { get; set; } = false;
+
     /// <summary>Directory for the PNG sequence and manifest. Empty uses $TMPDIR/panopticon_engagement.</summary>
     public string? OutputDirectory { get; set; } = null;
 }
