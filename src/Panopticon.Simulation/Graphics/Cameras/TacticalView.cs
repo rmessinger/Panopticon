@@ -1559,6 +1559,7 @@ public sealed class TacticalView : IPersistableObject
         // C++ version has this method return a matrix via a reference parameter,
         // but since it's always used to set the camera transform, we can just do that directly
         Camera.SetLookAt(sourcePos, targetPos, Vector3.UnitZ);
+        Camera.EnsureFarPlaneReaches(_terrainLogic.GetExtent());
 
         // TODO(Port):
         // CameraShakerSystem.Timestep(1.0f / 30.0f);
