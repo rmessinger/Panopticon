@@ -26,6 +26,8 @@ namespace Panopticon.Geospatial.Preview;
 
 public static class GeneratedMapPackageConverter
 {
+    private const string MinimapFileExtension = ".tga";
+
     private const string TerrainAssetScope = "terrain";
     private const string LegacyAssetScope = "legacy";
     private const byte FinalMaskBits = (byte)(TerrainMaskFlags.Impassable | TerrainMaskFlags.Unbuildable);
@@ -359,6 +361,12 @@ public static class GeneratedMapPackageConverter
         {
             return Failed(write.Diagnostics.Select(diagnostic => Notice(diagnostic.Code, diagnostic.Message)).ToArray());
         }
+
+        // The runtime minimap lookup probes "<package>.tga" beside the package root, so the sibling is
+        // built from the same final chunks the package was written from.
+        File.WriteAllBytes(
+            targetPackageRoot + MinimapFileExtension,
+            GeneratedMapMinimapWriter.Build(latticeWidth, latticeHeight, grid.ChunksX, grid.ChunksY, chunks));
 
         var heightDiagnostics = new List<GeneratedMapPackageNotice>();
         var limitations = Limitations;

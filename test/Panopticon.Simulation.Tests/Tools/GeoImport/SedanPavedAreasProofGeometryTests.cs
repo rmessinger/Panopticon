@@ -93,6 +93,87 @@ public sealed class SedanPavedAreasProofGeometryTests
         Assert.False(SedanPavedAreasProofFlow.PointInPolygon(square, new Vector2d(11, 1)));
     }
 
+    [Fact]
+    public void LocalBlockFill_FullCoveragePasses()
+    {
+        const int side = 64;
+        var eligible = Filled(side, (_, _) => true);
+        var changed = Filled(side, (_, _) => true);
+
+        var result = SedanPavedAreasProofFlow.LocalBlockFill(eligible, changed, side);
+
+        Assert.Equal(16, result.BlocksEvaluated);
+        Assert.Equal(0, result.BlocksFailed);
+        Assert.True(result.Passed);
+    }
+
+    [Fact]
+    public void LocalBlockFill_CheckerHolePatternFails()
+    {
+        const int side = 64;
+        var eligible = Filled(side, (_, _) => true);
+        // Every other 4 by 4 cell is unchanged: each 16 by 16 block is 50 percent changed.
+        var changed = Filled(side, (x, y) => ((x / 4) + (y / 4)) % 2 == 0);
+
+        var result = SedanPavedAreasProofFlow.LocalBlockFill(eligible, changed, side);
+
+        Assert.Equal(16, result.BlocksEvaluated);
+        Assert.Equal(16, result.BlocksFailed);
+        Assert.False(result.Passed);
+    }
+
+    [Fact]
+    public void LocalBlockFill_TriangularHoleFails()
+    {
+        const int side = 64;
+        var eligible = Filled(side, (_, _) => true);
+        // A ragged unchanged triangle in the upper-left corner, as a grass hole inside the lot would show.
+        var changed = Filled(side, (x, y) => x + y >= 32);
+
+        var result = SedanPavedAreasProofFlow.LocalBlockFill(eligible, changed, side);
+
+        Assert.True(result.BlocksFailed > 0);
+        Assert.False(result.Passed);
+    }
+
+    [Fact]
+    public void LocalBlockFill_BlocksMostlyOutsideTheOverlayAreIgnored()
+    {
+        const int side = 64;
+        // Eligible only in an 8 by 8 corner: no block reaches 90 percent coverage.
+        var eligible = Filled(side, (x, y) => x < 8 && y < 8);
+        var changed = Filled(side, (_, _) => false);
+
+        var result = SedanPavedAreasProofFlow.LocalBlockFill(eligible, changed, side);
+
+        Assert.Equal(0, result.BlocksEvaluated);
+        Assert.Equal(0, result.BlocksFailed);
+        Assert.True(result.Passed);
+    }
+
+    [Fact]
+    public void DiffMaskAtLeast_CountsOnlyDifferencesAtOrAboveTheThreshold()
+    {
+        byte[] a = [0, 0, 0, 255, 0, 0, 0, 255, 10, 10, 10, 255];
+        byte[] b = [2, 0, 0, 255, 3, 0, 0, 255, 10, 7, 10, 255];
+
+        Assert.Equal(new[] { false, true, true }, SedanPavedAreasProofFlow.DiffMaskAtLeast(a, b, SedanPavedAreasProofFlow.FillChangedChannelDelta));
+    }
+
+    private static bool[] Filled(int side, Func<int, int, bool> value)
+    {
+        var mask = new bool[side * side];
+        for (var y = 0; y < side; y++)
+        {
+            for (var x = 0; x < side; x++)
+            {
+                mask[(y * side) + x] = value(x, y);
+            }
+        }
+
+        return mask;
+    }
+
     private static SedanPavedAreasProofFlow.PlanarPolygon Square(double x0, double y0, double x1, double y1, SedanPavedAreasProofFlow.PlanarPolygon? hole = null)
     {
         var outer = new[] { new Vector2d(x0, y0), new Vector2d(x1, y0), new Vector2d(x1, y1), new Vector2d(x0, y1) };

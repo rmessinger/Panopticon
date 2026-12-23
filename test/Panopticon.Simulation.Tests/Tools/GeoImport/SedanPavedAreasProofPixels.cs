@@ -47,13 +47,87 @@ internal static partial class SedanPavedAreasProofFlow
     /// <summary>Rendered water footprint (pixels differing with the water hidden) dilated by this many pixels.</summary>
     private const int WaterMaskDilationPixels = 2;
 
+    /// <summary>Water footprint threshold for shots with <see cref="CameraShot.LocalFillJudged"/>; sub-visible grass noise sits below it.</summary>
+    private const int WaterMaskMinimumDelta = 8;
+
 
     /// <summary>
     /// A pixel is changed when its maximum channel difference reaches this value. The off-versus-off
     /// noise is confined to the water surface, which the gates exclude, so any difference counts.
     /// </summary>
     private const int ChangedChannelDelta = 1;
+
+    /// <summary>Judged fill: a pixel is filled when the roads-hidden off and on frames differ by at least this much.</summary>
+    internal const int FillChangedChannelDelta = 3;
     private const double BrightShareMinimum = 0.5;
+
+    /// <summary>Every overlay with at least this many evaluated pixels must reach <see cref="MinimumLotFillShare"/>.</summary>
+    private const long MinimumLotFillPixels = 500;
+    private const double MinimumLotFillShare = 0.90;
+
+    /// <summary>Local gate: square blocks of this side are judged when enough of their pixels lie in the overlay.</summary>
+    internal const int LocalBlockPixels = 16;
+    internal const double MinimumBlockCoverage = 0.90;
+    internal const double MinimumBlockChangedShare = 0.60;
+    internal const double MaximumFailingBlockShare = 0.02;
+
+    internal sealed record LocalFillResult(long BlocksEvaluated, long BlocksFailed)
+    {
+        public double FailingShare => BlocksEvaluated == 0 ? 0d : (double)BlocksFailed / BlocksEvaluated;
+
+        public bool Passed => FailingShare <= MaximumFailingBlockShare;
+    }
+
+    /// <summary>
+    /// Tiles a square frame of <paramref name="side"/> pixels into <see cref="LocalBlockPixels"/> blocks. A block is
+    /// judged when at least <see cref="MinimumBlockCoverage"/> of its pixels are eligible (overlay, not road or water);
+    /// it fails when its changed share over the eligible pixels is below <see cref="MinimumBlockChangedShare"/>.
+    /// No region is excluded for missing mesh; the caller supplies the eligible mask.
+    /// </summary>
+    internal static LocalFillResult LocalBlockFill(bool[] eligible, bool[] changed, int side)
+    {
+        long evaluated = 0;
+        long failed = 0;
+        const int area = LocalBlockPixels * LocalBlockPixels;
+        for (var top = 0; top + LocalBlockPixels <= side; top += LocalBlockPixels)
+        {
+            for (var left = 0; left + LocalBlockPixels <= side; left += LocalBlockPixels)
+            {
+                long eligibleCount = 0;
+                long changedCount = 0;
+                for (var y = top; y < top + LocalBlockPixels; y++)
+                {
+                    for (var x = left; x < left + LocalBlockPixels; x++)
+                    {
+                        var pixel = (y * side) + x;
+                        if (eligible[pixel])
+                        {
+                            eligibleCount++;
+                            if (changed[pixel])
+                            {
+                                changedCount++;
+                            }
+                        }
+                    }
+                }
+
+                if (eligibleCount < MinimumBlockCoverage * area)
+                {
+                    continue;
+                }
+
+                evaluated++;
+                if ((double)changedCount / eligibleCount < MinimumBlockChangedShare)
+                {
+                    failed++;
+                }
+            }
+        }
+
+        return new LocalFillResult(evaluated, failed);
+    }
+
+    internal sealed record LotFillRecord(string Id, long EligiblePixels, double Fill);
 
     internal sealed record LotEdgeRecord(
         string Id,
@@ -97,6 +171,11 @@ internal static partial class SedanPavedAreasProofFlow
         double FillShare,
         EdgeTotals Edge,
         IReadOnlyList<LotEdgeRecord> Lots,
+        IReadOnlyList<LotFillRecord> LotFills,
+        double? LotFillMin,
+        string? LotFillMinId,
+        long LocalBlocksEvaluated,
+        long LocalBlocksFailed,
         bool Passed);
 
     internal sealed record ShotAnalysis(
@@ -108,7 +187,11 @@ internal static partial class SedanPavedAreasProofFlow
 
     /// <summary>One valid edge probe pair in screen pixels; Evaluated excludes road-covered P_in.</summary>
     /// <summary>Rendered masks of one shot: the road footprints drawn in each package and the water footprint.</summary>
-    internal sealed record ShotMasks(bool[] RoadOff, bool[] RoadOn, bool[] Water);
+    /// <summary>
+    /// Filled is the roads-hidden fill of a judged shot: pixels whose max channel difference between the off and on
+    /// roads-hidden bare frames reaches <see cref="FillChangedChannelDelta"/>. Required for judged shots only.
+    /// </summary>
+    internal sealed record ShotMasks(bool[] RoadOff, bool[] RoadOn, bool[] Water, bool[]? Filled = null);
 
     internal sealed record ProbeSample(double InX, double InY, double OutX, double OutY, bool Evaluated, bool Changed, bool Spilling);
 
@@ -157,7 +240,7 @@ internal static partial class SedanPavedAreasProofFlow
         if (!SameCamera(captures.OffNormal.ViewProjection, captures.OnNormal.ViewProjection)
             || !SameCamera(captures.OffBare.ViewProjection, captures.OnBare.ViewProjection))
         {
-            failures.Add($"{shot.Name}: the camera differs between the off and on captures.");
+            failures.Add($"{shot.Name}: the camera differs between the off and on captures (largest view-projection entry delta: normal {MaxCameraDelta(captures.OffNormal.ViewProjection, captures.OnNormal.ViewProjection):G6}, bare {MaxCameraDelta(captures.OffBare.ViewProjection, captures.OnBare.ViewProjection):G6}).");
         }
 
         var camera = game.Scene3D.Camera;
@@ -232,6 +315,70 @@ internal static partial class SedanPavedAreasProofFlow
         if (fillShare < MinimumFillShare)
         {
             failures.Add($"{shot.Name}: gate C fill {fillShare:P2} over {fillDenominator} overlay pixels is below {MinimumFillShare:P0}.");
+        }
+
+        // Judged shots fill from the roads-hidden pair only: no road, tree or building pixels enter the fill.
+        // Controls keep the rendered-difference fill and the road exclusion.
+        var fillFlags = shot.LocalFillJudged ? masks.Filled ?? throw new InvalidOperationException($"{shot.Name}: judged fill needs the roads-hidden fill mask.") : changed;
+
+        // Per-lot fill is reported for every shot. Gates D and E judge only shots with LocalFillJudged; the controls keep the old gates.
+        double? lotFillMin = null;
+        string? lotFillMinId = null;
+        var lotFills = new List<LotFillRecord>();
+        foreach (var overlay in overlays)
+        {
+            var lotMask = OverlayMask(camera, [meshes[overlay.Id]]);
+            long lotDenominator = 0;
+            long lotNumerator = 0;
+            for (var pixel = 0; pixel < changed.Length; pixel++)
+            {
+                if (!lotMask[pixel] || water[pixel] || (!shot.LocalFillJudged && roadMask[pixel]))
+                {
+                    continue;
+                }
+
+                lotDenominator++;
+                if (fillFlags[pixel])
+                {
+                    lotNumerator++;
+                }
+            }
+
+            var fillOfLot = lotDenominator == 0 ? 0d : (double)lotNumerator / lotDenominator;
+            lotFills.Add(new LotFillRecord(overlay.Id, lotDenominator, fillOfLot));
+            if (lotDenominator < MinimumLotFillPixels)
+            {
+                continue;
+            }
+
+            if (lotFillMin is null || fillOfLot < lotFillMin)
+            {
+                lotFillMin = fillOfLot;
+                lotFillMinId = overlay.Id;
+            }
+
+            // Gate D: every lot with enough eligible pixels is filled on its own; the aggregate gate C can hide one lot.
+            if (shot.LocalFillJudged && fillOfLot < MinimumLotFillShare)
+            {
+                failures.Add($"{shot.Name} {overlay.Id}: gate D lot fill {fillOfLot:P2} over {lotDenominator} overlay pixels is below {MinimumLotFillShare:P0}.");
+            }
+        }
+
+        // Gate E: local fill. Judged blocks are those mostly inside the overlay, so a ragged hole cannot hide in the aggregate.
+        var local = new LocalFillResult(0, 0);
+        if (shot.LocalFillJudged)
+        {
+            var eligible = new bool[changed.Length];
+            for (var pixel = 0; pixel < eligible.Length; pixel++)
+            {
+                eligible[pixel] = overlayMask[pixel] && !water[pixel];
+            }
+
+            local = LocalBlockFill(eligible, fillFlags, FrameSize);
+            if (!local.Passed)
+            {
+                failures.Add($"{shot.Name}: gate E local fill {local.BlocksFailed} of {local.BlocksEvaluated} {LocalBlockPixels}x{LocalBlockPixels} blocks fail (block changed share below {MinimumBlockChangedShare:P0}); {local.FailingShare:P2} exceeds {MaximumFailingBlockShare:P0}.");
+            }
         }
 
         var spillExcluded = Dilate(overlayMask, SpillToleranceNearPixels);
@@ -328,6 +475,11 @@ internal static partial class SedanPavedAreasProofFlow
             fillShare,
             edge with { GatedLots = gatedLots, FailedLots = failedLots },
             lots,
+            lotFills,
+            lotFillMin,
+            lotFillMinId,
+            local.BlocksEvaluated,
+            local.BlocksFailed,
             failures.Count == 0);
         return new ShotAnalysis(metrics, failures, evaluated, probes, outlines);
     }
@@ -688,6 +840,19 @@ internal static partial class SedanPavedAreasProofFlow
         return result;
     }
 
+    /// <summary>Pixels whose maximum channel difference is at least <paramref name="minimum"/>.</summary>
+    internal static bool[] DiffMaskAtLeast(byte[] a, byte[] b, int minimum)
+    {
+        Assert.Equal(a.Length, b.Length);
+        var result = new bool[a.Length / 4];
+        for (var pixel = 0; pixel < result.Length; pixel++)
+        {
+            result[pixel] = MaxChannelDelta(a, b, pixel * 4) >= minimum;
+        }
+
+        return result;
+    }
+
     internal static long CountOf(bool[] mask) => mask.LongCount(value => value);
 
     internal static long CountAnd(bool[] a, bool[] b)
@@ -799,6 +964,14 @@ internal static partial class SedanPavedAreasProofFlow
         }
 
         return true;
+    }
+
+    private static float MaxCameraDelta(Matrix4x4 a, Matrix4x4 b)
+    {
+        var d = a - b;
+        return new[] { d.M11, d.M12, d.M13, d.M14, d.M21, d.M22, d.M23, d.M24, d.M31, d.M32, d.M33, d.M34, d.M41, d.M42, d.M43, d.M44 }
+            .Select(MathF.Abs)
+            .Max();
     }
 
     private static long AnyDifference(byte[] a, byte[] b)

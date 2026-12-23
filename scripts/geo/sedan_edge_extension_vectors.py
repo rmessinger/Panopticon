@@ -11,7 +11,8 @@ Stages, in dependency order:
      the pinned calibration by northing band (open-ended bands use the endpoint reach).
   3. Bridges: sedan_bridges_inputs over the expanded roads and water.
   4. Parking and pedestrian overlays: sedan_paved_areas_inputs over the superset, new ortho.
-  5. Native roads: native_kml, bridge removal, lot clip, then annotate_roads for widths.
+  5. Native roads: native_kml, bridge removal, free-end snapping (sedan_road_snapping), lot clip,
+     then annotate_roads for widths.
   6. Sidewalks: OSM map.json refetch, sedan_sidewalks_inputs over the final width roads, with the
      module AOI and MAP_RECTANGLE bound to the superset for the stage only.
   7. Textures and the expanded vegetation response.
@@ -40,6 +41,7 @@ import sedan_lot_road_clipping as lots  # noqa: E402
 import sedan_native_roads_inputs as native  # noqa: E402
 import sedan_paved_areas_inputs as paved  # noqa: E402
 import sedan_prepare_inputs as prep  # noqa: E402
+import sedan_road_snapping as snapping  # noqa: E402
 import sedan_road_widths_inputs as widths  # noqa: E402
 import sedan_sidewalks_inputs as sidewalks  # noqa: E402
 import sedan_water_inputs as water  # noqa: E402
@@ -82,6 +84,7 @@ REL = {
     "water": "prepared/sedan-proof-water.kml",
     "bridges": "prepared/sedan-proof-bridges.kml",
     "native": "intermediate/sedan-native-roads-superset.kml",
+    "snapped": "intermediate/sedan-native-roads-snapped-superset.kml",
     "clipped": "intermediate/sedan-native-roads-clipped-superset.kml",
     "widths_roads": "prepared/sedan-native-roads-widths.kml",
     "widths_sidewalks": "prepared/sedan-native-sidewalks-widths.kml",
@@ -242,7 +245,7 @@ def _file_record(out, rel):
 
 def _target_rels():
     """Every path this stage set writes. The main preparer's own outputs are not listed here."""
-    rels = [REL[key] for key in ("native", "clipped", "widths_roads", "widths_sidewalks", "water",
+    rels = [REL[key] for key in ("native", "snapped", "clipped", "widths_roads", "widths_sidewalks", "water",
                                  "bridges", "parking", "pedestrian")]
     rels += [VEGETATION_REL, "derivation/raw/osm-overpass.json", "derivation/raw/osm-overpass.overpassql",
              "derivation/raw/overpass-receipt.json", "derivation/raw/osm-map.json",
@@ -871,15 +874,21 @@ def native_clip_layout(native_text):
     return lots.HEADER + "".join(blocks) + lots.FOOTER
 
 
-def stage_native_and_widths(out, bridge_ids):
+def stage_native_and_widths(out, bridge_ids, boundary=None):
     roads_text = _read(os.path.join(out, REL["roads_raw"])).decode("utf-8")
     native_text, native_records = native.native_kml(roads_text, set(bridge_ids))
     write_new(out, REL["native"], native_text.encode("utf-8"))
 
+    # WP1247: join source free ends that stop short of another road, before the lot clip creates
+    # its own piece ends. Lot-clip cut ends are never snapped.
+    snapped_roads, snap_records = snapping.snap_dangling_ends(
+        lots.read_roads(native_clip_layout(native_text)), boundary=boundary)
+    write_new(out, REL["snapped"], lots.write_roads(snapped_roads).encode("utf-8"))
+
     parking_text = _read(os.path.join(out, REL["parking"])).decode("utf-8")
     bridges_text = _read(os.path.join(out, REL["bridges"])).decode("utf-8")
     result = lots.clip_roads(
-        lots.read_roads(native_clip_layout(native_text)),
+        snapped_roads,
         lots.read_lots(parking_text),
         lots.read_bridge_endpoints(bridges_text),
         named_keeps=paved.NAMED_KEEP_ROADS)
@@ -904,15 +913,18 @@ def stage_native_and_widths(out, bridge_ids):
         native_counts[key] = native_counts.get(key, 0) + 1
     _write_json(out, f"{DERIVATION}/road-widths.json", {
         "order": ["native_kml (bridge and excluded natures removed, template added)",
+                  "snap_dangling_ends (sedan_road_snapping: source free ends joined within tolerance)",
                   "lot clip (sedan_lot_road_clipping.clip_roads)",
                   "annotate_roads (roadWidthScale and audit attributes)"],
+        "snapping": {**snapping.summarize(snap_records), "boundary": list(boundary) if boundary else None,
+                     "records": snap_records},
         "nativeTemplateCounts": dict(sorted(native_counts.items())),
         "clipDecisions": result.totals["byDecision"],
         "counts": counts,
         "troncons": [{k: v for k, v in row.items() if k != "ends"} for row in width_records],
     })
     return {"stage": "native-roads-widths",
-            "files": [_file_record(out, REL[key]) for key in ("native", "clipped", "widths_roads")]
+            "files": [_file_record(out, REL[key]) for key in ("native", "snapped", "clipped", "widths_roads")]
             + [_file_record(out, f"{DERIVATION}/road-clipping.json"),
                _file_record(out, f"{DERIVATION}/road-widths.json")],
             "counts": counts, "nativeTemplateCounts": dict(sorted(native_counts.items())),
@@ -1027,7 +1039,7 @@ def stage_vectors(out, superset, wfs, run, *, fetch_overpass=None, fetch_osm_map
     water_record = stage_water(out, superset, wfs, run, pins)
     bridge_record = stage_bridges(out, wfs, original=(pins["original_bridges"], pins["original_bridges_sha256"]))
     overlays = stage_overlays(out, superset, wfs, overpass_doc, old_raw, read_ortho_fn)
-    native_record = stage_native_and_widths(out, bridge_record["selectedIds"])
+    native_record = stage_native_and_widths(out, bridge_record["selectedIds"], boundary=_aoi_tuple(superset))
     sidewalk_record = stage_sidewalks(out, superset, fetch_osm_map)
     textures_record = stage_textures(out, pins)
     vegetation_record = stage_vegetation(out, wfs)

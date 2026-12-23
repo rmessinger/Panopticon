@@ -40,6 +40,7 @@ internal sealed class RoadTemplateList : IEnumerable<RoadTemplate>
     {
         _subsequentTemplates[below].Add(above);
         _subsequentTemplates[below].AddRange(_subsequentTemplates[above]);
+        KeepLastOccurrences(_subsequentTemplates[below]);
 
         _orderedTemplates.Remove(above);
         _orderedTemplates.AddLast(above);
@@ -49,6 +50,31 @@ internal sealed class RoadTemplateList : IEnumerable<RoadTemplate>
             _orderedTemplates.Remove(subsequent);
             _orderedTemplates.AddLast(subsequent);
         }
+    }
+
+    /// <summary>
+    /// The final order only depends on the last occurrence of each template in a successor list
+    /// (every move-to-back is overwritten by a later move of the same template), so the earlier
+    /// occurrences are dropped. The relative order of the remaining occurrences is preserved.
+    /// This keeps the lists bounded by the number of templates instead of growing with every join.
+    /// </summary>
+    private static void KeepLastOccurrences(List<RoadTemplate> templates)
+    {
+        var seen = new HashSet<RoadTemplate>();
+        var kept = new List<RoadTemplate>();
+
+        for (var i = templates.Count - 1; i >= 0; i--)
+        {
+            if (seen.Add(templates[i]))
+            {
+                kept.Add(templates[i]);
+            }
+        }
+
+        kept.Reverse();
+
+        templates.Clear();
+        templates.AddRange(kept);
     }
 
     public IEnumerator<RoadTemplate> GetEnumerator() => _orderedTemplates.GetEnumerator();

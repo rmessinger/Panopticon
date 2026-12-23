@@ -14,6 +14,8 @@ layout(location = 2) out vec2 out_UV;
 layout(location = 3) out vec2 out_CloudUV;
 layout(location = 4) out float out_ViewSpaceDepth;
 
+const float OverlayDepthBiasEpsilons = 64.0;
+
 void main()
 {
     DO_CLIPPING(in_Position)
@@ -22,7 +24,10 @@ void main()
 
     gl_Position = _GlobalConstants.ViewProjection * vec4(worldPosition, 1);
     float ndcZ = gl_Position.z / gl_Position.w;
-    ndcZ -= 2.0 * abs(ndcZ) * 1.1920928955078125e-7;
+    // The overlay shares the terrain plane but is rasterised from different vertices, so its
+    // interpolated depth differs slightly. OverlayDepthBiasEpsilons is in units of 2^-23 of ndcZ.
+    // 2 left ragged holes at oblique and close views (WP1249); 64 closes them on all judged shots.
+    ndcZ -= OverlayDepthBiasEpsilons * abs(ndcZ) * 1.1920928955078125e-7;
     gl_Position.z = ndcZ * gl_Position.w;
     out_WorldPosition = worldPosition;
 
