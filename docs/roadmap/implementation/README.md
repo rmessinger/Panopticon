@@ -562,6 +562,7 @@ Source of truth: [deep-dives/w3a-sedan-1870.md](../deep-dives/w3a-sedan-1870.md)
 | Plan | Sub-phase | Checklist item |
 |---|---|---|
 | [track-w-w3a-sedan-1870.md](track-w-w3a-sedan-1870.md) | W3a-1…W3a-31 | Sedan 1870 (WI-W3a-01..31) |
+| [track-w-w3a-soldier-cost.md](track-w-w3a-soldier-cost.md) | W3a-1 | Per-soldier cost profile and fixes (OP #1190) |
 
 ## Track W · W3b : Somme sector
 

@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
 
@@ -19,6 +20,9 @@ public class QuadtreeNode<T> where T : class, ICollidable
     private readonly float _overlapFactor;
     private readonly float _minNodeSideLength;
     private readonly Vector2 _center;
+
+    private const int ChildCount = 4;
+    private const int MaxTraversalDepth = 64;
 
     private bool IsMinSize => _originalSize.Width * _overlapFactor / 2 < _minNodeSideLength || _originalSize.Height * _overlapFactor / 2 < _minNodeSideLength;
 
@@ -55,21 +59,72 @@ public class QuadtreeNode<T> where T : class, ICollidable
 
         foreach (var data in _data)
         {
-            if (candidateFilter != null && !candidateFilter(data))
-            {
-                continue;
-            }
-
-            if (!collider.Intersects(data.RoughCollider.AxisAlignedBoundingArea))
-            {
-                continue;
-            }
-
-            if (CollidesPrecise(data, collider, searcher, twoDimensional, hasToCollideWithSearcher))
+            if (IsMatch(data, collider, searcher, twoDimensional, hasToCollideWithSearcher, candidateFilter))
             {
                 yield return data;
             }
         }
+    }
+
+    /// <summary>
+    /// Visits this node's subtree in the same order as <see cref="Find"/> and appends matches to <paramref name="results"/>.
+    /// Uses an explicit stack so the query allocates nothing and needs no iterator.
+    /// </summary>
+    internal void FindInto(Collider collider, T? searcher, bool twoDimensional, bool hasToCollideWithSearcher, Predicate<T>? candidateFilter, List<T> results)
+    {
+        var frames = default(TraversalFrames);
+        var depth = 0;
+        frames[0] = new TraversalFrame(this, _hasChildren ? 0 : ChildCount);
+
+        while (true)
+        {
+            ref var frame = ref frames[depth];
+            if (frame.NextChild < ChildCount)
+            {
+                var child = frame.Node._children[frame.NextChild];
+                frame.NextChild++;
+                if (!child.Touches(collider))
+                {
+                    continue;
+                }
+
+                var nextDepth = depth + 1;
+                DebugUtility.AssertCrash(nextDepth < MaxTraversalDepth, "Quadtree traversal exceeded the maximum node depth");
+                depth = nextDepth;
+                frames[depth] = new TraversalFrame(child, child._hasChildren ? 0 : ChildCount);
+                continue;
+            }
+
+            foreach (var data in frame.Node._data)
+            {
+                if (IsMatch(data, collider, searcher, twoDimensional, hasToCollideWithSearcher, candidateFilter))
+                {
+                    results.Add(data);
+                }
+            }
+
+            if (depth == 0)
+            {
+                return;
+            }
+
+            depth--;
+        }
+    }
+
+    private static bool IsMatch(T data, Collider collider, T? searcher, bool twoDimensional, bool hasToCollideWithSearcher, Predicate<T>? candidateFilter)
+    {
+        if (candidateFilter != null && !candidateFilter(data))
+        {
+            return false;
+        }
+
+        if (!collider.Intersects(data.RoughCollider.AxisAlignedBoundingArea))
+        {
+            return false;
+        }
+
+        return CollidesPrecise(data, collider, searcher, twoDimensional, hasToCollideWithSearcher);
     }
 
     private static bool CollidesPrecise(T item, Collider collider, T? searcher, bool twoDimensional, bool hasToCollideWithSearcher)
@@ -104,6 +159,25 @@ public class QuadtreeNode<T> where T : class, ICollidable
         }
 
         return false;
+    }
+
+    // Stack slots for FindInto. Stackalloc cannot hold object references, so the frames live in an inline array local.
+    private struct TraversalFrame
+    {
+        public readonly QuadtreeNode<T> Node;
+        public int NextChild;
+
+        public TraversalFrame(QuadtreeNode<T> node, int nextChild)
+        {
+            Node = node;
+            NextChild = nextChild;
+        }
+    }
+
+    [InlineArray(MaxTraversalDepth)]
+    private struct TraversalFrames
+    {
+        private TraversalFrame _element;
     }
 
     public bool Insert(in T item)

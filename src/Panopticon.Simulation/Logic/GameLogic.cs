@@ -787,126 +787,182 @@ internal sealed class ObjectDefinitionLookupTable : IPersistableObject
 }
 
 /// <summary>
-/// A sorted tree-based list of sleepy <see cref="UpdateModule"/>s.
+/// A binary min-heap of sleepy <see cref="UpdateModule"/>s, ordered by wake frame and phase.
 /// </summary>
+/// <remarks>
+/// The heap holds only primitives: keys and slots by heap index, and the module for each slot in a
+/// separate array. Sifts never store object references, so they avoid array covariance checks and GC write barriers.
+/// Each module owns a slot, and <see cref="IndexAt"/> maps the slot back to the module's current heap index.
+/// </remarks>
 internal sealed class SleepyUpdateList
 {
-    // TODO: Find a sensible default capacity for this.
-    private readonly List<UpdateModule> _inner = new();
+    // A sift path never exceeds the heap depth, which is at most 31 levels for an int-indexed heap.
+    private const int MaxDepth = 32;
 
-    public int Count => _inner.Count;
+    // Indexed by heap index.
+    private uint[] _keys = [];
+    private int[] _slots = [];
+
+    // Indexed by slot. Slots are reused before new ones are allocated, so the high-water mark never exceeds capacity.
+    private UpdateModule[] _moduleBySlot = [];
+    private int[] _indexBySlot = [];
+    private readonly Stack<int> _freeSlots = new();
+    private int _slotHighWater;
+    private int _count;
+
+    public int Count => _count;
 
     public UpdateModule this[int index]
     {
-        get => _inner[index];
+        get
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(index);
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _count);
+
+            return _moduleBySlot[_slots[index]];
+        }
+    }
+
+    /// <summary>
+    /// Returns the current heap index of the module that owns <paramref name="slot"/>, or -1 if the slot is free.
+    /// </summary>
+    internal int IndexAt(int slot)
+    {
+        return _indexBySlot[slot];
     }
 
     public void Rebalance(int index)
     {
+        DebugUtility.AssertCrash(index >= 0 && index < _count, "Bad sleepy index");
+
+        // The caller has just changed the module's wake frame, so the cached key is refreshed here.
+        _keys[index] = _moduleBySlot[_slots[index]].Priority;
+
         index = RebalanceParent(index);
         RebalanceChild(index);
     }
 
-    private int RebalanceParent(int i)
+    private int RebalanceParent(int index)
     {
-        DebugUtility.AssertCrash(i >= 0 && i < _inner.Count, "Bad sleepy index");
+        DebugUtility.AssertCrash(index >= 0 && index < _count, "Bad sleepy index");
 
-        var parent = ((i + 1) >> 1) - 1;
-        while (parent >= 0 && IsLowerPriority(_inner[parent], _inner[i]))
+        // Find the highest ancestor the moving item must reach before moving anything.
+        // Ancestor keys are not modified during the walk, so the path matches a swap-based sift.
+        var key = _keys[index];
+        var slot = _slots[index];
+        var top = index;
+        var parent = ((top + 1) >> 1) - 1;
+        while (parent >= 0 && _keys[parent] > key)
         {
-            var a = _inner[parent];
-            var b = _inner[i];
-
-            _inner[i] = a;
-            _inner[parent] = b;
-
-            a.IndexInLogic = i;
-            b.IndexInLogic = parent;
-
-            i = parent;
-            parent = ((parent + 1) >> 1) - 1;
+            top = parent;
+            parent = ((top + 1) >> 1) - 1;
         }
 
-        return i;
+        // Each ancestor on the path moves down one level, starting from the bottom.
+        var hole = index;
+        while (hole != top)
+        {
+            var from = ((hole + 1) >> 1) - 1;
+            MoveEntry(from, hole);
+            hole = from;
+        }
+
+        Place(top, key, slot);
+        return top;
     }
 
-    private int RebalanceChild(int i)
+    private int RebalanceChild(int index)
     {
-        DebugUtility.AssertCrash(i >= 0 && i < _inner.Count, "Bad sleepy index");
+        DebugUtility.AssertCrash(index >= 0 && index < _count, "Bad sleepy index");
 
-        // Our children as index*2 and index*2+1.
-        var count = _inner.Count;
+        // Walk down choosing the smaller child. Ties go to the left child.
+        // Child keys are not modified during the walk, so the path matches a swap-based sift.
+        var key = _keys[index];
+        var slot = _slots[index];
+        Span<int> path = stackalloc int[MaxDepth];
+        var depth = 0;
+        var i = index;
         var child = ((i + 1) << 1) - 1;
-        while (child < count)
+        while (child < _count)
         {
-            // Choose the higher-priority of the two children; we must be higher-priority than that.
-            if (child < count - 1 && IsLowerPriority(_inner[child], _inner[child + 1]))
+            if (child < _count - 1 && _keys[child] > _keys[child + 1])
             {
                 ++child;
             }
 
-            // If we're higher-priority than our children, we're done.
-            if (!IsLowerPriority(_inner[i], _inner[child]))
+            if (key <= _keys[child])
             {
                 break;
             }
 
-            // Doh. Swap with the highest-priority child we have.
-            var a = _inner[child];
-            var b = _inner[i];
-
-            _inner[i] = a;
-            _inner[child] = b;
-
-            a.IndexInLogic = i;
-            b.IndexInLogic = child;
-
+            path[depth++] = child;
             i = child;
             child = ((i + 1) << 1) - 1;
         }
 
-        return i;
-    }
+        if (depth == 0)
+        {
+            return index;
+        }
 
-    /// <summary>
-    /// Returns <see langword="true"/> if <paramref name="a"/> is lower priority
-    /// than <paramref name="b"/>.
-    /// </summary>
-    private static bool IsLowerPriority(UpdateModule a, UpdateModule b)
-    {
-        // Remember: lower ordinal value means higher priority.
-        // Therefore, higher ordinal value means lower priority.
-        return a.Priority > b.Priority;
+        // Each child on the path moves up one level, starting from the top. Then the moving item goes to the bottom.
+        var hole = index;
+        for (var step = 0; step < depth; step++)
+        {
+            var from = path[step];
+            MoveEntry(from, hole);
+            hole = from;
+        }
+
+        Place(hole, key, slot);
+        return hole;
     }
 
     public void Add(UpdateModule updateModule)
     {
         DebugUtility.AssertCrash(updateModule != null, "You may not pass null for sleepy update info");
 
-        _inner.Add(updateModule);
-        updateModule.IndexInLogic = _inner.Count - 1;
+        if (_count == _keys.Length)
+        {
+            Grow();
+        }
 
-        RebalanceParent(_inner.Count - 1);
+        var index = _count++;
+        var slot = AllocateSlot();
+        _moduleBySlot[slot] = updateModule;
+
+        updateModule.SleepyList = this;
+        updateModule.SleepySlot = slot;
+
+        Place(index, updateModule.Priority, slot);
+
+        RebalanceParent(index);
     }
 
     public void Remove(int index)
     {
-        DebugUtility.AssertCrash(index >= 0 && index < _inner.Count, "Bad sleepy index");
+        DebugUtility.AssertCrash(index >= 0 && index < _count, "Bad sleepy index");
 
-        // Swap with the final item, toss the final item, then rebalance.
-        _inner[index].IndexInLogic = -1;
+        // Free the removed module's slot, move the final item into its place, then rebalance.
+        var removedSlot = _slots[index];
+        var removed = _moduleBySlot[removedSlot];
+        _moduleBySlot[removedSlot] = null;
+        _indexBySlot[removedSlot] = -1;
+        _freeSlots.Push(removedSlot);
+        removed.SleepySlot = -1;
+        removed.SleepyList = null;
 
-        var final = _inner.Count - 1;
+        var final = _count - 1;
         if (index < final)
         {
-            _inner[index] = _inner[final];
-            _inner[index].IndexInLogic = index;
-            _inner.RemoveAt(final);
+            MoveEntry(final, index);
+            _count = final;
+
             Rebalance(index);
         }
         else
         {
-            _inner.RemoveAt(final);
+            _count = final;
         }
     }
 
@@ -917,9 +973,12 @@ internal sealed class SleepyUpdateList
     /// <returns></returns>
     public UpdateModule Peek()
     {
-        var updateModule = _inner[0];
+        var updateModule = _moduleBySlot[_slots[0]];
 
-        DebugUtility.AssertCrash(updateModule.IndexInLogic == 0, $"Index mismatch: expected 0, got {updateModule.IndexInLogic}");
+        if (updateModule.IndexInLogic != 0)
+        {
+            DebugUtility.Crash($"Index mismatch: expected 0, got {updateModule.IndexInLogic}");
+        }
 
         return updateModule;
     }
@@ -930,12 +989,17 @@ internal sealed class SleepyUpdateList
     /// </summary>
     public void Remake()
     {
-        if (_inner.Count == 0)
+        if (_count == 0)
         {
             return;
         }
 
-        var parent = _inner.Count / 2;
+        for (var i = 0; i < _count; i++)
+        {
+            _keys[i] = _moduleBySlot[_slots[i]].Priority;
+        }
+
+        var parent = _count / 2;
         while (true)
         {
             RebalanceChild(parent);
@@ -953,41 +1017,83 @@ internal sealed class SleepyUpdateList
     [Conditional("DEBUG")]
     public void Validate()
     {
-        for (var i = 0; i < _inner.Count; i++)
+        for (var i = 0; i < _count; i++)
         {
-            var updateModule = _inner[i];
+            var slot = _slots[i];
+            var updateModule = _moduleBySlot[slot];
 
             DebugUtility.AssertCrash(updateModule.IndexInLogic == i, $"Index mismatch: expected {i}, got {updateModule.IndexInLogic}");
+            DebugUtility.AssertCrash(_indexBySlot[slot] == i, $"Slot index mismatch: expected {i}, got {_indexBySlot[slot]}");
+            DebugUtility.AssertCrash(updateModule.SleepySlot == slot, "Sleepy slot mismatch");
+            DebugUtility.AssertCrash(updateModule.Priority == _keys[i], "Sleepy key is stale");
 
-            var priority = updateModule.Priority;
+            var priority = _keys[i];
             if (i > 0)
             {
                 var i0 = ((i + 1) / 2) - 1;
-                var priority0 = _inner[i0].Priority;
+                var priority0 = _keys[i0];
                 DebugUtility.AssertCrash(priority >= priority0, "Sleepy updates are broken");
             }
 
             var i1 = (2 * (i + 1)) - 1;
             var i2 = 2 * (i + 1);
-            if (i1 < _inner.Count)
+            if (i1 < _count)
             {
-                var priority1 = _inner[i1].Priority;
+                var priority1 = _keys[i1];
                 DebugUtility.AssertCrash(priority <= priority1, "Sleepy updates are broken");
             }
 
-            if (i2 < _inner.Count)
+            if (i2 < _count)
             {
-                var priority2 = _inner[i2].Priority;
+                var priority2 = _keys[i2];
                 DebugUtility.AssertCrash(priority <= priority2, "Sleepy updates are broken");
             }
         }
+
+        foreach (var freeSlot in _freeSlots)
+        {
+            DebugUtility.AssertCrash(_indexBySlot[freeSlot] == -1, "Free sleepy slot has an index");
+            DebugUtility.AssertCrash(_moduleBySlot[freeSlot] == null, "Free sleepy slot still holds a module");
+        }
+    }
+
+    private void Place(int index, uint key, int slot)
+    {
+        _keys[index] = key;
+        _slots[index] = slot;
+        _indexBySlot[slot] = index;
+    }
+
+    private void MoveEntry(int from, int to)
+    {
+        _keys[to] = _keys[from];
+        var slot = _slots[from];
+        _slots[to] = slot;
+        _indexBySlot[slot] = to;
+    }
+
+    private int AllocateSlot()
+    {
+        return _freeSlots.Count > 0 ? _freeSlots.Pop() : _slotHighWater++;
+    }
+
+    private void Grow()
+    {
+        var capacity = _keys.Length == 0 ? 16 : _keys.Length * 2;
+        Array.Resize(ref _keys, capacity);
+        Array.Resize(ref _slots, capacity);
+        Array.Resize(ref _moduleBySlot, capacity);
+
+        var oldLength = _indexBySlot.Length;
+        Array.Resize(ref _indexBySlot, capacity);
+        Array.Fill(_indexBySlot, -1, oldLength, capacity - oldLength);
     }
 
     private readonly List<UpdateModule> _sortedList = new();
 
     internal void DrawDiagnosticTable()
     {
-        ImGui.Text($"Total update modules: {_inner.Count}");
+        ImGui.Text($"Total update modules: {_count}");
         ImGui.Separator();
 
         if (ImGui.BeginTable("update-modules", 4, ImGuiTableFlags.ScrollY))
@@ -1003,7 +1109,11 @@ internal sealed class SleepyUpdateList
             // So instead we copy the whole thing into a simple list and sort that.
             // This is super slow.
             _sortedList.Clear();
-            _sortedList.AddRange(_inner);
+            for (var i = 0; i < _count; i++)
+            {
+                _sortedList.Add(_moduleBySlot[_slots[i]]);
+            }
+
             _sortedList.Sort(static (x, y) => x.Priority.CompareTo(y.Priority));
             foreach (var updateModule in _sortedList)
             {
