@@ -245,6 +245,9 @@ mindmap
       C12a SHOGUN 2 packs ⮕
       C12b SHOGUN 2 static models and parts ⮕
       C12c SHOGUN 2 animation and soldiers ⮕
+      C14a Rise of Nations loose-install and XML binding ⮕
+      C14b Rise of Nations static BH3 models ⮕
+      C14c Rise of Nations BHA animation ⮕
     D. Gameplay content expansion
       D1 Tech tree prerequisite graph ⮕
       D2 Era and age progression ⮕
@@ -511,6 +514,7 @@ flowchart LR
     C10A["C10a AoE3 DE archives"]
     C11A["C11a Rise of Legends archives"]
     C12A["C12a SHOGUN 2 packs"]
+    C14A["C14a Rise of Nations loose-install and XML binding"]
     D2["D2 Era and age progression"]
     E3["E3 Naval production"]
     G3["G3 Visual regression harness"]
@@ -531,6 +535,7 @@ flowchart LR
     C10B["C10b AoE3 DE static Granny models"]
     C11B["C11b Rise of Legends static BH3 models"]
     C12B["C12b SHOGUN 2 static models and parts"]
+    C14B["C14b Rise of Nations static BH3 models"]
     D3["D3 External content ingestion"]
     F1["F1 Terrain deformation data model"]
     F4["F4 Physics engine integration"]
@@ -587,6 +592,7 @@ flowchart LR
     C4G["C4g EE2 morph animation"]
     C4H["C4h EE2 particle effects"]
     C4I["C4i EE2 legacy KF formats"]
+    C14C["C14c Rise of Nations BHA animation"]
     E4["E4 Reference naval scenario"]
     F6["F6 Destruction-terrain interaction"]
     F7["F7 Persistence & replay"]
@@ -883,11 +889,17 @@ flowchart LR
   C2 --> C11C
   C4D --> C11C
   C1 --> C12A
+  C1 --> C14A
   C12A --> C12B
   C3 --> C12B
   C12B --> C12C
   C2 --> C12C
   C4D --> C12C
+  C14A --> C14B
+  C3 --> C14B
+  C14B --> C14C
+  C2 --> C14C
+  C4C --> C14C
   C9C --> C9D
   C10B --> C10D
   F2 --> F8
@@ -964,7 +976,7 @@ flowchart LR
 
   class A1,A1OR,A2,A3,A4,A4DS,A5,A5WB trackA;
   class B1,B2,B3,B4,B4A,B5,B6,B7 trackB;
-  class C1,C2,C3,C4,C4A,C4B,C4C,C4D,C4E,C4F,C4G,C4H,C4I,C5,C6,C7A,C7B,C7C,C8A,C8B,C8C,C9A,C9B,C9C,C9D,C10A,C10B,C10C,C10D,C11A,C11B,C11C,C12A,C12B,C12C trackC;
+  class C1,C2,C3,C4,C4A,C4B,C4C,C4D,C4E,C4F,C4G,C4H,C4I,C5,C6,C7A,C7B,C7C,C8A,C8B,C8C,C9A,C9B,C9C,C9D,C10A,C10B,C10C,C10D,C11A,C11B,C11C,C12A,C12B,C12C,C14A,C14B,C14C trackC;
   class F1,F2,F3,F4,F4A,F5,F6,F7,F8 trackF;
   class G1,G2,G3,G4,G5,G6,G7,G8,G9,G10,G11,G12,G13 trackG;
   class H1,H2,H2A,H2B,H3,H4,H5,H6,H7 trackH;
