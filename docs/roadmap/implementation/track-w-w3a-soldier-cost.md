@@ -751,7 +751,11 @@ Combat fidelity, RNG use and the projectile model are unchanged. Only the render
 | `dotnet format src/Panopticon.sln --verify-no-changes` | Clean |
 | `check_brace_newline` | Clean |
 
-MCP run: pending
+MCP run `20261224T151400Z-8a410786` at `8a4107862` (the branch HEAD, which also validates the stack below it):
+
+- Totals: 7721 total, 7692 passed, 9 failed, 20 skipped.
+- Known failures: 9, the TF-01 to TF-09 set. New failures: none. Inherited from main: none.
+- suspected_deviation: 0. Test host crash: none.
 
 ### Follow-ups
 
