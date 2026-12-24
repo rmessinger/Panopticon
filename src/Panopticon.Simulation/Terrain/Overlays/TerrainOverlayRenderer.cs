@@ -115,6 +115,21 @@ internal sealed class TerrainOverlayRenderer : DisposableBase
         }
     }
 
+    /// <summary>World-XY bounds of overlays whose texture resolved, i.e. the overlays that are drawn.</summary>
+    internal IEnumerable<RectangleF> Footprints
+    {
+        get
+        {
+            for (var index = 0; index < _overlayBounds.Length; index++)
+            {
+                if (_textureIndices[index] >= 0 && _overlays[index].OuterRing.Count > 0)
+                {
+                    yield return _overlayBounds[index];
+                }
+            }
+        }
+    }
+
     internal void ApplyWorldSampler(Sampler sampler)
     {
         foreach (var renderObject in _objects)

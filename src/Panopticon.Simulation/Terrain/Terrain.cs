@@ -253,7 +253,42 @@ public sealed class Terrain : DisposableBase
             _streamer = AddDisposable(new TerrainPatchStreamer(CreateStreamedPatch, ReleaseStreamedPatch));
         }
 
+        SetDrapeFootprints(Array.Empty<RectangleF>());
         OnHeightMapChanged();
+    }
+
+    /// <summary>
+    /// Registers world-XY footprints that drape on the lattice (roads, water). Overlay footprints are
+    /// always included. Nodes under a footprint refine to full resolution in the CDLOD selection.
+    /// Each call replaces the previous footprint set. No-op when streaming is disabled.
+    /// </summary>
+    internal void SetDrapeFootprints(IEnumerable<RectangleF> worldBounds)
+    {
+        ArgumentNullException.ThrowIfNull(worldBounds);
+        if (!_streaming)
+        {
+            return;
+        }
+
+        var latticeFootprints = worldBounds
+            .Concat(_overlayRenderer.Footprints)
+            .Select(ToLatticeFootprint)
+            .ToList();
+
+        _heightRangeProvider.SetDrapeCoverage(CdlodDrapeCoverage.Create(HeightMap.Width, HeightMap.Height, latticeFootprints));
+        _hasStreamedSelectionCamera = false;
+    }
+
+    private RectangleF ToLatticeFootprint(RectangleF worldBounds)
+    {
+        var scale = HeightMap.HorizontalScale;
+        var border = HeightMap.BorderWidth;
+
+        return new RectangleF(
+            (worldBounds.X / scale) + border,
+            (worldBounds.Y / scale) + border,
+            worldBounds.Width / scale,
+            worldBounds.Height / scale);
     }
 
     public bool StreamingEnabled => _streaming;

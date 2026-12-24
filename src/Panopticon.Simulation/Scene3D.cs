@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using Panopticon.Audio;
 using Panopticon.Client;
@@ -165,6 +166,9 @@ public sealed class Scene3D : DisposableBase, IScene3D
         Bridges = bridges;
         Waypoints = waypoints;
         Cameras = cameras;
+
+        // Road and water footprints drape on the lattice; streamed nodes under them refine to full resolution.
+        Terrain.SetDrapeFootprints(roads.SelectMany(road => road.TriangleBounds).Concat(WaterAreas.Bounds));
 
         // Generated-bridge roadway surfaces (WP1029): one registration per generated
         // bridge replaces the previous map's list, so the movement query rides the deck
