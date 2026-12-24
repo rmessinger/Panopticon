@@ -1,5 +1,6 @@
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using ImGuiNET;
 using Panopticon.Content;
@@ -17,6 +18,15 @@ public sealed class HordeUpdate : UpdateModule
     // Reused per update; cleared at the start of each query so no per-frame allocation occurs.
     private readonly List<GameObject> _nearby = new();
     private readonly List<HordeUpdate> _nearbyInConstraints = new();
+
+    // Wake phases follow position tiles: neighbours share one pass frame, which keeps their quadtree queries
+    // cache-local, and passes spread over the update period instead of spiking on one frame. A tile is eight
+    // query radii wide so one pass covers the whole query footprint; the floor keeps tiny radii from
+    // scattering a crowd. An XOR of odd prime products sends adjacent tiles to unrelated phases for any rate.
+    private const int TileSideRadiusMultiplier = 8;
+    private const int MinimumTileSide = 128;
+    private const int TileXPrime = 73856093;
+    private const int TileYPrime = 19349663;
 
     internal HordeUpdate(GameObject gameObject, IGameEngine gameEngine, HordeUpdateModuleData moduleData)
         : base(gameObject, gameEngine)
@@ -69,7 +79,38 @@ public sealed class HordeUpdate : UpdateModule
             }
         }
 
-        return UpdateSleepTime.Frames(_moduleData.UpdateRate);
+        return UpdateSleepTime.Frames(NextDelay());
+    }
+
+    /// <summary>
+    /// Delay in [1, <see cref="HordeUpdateModuleData.UpdateRate"/>] to the next frame congruent to the tile phase.
+    /// </summary>
+    internal LogicFrameSpan NextDelay()
+    {
+        var rate = _moduleData.UpdateRate.Value;
+        if (rate <= 1)
+        {
+            return _moduleData.UpdateRate;
+        }
+
+        var position = GameObject.Transform.Translation;
+        var phase = TilePhase(position.X, position.Y, _moduleData.Radius, rate);
+        var next = GameEngine.GameLogic.CurrentFrame.Value + 1;
+        var offset = (phase + rate - next % rate) % rate;
+        return new LogicFrameSpan(offset + 1);
+    }
+
+    /// <summary>
+    /// Phase of the tile holding (<paramref name="x"/>, <paramref name="y"/>), in [0, <paramref name="rate"/>).
+    /// </summary>
+    internal static uint TilePhase(float x, float y, int radius, uint rate)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(rate);
+
+        var tileSide = Math.Max(radius * TileSideRadiusMultiplier, MinimumTileSide);
+        var tileX = (int)MathF.Floor(x / tileSide);
+        var tileY = (int)MathF.Floor(y / tileSide);
+        return ((uint)(tileX * TileXPrime) ^ (uint)(tileY * TileYPrime)) % rate;
     }
 
     private void AddToHorde()

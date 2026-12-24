@@ -105,7 +105,7 @@ attack-move frames at 10k already cost 40 to 80 times the stationary frame.
 
 ## Remaining bottlenecks and follow-ups
 
-- `HordeUpdate` pass: every Red Guard on one frame every 31 frames, about 45% of long-run frame time at 160k after the changes. The cost is per-candidate collider tests and `FindBehavior` lookups. Spreading the passes across frames changes behavior timing and needs a decision.
+- `HordeUpdate` pass: every Red Guard on one frame every 31 frames, about 45% of long-run frame time at 160k after the changes. The cost is per-candidate collider tests and `FindBehavior` lookups. OP #1237 spreads the passes by position tile; see OP #1237 results.
 - Update loop body: about 15 no-op update modules per infantry object wake every frame, about 45% of long-run frame time at 160k. Longer sleeps or merging helper modules change update timing and need a decision.
 - Attack-move acquisition: one search visits every object in the touched quadtree nodes, 1.9 ms at 10k and 50 ms at 160k, every 10 frames per searching unit. `FindNearbyInto` can replace the iterator path; a range-bounded index or early-exit nearest search needs a design.
 - Quadtree stale entries: `GameLogic.CreateObject` inserts each object before it is positioned and `Quadtree.Update` removes by current bounds, so every object keeps a second entry near the map origin. Entries are exactly twice the object count (21,086 against 10,553 at 10k). A fix changes query results; tracked as OP #1228.
@@ -284,7 +284,7 @@ Other measurements:
   unchanged.
 - The stagger was combined with slow-death sleep. The combined build measured 94.074 ms at 40k. The same build
   without the stagger measured 77.381 ms. `b71154f2f` reverted the stagger. The spike-removal result above is
-  kept as evidence for any future staggering design. The final build does not include it.
+  kept as evidence for any future staggering design. The final build does not include it. OP #1237 results corrects the measurement part of this finding and implements a position-tile stagger.
 
 ### Acquisition A
 
@@ -373,3 +373,171 @@ measured. Attack-move mean at 10k remains 769 ms under Acquisition A.
 
 Risks: missed events and stale awareness; event-order nondeterminism; target-timing divergence; realism of the
 awareness sources; checkpoint compatibility.
+
+## OP #1237 results
+
+Target: remove the 40,000-soldier `HordeUpdate` pass spike without raising the mean. Status: met at `acbda46cd`.
+Base: `ea4395760`. Commits: `acbda46cd` (tile phasing and tests) and the commit that adds this section (results).
+Raw JSON, logs, hash files and profiles: `~/log/wp1237`.
+
+### Change
+
+`HordeUpdate.Update` returns the delay in [1, UpdateRate] to the next frame congruent to the unit's tile phase.
+The phase is the XOR of two odd-prime tile products modulo UpdateRate. A tile is a square of side 8 x Radius,
+at least 128 world units, that holds the unit's position; the Red Guard tile is 240 wide. Units in one tile pass
+on the same frame, so passes spread over the update period. The first wake stays on the creation frame. A unit
+that moves into another tile gets one shortened interval at its next check, then the exact cadence resumes.
+The horde logic per update and the persisted state are unchanged.
+
+### Phase strategy comparison
+
+40,000 soldiers, Method conditions, one run per row, with unmodified-build runs interleaved (`s40-*.json`). Rows
+from object id modulo to tile side 1024 share one build with a temporary switch (`PANOPTICON_HORDE_PHASE`,
+removed before commit). Every switched row keeps the first wake on the creation frame.
+
+| Phasing | Mean ms | Median ms | Max frame ms |
+|---|---|---|---|
+| unmodified build, four runs | 74.8, 72.9, 78.4, 73.8 | 51.2, 50.7, 54.0, 51.1 | 720.7, 681.6, 756.2, 683.9 |
+| unmodified behaviour in the switch build | 73.2 | 50.8 | 684.8 |
+| object id modulo UpdateRate | 90.7 | 89.6 | 117.7 |
+| creation block of 31 ids | 75.9 | 74.0 | 100.2 |
+| tile side 64, two runs | 69.7, 74.8 | 70.0, 74.7 | 93.5, 99.8 |
+| tile side 128 | 69.0 | 67.8 | 110.2 |
+| tile side 240 (Red Guard), two runs | 71.4, 70.9 | 67.9, 67.4 | 104.8, 107.2 |
+| tile side 256 | 66.9 | 57.4 | 98.6 |
+| tile side 320 | 76.8 | 61.0 | 157.1 |
+| tile side 512 | 68.6 | 51.9 | 201.1 |
+| tile side 1024 | 71.1 | 52.2 | 319.7 |
+
+Allocation is 0.53 to 0.56 MiB per frame with 1 gen0 and 1 gen1 collection in every row.
+
+Object id modulo removes the spike but raises the mean by 17 ms. Its updaters on one frame are 31 ids apart, so
+no two of them share a candidate or a quadtree leaf and each candidate touch is a cold memory access. The
+profile of the reverted `3a4ab7101` build shows the same effect: `HordeUpdate.Update` inclusive time rose from
+2.59 s to 6.41 s and self time from 1.12 s to 3.06 s over 70 frames (`~/log/wp1232`). A creation block keeps 15
+neighbours of one row on one frame and recovers most of the mean. A position tile keeps a two-dimensional
+neighbourhood on one frame, and its mean is below the unmodified pass. Larger tiles give a lower mean and a
+higher maximum, because fewer tiles fall on each phase. No hardware counters were collected.
+
+Correction to the Horde stagger finding under OP #1232: `3a4ab7101` also moved the first wake to creation plus
+the id phase, which spread the first pass of every unit (list growth, first decal and bonus writes) into the
+measured window. That produced its 2.81 MiB per frame of allocation against 0.54 MiB and part of its mean
+increase. With the first wake unchanged, allocation is the same for every phasing.
+
+### Final measurement
+
+Method conditions, three repeats, baseline and new builds alternating in one session, both pinned to the
+P-cores 2 to 7 of the host (`taskset`), so neither build lands on an E-core. `pinned-*.json`.
+
+| Scale | Build | Per-run mean ms | Repeat mean ms | Repeat SD ms | Mean of medians ms | Mean frame SD ms | Per-run max ms | Mean of per-run max ms |
+|---|---|---|---|---|---|---|---|---|
+| 40,000 stationary | baseline | 74.5532, 74.8691, 75.9219 | 75.1147 | 0.717 | 52.3773 | 119.058 | 704.1326, 701.8419, 708.0647 | 704.6797 |
+| 40,000 stationary | `acbda46cd` | 67.6814, 69.3241, 68.9046 | 68.6367 | 0.853 | 63.1033 | 18.924 | 112.2679, 114.6610, 114.1466 | 113.6918 |
+| 10,000 stationary | baseline | 17.7497, 17.3028, 13.9268 | 16.3264 | 2.090 | 12.0046 | 23.069 | 184.3043, 183.4993, 46.1402 | 137.9813 |
+| 10,000 stationary | `acbda46cd` | 13.5357, 13.9694, 13.5209 | 13.6753 | 0.255 | 12.1157 | 3.989 | 24.9836, 20.4335, 23.7202 | 23.0458 |
+| 10,000 attack-move | baseline | 685.5618, 902.2346, 808.9054 | 798.9006 | 108.682 | 558.8775 | 947.456 | 4006.7893, 4834.1517, 5285.0790 | 4708.6733 |
+| 10,000 attack-move | `acbda46cd` | 686.3442, 776.5395, 859.4577 | 774.1138 | 86.582 | 577.0123 | 801.054 | 4007.1757, 4049.4811, 4627.6598 | 4228.1055 |
+
+The 40k mean is 8.6% below the baseline in the same session and the maximum frame is 84% lower. The third 10k
+baseline run had a 46 ms pass frame instead of 183 to 184 ms; the pass cost at 10k varies between runs. The
+attack-move scenario has a run-to-run SD near 100 ms. Across this session and an earlier unpinned session
+(`final-*`, nine runs per build) its means are 772 ms for the baseline and 825 ms for the new build, which is
+within the noise; the profiled pair below shows less Horde time in the new build. An earlier unpinned 40k
+session that overlapped other host work also gave a lower mean for the new build in every pair:
+94.9751 against 72.6821, 71.3346 against 66.8885, 71.6458 against 67.8109 (`final-40k-*.json`).
+
+Projection (extrapolated, not measured): 68.6367 ms x 6.48 million frames = 5.15 days per seed for the new build,
+against 5.63 days for the baseline and the 14-day budget of 186.67 ms per frame.
+
+### Profile
+
+Sampled CPU profiles of the baseline and `acbda46cd`, 70 measured frames at 40k, pinned, same session
+(`prof-40k-*.speedscope.json`, `analyze.py`).
+
+| Profile | `HordeUpdate.Update` inclusive | Self | `FindInto` inclusive | `AddToHorde` inclusive |
+|---|---|---|---|---|
+| baseline `ea4395760` | 2.51 s | 1.07 s | 0.31 s | 0.10 s |
+| `acbda46cd` | 2.30 s | 1.02 s | 0.16 s | 0.08 s |
+| object id stagger `3a4ab7101` (OP #1232) | 6.41 s | 3.06 s | not recorded | not recorded |
+
+Tile phasing keeps the Horde time at the level of the unmodified pass and removes the cache penalty of object id
+phasing. In the attack-move scenario at 10k (30 frames, `prof-am10k-*`) `HordeUpdate.Update` takes 0.47 s in the
+baseline and 0.37 s in the new build, against 4.62 s and 3.98 s in target acquisition.
+
+### Divergence and outcome evidence
+
+Probe: seed 7, 10,000 soldiers, 300 measured frames, attack-move at frame 150. Canonical comparison excludes
+`skirmishSettings`. Two new-build runs and one baseline run.
+
+| Comparison | Result |
+|---|---|
+| new run 1 against new run 2 | 0 raw and 0 canonical differences over 300 lines |
+| baseline against new | all 300 lines differ in `CHUNK_GameLogic` only, first at frame 6, from the persisted wake frames; the other logic sections, `random` and `host` are identical on every frame |
+
+Outcome at the end of the 300 measured frames (logic frame 305):
+
+- Unit set: identical across builds.
+- Target map: identical (0 acquired, 0 lost, 0 retargeted); distinct targets 723 in each run.
+- Casualties 600 in each run. Survivors 9400. Engaged survivors 9202.
+
+In this scenario the staggering changes no outcome. The horde membership timing has not been measured in a
+scenario where units leave or join hordes during combat.
+
+### Latency bounds
+
+- First check: the creation frame, as before.
+- Stationary unit: the first delay is in [1, UpdateRate], then one check every UpdateRate frames exactly.
+- Unit that moves into another tile: the next check comes 1 to UpdateRate frames after the previous one, then
+  the exact cadence resumes. The interval between two checks never exceeds UpdateRate, as before. A unit that
+  keeps crossing tile boundaries gets at most one extra check per crossing.
+- Horde status granted by a neighbour's pass is still immediate. A unit's own check that may revoke it is never
+  more than UpdateRate frames away.
+- The sleepy update heap is unchanged.
+
+Tests: `HordeUpdateSchedulingTests` covers the creation-frame wake, the exact cadence, the re-phase bound after
+a move to another tile, the tile phase values, independence from object id and from the random state, horde
+membership after a pass, and the persisted wake across save and load.
+
+### Validation at `acbda46cd`
+
+| Command or log | Result |
+|---|---|
+| `Panopticon.Simulation.Tests`, Release, `Category!=Interactive` (`final-simulation-tests.log`) | 4775 passed, 9 failed, 11 skipped |
+| Failing tests | Exactly TF-01 to TF-09 in `test/known-failures.json` |
+| `Panopticon.Tools.ReplaySketch.Tests`, Release, `Category!=Interactive` (`final-replaysketch-tests.log`) | 540 passed, 0 failed |
+| Targeted `HordeUpdateSchedulingTests` | 7 passed, 0 failed |
+| `dotnet format --verify-no-changes` on the two touched projects | Exit 0 for each |
+| `python3 scripts/check_brace_newline.py .` | Exit 0 |
+| MCP run `20261221T205011Z-acbda46c` on `acbda46cd` | 7199 passed, 9 failed (TF-01 to TF-09), 13 skipped, no new failures, no suspected deviation |
+
+### 160,000 soldiers
+
+One run per build, Method conditions, pinned to P-cores 2 to 7, scans off (`k160-*.json`, `k160-load.txt`).
+Host load average before and after each run: 5.3 and 9.5 for the new build, 9.5 and 8.5 for the baseline, so
+the baseline ran under more background work. The baseline frames outside its pass cost 213 to 262 ms and the
+lowest new-build frames 208 to 227 ms, which bounds the effect of that difference.
+
+| Build | Mean ms | Median ms | Max frame ms | Min frame ms | Peak RSS GiB | Alloc MiB per frame | GC gen0/gen1/gen2 |
+|---|---|---|---|---|---|---|---|
+| baseline `ea4395760` | 984.1783 | 224.9461 | 22993.0878 | 213.1064 | 29.67 | 1.387 | 3/1/0 |
+| `acbda46cd` | 753.1035 | 582.7606 | 1906.2827 | 208.0556 | 29.67 | 1.379 | 3/1/0 |
+
+The baseline spends 23.0 s on its single pass frame in the window. The new build spreads the passes over the
+window with frames of 208 to 1906 ms: mean 23% lower, maximum frame 92% lower. Retained heap is about 56,670
+bytes per soldier in both builds.
+
+Projection at 6.48 million frames, extrapolated from the 30-frame stationary mean; combat cost is not included.
+Budget: 14 days per seed, 186.67 ms per frame.
+
+| Soldiers | Build | Mean ms per frame | Days per seed | Against budget |
+|---|---|---|---|---|
+| 40,000 | baseline | 75.1147 | 5.63 | within |
+| 40,000 | `acbda46cd` | 68.6367 | 5.15 | within |
+| 160,000 | baseline | 984.1783 | 73.81 | 5.3 times over |
+| 160,000 | `acbda46cd` | 753.1035 | 56.48 | 4.0 times over |
+
+Remaining gap for #883: at 160,000 soldiers the mean must fall by another 566 ms per frame. The baseline
+frames outside its pass already cost about 225 ms, above the budget, and the amortized horde pass cost of the
+new build is about 530 ms per frame. Closing the gap needs a lower per-frame cost outside `HordeUpdate` and a
+several-fold reduction of the horde pass cost, which grows with crowd density: one check costs about 285
+microseconds at this density against 33 microseconds at 40,000 soldiers.
