@@ -1,6 +1,10 @@
 using System.Collections.Generic;
+using System.Text;
+using Panopticon.Content;
+using Panopticon.Data.Ini;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
+using Panopticon.Tests.Content;
 using Xunit;
 
 namespace Panopticon.Tests.Logic.Draw;
@@ -54,6 +58,84 @@ public class W3dModelDrawTests
         var expected = new BitArray<ModelConditionFlag>(expectedFlags);
         var bestConditionState = W3dModelDraw.FindBestFittingConditionState(GlaWorkerConditionStates(), flags);
         Assert.Contains(bestConditionState.ConditionFlags, f => f.CountIntersectionBits(expected) == expected.NumBitsSet); // .equals wasn't working?
+    }
+
+    /// <summary>Condition state layout of the Ranger, whose flag-planting model is UNPACKING.</summary>
+    private const string RangerStates = """
+          DefaultConditionState
+            Model = Normal
+            WeaponMuzzleFlash = PRIMARY MuzzleFX
+          End
+          ConditionState = REALLYDAMAGED
+            Animation = Skeleton.Injured
+            AnimationMode = LOOP
+          End
+          ConditionState = MOVING
+            Animation = Skeleton.Run
+            AnimationMode = LOOP
+          End
+          AliasConditionState = MOVING REALLYDAMAGED
+          ConditionState = UNPACKING
+            Model = Flag
+            Animation = Skeleton.Plant
+            AnimationMode = ONCE
+          End
+          AliasConditionState = UNPACKING REALLYDAMAGED
+        End
+        """;
+
+    [Theory]
+    [InlineData(new ModelConditionFlag[0], "Normal")]
+    [InlineData(new[] { ModelConditionFlag.ReallyDamaged }, "Normal")]
+    [InlineData(new[] { ModelConditionFlag.Moving, ModelConditionFlag.ReallyDamaged }, "Normal")]
+    [InlineData(new[] { ModelConditionFlag.Unpacking }, "Flag")]
+    [InlineData(new[] { ModelConditionFlag.Unpacking, ModelConditionFlag.ReallyDamaged }, "Flag")]
+    public void AnimationOnlyState_KeepsTheDefaultModel(ModelConditionFlag[] flags, string expectedModel)
+    {
+        var data = ParseDraw(RangerStates);
+
+        var state = W3dModelDraw.FindModelConditionState(data.ConditionStates, new BitArray<ModelConditionFlag>(flags));
+
+        Assert.Equal(expectedModel, state.Model.Name, ignoreCase: true);
+    }
+
+    [Fact]
+    public void AnimationOnlyState_ResolvesToTheDefaultStateItself()
+    {
+        var data = ParseDraw(RangerStates);
+
+        // Reference equality is what stops W3dModelDraw from rebuilding the model instance.
+        var state = W3dModelDraw.FindModelConditionState(data.ConditionStates, new BitArray<ModelConditionFlag>(ModelConditionFlag.ReallyDamaged));
+
+        Assert.Same(data.ConditionStates[0], state);
+    }
+
+    [Fact]
+    public void AnimationOnlyState_WithoutADefaultState_StaysOutOfTheModelLookup()
+    {
+        var data = ParseDraw("""
+              ConditionState = MOVING
+                Model = Mover
+              End
+              ConditionState = REALLYDAMAGED
+                Animation = Skeleton.Injured
+                AnimationMode = LOOP
+              End
+            End
+            """);
+
+        Assert.Single(data.ConditionStates);
+        Assert.Single(data.AnimationStates);
+    }
+
+    private static W3dModelDrawModuleData ParseDraw(string ini)
+    {
+        using var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(@"Data\INI\Test.ini", ini);
+        var store = new AssetStore(SageGame.CncGenerals, fileSystem, null, null, null, null, null, OnDemandAssetLoadStrategy.None);
+        store.PushScope();
+        var parser = new IniParser(fileSystem.GetFile(@"Data\INI\Test.ini")!, store, SageGame.CncGenerals, new IniDataContext(), Encoding.UTF8);
+        return W3dModelDrawModuleData.ParseModel(parser);
     }
 
     /// <summary>
