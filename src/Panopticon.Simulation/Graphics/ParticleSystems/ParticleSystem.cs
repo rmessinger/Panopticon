@@ -202,10 +202,7 @@ public sealed class ParticleSystem : RenderObject, IPersistableObject
 
         _vertices = new ParticleShaderResources.ParticleVertex[numVertices];
 
-        _indexBuffer = AddDisposable(CreateIndexBuffer(
-            loadContext.GraphicsDevice,
-            maxParticles,
-            out _numIndices));
+        _indexBuffer = particleShaderSet.GetSharedIndexBuffer(maxParticles, out _numIndices);
 
         State = ParticleSystemState.Active;
     }
@@ -229,29 +226,6 @@ public sealed class ParticleSystem : RenderObject, IPersistableObject
     public void Finish()
     {
         State = ParticleSystemState.Finished;
-    }
-
-    private static DeviceBuffer CreateIndexBuffer(GraphicsDevice graphicsDevice, int maxParticles, out uint numIndices)
-    {
-        numIndices = (uint)maxParticles * 2 * 3; // Two triangles per particle.
-        var indices = new ushort[numIndices];
-        var indexCounter = 0;
-        for (ushort i = 0; i < maxParticles * 4; i += 4)
-        {
-            indices[indexCounter++] = (ushort)(i + 0);
-            indices[indexCounter++] = (ushort)(i + 2);
-            indices[indexCounter++] = (ushort)(i + 1);
-
-            indices[indexCounter++] = (ushort)(i + 1);
-            indices[indexCounter++] = (ushort)(i + 2);
-            indices[indexCounter++] = (ushort)(i + 3);
-        }
-
-        var result = graphicsDevice.CreateStaticBuffer(
-            indices,
-            BufferUsage.IndexBuffer);
-
-        return result;
     }
 
     private int CalculateMaxParticles()

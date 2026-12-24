@@ -649,3 +649,119 @@ Known gaps:
 
 - No test loads a version 4 `AIUpdate` checkpoint.
 - The checkpoint test covers squad state and reaction clearing, not target traces. A restored game does not reproduce a live soldier's targets even for solo soldiers, because `Weapon.Persist` omits `CurrentTarget` and restored quadtree and weapon state differ in the test fixture. This predates #1242.
+
+## OP #1241 results
+
+Target: remove the weapon-fire cost from the 10,000-soldier attack-move path (render list insertion, per-system GPU index buffer creation, per-transition log formatting) without changing simulation outcomes. Status: measured at branch HEAD `670b18344`. Outcome divergence against the base: none.
+Base: `6ef6e9c27` (squad spotter, rebased). New: branch `perf-wp1241-weapon-cost`, commits `080f293be`, `b20279868` and `670b18344`.
+
+The first profile and outcome runs used the pre-rebase base `26c06777f`. Its `CHUNK_GameLogic` digests differ from frame 157 onward against builds that contain main's later changes (#489 and others), so every comparison in this section uses `6ef6e9c27`.
+
+### Change
+
+1. `RenderList.AddObject` (`src/Panopticon.Rendering/RenderScene.cs`) appended to the list and re-sorted all entries on every added render object. It now inserts with a stable binary search (`RenderListOrdering.InsertStable`). `RemoveObject` finds its entry by reference equality (`RenderListOrdering.IndexOfReferencePair`). Entries with equal render keys keep insertion order.
+2. The `ParticleSystem` constructor created a GPU index buffer per system through `CreateStaticBuffer` (staging buffer, command list, submit and wait). `ParticleShaderResources.GetSharedIndexBuffer` now returns one buffer per `maxParticles` value, owned and disposed by the shader set. The index data is unchanged (`BuildIndices`).
+3. `WeaponStateMachine.TransitionToState` logged one Info line per transition with an eagerly formatted string. It now logs at Debug inside an `IsDebugEnabled` guard, with the same message text.
+
+### Parameters
+
+| Parameter | Value |
+|---|---|
+| Harness | `Panopticon.Benchmarks.Simulation --soldier-cost`, Release |
+| CPU affinity | cores 2 to 7 (`taskset`) |
+| Profile and outcome runs | 10,000 soldiers, seed 7, 300 measured frames, attack-move at frame 150 (`--seed 7 --attack-move-at 150`) |
+| Outcome runs | `--outcomes --state-hash` |
+| Attack-move timing | 10,000 soldiers, 30 measured frames (`--attack-move`) |
+| Stationary timing | 40,000 soldiers, 30 measured frames |
+| Allocation | 10,000 soldiers, attack-move, 30 frames |
+| Host load | average about 4.8 from other sessions during the timing runs |
+
+Timing runs were interleaved, with three repeats per build.
+
+### Final measurement
+
+Per-run means in ms. Base is `6ef6e9c27`, branch is `670b18344`.
+
+| Scenario | Base | Branch |
+|---|---|---|
+| 10,000 attack-move, 30 frames, repeat means | 597.4, 510.8, 514.4 (mean 540.9) | 72.1, 164.5, 68.9 (mean 101.9); two extra repeats 84.4, 86.8 |
+| 10,000 attack-move, 30 frames, mean of medians | 380.2 | 94.5 (extra repeats 83.3, 85.8) |
+| 10,000 attack-move, 30 frames, mean of per-run max | 3961.5 | 208.1 (extra repeats 113.0, 113.9) |
+| 10,000, 300 frames, whole-run frame mean | 2096.3, 1897.0, 2180.8 | 42.2, 52.5, 46.4 |
+| 10,000, 300 frames, max frame | 24.2 s, 21.4 s, 26.7 s | 571, 575, 580 ms |
+| 10,000, 300 frames, median | 56.0, 66.6, 58.2 | 28.0, 30.2, 27.9 |
+| 40,000 stationary, 30 frames | 68.9, 69.0, 72.8 (mean 70.2, SD 2.2) | 70.6, 73.4, 70.9 (mean 71.6, SD 1.6) |
+
+- The branch repeat at 164.5 ms ran under host load and is kept in its set. The two extra branch repeats were run afterwards.
+- At 40,000 stationary, the means show no regression beyond noise. Allocation is 0.54 MiB per frame in both builds.
+- After the attack-move order, base frames climb to 5 to 10 s each. Branch frames settle between 30 and 120 ms. The remaining first-cycle frame of about 575 ms after the order is a first-use cost and does not recur.
+
+Allocation per frame:
+
+| Scenario | Base | Branch |
+|---|---|---|
+| 10,000 attack-move, 30 frames | 16.28 MiB | 14.20 MiB |
+| 10,000, 300 frames | 8.84 MiB | 6.85 MiB |
+
+### Profile
+
+Sampled with the dotnet-trace sample profiler, evented speedscope output.
+
+| Stage | Key figures |
+|---|---|
+| Base, 10,000, 300 frames, attack-move at 150 | Profiled mean frame 1869 ms, max 23.3 s. `WeaponStateMachine.Update` 96.5% of the simulation thread; `FiringWeaponState.OnEnterStateImpl` 94.1%; `FXList.Execute` 93.9%. Within `FXList.Execute`: `List.Sort` 81% (render list re-sort) and the `ParticleSystem` constructor 12.8% (`CreateStaticBuffer`). `DamageNugget` 3.4%. |
+| After change 1 only | Weapon logic 51% of the logic tick. `ParticleSystem` constructor 33.8% (`CreateStaticBuffer` 32.4%). `W3dModelDraw.UpdateConditionState` 2.5%. NLog 2.0%. |
+| After change 2 only (before change 3) | Logic tick 14.05 s total. `GameLogic.Update` 72% (attack-move target search in `AIUpdate`; quadtree `Find` 32%). `Scene3D.LogicTick` 25%: `WeaponStateMachine.Update` 21.5%, `FXList.Execute` 7.8%, `ParticleSystem` constructor 2.7%, `UpdateConditionState` 3.3%. NLog console write 3.3%. Profiled mean frame 45 ms. |
+| Base, 40,000, 90 frames, attack-move at 60 | `WeaponStateMachine.Update` 64.4% of the logic tick. `FXList.Execute` 56.4%, of which `List.Sort` 46.8% and the `ParticleSystem` constructor 9.6%. `DamageNugget` 3.9%. `AcquireSquadAttackMoveTarget` 31.8%. |
+
+The weapon logic share of the simulation thread was 55.7% before this work. In the profiled logic tick after change 2 it is about 22% (`WeaponStateMachine.Update` 21.5%).
+
+No profile was taken after change 3. The pre-change log volume was about 27 MB per 10,000-soldier attack-move run; no post-change log volume was recorded. Allocation per shot was not measured because the probe has no shot counter.
+
+### Outcome and divergence evidence
+
+Probe: seed 7, 10,000 soldiers, 300 measured frames, attack-move at frame 150, `--outcomes --state-hash`. Base `6ef6e9c27` against the branch build, with two runs of the branch build.
+
+| Comparison | Result |
+|---|---|
+| Base against branch run 1 | 0 raw and 0 canonical differing lines of 300; first differing frame none; 0 sections differ |
+| Base against branch run 2 | 0 raw and 0 canonical differing lines of 300; first differing frame none; 0 sections differ |
+| Branch run 1 against run 2 | 0 differences |
+
+| Outcome metric | Base | Branch |
+|---|---|---|
+| Casualties | 749 | 749 |
+| Survivors | 9251 | 9251 |
+| Engaged survivors | 8922 | 8922 |
+| Distinct targets | 789 | 789 |
+| Units with a target | 8922 | 8922 |
+| Target map changes | 0 | 0 |
+
+Combat fidelity, RNG use and the projectile model are unchanged. Only the render list ordering of equal-key entries (stable insertion order in place of an unstable sort) and the log level changed.
+
+### Validation
+
+| Command or log | Result |
+|---|---|
+| `RenderListOrderingTests` | 10 passed, 0 failed |
+| `ParticleIndexBufferCacheTests` | 6 passed, 0 failed; 16 existing `ParticleSystem` tests passed |
+| `WeaponStateMachineLoggingTests` | 2 passed, 0 failed |
+| `Weapon` filter, `Panopticon.Simulation.Tests` | 52 passed, 0 failed, 5 skipped (`Shogun2WeaponTests`) |
+| `Panopticon.Tools.ReplaySketch.Tests`, Release | 541 passed, 0 failed |
+| `dotnet format src/Panopticon.sln --verify-no-changes` | Clean |
+| `check_brace_newline` | Clean |
+
+MCP run `20261224T151400Z-8a410786` at `8a4107862` (the branch HEAD, which also validates the stack below it):
+
+- Totals: 7721 total, 7692 passed, 9 failed, 20 skipped.
+- Known failures: 9, the TF-01 to TF-09 set. New failures: none. Inherited from main: none.
+- suspected_deviation: 0. Test host crash: none.
+
+### Follow-ups
+
+- `AcquireSquadAttackMoveTarget` quadtree search is now the largest attack-move cost (OP #1242 scope).
+- `RenderBucket._renderObjects.Remove` and `RenderList.RemoveAt` remain O(n).
+- First-use cost frame of about 575 ms after a mass attack-move order.
+- Allocation per shot needs a shot counter in the probe.
+- Headless runs still create GPU vertex buffers per particle system.
+- A profile and log-volume measurement after change 3 are not recorded.
