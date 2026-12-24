@@ -140,6 +140,26 @@ public sealed class ConvertedMapLoadTests
             Assert.NotNull(reloadedMap.MissionHotSpots);
             Assert.NotNull(reloadedMap.MissionObjectives);
             Assert.NotNull(reloadedMap.CameraAnimationList);
+
+            // Wrapper-overload parity: the ValidatedMapInterchange overload reproduces the same residents.
+            var reloadedThroughProof = MapFile.FromInterchange(ValidatedMapInterchange.Create(interchange));
+
+            Assert.Equal(reloadedMap.HeightMapData.Width, reloadedThroughProof.HeightMapData.Width);
+            Assert.Equal(reloadedMap.HeightMapData.Height, reloadedThroughProof.HeightMapData.Height);
+            Assert.Equal(reloadedMap.ObjectsList.Objects.Length, reloadedThroughProof.ObjectsList.Objects.Length);
+            Assert.Equal(reloadedMap.BlendTileData.NumTiles, reloadedThroughProof.BlendTileData.NumTiles);
+            Assert.Equal(reloadedMap.PolygonTriggers.Triggers.Count, reloadedThroughProof.PolygonTriggers.Triggers.Count);
+            Assert.Equal(reloadedMap.SidesList.Players.Count, reloadedThroughProof.SidesList.Players.Count);
+
+            for (var y = 0; y < reloadedMap.HeightMapData.Elevations.GetLength(1); y++)
+            {
+                for (var x = 0; x < reloadedMap.HeightMapData.Elevations.GetLength(0); x++)
+                {
+                    Assert.True(
+                        reloadedMap.HeightMapData.Elevations[x, y] == reloadedThroughProof.HeightMapData.Elevations[x, y],
+                        $"Elevation ({x}, {y}): FromInterchange overload != ValidatedMapInterchange overload.");
+                }
+            }
         }
         finally
         {

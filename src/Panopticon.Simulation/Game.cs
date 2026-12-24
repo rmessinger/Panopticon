@@ -918,9 +918,10 @@ public sealed class Game : DisposableBase, IGame
         {
             mapFile = MapFile.FromFileSystemEntry(entry!);
             model = MapReaderFactory(entry!, mapFile).Read();
-            var heightMapData = RuntimeBridge.MaterializeHeightMapData(model);
-            mapObjects = RuntimeBridge.MaterializeMapObjects(model);
-            useMaskFeed = RuntimeBridge.TryGetMaskFeed(model, out maskFeed);
+            var validatedModel = ValidatedMapInterchange.Create(model);
+            var heightMapData = RuntimeBridge.MaterializeHeightMapData(validatedModel);
+            mapObjects = RuntimeBridge.MaterializeMapObjects(validatedModel);
+            useMaskFeed = RuntimeBridge.TryGetMaskFeed(validatedModel, out maskFeed);
             mapFile.HeightMapData = heightMapData;
             effectivePath = entry!.FilePath;
         }
@@ -939,9 +940,10 @@ public sealed class Game : DisposableBase, IGame
             }
 
             model = reader.Read();
-            mapFile = MapFile.FromInterchange(model);
-            mapObjects = RuntimeBridge.MaterializeMapObjects(model);
-            useMaskFeed = RuntimeBridge.TryGetMaskFeed(model, out maskFeed);
+            var validatedModel = ValidatedMapInterchange.Create(model);
+            mapFile = MapFile.FromInterchange(validatedModel);
+            mapObjects = RuntimeBridge.MaterializeMapObjects(validatedModel);
+            useMaskFeed = RuntimeBridge.TryGetMaskFeed(validatedModel, out maskFeed);
             effectivePath = packageDirectory;
         }
 
