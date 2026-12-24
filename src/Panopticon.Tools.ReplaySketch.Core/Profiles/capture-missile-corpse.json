@@ -23,9 +23,9 @@
   "Camera": {
     "Mode": "Explicit",
     "AngleDegrees": -20,
-    "PitchDegrees": 33.9,
+    "PitchDegrees": 33.2,
     "LookAt": { "X": 237.6, "Y": 240, "Z": 0 },
-    "Height": 88
+    "Height": 72.7
   },
   "Commands": [
     { "Type": "Attack", "Frame": 29, "SourceActorId": "shooter", "TargetActorId": "victim", "IgnoreRange": true },
