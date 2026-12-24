@@ -1,6 +1,6 @@
 # Implementation Plan: Track A · A4 Hierarchical AI (WI-A4-17..30)
 
-> Checklist item: A4-3 (decentralized hierarchical AI). Seam and rank contracts:
+> Scope: A4-3 (decentralized hierarchical AI). Seam and rank contracts:
 > [deep-dives/a4-decentralized-hierarchical-ai.md](../deep-dives/a4-decentralized-hierarchical-ai.md);
 > per-rank genome contracts:
 > [deep-dives/hierarchical-neural-network-policies.md](../deep-dives/hierarchical-neural-network-policies.md).

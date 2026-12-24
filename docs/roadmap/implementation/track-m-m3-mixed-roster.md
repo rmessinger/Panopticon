@@ -2,7 +2,7 @@
 
 > Audience: human + agent.
 
-Scope: [M3 checklist](../implementation-checklist.md#m3-mixed-roster-normalization).
+Scope: [Track M, M3](../track-m-mass-battle.md).
 Architecture: [M3 normalization flow](../deep-dives/mass-battle-1k.md#9-architecture-diagrams).
 M2 machinery: [M2 implementation plan](track-m-m2-ee2-combat-units.md).
 

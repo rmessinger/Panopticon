@@ -29,7 +29,7 @@ highest-priority gaps:
 ## Phases
 
 > The Milestone column states the demonstrable outcome that marks each phase done. Granular steps live in
-> [`implementation-checklist.md`](implementation-checklist.md).
+> [OpenProject](agent/README.md#ticket-workflow).
 
 | Phase | Goal | Milestone | Status | Depends on |
 |---|---|---|---|---|

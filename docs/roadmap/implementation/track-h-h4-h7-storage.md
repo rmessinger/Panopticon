@@ -94,5 +94,5 @@ Gates are merge conditions, not start conditions. A gate closes when the named c
   external Track D scope ([mod-collector.md](../plans/mod-collector.md)).
 - H2b metric cutover can land between H4 and H5. Packages store declared tags and never rescale
   (H4 D-H4-6), so the cutover does not invalidate these cards.
-- Track doc phase-resource rows for H4 to H7, the implementation checklist, and the roadmap tree
+- Track doc phase-resource rows for H4 to H7
   need updating to match this plan. That reconciliation happens outside this change set.

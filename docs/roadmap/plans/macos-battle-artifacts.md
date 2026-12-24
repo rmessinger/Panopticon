@@ -44,7 +44,7 @@ geometry in the capture map is outside this plan.
 | [WI-P6-07](https://projects.reid-corp.com/work_packages/806) | Specialized jet death runtime and cleanup regression | Draft | WI-P6-06, WI-G6-03 |
 
 The shipped G6/P6 milestones remain `Done`. These corrective follow-ups are
-tracked separately in the [implementation checklist](../implementation-checklist.md)
+tracked separately in OpenProject
 and do not change the original phase progress totals.
 
 ## Reproduction contract

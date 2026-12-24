@@ -70,8 +70,7 @@ the generic RTS view and the legacy spatial bucket keys in T1.
 | A5-5 Authoring & viz at scale | WI-A5-23, 24..26, 29 | Done: procedural generation (23), bounded loading (29), streaming/LOD (24/25), B1 throughput (26); budgets below |
 | A5-6 WorldBuilder baseline | WI-A5-01, 02, 27, 28, 34, 35 | Done: [audit + baseline](track-a-a5-6-worldbuilder-baseline.md) (01), repairs (27/28/34/35), round-trip + engine play leg (02) |
 
-Status lives in [implementation-checklist.md](../implementation-checklist.md) and the phase
-table in the deep dive; this table only maps cards.
+Status lives in OpenProject; this table only maps cards.
 
 ## Scale budgets and B1 benchmarks (WI-A5-26)
 
@@ -92,5 +91,5 @@ non-overlap against a caller-supplied baseline record (`--baseline <path>`); `ti
 `tick.allocBytes` carry the per-iteration totals. The full-scale plan constants are asserted by
 `A5BenchmarkTests.FullScalePlan_MeetsDocumentedSizes`. A5 keeps no standalone stopwatch gates;
 the former expansion-time assert in `ProceduralScenarioTests` was removed in favor of these
-metrics. These budgets are the A5-5 linkage promised in the checklist: authoring a large
+metrics. These budgets are the A5-5 measurements: authoring a large
 procedural scenario and replaying a long/large run are tracked here, not by ad-hoc timers.

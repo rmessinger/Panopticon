@@ -1064,7 +1064,7 @@ The artifact directory receives `stage-summary.json`, `b1-run-record.json`, and 
 | B4b-8. WorldBuilder workflow | Build on H6 to add transactional import, preview, cancellation, report display, and edit/save/reload. | [`WP1039`](https://projects.reid-corp.com/work_packages/1039), [`1040`](https://projects.reid-corp.com/work_packages/1040), [`1041`](https://projects.reid-corp.com/work_packages/1041), [`1042`](https://projects.reid-corp.com/work_packages/1042), [`1043`](https://projects.reid-corp.com/work_packages/1043), [`1051`](https://projects.reid-corp.com/work_packages/1051) | Done |
 | B4b-9. Validation and scale proof | Package and engine round-trips, one operator-supplied control-point proof, and B1 measurements. | blocked on B4b-7/8 | Not started |
 
-Phase progress includes the additional R2 proof cards and R3 investigation in the [implementation checklist](../implementation-checklist.md); these are not B4b sub-phases.
+Phase progress includes the additional R2 proof cards and R3 investigation in OpenProject; these are not B4b sub-phases.
 
 B4b-1..6b depend on no Track H or B4a work. Design cards `WI-B4a-01` (chunk contract),
 `WI-H1-01`/`02` (map format audit and decisions), and `WI-H2-01` (interchange design) prepare

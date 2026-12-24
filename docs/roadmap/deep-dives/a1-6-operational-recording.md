@@ -1,7 +1,6 @@
 # Deep Dive: A1-6 Operational Recording and Checkpoint Re-simulation
 
-> Expands sub-phase A1-6 of [Track A: Foundations](../track-a-foundations.md); checklist item
-> A1-6. Extends the [A1-5 run outputs](a1-headless-host.md#25-result-outputs) and the
+> Expands sub-phase A1-6 of [Track A: Foundations](../track-a-foundations.md). Extends the [A1-5 run outputs](a1-headless-host.md#25-result-outputs) and the
 > [A4-4 domain state projection](a4-4-domain-state-projection.md). First at-scale consumer:
 > [Track W](../track-w-western-front.md) phase W3a.
 >

@@ -20,7 +20,7 @@ start before H2a. M3 needs EE2 units from M2; M4 needs the M1 probe. M5 integrat
 ## Phases
 
 > The Milestone column states the demonstrable outcome that marks each phase done. Granular steps
-> live in [`implementation-checklist.md`](implementation-checklist.md).
+> live in [OpenProject](agent/README.md#ticket-workflow).
 
 | Phase | Goal | Milestone | Status | Depends on |
 |---|---|---|---|---|

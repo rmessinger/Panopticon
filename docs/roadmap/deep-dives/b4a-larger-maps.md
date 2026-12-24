@@ -10,10 +10,7 @@ design treats terrain streaming, chunk residency, scalable edit/undo, and large-
 core requirements.
 
 B4a assumes that WorldBuilder's basic author, save, load, and play round-trip works at normal map
-sizes. That baseline is tracked by A5-6 in [implementation-checklist.md](../implementation-checklist.md).
-The only current A5-6 card found is [`WI-A5-06`](https://projects.reid-corp.com/work_packages/302),
-which is `Ready` and grounds A5 architecture, not the full WorldBuilder baseline acceptance item.
-B4a implementation cards therefore call out the A5-6 checklist item where it affects execution.
+sizes. This is the A5-6 WorldBuilder baseline.
 
 ## Decisions
 
@@ -166,12 +163,11 @@ store exists is stale for this stack.
 
 ### A5-6 status
 
-The A5-6 checkbox is checked (`implementation-checklist.md:728`). The normal-size leg holds: at 128 and 256
+The normal-size leg holds: at 128 and 256
 the author, save, and reload legs complete. `WorldBuilderRoundTripTests.SavedNewMap_StartsInEngine`
 (32 x 32 map, `CNC_GENERALS_PATH` set) passed: 1 passed, 0 failed, 0 skipped. The checked clause that undo/redo
 is proven by test does not hold for height strokes, because undo does not restore the centre at any size. This
-audit documents that gap for the functional-gap clause at `implementation-checklist.md:732-733`. The checkbox
-is not changed here. The fix belongs to WI-B4a-04 with the region-delta contract from WI-B4a-03.
+audit documents that gap. The fix belongs to WI-B4a-04 with the region-delta contract from WI-B4a-03.
 
 ### Limitations
 
@@ -494,11 +490,11 @@ B4a closeout cannot claim whole-world memory boundedness from patch streaming al
 | Card | Title | Status | Prerequisites |
 |---|---|---|---|
 | [`WI-B4a-01`](https://projects.reid-corp.com/work_packages/351) | Ground the B4a-5 chunk contract | Ready | none |
-| [`WI-B4a-02`](https://projects.reid-corp.com/work_packages/352) | Audit WorldBuilder large-map limits | Ready | A5-6 checklist item |
-| [`WI-B4a-03`](https://projects.reid-corp.com/work_packages/353) | Add the region-delta edit contract | Ready | A5-6 checklist item |
+| [`WI-B4a-02`](https://projects.reid-corp.com/work_packages/352) | Audit WorldBuilder large-map limits | Ready | A5-6 WorldBuilder baseline |
+| [`WI-B4a-03`](https://projects.reid-corp.com/work_packages/353) | Add the region-delta edit contract | Ready | A5-6 WorldBuilder baseline |
 | [`WI-B4a-04`](https://projects.reid-corp.com/work_packages/354) | Remove full-grid height brush clones | Draft | `WI-B4a-03` |
 | [`WI-B4a-05`](https://projects.reid-corp.com/work_packages/355) | Apply region deltas to map layers | Draft | `WI-B4a-03` |
-| [`WI-B4a-06`](https://projects.reid-corp.com/work_packages/356) | Add large-map wizard presets | Ready | A5-6 checklist item |
+| [`WI-B4a-06`](https://projects.reid-corp.com/work_packages/356) | Add large-map wizard presets | Ready | A5-6 WorldBuilder baseline |
 | [`WI-B4a-07`](https://projects.reid-corp.com/work_packages/357) | Design CDLOD and streaming seams | Draft | `WI-B4a-01` |
 | [`WI-B4a-08`](https://projects.reid-corp.com/work_packages/358) | Implement CDLOD quadtree selection | Draft | `WI-B4a-07` |
 | [`WI-B4a-09`](https://projects.reid-corp.com/work_packages/359) | Stream visible terrain patches | Draft | `WI-B4a-07` |

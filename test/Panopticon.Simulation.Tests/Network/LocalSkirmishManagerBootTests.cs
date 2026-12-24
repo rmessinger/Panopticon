@@ -1,5 +1,5 @@
 // P1: LocalSkirmishManager offline boot — a single-player skirmish starts without
-// networking and reaches the first logic tick. See implementation-checklist.md (P1).
+// networking and reaches the first logic tick. See docs/roadmap/track-p-playable-baseline.md (P1).
 //
 // Run with: dotnet test src --filter "FullyQualifiedName~LocalSkirmishManagerBoot"
 

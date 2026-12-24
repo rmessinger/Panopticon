@@ -2,7 +2,7 @@
 
 > Track: [Track P: Playable Baseline](../track-p-playable-baseline.md)
 > Phase: [P0: ReplaySketch arbitrary-command harness](../deep-dives/p0-playable-baseline-harness.md), sub-phase P0-1b: ViewModel testability
-> Checklist item: [implementation-checklist.md](../implementation-checklist.md), P0 item "Extract an `IPreferencesStore` interface from `MainViewModel`"
+> Scope: "Extract an `IPreferencesStore` interface from `MainViewModel`"
 >
 > Audience: human overview of the implementation plan. Agent context sits below the divider.
 
@@ -16,7 +16,7 @@ Because `Preferences.Default` is a MAUI static with no seam, that behavior canno
 without a MAUI runtime, so the harness's own logic has no coverage here. The same static is read at
 `MainViewModel.cs:135` and in `Views/MapPreviewView.xaml.cs:69`.
 
-Checklist item AC:
+Acceptance criteria:
 - `MainViewModel` accepts an `IPreferencesStore` via constructor injection (production uses the
   `Preferences.Default` implementation; tests supply a `MemoryPreferencesStore`).
 - A unit test calls `LoadMapFromFolder` with a valid directory path where map loading will fail

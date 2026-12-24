@@ -2,7 +2,7 @@
 
 > Track: [Track P: Playable Baseline](../track-p-playable-baseline.md)
 > Phase: [P0: ReplaySketch arbitrary-command harness](../deep-dives/p0-playable-baseline-harness.md), sub-phase P0-3: Exporter generalization
-> Checklist item: [implementation-checklist.md](../implementation-checklist.md), P0 item "Map the gameplay-relevant `OrderType` set (move, attack, construct, produce, ability) to exporter order emission"
+> Scope: "Map the gameplay-relevant `OrderType` set (move, attack, construct, produce, ability) to exporter order emission"
 > Depends on: [track-p-p0-3-runtime-object-references.md](track-p-p0-3-runtime-object-references.md), because attack and enter orders need object references.
 >
 > Audience: human overview of the implementation plan. Agent context sits below the divider.
@@ -19,7 +19,7 @@ routes to the right producer/attacker, `:240,:260`). Authors writing open `Comma
 catalog of "to issue verb X, emit `OrderType` Y with args [..] in this order", so they cannot
 reliably produce a working order without reverse-engineering `OrderProcessor`.
 
-Checklist item AC:
+Acceptance criteria:
 - For each of move/attack/construct/produce/ability, an authored command produces the expected
   `OrderProcessor` effect in a headless run (a state assertion passes).
 

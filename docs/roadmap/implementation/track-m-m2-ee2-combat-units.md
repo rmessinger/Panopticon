@@ -2,7 +2,7 @@
 
 > Audience: human + agent.
 
-Scope: [M2 checklist](../implementation-checklist.md#m2-ee2-combat-units).
+Scope: [Track M, M2](../track-m-mass-battle.md).
 Architecture: [M2 pipeline](../deep-dives/mass-battle-1k.md#9-architecture-diagrams).
 Import policy boundaries: [H2a handoff](../deep-dives/h2a-unit-content-import.md#m2-handoff).
 

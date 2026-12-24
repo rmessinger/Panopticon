@@ -1,6 +1,6 @@
 # Deep Dive: A4-1 Simulation Domain Model Seam
 
-> Expands phase A4 of [Track A: Foundations](../track-a-foundations.md); checklist item A4-1.
+> Expands phase A4 of [Track A: Foundations](../track-a-foundations.md); sub-phase A4-1.
 > Audit: [implementation/track-a-a4-simulation-domain-model.md](../implementation/track-a-a4-simulation-domain-model.md).
 >
 > Audience: the contract set `WI-A4-07` adds and the adapters `WI-A4-08`/`WI-A4-09` implement.

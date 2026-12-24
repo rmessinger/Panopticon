@@ -2,7 +2,7 @@
 
 > Audience: human overview above the divider; agent-context detail below it.
 
-Implements checklist item A1-6 of [Track A](../track-a-foundations.md). Design source of truth:
+Implements sub-phase A1-6 of [Track A](../track-a-foundations.md). Design source of truth:
 [deep-dives/a1-6-operational-recording.md](../deep-dives/a1-6-operational-recording.md),
 including its [architecture diagrams](../deep-dives/a1-6-operational-recording.md#10-architecture-diagrams).
 

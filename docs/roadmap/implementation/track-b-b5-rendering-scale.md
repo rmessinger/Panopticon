@@ -3,7 +3,7 @@
 Source of truth: [deep-dives/b5-rendering-at-scale.md](../deep-dives/b5-rendering-at-scale.md) :
 [Architecture diagrams §6](../deep-dives/b5-rendering-at-scale.md#6-architecture-diagrams).
 
-Checklist item: B5 Rendering at scale (GPU instancing, LOD/impostors, culling,
+Scope: B5 Rendering at scale (GPU instancing, LOD/impostors, culling,
 render-bucket/shadow).
 
 | Card | Sub-phase | Scope |

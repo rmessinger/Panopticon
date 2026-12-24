@@ -596,7 +596,7 @@
   B7-4 group-aggregation instance and does not wait for B7. Affects
   [Track W](track-w-western-front.md), [B7](track-b-scale.md).
 - Reconstructable domain state. Decision: add an optional `IDomainStateProjection` beside
-  `ISimulationDomainModel` (checklist item A4-4) rather than widening `DomainEntitySummary`. A
+  `ISimulationDomainModel` (sub-phase A4-4) rather than widening `DomainEntitySummary`. A
   domain declares a versioned schema whose fields carry unit, layer, and conservation role
   (`Holding`, `Sink`, `Source`, `None`); conserved fields must be integers. State records go to a
   separate `*.domainstate.bin` artifact, and the new `RunOutput` fields are omitted when null, so

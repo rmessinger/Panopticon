@@ -108,7 +108,7 @@ Audience map: two document classes. Use this to choose the first read.
 
 | Audience | What to read | What to skip |
 |---|---|---|
-| Human (strategic overview, progress tracking, design intent) | `README.md`, `roadmap-tree.md`, `track-*.md`, `open-questions.md`, `implementation-checklist.md`, `deep-dives/` | `agent/`, `implementation/`, `agent/current-state.md`, `agent/MAINTAINING.md` |
+| Human (strategic overview, progress tracking, design intent) | `README.md`, `track-*.md`, `open-questions.md`, `deep-dives/` | `agent/`, `implementation/`, `agent/current-state.md`, `agent/MAINTAINING.md` |
 | Agent (automated planning/execution, codebase context required) | `agent/`, `implementation/`, `agent/current-state.md`, `agent/MAINTAINING.md` | Track docs and deep dives provide needed context |
 
 `seams.md` serves both audiences: the overview and diagrams are human-facing, while the
@@ -124,8 +124,7 @@ human-readable problem/design/approach sections and agent-context file and test 
 | Document | Audience | Contents |
 |---|---|---|
 | [`agent/current-state.md`](agent/current-state.md) | agent | Snapshot of the architecture this roadmap builds on (cited). |
-| [`agent/MAINTAINING.md`](agent/MAINTAINING.md) | agent | Planning-agent protocol: the single checklist for propagating a plan change across all parallel docs (with a change-type matrix + consistency invariants). |
-| [`roadmap-tree.md`](roadmap-tree.md) | human | Visual tree of the whole roadmap: tracks → phases → sub-phases hierarchy + the branching dependency flow. |
+| [`agent/MAINTAINING.md`](agent/MAINTAINING.md) | agent | Planning-agent protocol: steps for propagating a plan change across all parallel docs (with a change-type matrix + consistency invariants). |
 | [`seams.md`](seams.md) | human + agent | Definition of a "seam" and the maintained registry of all framework seams (structural + A4 experiment seams). Pending split into a human overview and an agent registry. |
 | [`track-p-playable-baseline.md`](track-p-playable-baseline.md) | human | Prerequisite track: make the reference game (Generals/ZH) a fully playable end-to-end skirmish (setup, AI, economy, production, combat, win/lose). Gates Tracks A/B/C. |
 | [`track-a-foundations.md`](track-a-foundations.md) | human | Shared prerequisites: headless host, statistical validation, sim/presentation seam, experiment framework, scenario authoring & visualization. |
@@ -150,7 +149,6 @@ human-readable problem/design/approach sections and agent-context file and test 
 | [`plans/m5-closeout.md`](plans/m5-closeout.md) | human + agent | Execution sequence for the incomplete phases needed to close Track M through M5, including the conditional B2/B3 decision and the A5 completion sequence. |
 | [`plans/macos-battle-artifacts.md`](plans/macos-battle-artifacts.md) | human + agent | G6/P6 corrective follow-ups: global particle-opacity clamping and jet crash lifecycle, with evidence, capture contracts, and card dependencies. |
 | [`open-questions.md`](open-questions.md) | human | Decision log: every item is now a settled Decision (rationale + affected phase). No questions currently open; add new ones here and convert to a Decision once settled. |
-| [`implementation-checklist.md`](implementation-checklist.md) | human | Single granular change list: every concrete implementation change across the roadmap, ordered by dependency, checked off as it lands. |
 | [`agent/`](agent/) | agent | Agent-focused companion: how a low-effort automated agent picks up small, bounded slices of the roadmap (task cards + workflow) without re-reasoning the whole design. |
 | [`implementation/`](implementation/) | human | Per-sub-phase plans: problem, design rationale, and approach above the divider; file:line agent-context details below the divider. |
 | [`deep-dives/`](deep-dives/) | human | Per-phase detailed designs. Code-grounding content is in a clearly marked appendix at the bottom of each doc; the sections above are readable without codebase context. |
@@ -173,7 +171,7 @@ human-readable problem/design/approach sections and agent-context file and test 
 | [`deep-dives/a4-pluggable-ai.md`](deep-dives/a4-pluggable-ai.md) | Track A phase A4 - Pluggable AI decision policy seam (rule-based reference implementation from P2, unblocking a neural-network policy trained via evolved seeded weight populations). |
 | [`deep-dives/a4-decentralized-hierarchical-ai.md`](deep-dives/a4-decentralized-hierarchical-ai.md) | Track A phase A4 - Decentralized hierarchical AI (unit-level ANNs organized as general/commander/soldier ranks, generalizing the flat pluggable-AI policy seam). |
 | [`deep-dives/a1-6-operational-recording.md`](deep-dives/a1-6-operational-recording.md) | Track A sub-phase A1-6 - Operational recording: operational stream, sparse engine checkpoints (every 6 campaign hours), and re-simulation of granular frames from the nearest checkpoint. |
-| [`deep-dives/a4-4-domain-state-projection.md`](deep-dives/a4-4-domain-state-projection.md) | Track A checklist item A4-4 - Optional domain state projection: versioned schema, keyed multi-field records, domain-state artifact, and schema-driven conservation check. |
+| [`deep-dives/a4-4-domain-state-projection.md`](deep-dives/a4-4-domain-state-projection.md) | Track A sub-phase A4-4 - Optional domain state projection: versioned schema, keyed multi-field records, domain-state artifact, and schema-driven conservation check. |
 | [`deep-dives/a4-experiment-harness.md`](deep-dives/a4-experiment-harness.md) | Track A phase A4 - Experiment harness: typed experiment definitions, implementation registry, per-cell B1 execution, and the A5-consumable comparison report (WI-A4-37..41). |
 | [`deep-dives/a5-visualization.md`](deep-dives/a5-visualization.md) | Track A phase A5 - Scenario authoring & visualization (scenario setup, sweeps, result replayer/visualizer, divergence localization, authoring/visualization at scale). |
 | [`deep-dives/b1-benchmarking.md`](deep-dives/b1-benchmarking.md) | Track B phase B1 - Macro benchmark harness, BenchmarkDotNet micro benchmarks, A2-compatible JSON records, bootstrap confidence intervals, and regression comparison. |
@@ -379,196 +377,17 @@ track document.
 
 ## Progress
 
-### Track X - Miscellaneous Fixes and Tweaks
-
-| Phase | Progress | Items |
-|---|---|---|
-| X1 - Imported-unit hit feedback | `██████████` | 7 / 7 |
-| X2 - Capacity-probe graphics resource fixes | `██████████` | 2 / 2 |
-| X3 - Cursor modernization | `░░░░░░░░░░` | 0 / 1 |
-| X4 - ReplaySketch TabControl shell | `░░░░░░░░░░` | 0 / 1 |
-| X5 - Render culling dispatch | `░░░░░░░░░░` | 0 / 1 |
-| X6 - AIUpdate navigation extraction | `██████████` | 1 / 1 |
-| X7 - Types subfolder organization | `░░░░░░░░░░` | 0 / 1 |
-
-Track X has no terminal completion target; this table covers authored phases only.
-
-Progress counts follow the [implementation checklist](implementation-checklist.md). Updates occur when checklist items are checked off.
-
-### Track P - Playable Baseline
-
-| Phase | Progress | Items |
-|---|---|---|
-| P0 - ReplaySketch harness | `██░░░░░░░░` | 4 / 18 |
-| P1 - Skirmish setup | `██████░░░░` | 5 / 8 |
-| P2 - Skirmish AI | `██████████` | 7 / 7 |
-| P3 - Victory & defeat | `██████████` | 9 / 9 |
-| P4 - Economy loop | `██████████` | 5 / 5 |
-| P5 - Construction & production | `██████████` | 5 / 5 |
-| P6 - Combat & command | `████████░░` | 4 / 5 |
-| P6b - Unit-contract validation | `██████████` | 8 / 8 |
-| P6c - Special-power implementation | `██████████` | 4 / 4 |
-| P7 - End-to-end validation | `██████████` | 8 / 8 |
-| P8 - Implementation delta remediation | `░░░░░░░░░░` | 0 / 7 |
-| P9 - Unit validation ground | `░░░░░░░░░░` | 0 / 8 |
-| Track P total | `██████▌░░░` | 51 / 87 |
-
-### Tracks A / B / C (gated on Track P)
-
-| Track | Progress | Items |
-|---|---|---|
-| Track A - Foundations | `██████▌░░░` | 14 / 22 |
-| Track B - Scale | `██▌░░░░░░░` | 8 / 32 |
-| Track C - External Assets | `█████▌░░░░` | 21 / 38 |
-
-### Track D - Gameplay Content Expansion (gated on Track P; D3/D4 also on Track C/ModCollector)
-
-| Phase | Progress | Items |
-|---|---|---|
-| D1 - Tech tree / prerequisite graph | `░░░░░░░░░░` | 0 / 1 |
-| D2 - Era/age progression | `░░░░░░░░░░` | 0 / 1 |
-| D3 - External content ingestion | `░░░░░░░░░░` | 0 / 1 |
-| D4 - Reference non-SAGE scenario | `░░░░░░░░░░` | 0 / 1 |
-| Track D total | `░░░░░░░░░░` | 0 / 4 |
-
-### Track E - Naval Warfare (gated on Track P; E2 also on F4a)
-
-| Phase | Progress | Items |
-|---|---|---|
-| E1 - Water/ground terrain passability | `░░░░░░░░░░` | 0 / 1 |
-| E2 - Ship combat | `░░░░░░░░░░` | 0 / 1 |
-| E3 - Naval production | `░░░░░░░░░░` | 0 / 1 |
-| E4 - Reference naval scenario | `░░░░░░░░░░` | 0 / 1 |
-| Track E total | `░░░░░░░░░░` | 0 / 4 |
-
-### Track F - Object Physics, Deformable Terrain & Destruction (gated on Track P)
-
-| Phase | Progress | Items |
-|---|---|---|
-| F1 - Terrain deformation data model | `░░░░░░░░░░` | 0 / 1 |
-| F2 - Runtime mesh & rendering update | `░░░░░░░░░░` | 0 / 1 |
-| F3 - Weapon-driven terrain deformation | `░░░░░░░░░░` | 0 / 1 |
-| F4 - Physics engine integration | `░░░░░░░░░░` | 0 / 1 |
-| F4a - Game-object physics adoption | `░░░░░░░░░░` | 0 / 10 |
-| F5 - Physics-based structural destruction | `░░░░░░░░░░` | 0 / 1 |
-| F6 - Destruction-terrain interaction | `░░░░░░░░░░` | 0 / 1 |
-| F7 - Persistence & replay | `░░░░░░░░░░` | 0 / 1 |
-| F8 - Authoring & validation tooling | `░░░░░░░░░░` | 0 / 1 |
-| Track F total | `░░░░░░░░░░` | 0 / 18 |
-
-### Track G - Rendering Clarity & Image Quality (not gated on Track P)
-
-| Phase | Progress | Items |
-|---|---|---|
-| G1 - High-DPI & resolution correctness | `██████████` | 4 / 4 |
-| G2 - Graphics settings & fidelity presets | `██████████` | 1 / 1 |
-| G3 - Visual regression harness | `██████████` | 1 / 1 |
-| G4 - Multisample antialiasing | `██████████` | 1 / 1 |
-| G5 - Cutout & alpha-test clarity | `░░░░░░░░░░` | 0 / 1 |
-| G6 - Gamma-correct rendering | `░░░░░░░░░░` | 0 / 1 |
-| G7 - Texture filtering & mip quality | `░░░░░░░░░░` | 0 / 1 |
-| G8 - Shadow quality tier | `░░░░░░░░░░` | 0 / 1 |
-| G9 - Resolution-independent 2D & UI | `░░░░░░░░░░` | 0 / 2 |
-| G10 - Realistic proportions | `░░░░░░░░░░` | 0 / 3 |
-| G11 - Terrain impact decals | `█████░░░░░` | 2 / 4 |
-| G12 - Open material packs | `░░░░░░░░░░` | 0 / 5 |
-| G13 - First-person ground view | `░░░░░░░░░░` | 0 / 5 |
-| Track G total | `██▌░░░░░░░` | 7 / 30 |
-
-### Track H - Map & Unit Storage Formats (H2a gated on P9 and C4d)
-
-| Phase | Progress | Items |
-|---|---|---|
-| H1 - Format requirements & current-state audit | `░░░░░░░░░░` | 0 / 3 |
-| H2 - Format-agnostic map interchange abstraction | `░░░░░░░░░░` | 0 / 2 |
-| H2a - Unit-content import layer | `█████████░` | 18 / 19 |
-| H2b - Metric core units | `░░░░░░░░░░` | 0 / 18 |
-| H3 - New map storage format | `░░░░░░░░░░` | 0 / 5 |
-| H4 - New object/unit-definition storage format | `░░░░░░░░░░` | 0 / 1 |
-| H5 - Legacy migration & compatibility tooling | `░░░░░░░░░░` | 0 / 1 |
-| H6 - Authoring & pipeline integration | `░░░░░░░░░░` | 0 / 1 |
-| H7 - Validation & round-trip regression | `░░░░░░░░░░` | 0 / 1 |
-| Track H total | `███░░░░░░░` | 18 / 51 |
-
-### Track W - Western Front Simulation (gated on A4-1 and A4-4)
-
-| Phase | Progress | Items |
-|---|---|---|
-| W0 - Charter fixture | `░░░░░░░░░░` | 0 / 9 |
-| W1 - Aggregate sector simulation | `░░░░░░░░░░` | 0 / 7 |
-| W2 - Fidelity promotion and reconciliation | `░░░░░░░░░░` | 0 / 14 |
-| W3a - Sedan 1870 | `░░░░░░░░░░` | 0 / 31 |
-| W3b - Somme sector | `░░░░░░░░░░` | 0 / 6 |
-| W4 - Command and logistics experiment | `░░░░░░░░░░` | 0 / 6 |
-| W5 - Distributed regional simulation | `░░░░░░░░░░` | 0 / 8 |
-| W6 - Long-run campaign experiment | `░░░░░░░░░░` | 0 / 8 |
-| Track W total | `░░░░░░░░░░` | 0 / 89 |
-
-### Track M - Mixed-Roster Mass Battle (gated on P9 and A1)
-
-| Phase | Progress | Items |
-|---|---|---|
-| M0 - Battle map | `██████████` | 3 / 3 |
-| M1 - Capacity probe | `██████████` | 3 / 3 |
-| M2 - EE2 combat units | `██████████` | 4 / 4 |
-| M3 - Mixed roster normalization | `██████████` | 3 / 3 |
-| M4 - Army-scale AI | `██████████` | 3 / 3 |
-| M5 - 1000 vs 1000 battle | `░░░░░░░░░░` | 0 / 4 |
-| Track M total | `████████░░` | 16 / 20 |
-
-### Track N - Multi-Unit Pathfinding Performance, Deadlocks, and Layered Navigation (gated on B4 and M4)
-
-| Phase | Progress | Items |
-|---|---|---|
-| N0 - Path cost baseline | `██████████` | 2 / 2 |
-| N1 - Search core efficiency | `██████████` | 3 / 3 |
-| N2 - Shared group requests | `██████████` | 2 / 2 |
-| N3 - Shared-destination fields | `██████████` | 1 / 1 |
-| N4 - Off-thread order paths | `██████████` | 2 / 2 |
-| N5 - Scale verification | `██████████` | 1 / 1 |
-| N6 - Deadlock detection baseline | `██████████` | 2 / 2 |
-| N7 - Path liveness | `██████████` | 2 / 2 |
-| N8 - Blocked-unit resolution | `██████████` | 2 / 2 |
-| N9 - Destination crowding | `██████████` | 2 / 2 |
-| N10 - Deadlock verification | `██████████` | 1 / 1 |
-| N11 - Passage detection and baseline | `██████████` | 2 / 2 |
-| N12 - Passage queues | `░░░░░░░░░░` | 0 / 2 |
-| N13 - Opposing flow and group entry | `░░░░░░░░░░` | 0 / 2 |
-| N14 - Passage verification | `░░░░░░░░░░` | 0 / 1 |
-| N15 - Layered navigation contract and baseline | `░░░░░░░░░░` | 0 / 2 |
-| N16 - Strategic sector graph | `░░░░░░░░░░` | 0 / 2 |
-| N17 - Corridor main path | `░░░░░░░░░░` | 0 / 2 |
-| N18 - Group local router | `░░░░░░░░░░` | 0 / 3 |
-| N19 - Unit steering | `░░░░░░░░░░` | 0 / 2 |
-| N20 - Layered navigation verification | `░░░░░░░░░░` | 0 / 1 |
-| N21 - Structure passability coverage | `██████████` | 1 / 1 |
-| Track N total | `██████░░░░` | 23 / 40 |
-
-### Track R - Real-World Maps
-
-| Phase | Progress | Items |
-|---|---|---|
-| R1 - Geospatial import core | `██████████` | 6 / 6 |
-| R2 - Standalone payload and dev preview | `██████████` | 5 / 5 |
-| R3 - Map package output | `█████░░░░░` | 1 / 2 |
-| R4 - WorldBuilder import workflow | `██████████` | 1 / 1 |
-| R5 - Validation and scale proof | `░░░░░░░░░░` | 0 / 1 |
-| R6 - Real-world map detail | `░░░░░░░░░░` | 0 / 1 |
-| R7 - Earth curvature (later goal) | `░░░░░░░░░░` | 0 / 1 |
-| Track R total | `███████▋░░` | 13 / 17 |
+The roadmap page shows the phase hierarchy. OpenProject tracks work packages, dependencies,
+acceptance criteria and completion records. See the [ticket workflow](agent/README.md#ticket-workflow).
 
 ---
-
-
 
 > Plan maintenance: follow [`agent/MAINTAINING.md`](agent/MAINTAINING.md). That document is the
 > planning-agent protocol for propagating a change across the parallel roadmap docs. The bullets
 > below are a summary.
 
 - Update a phase's Status in its track document when the phase changes state.
-- Keep the [Progress](#progress) tables in sync with checklist done/total counts and bars.
-- Keep the [implementation checklist](implementation-checklist.md) in sync as granular changes land,
-  and add finer items as a phase gains detail.
+- Record task progress and dependencies in OpenProject.
 - When a phase gets a detailed design, add a doc under [`deep-dives/`](deep-dives/) and link it
   from the phase row and the [Deep dives](#deep-dives) table.
 - Refresh [`agent/current-state.md`](agent/current-state.md) when it drifts from the code; it
@@ -576,8 +395,6 @@ Progress counts follow the [implementation checklist](implementation-checklist.m
 - Record significant decisions in [`open-questions.md`](open-questions.md) and update the affected
   phase.
 - Keep this README's tables in sync when documents or deep dives are added or removed.
-- Update the [visual roadmap tree](roadmap-tree.md) whenever a phase, sub-phase, or dependency is
-  added, removed, or renamed.
 - Update the [seam registry](seams.md) whenever a phase introduces a new pluggable seam or a new
   implementation behind an existing seam.
 - When a phase is ready for cheap or automated agents, decompose it into OpenProject tickets, one

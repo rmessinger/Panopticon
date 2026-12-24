@@ -2,7 +2,7 @@
 
 > Track: [Track P: Playable Baseline](../track-p-playable-baseline.md)
 > Phase: [P0: ReplaySketch arbitrary-command harness](../deep-dives/p0-playable-baseline-harness.md), sub-phase P0-4: Assertion layer
-> Checklist item: [implementation-checklist.md](../implementation-checklist.md), P0 item "Add a validation/assertion layer (expected post-conditions, invariants, outcomes)"
+> Scope: "Add a validation/assertion layer (expected post-conditions, invariants, outcomes)"
 > Decision: [open-questions.md](../open-questions.md), "P0 harness: assertion DSL" (JSON predicates over a fixed vocabulary plus a code-defined escape hatch).
 >
 > Audience: human overview of the implementation plan. Agent context sits below the divider.
@@ -15,7 +15,7 @@ assert "money never went negative", "player 2 still had buildings after frame N"
 with player 1 winning". Without an assertion layer, every other P phase (P3/P6/P7) has no
 pass/fail signal to validate against, and cheap agents/CI cannot tell a good run from a broken one.
 
-Checklist item AC:
+Acceptance criteria:
 - Assertions are authored as JSON predicates (`{path, op, value}`) over a fixed path/operator
   vocabulary spanning ≥1 outcome, ≥1 state, and ≥1 per-tick invariant type, with a code-defined (C#)
   predicate escape hatch.
