@@ -116,9 +116,16 @@ public sealed class OrderProcessor
 
                         MoveUnits(_game.Scene3D?.Navigation, player, player.SelectedUnits, targetPosition);
 
-                        foreach (var unit in player.SelectedUnits)
+                        if (order.OrderType == OrderType.AttackMove)
                         {
-                            unit.AIUpdate?.ConfigureAttackMove(order.OrderType == OrderType.AttackMove);
+                            _game.GameLogic.AttackMoveSquadRegistry.ConfigureAttackMoveSquads(player.SelectedUnits, _game.GameLogic.CurrentFrame.Value);
+                        }
+                        else
+                        {
+                            foreach (var unit in player.SelectedUnits)
+                            {
+                                unit.AIUpdate?.ConfigureAttackMove(false);
+                            }
                         }
 
                         lastUnit?.OnLocalMove(_game.Audio);

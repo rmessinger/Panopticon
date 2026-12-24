@@ -88,6 +88,12 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
     /// <summary>Structure registration and integrity work queue of generated buildings. Not persisted: restored from the map.</summary>
     internal GeneratedBuildingIntegrityService GeneratedBuildingIntegrity { get; } = new();
 
+    /// <summary>
+    /// Attack-move squads (OP #1242). Membership is persisted per soldier and rebuilt on load, so the registry itself
+    /// is not saved.
+    /// </summary>
+    internal AttackMoveSquads AttackMoveSquadRegistry { get; } = new();
+
     public GameLogic(IGame game)
     {
         _game = game;
@@ -297,6 +303,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
     public void Reset()
     {
         DestroyAllObjectsNow();
+        AttackMoveSquadRegistry.Clear();
 
         NextObjectId = 1;
     }
@@ -503,6 +510,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
         if (reader.Mode == StatePersistMode.Read)
         {
             DestroyAllObjectsNow();
+            AttackMoveSquadRegistry.Clear();
             _objects.EnsureCapacity((int)objectsCount);
 
             for (var i = 0; i < objectsCount; i++)
@@ -526,6 +534,8 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
                 reader.EndObject();
             }
 
+            // Every soldier is restored by now, and no update has run yet, so squads are whole before the first scan.
+            AttackMoveSquadRegistry.RestoreMemberships(_objects);
             _sleepyUpdates.Remake();
         }
         else

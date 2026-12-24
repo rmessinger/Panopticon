@@ -136,12 +136,12 @@ public sealed class SoldierCostProbeScenario : SimulationBenchmarkScenario
 
             var unit = BenchmarkUnitSpawner.SpawnAt(game, names[side], owner, x, y)
                 ?? throw new InvalidOperationException($"Definition '{names[side]}' not found in the asset store.");
-            if (_options.AttackMove)
-            {
-                unit.AIUpdate?.ConfigureAttackMove(true);
-            }
-
             Units.Add(unit);
+        }
+
+        if (_options.AttackMove)
+        {
+            game.GameLogic.AttackMoveSquadRegistry.ConfigureAttackMoveSquads(Units, game.GameLogic.CurrentFrame.Value);
         }
     }
 

@@ -48,6 +48,16 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
     private readonly Predicate<GameObject> _attackMoveCandidateFilter;
     private uint _nextAttackMoveSearchFrame;
 
+    /// <summary>Squad this soldier belongs to for its current attack-move order; null when solo.</summary>
+    private AttackMoveSquad _attackMoveSquad;
+
+    /// <summary>Squad id read by Load, consumed when the registry rejoins restored memberships.</summary>
+    private long _restoredAttackMoveSquadId;
+
+    private bool _hasContactReaction;
+    private uint _contactReactionFrame;
+    private ObjectId _contactReactionEnemyId;
+
     private uint _priorWaypointId;
     private uint _currentWaypointId;
     private bool _isAIDead;
@@ -344,6 +354,8 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
 
     internal void ConfigureAttackMove(bool enabled)
     {
+        LeaveAttackMoveSquad();
+
         // Aircraft retain their specialized taxi, takeoff, and attack movement.
         _isAttackPath = enabled && this is not JetAIUpdate;
         _nextAttackMoveSearchFrame = 0;
@@ -352,10 +364,65 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
 
     internal void ResetMovementIntent()
     {
+        LeaveAttackMoveSquad();
+
         // WI-N4-01: a new movement intent invalidates any pending async path.
         Navigation.CancelPendingPath();
         _isAttackPath = false;
         _ignoreWeaponTargetForMovement = false;
+    }
+
+    /// <summary>True when attack-move is active for this soldier and it has a weapon to scan with.</summary>
+    internal bool IsAttackMoveEligible => _isAttackPath && GameObject.CurrentWeapon != null;
+
+    internal bool IsLiveAttackMoveSquadMember(AttackMoveSquad squad) => ReferenceEquals(_attackMoveSquad, squad)
+        && !GameObject.IsDestroyed
+        && !GameObject.IsEffectivelyDead;
+
+    internal void JoinAttackMoveSquad(AttackMoveSquad squad)
+    {
+        _attackMoveSquad = squad;
+    }
+
+    internal long TakeRestoredAttackMoveSquadId()
+    {
+        var squadId = _restoredAttackMoveSquadId;
+        _restoredAttackMoveSquadId = 0;
+        return squadId;
+    }
+
+    /// <summary>Leaves the current squad. Any new order does this, which also drops a pending contact reaction.</summary>
+    private void LeaveAttackMoveSquad()
+    {
+        ClearContactReaction();
+        if (_attackMoveSquad is { } squad)
+        {
+            _attackMoveSquad = null;
+            squad.RemoveMember(this);
+        }
+    }
+
+    /// <summary>
+    /// Schedules a reaction to spotter contact. The reaction fires at the first near-scan opportunity on or after
+    /// <c>contactFrame + ObjectId.Index % 10</c>, which spreads a squad's response over ten frames.
+    /// </summary>
+    internal void ScheduleContactReaction(uint contactFrame, ObjectId enemyId)
+    {
+        if (GameObject.IsEffectivelyDead || GameObject.CurrentWeapon?.HasValidTarget == true)
+        {
+            return;
+        }
+
+        _hasContactReaction = true;
+        _contactReactionFrame = contactFrame + GameObject.Id.Index % AttackMoveSearchIntervalFrames;
+        _contactReactionEnemyId = enemyId;
+    }
+
+    private void ClearContactReaction()
+    {
+        _hasContactReaction = false;
+        _contactReactionFrame = 0;
+        _contactReactionEnemyId = ObjectId.Invalid;
     }
 
     private void AcquireAttackMoveTarget()
@@ -396,24 +463,94 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         // Full-range phases are a subset of the 10-frame phase because 60 is a multiple of 10. A full
         // scan therefore replaces the near scan due on that frame and never adds a second query.
         var fullRange = frame % AttackMoveFarIntervalFrames == GameObject.Id.Index % AttackMoveFarIntervalFrames;
-        var searchRange = fullRange
-            ? weapon.Template.AttackRange
-            : MathF.Min(AttackMoveNearRange, weapon.Template.AttackRange);
-        SearchAttackMoveTarget(weapon, searchRange);
+
+        if (_attackMoveSquad == null)
+        {
+            var searchRange = fullRange
+                ? weapon.Template.AttackRange
+                : MathF.Min(AttackMoveNearRange, weapon.Template.AttackRange);
+            SearchAttackMoveTarget(weapon, searchRange);
+            return;
+        }
+
+        AcquireSquadAttackMoveTarget(weapon, frame, fullRange);
     }
 
     /// <summary>
-    /// Targets the nearest enemy within <paramref name="searchRange"/> that the weapon can hit. Equal distances
-    /// resolve to the lower ObjectId so quadtree enumeration order cannot choose the target.
+    /// Squad behaviour. The spotter scans like a solo soldier and reports contact to its squad. Other members
+    /// first honour a due contact reaction, then run the cheap near scan.
     /// </summary>
+    private void AcquireSquadAttackMoveTarget(Weapon weapon, uint frame, bool fullRange)
+    {
+        var squad = _attackMoveSquad;
+        if (ReferenceEquals(squad.Spotter, this))
+        {
+            ClearContactReaction();
+            var searchRange = fullRange
+                ? weapon.Template.AttackRange
+                : MathF.Min(AttackMoveNearRange, weapon.Template.AttackRange);
+            var contact = SearchAttackMoveTargetAt(weapon, GameObject.Transform, GameObject.Translation, searchRange);
+            if (contact != null)
+            {
+                squad.RecordContact(contact.Id, frame);
+            }
+
+            return;
+        }
+
+        if (_hasContactReaction && frame >= _contactReactionFrame)
+        {
+            var enemyId = _contactReactionEnemyId;
+            ClearContactReaction();
+            if (TryReactToContact(weapon, enemyId))
+            {
+                return;
+            }
+        }
+
+        var memberRange = GameEngine.GameLogic.AttackMoveSquadRegistry.MemberNearRange;
+        SearchAttackMoveTarget(weapon, MathF.Min(memberRange, weapon.Template.AttackRange));
+    }
+
+    /// <summary>
+    /// Targets the nearest enemy within the contact radius of the spotted enemy. Returns false, dropping the
+    /// reaction, when the spotted enemy is gone.
+    /// </summary>
+    private bool TryReactToContact(Weapon weapon, ObjectId enemyId)
+    {
+        if (!enemyId.IsValid)
+        {
+            return false;
+        }
+
+        var enemy = GameEngine.GameLogic.GetObjectById(enemyId);
+        if (enemy == null || enemy.IsDestroyed || enemy.IsEffectivelyDead)
+        {
+            return false;
+        }
+
+        var radius = GameEngine.GameLogic.AttackMoveSquadRegistry.ContactSearchRadius;
+        return SearchAttackMoveTargetAt(weapon, enemy.Transform, enemy.Translation, radius) != null;
+    }
+
+    /// <summary>Scans around this soldier. Tests invoke this overload by reflection, so its signature is fixed.</summary>
     private void SearchAttackMoveTarget(Weapon weapon, float searchRange)
+    {
+        SearchAttackMoveTargetAt(weapon, GameObject.Transform, GameObject.Translation, searchRange);
+    }
+
+    /// <summary>
+    /// Targets the nearest enemy within <paramref name="searchRange"/> of <paramref name="centre"/> that the weapon can
+    /// hit, and returns it, or null. Equal distances resolve to the lower ObjectId so quadtree enumeration order
+    /// cannot choose the target.
+    /// </summary>
+    private GameObject SearchAttackMoveTargetAt(Weapon weapon, Transform searchTransform, Vector3 centre, float searchRange)
     {
         GameObject nearest = null;
         var nearestDistance = float.MaxValue;
-        var translation = GameObject.Translation;
-        foreach (var candidate in GameEngine.Quadtree.FindNearby(GameObject, GameObject.Transform, searchRange, _attackMoveCandidateFilter))
+        foreach (var candidate in GameEngine.Quadtree.FindNearby(GameObject, searchTransform, searchRange, _attackMoveCandidateFilter))
         {
-            var distance = Vector3.DistanceSquared(translation, candidate.Translation);
+            var distance = Vector3.DistanceSquared(centre, candidate.Translation);
             if (distance > nearestDistance)
             {
                 continue;
@@ -435,6 +572,8 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         {
             weapon.SetTarget(new WeaponTarget(GameEngine.Scene3D.GameObjects, nearest.Id));
         }
+
+        return nearest;
     }
 
     private bool IsAttackMoveCandidate(GameObject candidate) => !candidate.IsEffectivelyDead
@@ -468,6 +607,8 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
     /// </summary>
     private void StopMovingOnly()
     {
+        // Ending the route ends attack-move, so the squad must hand the spotter role on.
+        LeaveAttackMoveSquad();
         _isAttackPath = false;
         GameObject.ModelConditionFlags.Set(ModelConditionFlag.Moving, false);
         _waypointEnumerator?.Dispose();
@@ -689,7 +830,8 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
 
     internal override void Load(StatePersister reader)
     {
-        reader.PersistVersion(4);
+        // Version 5 adds the squad block (OP #1242); version-4 saves load with no squad and no pending reaction.
+        var version = reader.PersistVersion(5);
 
         reader.BeginObject("Base");
         base.Load(reader);
@@ -817,6 +959,20 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         reader.PersistEnum(ref _attitude);
         reader.PersistLogicFrame(ref _nextMoodCheckTime);
         reader.PersistObjectId(ref _crateCreated);
+
+        if (version >= 5)
+        {
+            var attackMoveSquadId = _attackMoveSquad?.Id ?? 0;
+            reader.PersistInt64(ref attackMoveSquadId);
+            if (reader.Mode == StatePersistMode.Read)
+            {
+                _restoredAttackMoveSquadId = attackMoveSquadId;
+            }
+
+            reader.PersistBoolean(ref _hasContactReaction);
+            reader.PersistUInt32(ref _contactReactionFrame);
+            reader.PersistObjectId(ref _contactReactionEnemyId);
+        }
     }
 
     private enum LocomotorGoalType
