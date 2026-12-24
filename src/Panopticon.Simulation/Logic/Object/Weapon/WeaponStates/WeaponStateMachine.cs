@@ -95,7 +95,10 @@ internal sealed class WeaponStateMachine
 
     public void TransitionToState(WeaponState state)
     {
-        Logger.Info($"Weapon {_context.Weapon.Template.Name} on game object {_context.GameObject.Name} transitioning to state {state}");
+        if (Logger.IsDebugEnabled)
+        {
+            Logger.Debug($"Weapon {_context.Weapon.Template.Name} on game object {_context.GameObject.Name} transitioning to state {state}");
+        }
 
         _currentState?.OnExitState();
 
