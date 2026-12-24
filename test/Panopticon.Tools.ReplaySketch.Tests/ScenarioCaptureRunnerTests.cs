@@ -55,9 +55,8 @@ public class ScenarioCaptureRunnerTests
         }
 
         Assert.Equal(0, outcome.ExitCode);
-        // The first dive starts 30 frames before its impact and the last impact is 90 frames later;
-        // a missile that missed would stay in the air and stretch this.
-        Assert.InRange(outcome.FramesWithProjectiles, 115, 130);
+        // Each of the 15 missiles is in the air for its 4 dive frames, and no two overlap.
+        Assert.Equal(60, outcome.FramesWithProjectiles);
         Assert.Equal(15, outcome.CommandResults.Count(c => c.Status == "Dispatched" && c.Command.StartsWith("WeaponImpact")));
     }
 

@@ -175,9 +175,14 @@ public static class CaptureProfileValidator
                         errors.Add($"WeaponImpact command '{impact.Describe()}' needs a WeaponName.");
                     }
 
-                    if (impact.DiveAngleDegrees is { } angle && !(angle > 0f && angle <= 90f))
+                    if (!(impact.DiveAngleDegrees > 0f && impact.DiveAngleDegrees <= 90f))
                     {
-                        errors.Add($"WeaponImpact command '{impact.Describe()}' DiveAngleDegrees must be above 0 and at most 90 (got {angle}).");
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' DiveAngleDegrees must be above 0 and at most 90 (got {impact.DiveAngleDegrees}).");
+                    }
+
+                    if (impact.DiveFrames > 0 && !(impact.DiveSpeed > 0f))
+                    {
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' needs a DiveSpeed above 0 to show its dive (got {impact.DiveSpeed}).");
                     }
 
                     if (impact.DiveFrames < 0)

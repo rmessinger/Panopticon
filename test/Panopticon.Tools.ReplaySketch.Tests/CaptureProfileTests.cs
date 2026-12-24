@@ -458,6 +458,7 @@ public class CaptureProfileTests
                 TargetActorId = "tank",
                 WeaponName = "W",
                 DiveFrames = 4,
+                DiveSpeed = 1400f,
                 DiveHeadingDegrees = 330f,
                 DiveAngleDegrees = 55f,
             },
@@ -472,6 +473,7 @@ public class CaptureProfileTests
         Assert.Equal("tank", impact.TargetActorId);
         Assert.Equal("W", impact.WeaponName);
         Assert.Equal(4, impact.DiveFrames);
+        Assert.Equal(1400f, impact.DiveSpeed);
         Assert.Equal(330f, impact.DiveHeadingDegrees);
         Assert.Equal(55f, impact.DiveAngleDegrees);
     }
@@ -497,6 +499,7 @@ public class CaptureProfileTests
 
         errors = CaptureProfileValidator.Validate(profile);
         Assert.Contains(errors, e => e.Contains("DiveFrames must not be negative"));
+        Assert.Contains(errors, e => e.Contains("needs a DiveSpeed above 0"));
         Assert.Contains(errors, e => e.Contains("would start its dive before frame 0"));
         Assert.Contains(errors, e => e.Contains("DiveAngleDegrees must be above 0 and at most 90"));
     }

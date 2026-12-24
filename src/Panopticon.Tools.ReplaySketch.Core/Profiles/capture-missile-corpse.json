@@ -1,7 +1,8 @@
 {
   // A lone unit is killed by one off-screen Ranger burst at 1 s. From 3 s after its death
-  // animation ends, 15 SCUDs hit the corpse's spot over 3 s, seen only in their final dive. To swap
-  // the unit, change the victim's Definition; MaxHealth 15 is one three-round Ranger burst. Run with:
+  // animation ends, 15 SCUDs hit the corpse's spot over 3 s, diving at a real SCUD's 1400 m/s.
+  // To swap the unit, change the victim's Definition; MaxHealth 15 is one three-round Ranger
+  // burst. Run with:
   //   dotnet run --project src/Panopticon.Tools.TestHarness -- --headless --fixed-render-clock \
   //     --built-in-scenario ScenarioCapture --scenario capture-missile-corpse.json
   "UnitSchema": "metric-v1",
@@ -28,21 +29,21 @@
   },
   "Commands": [
     { "Type": "Attack", "Frame": 29, "SourceActorId": "shooter", "TargetActorId": "victim" },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 90, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 340, "DiveAngleDegrees": 50 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 96, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 120, "DiveAngleDegrees": 65 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 103, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 255, "DiveAngleDegrees": 55 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 109, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 30, "DiveAngleDegrees": 75 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 116, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 170, "DiveAngleDegrees": 60 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 122, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 310, "DiveAngleDegrees": 50 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 129, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 85, "DiveAngleDegrees": 65 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 135, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 220, "DiveAngleDegrees": 55 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 141, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 0, "DiveAngleDegrees": 75 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 148, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 140, "DiveAngleDegrees": 60 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 154, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 275, "DiveAngleDegrees": 50 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 161, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 50, "DiveAngleDegrees": 65 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 167, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 190, "DiveAngleDegrees": 55 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 174, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 330, "DiveAngleDegrees": 75 },
-    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 180, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 30, "DiveHeadingDegrees": 105, "DiveAngleDegrees": 60 }
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 90, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 340, "DiveSpeed": 1400, "DiveAngleDegrees": 44 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 96, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 120, "DiveSpeed": 1400, "DiveAngleDegrees": 50 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 103, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 255, "DiveSpeed": 1400, "DiveAngleDegrees": 46 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 109, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 30, "DiveSpeed": 1400, "DiveAngleDegrees": 54 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 116, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 170, "DiveSpeed": 1400, "DiveAngleDegrees": 48 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 122, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 310, "DiveSpeed": 1400, "DiveAngleDegrees": 44 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 129, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 85, "DiveSpeed": 1400, "DiveAngleDegrees": 50 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 135, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 220, "DiveSpeed": 1400, "DiveAngleDegrees": 46 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 141, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 0, "DiveSpeed": 1400, "DiveAngleDegrees": 54 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 148, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 140, "DiveSpeed": 1400, "DiveAngleDegrees": 48 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 154, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 275, "DiveSpeed": 1400, "DiveAngleDegrees": 44 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 161, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 50, "DiveSpeed": 1400, "DiveAngleDegrees": 50 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 167, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 190, "DiveSpeed": 1400, "DiveAngleDegrees": 46 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 174, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 330, "DiveSpeed": 1400, "DiveAngleDegrees": 54 },
+    { "Type": "WeaponImpact", "AfterDeathOf": "victim", "Frame": 180, "TargetActorId": "victim", "WeaponName": "SCUDLauncherGunExplosive", "DiveFrames": 4, "DiveHeadingDegrees": 105, "DiveSpeed": 1400, "DiveAngleDegrees": 48 }
   ],
   "Expectations": [
     { "Type": "ActorDestroyed", "ActorId": "victim" }

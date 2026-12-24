@@ -12,6 +12,7 @@ using Panopticon.Content.Importing.Units;
 using Panopticon.Content.Importing.Units.Packages;
 using Panopticon.Content.Translation;
 using Panopticon.Data;
+using Panopticon.FX;
 using Panopticon.Graphics;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
@@ -21,6 +22,7 @@ using Panopticon.Network;
 using Panopticon.Physics;
 using Panopticon.Terrain;
 using Panopticon.Tools.ReplaySketch.Model.Capture;
+using SixLabors.ImageSharp;
 using Veldrid;
 
 namespace Panopticon.Tools.TestHarness;
@@ -42,6 +44,12 @@ public static class ScenarioCaptureRunner
     // Projectiles are tiny; annotate them from their own projection rather than relying on pixels.
     private const float MinimumMarkerRadiusPixels = 6f;
     private const float ProjectileDirectionMarkerLength = 12f;
+
+    // Motion blur of diving projectiles, which can cross the whole view within one frame.
+    private const int MotionBlurExposures = 24;
+    private const float ShutterFrames = 0.5f;
+    private const float DisplayGamma = 2.2f;
+    private static readonly float[] LinearLight = [.. Enumerable.Range(0, 256).Select(value => MathF.Pow(value / 255f, DisplayGamma))];
 
     internal static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {
@@ -377,12 +385,13 @@ public static class ScenarioCaptureRunner
             game.IsLogicRunning = false;
         }
 
+        var dives = new List<Dive>();
         var captureIndex = 0;
         for (var frame = 0; frame < profile.DurationFrames; frame++)
         {
             foreach (var command in schedule.DueAt(frame))
             {
-                var outcome = ExecuteCommand(game, actors, command);
+                var outcome = ExecuteCommand(game, actors, dives, frame, command);
                 commandResults.Add(outcome.Record);
                 if (outcome.FailureExitCode is { } commandExitCode)
                 {
@@ -399,7 +408,20 @@ public static class ScenarioCaptureRunner
                 }
             }
 
+            foreach (var dive in dives.Where(dive => dive.ImpactFrame == frame))
+            {
+                PlaceDive(game, dive, 0f);
+                Detonate(game, dive.Projectile, dive.DetonationFX);
+            }
+
+            dives.RemoveAll(dive => dive.ImpactFrame == frame);
+
             Step(game);
+
+            foreach (var dive in dives)
+            {
+                PlaceDive(game, dive, dive.ImpactFrame - frame - 1);
+            }
 
             foreach (var state in actors.Values)
             {
@@ -458,9 +480,16 @@ public static class ScenarioCaptureRunner
 
             if (captured)
             {
-                RenderFrame(game, viewportWidth, viewportHeight);
                 var path = Path.Combine(outputDirectory, $"frame_{captureIndex:D4}.png");
-                FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, path);
+                if (dives.Count > 0)
+                {
+                    CaptureWithMotionBlur(game, dives, frame, viewportWidth, viewportHeight, path);
+                }
+                else
+                {
+                    RenderFrame(game, viewportWidth, viewportHeight);
+                    FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, path);
+                }
 
                 var actorRecords = new List<ActorRecord>();
                 foreach (var state in actors.Values.Where(a => a.Spec.Tracked))
@@ -513,7 +542,7 @@ public static class ScenarioCaptureRunner
             }
         }
 
-        var missed = profile.Commands.Count - commandResults.Count;
+        var missed = profile.Commands.Count - commandResults.Count + dives.Count;
         if (missed > 0 && stopActor == null)
         {
             reporter.Error($"{missed} command(s) never ran; raise DurationFrames or check their AfterDeathOf actor.");
@@ -903,37 +932,68 @@ public static class ScenarioCaptureRunner
         }
     }
 
-    /// <summary>
-    /// Puts a missile where it falls onto <paramref name="impactPoint"/> after the command's
-    /// DiveFrames, arriving at full speed. Without a DiveAngleDegrees it arrives as it would at the
-    /// end of its normal arc.
-    /// </summary>
-    private static void StartDive(Game game, GameObject projectile, MissileAIUpdate missile, Vector3 impactPoint, CaptureWeaponImpactCommand impact)
+    /// <summary>Puts a diving projectile where it is <paramref name="framesToImpact"/> before it hits.</summary>
+    private static void PlaceDive(Game game, Dive dive, float framesToImpact)
     {
-        ProjectileNugget.SetLeadingEdgeRotationPivot(projectile);
-
-        // A parabola's slope at its end is four times its apex height over its range.
-        var angle = impact.DiveAngleDegrees is { } degrees
-            ? MathUtility.ToRadians(degrees)
-            : MathF.Atan(4f * missile.ModuleData.ParabolicApexHeightFactor);
-        var heading = MathUtility.ToRadians(impact.DiveHeadingDegrees);
+        var angle = MathUtility.ToRadians(dive.Command.DiveAngleDegrees);
+        var heading = MathUtility.ToRadians(dive.Command.DiveHeadingDegrees);
         var direction = new Vector3(
             MathF.Cos(angle) * MathF.Cos(heading),
             MathF.Cos(angle) * MathF.Sin(heading),
             -MathF.Sin(angle));
-        var impactVelocity = direction * missile.CurrentLocomotor.GetMaxSpeedForCondition(projectile.BodyModule.DamageState);
+        var travel = dive.Command.DiveSpeed * framesToImpact / game.GameEngine.LogicFramesPerSecond;
 
-        // Physics adds gravity to the velocity before each move, so move n travels start + n * gravity.
-        // The missile detonates on the tick after its last move, which leaves one move fewer.
-        var frames = impact.DiveFrames - 1;
-        var gravity = new Vector3(0f, 0f, game.AssetStore.GameData.Current.Gravity);
-        var startVelocity = impactVelocity - gravity * frames;
-        var travel = startVelocity * frames + gravity * (frames * (frames + 1) / 2f);
-
-        projectile.UpdateTransform(
-            impactPoint - travel,
+        // Earlier impacts can lower the ground while the projectile is on its way.
+        var ground = new Vector3(dive.Target, game.Scene3D.Terrain.GetGroundHeight(dive.Target) ?? 0f);
+        dive.Projectile.UpdateTransform(
+            ground - direction * travel,
             Quaternion.CreateFromAxisAngle(Vector3.UnitZ, heading) * Quaternion.CreateFromAxisAngle(Vector3.UnitY, angle));
-        missile.BeginUnpoweredDescent(startVelocity);
+
+        // Frustum culling uses the colliders, which otherwise only follow on the next logic tick.
+        dive.Projectile.UpdateColliders();
+    }
+
+    private static void Detonate(Game game, GameObject projectile, FXList? detonationFX)
+    {
+        BezierProjectileBehavior.DeliverWarhead(projectile, game.GameEngine, detonationFX);
+        projectile.Destroy();
+    }
+
+    /// <summary>
+    /// Renders one frame as a camera with a 180-degree shutter would expose it: diving projectiles
+    /// blur along the last half frame of their path. Exposures are averaged as linear light.
+    /// </summary>
+    private static void CaptureWithMotionBlur(Game game, List<Dive> dives, int frame, int viewportWidth, int viewportHeight, string path)
+    {
+        var light = Array.Empty<float>();
+        CapturedFrame? exposure = null;
+        for (var i = MotionBlurExposures - 1; i >= 0; i--)
+        {
+            foreach (var dive in dives)
+            {
+                PlaceDive(game, dive, dive.ImpactFrame - frame - 1 + ShutterFrames * i / (MotionBlurExposures - 1));
+            }
+
+            RenderFrame(game, viewportWidth, viewportHeight);
+            exposure = FrameCapturer.Capture(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target);
+            if (light.Length == 0)
+            {
+                light = new float[exposure.PixelData.Length];
+            }
+
+            for (var p = 0; p < light.Length; p++)
+            {
+                light[p] += LinearLight[exposure.PixelData[p]];
+            }
+        }
+
+        for (var p = 0; p < light.Length; p++)
+        {
+            exposure!.PixelData[p] = (byte)MathF.Round(255f * MathF.Pow(light[p] / MotionBlurExposures, 1f / DisplayGamma));
+        }
+
+        using var image = FrameCapturer.ToImage(exposure!);
+        image.SaveAsPng(path);
     }
 
     private static void RefreshCamera(Game game, int viewportWidth, int viewportHeight)
@@ -951,6 +1011,8 @@ public static class ScenarioCaptureRunner
     private static (CommandResultRecord Record, int? FailureExitCode) ExecuteCommand(
         Game game,
         Dictionary<string, ActorState> actors,
+        List<Dive> dives,
+        int frame,
         CaptureCommand command)
     {
         switch (command)
@@ -1005,23 +1067,16 @@ public static class ScenarioCaptureRunner
 
                     if (impact.DiveFrames > 0)
                     {
-                        if (projectile.FindBehavior<MissileAIUpdate>() is not { } missile
-                            || projectile.Physics == null
-                            || missile.CurrentLocomotor == null)
-                        {
-                            projectile.Destroy();
-                            return (Failed(command, $"'{projectile.Definition.Name}' is not a guided missile, so it cannot dive; remove DiveFrames."), 1);
-                        }
-
-                        missile.DetonationFX = detonationFX;
-                        StartDive(game, projectile, missile, ground, impact);
+                        // The dive is placed frame by frame, so the projectile's own flight stays off.
+                        projectile.SetDisabled(DisabledType.Held);
+                        ProjectileNugget.SetLeadingEdgeRotationPivot(projectile);
+                        dives.Add(new Dive(projectile, impact, planar, frame + impact.DiveFrames, detonationFX));
                         return (Dispatched(command), null);
                     }
 
                     // Created, detonated, and destroyed before the next tick, so it is never rendered.
                     projectile.UpdateTransform(ground, Quaternion.Identity);
-                    BezierProjectileBehavior.DeliverWarhead(projectile, game.GameEngine, detonationFX);
-                    projectile.Destroy();
+                    Detonate(game, projectile, detonationFX);
                     return (Dispatched(command), null);
                 }
 
@@ -1812,6 +1867,9 @@ public static class ScenarioCaptureRunner
     {
         public Vector2 Centre { get; } = Footprint.Aggregate(Vector2.Zero, (sum, point) => sum + point) / Footprint.Length;
     }
+
+    /// <summary>A visible projectile on its way to a scripted impact at the start of <paramref name="ImpactFrame"/>.</summary>
+    private sealed record Dive(GameObject Projectile, CaptureWeaponImpactCommand Command, Vector2 Target, int ImpactFrame, FXList? DetonationFX);
 
     private sealed class ActorState(CaptureActor spec, GameObject obj)
     {

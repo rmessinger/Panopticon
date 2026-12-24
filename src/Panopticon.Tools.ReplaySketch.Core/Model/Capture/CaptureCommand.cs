@@ -137,20 +137,20 @@ public sealed class CaptureWeaponImpactCommand : CaptureCommand
     public string WeaponName { get; set; } = "";
 
     /// <summary>
-    /// Shows this many frames of the missile's final dive before the impact; 0 shows none. The dive
-    /// starts in mid-air at the missile's full speed, so use enough frames to start it out of view.
-    /// Only guided missiles can dive.
+    /// Shows the projectile for this many frames before the impact, falling in a straight line at
+    /// <see cref="DiveSpeed"/>; 0 shows none. The dive starts in mid-air, so use enough frames to
+    /// start it out of view.
     /// </summary>
     public int DiveFrames { get; set; } = 0;
+
+    /// <summary>Speed of the dive in metres per second.</summary>
+    public float DiveSpeed { get; set; } = 0f;
 
     /// <summary>Compass direction the dive travels toward, in the same degrees as an actor's facing.</summary>
     public float DiveHeadingDegrees { get; set; } = 0f;
 
-    /// <summary>
-    /// How far below the horizon the missile points at the impact; 90 is straight down. Null uses the
-    /// angle at which the missile ends its normal arc.
-    /// </summary>
-    public float? DiveAngleDegrees { get; set; }
+    /// <summary>How far below the horizon the dive points; 90 is straight down.</summary>
+    public float DiveAngleDegrees { get; set; } = 45f;
 
     public override int StartFrame => Frame - DiveFrames;
 

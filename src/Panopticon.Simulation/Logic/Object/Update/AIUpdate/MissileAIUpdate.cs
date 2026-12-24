@@ -16,7 +16,6 @@ public sealed class MissileAIUpdate : AIUpdate
     private LogicFrame _nextStateChangeTime;
     private LogicFrame _fuelExhaustionFrame;
     private bool _diving;
-    private bool _unpoweredDescent;
 
     private Vector3 _unknownPosition;
     private uint _stateMaybe;
@@ -52,9 +51,6 @@ public sealed class MissileAIUpdate : AIUpdate
 
     // Below this speed the velocity direction is too noisy to orient the model by.
     private const float VelocityOrientationMinSpeed = 40f;
-
-    /// <summary>Height in metres under which the end of a move counts as landing.</summary>
-    private const float LandingTolerance = 0.1f;
 
     /// <summary>
     /// Set by <see cref="MissileAIUpdateModuleData.CreateModule"/>: fly the launch-computed
@@ -115,17 +111,6 @@ public sealed class MissileAIUpdate : AIUpdate
         ModuleData = moduleData;
 
         _state = MissileState.Inactive;
-    }
-
-    /// <summary>
-    /// Starts the missile in the final, unpowered part of its flight: it falls from its current
-    /// position at <paramref name="velocity"/> (per logic frame) and detonates on whatever it hits.
-    /// </summary>
-    internal void BeginUnpoweredDescent(Vector3 velocity)
-    {
-        _state = MissileState.Moving;
-        _unpoweredDescent = true;
-        GameObject.Physics.ApplyForce(velocity * GameObject.Physics.Mass);
     }
 
     public override UpdateSleepTime Update()
@@ -237,19 +222,6 @@ public sealed class MissileAIUpdate : AIUpdate
 
     private void SteerTowardTargetPoints(LogicFrame currentFrame)
     {
-        if (_unpoweredDescent)
-        {
-            // The move that lands loses its downward speed, so turning to it would lay the missile flat.
-            var gravity = new Vector3(0f, 0f, GameEngine.AssetStore.GameData.Current.Gravity);
-            var next = GameObject.Translation + GameObject.Physics.Velocity + gravity;
-            if (next.Z > GameEngine.Game.TerrainLogic.GetGroundHeight(next.X, next.Y) + LandingTolerance)
-            {
-                GameObject.Physics.RequestOrientToVelocity();
-            }
-
-            return;
-        }
-
         var parabolic = _parabola.HasValue;
 
         // Keep homing on a moving target: the final target point tracks its live position.
