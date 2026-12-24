@@ -16,6 +16,7 @@ public sealed class MissileAIUpdate : AIUpdate
     private LogicFrame _nextStateChangeTime;
     private LogicFrame _fuelExhaustionFrame;
     private bool _diving;
+    private bool _unpoweredDescent;
 
     private Vector3 _unknownPosition;
     private uint _stateMaybe;
@@ -111,6 +112,17 @@ public sealed class MissileAIUpdate : AIUpdate
         ModuleData = moduleData;
 
         _state = MissileState.Inactive;
+    }
+
+    /// <summary>
+    /// Starts the missile in the final, unpowered part of its flight: it falls from its current
+    /// position at <paramref name="velocity"/> (per logic frame) and detonates on whatever it hits.
+    /// </summary>
+    internal void BeginUnpoweredDescent(Vector3 velocity)
+    {
+        _state = MissileState.Moving;
+        _unpoweredDescent = true;
+        GameObject.Physics.ApplyForce(velocity * GameObject.Physics.Mass);
     }
 
     public override UpdateSleepTime Update()
@@ -222,6 +234,12 @@ public sealed class MissileAIUpdate : AIUpdate
 
     private void SteerTowardTargetPoints(LogicFrame currentFrame)
     {
+        if (_unpoweredDescent)
+        {
+            GameObject.Physics?.RequestOrientToVelocity();
+            return;
+        }
+
         var parabolic = _parabola.HasValue;
 
         // Keep homing on a moving target: the final target point tracks its live position.

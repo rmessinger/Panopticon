@@ -157,7 +157,7 @@ public sealed class ProjectileNugget : WeaponEffectNugget
             new Vector3(bounds.Min.X - bounds.Max.X, 0f, 0f));
     }
 
-    private static void SetLeadingEdgeRotationPivot(GameObject projectileObject)
+    internal static void SetLeadingEdgeRotationPivot(GameObject projectileObject)
     {
         if (projectileObject.Client?.TryGetModelSpaceBounds(out var bounds) != true)
         {

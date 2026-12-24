@@ -24,6 +24,10 @@ public abstract class CaptureCommand
     /// </summary>
     public string AfterDeathOf { get; set; } = "";
 
+    /// <summary>The frame the runner starts the command on, counted like <see cref="Frame"/>.</summary>
+    [JsonIgnore]
+    public virtual int StartFrame => Frame;
+
     public abstract string Describe();
 }
 
@@ -121,15 +125,28 @@ public sealed class CaptureGrantUpgradeCommand : CaptureCommand
 
 /// <summary>
 /// Detonates one round of a projectile weapon on the ground at an actor's position, with the
-/// weapon's own damage, crater, and detonation FX. The projectile never flies, so nothing is
-/// visible before the impact. Once an <see cref="CaptureCommand.AfterDeathOf"/> actor finishes dying,
-/// impacts on it land at the centre of its corpse.
+/// weapon's own damage, crater, and detonation FX, on <see cref="CaptureCommand.Frame"/>. Nothing is
+/// visible before the impact unless <see cref="DiveFrames"/> is set. Once an
+/// <see cref="CaptureCommand.AfterDeathOf"/> actor finishes dying, impacts on it land at the centre
+/// of its corpse.
 /// </summary>
 public sealed class CaptureWeaponImpactCommand : CaptureCommand
 {
     public string TargetActorId { get; set; } = "";
 
     public string WeaponName { get; set; } = "";
+
+    /// <summary>
+    /// Shows this many frames of the missile's final dive before the impact; 0 shows none. The dive
+    /// starts in mid-air at the missile's full speed, so use enough frames to start it out of view.
+    /// Only guided missiles can dive.
+    /// </summary>
+    public int DiveFrames { get; set; } = 0;
+
+    /// <summary>Compass direction the dive travels toward, in the same degrees as an actor's facing.</summary>
+    public float DiveHeadingDegrees { get; set; } = 0f;
+
+    public override int StartFrame => Frame - DiveFrames;
 
     public override string Describe() => $"WeaponImpact {WeaponName} on {TargetActorId}";
 }

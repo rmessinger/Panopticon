@@ -426,11 +426,40 @@ public class CaptureProfileTests
     }
 
     [Fact]
+    public void Schedule_DivingImpact_StartsBeforeItsImpactFrame()
+    {
+        var schedule = new CaptureSchedule(new CaptureProfile
+        {
+            Commands =
+            [
+                new CaptureWeaponImpactCommand { Frame = 40, DiveFrames = 30, TargetActorId = "a", WeaponName = "W" },
+                new CaptureWeaponImpactCommand { Frame = 40, DiveFrames = 30, AfterDeathOf = "a", TargetActorId = "a", WeaponName = "W" },
+            ],
+        });
+        schedule.ResolveDeath("a", 100);
+
+        Assert.Single(schedule.DueAt(10));
+        Assert.Single(schedule.DueAt(110));
+        Assert.Empty(schedule.DueAt(40));
+    }
+
+    [Fact]
     public void WeaponImpactAndKeepCorpse_RoundTrip()
     {
         var profile = ValidProfile();
         profile.Actors[0].KeepCorpse = true;
-        profile.Commands = [new CaptureWeaponImpactCommand { Frame = 5, AfterDeathOf = "tank", TargetActorId = "tank", WeaponName = "W" }];
+        profile.Commands =
+        [
+            new CaptureWeaponImpactCommand
+            {
+                Frame = 5,
+                AfterDeathOf = "tank",
+                TargetActorId = "tank",
+                WeaponName = "W",
+                DiveFrames = 4,
+                DiveHeadingDegrees = 330f,
+            },
+        ];
         Assert.Empty(CaptureProfileValidator.Validate(profile));
 
         var loaded = RoundTrip(profile);
@@ -439,6 +468,8 @@ public class CaptureProfileTests
         Assert.Equal("tank", impact.AfterDeathOf);
         Assert.Equal("tank", impact.TargetActorId);
         Assert.Equal("W", impact.WeaponName);
+        Assert.Equal(4, impact.DiveFrames);
+        Assert.Equal(330f, impact.DiveHeadingDegrees);
     }
 
     [Fact]
@@ -449,9 +480,19 @@ public class CaptureProfileTests
 
         var errors = CaptureProfileValidator.Validate(profile);
         Assert.Contains(errors, e => e.Contains("death of unknown actor 'ghost'"));
-        Assert.Contains(errors, e => e.Contains("Frame of at least 1"));
+        Assert.Contains(errors, e => e.Contains("must start at least 1 frame after the death of 'ghost'"));
         Assert.Contains(errors, e => e.Contains("unknown actor 'missing'"));
         Assert.Contains(errors, e => e.Contains("needs a WeaponName"));
+
+        profile.Commands =
+        [
+            new CaptureWeaponImpactCommand { Frame = 5, DiveFrames = -1, TargetActorId = "tank", WeaponName = "W" },
+            new CaptureWeaponImpactCommand { Frame = 5, DiveFrames = 6, TargetActorId = "tank", WeaponName = "W" },
+        ];
+
+        errors = CaptureProfileValidator.Validate(profile);
+        Assert.Contains(errors, e => e.Contains("DiveFrames must not be negative"));
+        Assert.Contains(errors, e => e.Contains("would start its dive before frame 0"));
     }
 
     [Fact]

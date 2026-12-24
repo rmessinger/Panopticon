@@ -73,10 +73,13 @@ public class GeneralsScene25D(IScene3D scene3D, AssetStore assetStore) : Scene25
     {
         if (gameObject.ActiveCashEvent.HasValue)
         {
-            var cashEvent = gameObject.ActiveCashEvent.Value;
-            // as far as I can tell, there aren't any localized strings for this;
-            TransientAnimations.Enqueue(new CashAnimation(Camera, GameEngine.LogicFramesPerSecond, currentFrame, _defaultFont,
-                gameObject.Transform.Translation + cashEvent.Offset, cashEvent.Amount, cashEvent.Color.ToColorRgbaF()));
+            if (ShowCashText)
+            {
+                var cashEvent = gameObject.ActiveCashEvent.Value;
+                // as far as I can tell, there aren't any localized strings for this;
+                TransientAnimations.Enqueue(new CashAnimation(Camera, GameEngine.LogicFramesPerSecond, currentFrame, _defaultFont,
+                    gameObject.Transform.Translation + cashEvent.Offset, cashEvent.Amount, cashEvent.Color.ToColorRgbaF()));
+            }
 
             gameObject.ActiveCashEvent = null;
         }

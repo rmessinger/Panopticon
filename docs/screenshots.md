@@ -226,8 +226,8 @@ names, labels, separation, `TargetHp`, frame count, `DesiredSpanFraction`, outpu
 Two options matter for recognizability. `AxisAngleDegrees` rotates the attacker-to-target axis:
 firing FX are far larger than the unit firing them, so the default 180 orients the pair left to
 right with the backblast venting behind the attacker rather than over him. `HideHud` closes every
-GUI window before capturing so the minimap does not intrude on the crop. Measured comparisons of
-other angles are in `docs/system-investigations/engagement-capture-findings.md`.
+GUI window before capturing so the minimap does not intrude on the crop, and hides floating cash
+text such as "$200". Measured comparisons of other angles are in `docs/system-investigations/engagement-capture-findings.md`.
 The runner exits non-zero when a definition is missing, the camera cannot be fitted, the
 attacker has no weapon, or no projectile is ever observed, so a silent empty capture is not
 possible.
@@ -278,10 +278,12 @@ needs `--padding 320` on this profile for the crop to keep the whole ring and th
 the default padding crops to the actors and projectile.
 
 Corpse barrage: `capture-missile-corpse.json` kills a lone Ranger with one off-screen burst and
-lands 15 `WeaponImpact` missiles on its corpse. Infantry models are about 2.5 times life size
-(a Ranger is 4.45 m tall in engine metres), so a shot meant to look like a real person seen from
-10 m needs the camera about 25 m away. Run it with `--fixed-render-clock` so the death animation
-plays at simulation speed.
+lands 15 `WeaponImpact` SCUDs on its corpse over 3 s, each visible only for its 30-frame dive. The
+low camera is 51 m from the Ranger and about 9 m above it. `LookAt` sits beyond the craters, because
+a crater under it would move the camera. The crater rim hides the corpse after the first impacts.
+The glow of 15 SCUD explosions adds up and whites out the sky until about 8 s after the last impact,
+so the clip runs until it clears. Run it with `--fixed-render-clock` so the death animation plays at
+simulation speed.
 
 Repeat hits: `capture-crater-repeat.json` lands the same 15 m stamp on one spot at three frames,
 so one capture shows the bowl deepening to 1, 1.41, and 1.73 times the single depth with a growing

@@ -228,6 +228,8 @@ public static class ScenarioCaptureRunner
             {
                 game.Scene2D.WndWindowManager.PopWindow();
             }
+
+            game.Scene3D.ShowCashText = false;
         }
 
         for (var i = 0; i < profile.Players.Count; i++)
@@ -801,6 +803,9 @@ public static class ScenarioCaptureRunner
                 // for the CURRENT height, so aiming before zooming lands the camera off the subject.
                 view.SnapHeightAboveGround(explicitHeight);
                 view.LookAt(new Vector3(lookAt.X, lookAt.Y, 0f));
+                // The height is relative to the terrain being looked at, which has just changed;
+                // without this the zoom eases to it during the first captured frames.
+                view.SnapHeightAboveGround(explicitHeight);
                 RefreshCamera(game, viewportWidth, viewportHeight);
 
                 var offScreen = trackedActors
@@ -893,6 +898,36 @@ public static class ScenarioCaptureRunner
         }
     }
 
+    /// <summary>
+    /// Puts a missile where it falls onto <paramref name="impactPoint"/> after the command's
+    /// DiveFrames, arriving at full speed and at the angle a missile ends its normal arc.
+    /// </summary>
+    private static void StartDive(Game game, GameObject projectile, MissileAIUpdate missile, Vector3 impactPoint, CaptureWeaponImpactCommand impact)
+    {
+        ProjectileNugget.SetLeadingEdgeRotationPivot(projectile);
+
+        // A parabola's slope at its end is four times its apex height over its range.
+        var angle = MathF.Atan(4f * missile.ModuleData.ParabolicApexHeightFactor);
+        var heading = MathUtility.ToRadians(impact.DiveHeadingDegrees);
+        var direction = new Vector3(
+            MathF.Cos(angle) * MathF.Cos(heading),
+            MathF.Cos(angle) * MathF.Sin(heading),
+            -MathF.Sin(angle));
+        var impactVelocity = direction * missile.CurrentLocomotor.GetMaxSpeedForCondition(projectile.BodyModule.DamageState);
+
+        // Physics adds gravity to the velocity before each move, so move n travels start + n * gravity.
+        // The missile detonates on the tick after its last move, which leaves one move fewer.
+        var frames = impact.DiveFrames - 1;
+        var gravity = new Vector3(0f, 0f, game.AssetStore.GameData.Current.Gravity);
+        var startVelocity = impactVelocity - gravity * frames;
+        var travel = startVelocity * frames + gravity * (frames * (frames + 1) / 2f);
+
+        projectile.UpdateTransform(
+            impactPoint - travel,
+            Quaternion.CreateFromAxisAngle(Vector3.UnitZ, heading) * Quaternion.CreateFromAxisAngle(Vector3.UnitY, angle));
+        missile.BeginUnpoweredDescent(startVelocity);
+    }
+
     private static void RefreshCamera(Game game, int viewportWidth, int viewportHeight)
     {
         // With logic paused, Update runs LocalLogicTick only: the tactical view advances on
@@ -955,12 +990,29 @@ public static class ScenarioCaptureRunner
                     var planar = targetState.Corpse?.Centre ?? new Vector2(target.Translation.X, target.Translation.Y);
                     var ground = new Vector3(planar, game.Scene3D.Terrain.GetGroundHeight(planar) ?? 0f);
 
-                    // Created, detonated, and destroyed before the next tick, so it is never rendered.
                     var projectile = game.GameLogic.CreateObject(nugget.ProjectileTemplate.Value, target.Owner);
-                    projectile.UpdateTransform(ground, Quaternion.Identity);
                     projectile.SetWarhead(nugget.CreateWarheadTemplate());
                     projectile.CurrentWeapon.SetTarget(new WeaponTarget(ground));
-                    BezierProjectileBehavior.DeliverWarhead(projectile, game.GameEngine, template.ProjectileDetonationFX?.Value);
+                    var detonationFX = template.ProjectileDetonationFX?.Value;
+
+                    if (impact.DiveFrames > 0)
+                    {
+                        if (projectile.FindBehavior<MissileAIUpdate>() is not { } missile
+                            || projectile.Physics == null
+                            || missile.CurrentLocomotor == null)
+                        {
+                            projectile.Destroy();
+                            return (Failed(command, $"'{projectile.Definition.Name}' is not a guided missile, so it cannot dive; remove DiveFrames."), 1);
+                        }
+
+                        missile.DetonationFX = detonationFX;
+                        StartDive(game, projectile, missile, ground, impact);
+                        return (Dispatched(command), null);
+                    }
+
+                    // Created, detonated, and destroyed before the next tick, so it is never rendered.
+                    projectile.UpdateTransform(ground, Quaternion.Identity);
+                    BezierProjectileBehavior.DeliverWarhead(projectile, game.GameEngine, detonationFX);
                     projectile.Destroy();
                     return (Dispatched(command), null);
                 }

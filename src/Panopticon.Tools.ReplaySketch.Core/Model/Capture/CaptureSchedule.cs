@@ -25,7 +25,7 @@ public sealed class CaptureSchedule
                 continue;
             }
 
-            Add(command.Frame, command);
+            Add(command.StartFrame, command);
         }
     }
 
@@ -36,7 +36,7 @@ public sealed class CaptureSchedule
         {
             if (command.AfterDeathOf == actorId)
             {
-                Add(frame + command.Frame, command);
+                Add(frame + command.StartFrame, command);
             }
         }
 

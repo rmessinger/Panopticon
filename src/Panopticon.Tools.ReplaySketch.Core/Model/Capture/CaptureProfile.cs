@@ -53,7 +53,7 @@ public class CaptureProfile
     /// </summary>
     public bool RenderEveryFrame { get; set; } = false;
 
-    /// <summary>Close every GUI window before capturing so no HUD element intrudes on the crop.</summary>
+    /// <summary>Close every GUI window and hide floating cash amounts so only the 3D scene is captured.</summary>
     public bool HideHud { get; set; } = true;
 
     /// <summary>Directory for the PNG sequence and manifest. Empty uses the runner's default.</summary>

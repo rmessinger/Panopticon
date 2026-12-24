@@ -45,7 +45,7 @@ public class ScenarioCaptureRunnerTests
     }
 
     [Fact]
-    public async System.Threading.Tasks.Task MissileCorpseProfile_HitsTheCorpseWithoutVisibleProjectiles()
+    public async System.Threading.Tasks.Task MissileCorpseProfile_DivesEveryMissileOntoTheCorpse()
     {
         var outcome = await RunProfileAsync("capture-missile-corpse.json", "missile-corpse-test");
 
@@ -55,7 +55,9 @@ public class ScenarioCaptureRunnerTests
         }
 
         Assert.Equal(0, outcome.ExitCode);
-        Assert.Equal(0, outcome.FramesWithProjectiles);
+        // The first dive starts 30 frames before its impact and the last impact is 90 frames later;
+        // a missile that missed would stay in the air and stretch this.
+        Assert.InRange(outcome.FramesWithProjectiles, 115, 130);
         Assert.Equal(15, outcome.CommandResults.Count(c => c.Status == "Dispatched" && c.Command.StartsWith("WeaponImpact")));
     }
 

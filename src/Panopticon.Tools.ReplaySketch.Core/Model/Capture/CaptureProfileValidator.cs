@@ -156,9 +156,9 @@ public static class CaptureProfileValidator
                     errors.Add($"Command '{command.Describe()}' waits for the death of unknown actor '{command.AfterDeathOf}'.");
                 }
 
-                if (command.Frame < 1)
+                if (command.StartFrame < 1)
                 {
-                    errors.Add($"Command '{command.Describe()}' needs a Frame of at least 1 after the death of '{command.AfterDeathOf}'.");
+                    errors.Add($"Command '{command.Describe()}' must start at least 1 frame after the death of '{command.AfterDeathOf}' (got {command.StartFrame}).");
                 }
             }
 
@@ -173,6 +173,15 @@ public static class CaptureProfileValidator
                     if (string.IsNullOrWhiteSpace(impact.WeaponName))
                     {
                         errors.Add($"WeaponImpact command '{impact.Describe()}' needs a WeaponName.");
+                    }
+
+                    if (impact.DiveFrames < 0)
+                    {
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' DiveFrames must not be negative (got {impact.DiveFrames}).");
+                    }
+                    else if (impact.Frame >= 0 && impact.StartFrame < 0)
+                    {
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' would start its dive before frame 0; raise Frame or lower DiveFrames.");
                     }
 
                     break;

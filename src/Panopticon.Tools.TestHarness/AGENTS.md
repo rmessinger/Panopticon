@@ -82,8 +82,8 @@ Spawns the attacker and target, fits the camera to both, commands the weapon dir
 logic frame, and writes `manifest.json` with per-frame screen projections, radii, health, and
 projectile positions. Knobs live under `EngagementCapture` in `TestHarness.json`; notably
 `AxisAngleDegrees` (orients the pair so firing FX vent behind the attacker rather than over him)
-and `HideHud` (closes GUI windows so the minimap stays out of the crop). Background and measured
-angle comparisons: `docs/system-investigations/engagement-capture-findings.md`.
+and `HideHud` (closes GUI windows so the minimap stays out of the crop, and hides floating cash
+text such as "$200"). Background and measured angle comparisons: `docs/system-investigations/engagement-capture-findings.md`.
 
 Exit codes: 1 unknown object definition, 4 camera could not be fitted or attacker has no
 weapon, 5 no projectile ever observed. Render `scripts/annotate_engagement_gif.py <captureDir>
@@ -117,10 +117,12 @@ delta velocity via `PhysicsBehavior.ApplyForce`), `Move` (real pathfinded move o
 `GrantUpgrade` (researches an upgrade for the actor's owner and refreshes its upgrade modules,
 flipping weapon sets; schedule it a frame before an `Attack` that names an upgraded weapon),
 `WeaponImpact` (detonates one round of the projectile weapon `WeaponName` at `TargetActorId`, or
-at the centre of its corpse, with the weapon's own damage, crater, and FX; no projectile is ever
-visible).
-Any command with `AfterDeathOf` counts its `Frame` (at least 1) from the end of that actor's death
-animation; a command that never runs fails the capture with exit code 5.
+at the centre of its corpse, with the weapon's own damage, crater, and FX; `Frame` is the impact
+frame). By default no projectile is visible. `DiveFrames` shows a guided missile for that many
+frames before the impact, falling nose first toward `DiveHeadingDegrees`.
+Any command with `AfterDeathOf` counts its `Frame` from the end of that actor's death animation,
+and must start at least 1 frame after it, dive included. A command that never runs fails the
+capture with exit code 5.
 Camera modes: `AutoFit` (one-time fit of subjects + framing points; the camera never moves),
 `Explicit` (fixed `LookAt` + `Height`), `Follow` (fits like AutoFit, or honors
 `InitialCameraHeight` when the follow subject is the lone subject, then pans every logic frame

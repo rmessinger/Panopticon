@@ -18,6 +18,7 @@ public class Scene25D(IScene3D scene3D, AssetStore assetStore)
     protected Camera Camera => scene3D.Camera;
     protected GameData GameData => assetStore.GameData.Current;
     protected IGameEngine GameEngine => scene3D.GameEngine;
+    protected bool ShowCashText => scene3D.ShowCashText;
 
     private Player LocalPlayer => scene3D.LocalPlayer;
 
