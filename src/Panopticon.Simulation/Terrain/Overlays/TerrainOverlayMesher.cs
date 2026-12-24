@@ -19,6 +19,13 @@ internal static class TerrainOverlayMesher
     private const double SideEpsilon = 1e-9;
     private const double CornerSnapDistance = 1e-9;
 
+    internal static TerrainOverlayMesh DrapeTriangle(HeightMap heightMap, Vector3 a, Vector3 b, Vector3 c)
+    {
+        var builder = new MeshBuilder(heightMap);
+        builder.AddTriangle(new(a.X, a.Y), new(b.X, b.Y), new(c.X, c.Y));
+        return builder.Build();
+    }
+
     internal static TerrainOverlayMesh Build(HeightMap heightMap, TerrainOverlay overlay)
     {
         ArgumentNullException.ThrowIfNull(heightMap);
@@ -183,6 +190,16 @@ internal static class TerrainOverlayMesher
             var diagonal = i + j + 1.0;
             var cellMin = new Point(x0, y0);
             var cellMax = new Point(x1, y1);
+
+            // Long diagonal ribbons can span thousands of empty cells. Test the most
+            // interior corner against each edge before allocating clipping scratch.
+            if (Outside(a, b) || Outside(b, c) || Outside(c, a))
+            {
+                return;
+            }
+
+            bool Outside(Point p, Point q) =>
+                EdgeSide(p, q, new Point(q.Y > p.Y ? x0 : x1, q.X > p.X ? y1 : y0)) < -SideEpsilon;
 
             var candidates = new List<Point>(12);
             foreach (var corner in new[] { a, b, c })

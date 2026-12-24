@@ -15,6 +15,7 @@ internal sealed class RoadNetwork
 
     public RoadTemplate Template { get; }
     public IReadOnlyList<IRoadSegment> Segments => _segments;
+    internal bool IsGeneratedMap { get; private init; }
 
     public RoadNetwork(RoadTemplate template)
     {
@@ -27,7 +28,20 @@ internal sealed class RoadNetwork
         topology.AlignOrientation();
         var edgeSegments = BuildEdgeSegments(topology);
         InsertCrossingSegments(topology, edgeSegments);
-        InsertCurveSegments(topology, edgeSegments);
+        // Sidewalk offsets use the source polyline. Independent fixed-radius bends pull the two edges apart.
+        if (topology.IsGeneratedMap)
+        {
+            // Keep crossing connectivity, but fit the mouths to the actual approach angles.
+            foreach (var (edge, segment) in edgeSegments)
+            {
+                segment.Start.Position = edge.Start.Position;
+                segment.End.Position = edge.End.Position;
+            }
+        }
+        else
+        {
+            InsertCurveSegments(topology, edgeSegments);
+        }
         InsertEndCapSegments(edgeSegments, roadTemplateList);
         var networks = BuildNetworks(topology, edgeSegments);
 
@@ -202,7 +216,7 @@ internal sealed class RoadNetwork
                 var seenSegments = new HashSet<IRoadSegment>();
                 seenSegments.Add(edgeSegment);
 
-                var network = new RoadNetwork(templateEdges.Key);
+                var network = new RoadNetwork(templateEdges.Key) { IsGeneratedMap = topology.IsGeneratedMap };
                 networks.Add(network);
 
                 network._segments.Add(edgeSegment);

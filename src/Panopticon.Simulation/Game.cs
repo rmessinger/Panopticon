@@ -978,7 +978,8 @@ public sealed class Game : DisposableBase, IGame
                 gameType,
                 playerSettings,
                 mapObjects,
-                useMaskFeed ? maskFeed : null);
+                useMaskFeed ? maskFeed : null,
+                model.Layout.GeospatialTransform is not null);
 
             _generatedBuildingFootprints = null;
             if (model.Buildings is { } objectLayer && objectLayer.Buildings.Count > 0)

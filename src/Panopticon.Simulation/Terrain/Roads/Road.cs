@@ -76,11 +76,13 @@ public sealed class Road : RenderObject
     /// </summary>
     internal void Rebuild()
     {
-        RemoveToDispose(_vertexBuffer);
-        _graphicsDevice.DisposeWhenIdle(_vertexBuffer);
-
-        RemoveToDispose(_indexBuffer);
-        _graphicsDevice.DisposeWhenIdle(_indexBuffer);
+        if (_numIndices != 0)
+        {
+            RemoveToDispose(_vertexBuffer);
+            _graphicsDevice.DisposeWhenIdle(_vertexBuffer);
+            RemoveToDispose(_indexBuffer);
+            _graphicsDevice.DisposeWhenIdle(_indexBuffer);
+        }
 
         Build();
     }
@@ -98,14 +100,39 @@ public sealed class Road : RenderObject
     private void Build()
     {
         var vertices = new List<RoadShaderResources.RoadVertex>();
-        var indices = new List<ushort>();
-
-        foreach (var segment in _network.Segments.OrderBy(s => s.Type))
+        if (_network.IsGeneratedMap)
         {
-            var mesher = segment.CreateMesher(_network.Template);
-            mesher.GenerateMesh(_heightMap, vertices, indices);
+            var indices = new List<uint>();
+            GeneratedRoadMesher.Build(_network, _heightMap, vertices, indices);
+            Upload(vertices, indices);
         }
+        else
+        {
+            var original = new List<ushort>();
+            foreach (var segment in _network.Segments.OrderBy(s => s.Type))
+            {
+                segment.CreateMesher(_network.Template).GenerateMesh(_heightMap, vertices, original);
+            }
+            Upload(vertices, original);
+        }
+        MeshBuildCount++;
+    }
 
+    private void Upload<T>(List<RoadShaderResources.RoadVertex> vertices, List<T> indices)
+        where T : unmanaged, IBinaryInteger<T>
+    {
+        _numIndices = (uint)indices.Count;
+        // Clipping can remove a network entirely at the edge of a generated map.
+        if (_numIndices == 0)
+        {
+            _positions = [];
+            _triangleBounds = [];
+            _boundingBox = default;
+#if DEBUG
+            _debugLines = [];
+#endif
+            return;
+        }
         _positions = vertices.Select(x => x.Position).ToArray();
         _boundingBox = AxisAlignedBoundingBox.CreateFromPoints(_positions);
         _triangleBounds = CreateTriangleBounds(vertices, indices);
@@ -113,8 +140,6 @@ public sealed class Road : RenderObject
         _vertexBuffer = AddDisposable(_graphicsDevice.CreateStaticBuffer(
             vertices.ToArray(),
             BufferUsage.VertexBuffer));
-
-        _numIndices = (uint)indices.Count;
 
         _indexBuffer = AddDisposable(_graphicsDevice.CreateStaticBuffer(
             indices.ToArray(),
@@ -124,9 +149,9 @@ public sealed class Road : RenderObject
         _debugLines = new List<(Vector3 start, Vector3 end)>();
         for (int i = 0; i < _numIndices; i += 3)
         {
-            var a = vertices[indices[i]].Position;
-            var b = vertices[indices[i + 1]].Position;
-            var c = vertices[indices[i + 2]].Position;
+            var a = _positions[int.CreateChecked(indices[i])];
+            var b = _positions[int.CreateChecked(indices[i + 1])];
+            var c = _positions[int.CreateChecked(indices[i + 2])];
 
             _debugLines.Add((a, b));
             _debugLines.Add((b, c));
@@ -135,17 +160,17 @@ public sealed class Road : RenderObject
 
 #endif
 
-        MeshBuildCount++;
     }
 
-    private static RectangleF[] CreateTriangleBounds(List<RoadShaderResources.RoadVertex> vertices, List<ushort> indices)
+    private static RectangleF[] CreateTriangleBounds<T>(List<RoadShaderResources.RoadVertex> vertices, List<T> indices)
+        where T : unmanaged, IBinaryInteger<T>
     {
         var bounds = new RectangleF[indices.Count / 3];
         for (var triangle = 0; triangle < bounds.Length; triangle++)
         {
-            var a = vertices[indices[triangle * 3]].Position;
-            var b = vertices[indices[(triangle * 3) + 1]].Position;
-            var c = vertices[indices[(triangle * 3) + 2]].Position;
+            var a = vertices[int.CreateChecked(indices[triangle * 3])].Position;
+            var b = vertices[int.CreateChecked(indices[(triangle * 3) + 1])].Position;
+            var c = vertices[int.CreateChecked(indices[(triangle * 3) + 2])].Position;
 
             var minX = MathF.Min(a.X, MathF.Min(b.X, c.X));
             var minY = MathF.Min(a.Y, MathF.Min(b.Y, c.Y));
@@ -159,9 +184,13 @@ public sealed class Road : RenderObject
 
     public override void Render(CommandList commandList)
     {
+        if (_numIndices == 0)
+        {
+            return;
+        }
         commandList.SetVertexBuffer(0, _vertexBuffer);
 
-        commandList.SetIndexBuffer(_indexBuffer, IndexFormat.UInt16);
+        commandList.SetIndexBuffer(_indexBuffer, _network.IsGeneratedMap ? IndexFormat.UInt32 : IndexFormat.UInt16);
 
         commandList.DrawIndexed(_numIndices, 1, 0, 0, 0);
     }

@@ -51,10 +51,13 @@ internal static class SedanRoadEndsCapture
         new("overview", 350f, new Vector2(720f, 2715f)),
     ];
 
-    /// <summary>Optional JSON shot list (PANOPTICON_ROAD_ENDS_SHOTS); when unset the pinned shots above are used.</summary>
+    /// <summary>
+    /// Optional JSON shot list (PANOPTICON_ROAD_ENDS_SHOTS); when unset the pinned shots above are used.
+    /// Each shot may set an optional "angle", the camera yaw in radians, applied after SetAngleAndPitchToDefault.
+    /// </summary>
     internal const string ShotsVariable = "PANOPTICON_ROAD_ENDS_SHOTS";
 
-    private sealed record ShotSpec(string name, double x, double y, double height, bool topDown = false);
+    private sealed record ShotSpec(string name, double x, double y, double height, bool topDown = false, double? angle = null);
 
     private static CameraShot[] ShotsFromFile(string path)
     {
@@ -64,7 +67,7 @@ internal static class SedanRoadEndsCapture
             ?? throw new InvalidOperationException($"{ShotsVariable} holds no shots: {path}");
         Assert.NotEmpty(specs);
         return specs
-            .Select(spec => new CameraShot(spec.name, (float)spec.height, new Vector2((float)spec.x, (float)spec.y), spec.topDown))
+            .Select(spec => new CameraShot(spec.name, (float)spec.height, new Vector2((float)spec.x, (float)spec.y), spec.topDown, (float?)spec.angle))
             .ToArray();
     }
 
@@ -123,6 +126,7 @@ internal static class SedanRoadEndsCapture
                     shot = shot.Name,
                     heightGameUnits = shot.Height,
                     lookAtGameUnits = new[] { shot.LookAt.X, shot.LookAt.Y },
+                    angleRadians = shot.Angle,
                     width = FrameSize,
                     height = FrameSize,
                     frame = Path.GetRelativePath(output, path),
@@ -186,6 +190,11 @@ internal static class SedanRoadEndsCapture
             var view = game.Scene3D.TacticalView;
             view.InitHeightForMap();
             view.SetAngleAndPitchToDefault();
+            if (shot.Angle is { } angle)
+            {
+                view.Angle = angle;
+            }
+
             view.SnapHeightAboveGround(shot.Height * S);
             view.LookAt(new Vector3(shot.LookAt * S, 0f));
             RenderFrames(game);
@@ -214,5 +223,5 @@ internal static class SedanRoadEndsCapture
 
     private static string Sha256Hex(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    private sealed record CameraShot(string Name, float Height, Vector2 LookAt, bool TopDown = false);
+    private sealed record CameraShot(string Name, float Height, Vector2 LookAt, bool TopDown = false, float? Angle = null);
 }
