@@ -14,6 +14,7 @@ public enum SageGame
     Ra3,
     Ra3Uprising,
     Cnc4,
+    RiseOfNations,
 }
 
 public static class SageGameExtensions

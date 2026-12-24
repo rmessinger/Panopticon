@@ -202,8 +202,7 @@ internal sealed class ExternalModelHost
 
                 if (!ExternalFormatFactory.TryCreateModelImporter(
                         request.ModelSource.FormatId,
-                        gltfOptions,
-                        diagnostics: null,
+                        new ExternalImporterOptions(gltfOptions, null, null),
                         out var modelImporter) ||
                     modelImporter is null)
                 {
@@ -228,8 +227,7 @@ internal sealed class ExternalModelHost
                 {
                     if (!ExternalFormatFactory.TryCreateAnimationImporter(
                             request.AnimationSource?.FormatId ?? request.ModelSource.FormatId,
-                            gltfOptions,
-                            diagnostics: null,
+                            new ExternalImporterOptions(gltfOptions, null, null),
                             out var animationImporter) ||
                         animationImporter is null)
                     {

@@ -15,13 +15,12 @@ internal static class ExternalFormatFactory
 {
     public static bool TryCreateModelImporter(
         string formatId,
-        GltfImportOptions options,
-        GltfImportDiagnostics? diagnostics,
+        ExternalImporterOptions options,
         out IModelImporter? importer)
     {
         if (IsGltf(formatId))
         {
-            importer = new GltfModelImporter(options, diagnostics);
+            importer = new GltfModelImporter(options.Gltf, options.GltfDiagnostics);
         }
         else if (formatId == Rmv2ModelImporter.FormatId)
         {
@@ -37,13 +36,12 @@ internal static class ExternalFormatFactory
 
     public static bool TryCreateAnimationImporter(
         string formatId,
-        GltfImportOptions options,
-        GltfImportDiagnostics? diagnostics,
+        ExternalImporterOptions options,
         out IAnimationImporter? importer)
     {
         if (IsGltf(formatId))
         {
-            importer = new GltfAnimationImporter(options, diagnostics);
+            importer = new GltfAnimationImporter(options.Gltf, options.GltfDiagnostics);
         }
         else if (formatId == Shogun2AnimationImporter.FormatId)
         {

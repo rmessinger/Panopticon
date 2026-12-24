@@ -299,15 +299,13 @@ public sealed class Rmv2ModelImporterTests
     {
         Assert.True(ExternalFormatFactory.TryCreateModelImporter(
             Rmv2ModelImporter.FormatId,
-            GltfImportOptions.Default,
-            null,
+            new ExternalImporterOptions(GltfImportOptions.Default, null, null),
             out var rmv2Importer));
         Assert.IsType<Rmv2ModelImporter>(rmv2Importer);
 
         Assert.True(ExternalFormatFactory.TryCreateModelImporter(
             ExternalAssetInspection.GltfFormatId,
-            GltfImportOptions.Default,
-            null,
+            new ExternalImporterOptions(GltfImportOptions.Default, null, null),
             out var gltfImporter));
         Assert.IsType<GltfModelImporter>(gltfImporter);
     }
