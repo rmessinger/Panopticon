@@ -30,6 +30,7 @@ public enum BuiltInScenario
     NavigationDeadlock,
     BehavioralParity,
     Shogun2Proof,
+    RonBh3Proof,
 }
 
 

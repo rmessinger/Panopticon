@@ -576,6 +576,12 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.RonBh3Proof)
+        {
+            Environment.ExitCode = RonBh3ProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
         var plan = ScenarioBuilder.BuildReplayRun(installation, config, reporter);
         if (plan == null)
         {
