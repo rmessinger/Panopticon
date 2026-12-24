@@ -1,3 +1,10 @@
 namespace Panopticon.IO;
 
-public sealed record WarBuilderArchiveResult(string ArchivePath, bool Supported, string? Error);
+public enum WarBuilderArchiveStatus
+{
+    Readable,
+    Unsupported,
+    Failed,
+}
+
+public sealed record WarBuilderArchiveResult(string ArchivePath, WarBuilderArchiveStatus Status, string Reason);

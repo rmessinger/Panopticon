@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
@@ -6,34 +8,109 @@ namespace Panopticon.Tests.Data.WarBuilder;
 
 internal static class SyntheticWarBuilderBigBuilder
 {
+    internal sealed record Entry(
+        string Path,
+        byte[] Content,
+        string? Extension = null,
+        byte[]? Compressed = null,
+        uint? DeclaredLength = null,
+        ulong FirstReserved = 0,
+        uint SecondReserved = 0,
+        uint? OffsetOverride = null,
+        uint? CompressedLengthOverride = null);
+
+    internal sealed record BuildResult(byte[] Bytes, int FirstOffsetField, int FirstPayloadOffset, int FirstCompressedLengthField);
+
+    internal sealed class TempDirectory : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            "panopticon-war-builder-" + Guid.NewGuid().ToString("N"));
+
+        public TempDirectory()
+        {
+            Directory.CreateDirectory(Path);
+        }
+
+        public void Dispose()
+        {
+            if (Directory.Exists(Path))
+            {
+                Directory.Delete(Path, recursive: true);
+            }
+        }
+    }
+
     public static string Build(string path, string entryName, byte[] content)
     {
-        using var compressed = new MemoryStream();
-        using (var z = new ZLibStream(compressed, CompressionLevel.Optimal, true)) z.Write(content);
-        var data = compressed.ToArray();
-        using var output = new MemoryStream();
-        using var writer = new BinaryWriter(output, Encoding.Unicode, true);
-        WriteString(writer, "WAR-BUILDER");
-        writer.Write(1u);
-        var indexStart = output.Position;
-        WriteString(writer, entryName);
-        writer.Write(0UL);
-        var offsetPos = output.Position;
-        writer.Write(0u);
-        writer.Write((uint)content.Length);
-        writer.Write(0u);
-        writer.Write(0u);
-        WriteString(writer, Path.GetExtension(entryName));
-        var payloadOffset = checked((uint)output.Position);
-        var endOfIndex = output.Position;
-        output.Position = offsetPos;
-        writer.Write(payloadOffset);
-        output.Position = endOfIndex;
-        writer.Write((uint)data.Length);
-        writer.Write(data);
+        var fixture = BuildBytes(new Entry(entryName, content));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllBytes(path, output.ToArray());
+        File.WriteAllBytes(path, fixture.Bytes);
         return path;
+    }
+
+    public static BuildResult BuildBytes(
+        params Entry[] entries)
+    {
+        return BuildBytes(entries, "WAR-BUILDER", 11, 1);
+    }
+
+    public static BuildResult BuildBytes(
+        Entry[] entries,
+        string magic,
+        uint headerLength,
+        byte marker)
+    {
+        using var output = new MemoryStream();
+        using var writer = new BinaryWriter(output, Encoding.Unicode, leaveOpen: true);
+        writer.Write(headerLength);
+        writer.Write(marker);
+        writer.Write(Encoding.Unicode.GetBytes(magic));
+        writer.Write((uint)entries.Length);
+        var rows = new List<(Entry Entry, int OffsetField, byte[] Compressed)>();
+        foreach (var entry in entries)
+        {
+            WriteString(writer, entry.Path);
+            writer.Write(entry.FirstReserved);
+            var offsetField = checked((int)output.Position);
+            writer.Write(0u);
+            writer.Write(entry.DeclaredLength ?? (uint)entry.Content.Length);
+            writer.Write(entry.SecondReserved);
+            writer.Write(0u);
+            WriteString(writer, entry.Extension ?? Path.GetExtension(entry.Path));
+            rows.Add((entry, offsetField, entry.Compressed ?? Compress(entry.Content)));
+        }
+
+        var firstPayloadOffset = checked((int)output.Position);
+        var firstCompressedLengthField = firstPayloadOffset;
+        foreach (var row in rows)
+        {
+            var payloadOffset = checked((uint)output.Position);
+            var compressed = row.Compressed;
+            output.Position = row.OffsetField;
+            writer.Write(row.Entry.OffsetOverride ?? payloadOffset);
+            output.Position = output.Length;
+            writer.Write(row.Entry.CompressedLengthOverride ?? (uint)compressed.Length);
+            writer.Write(compressed);
+        }
+
+        var bytes = output.ToArray();
+        return new BuildResult(
+            bytes,
+            rows.Count == 0 ? -1 : rows[0].OffsetField,
+            firstPayloadOffset,
+            firstCompressedLengthField);
+    }
+
+    public static byte[] Compress(byte[] content)
+    {
+        using var compressed = new MemoryStream();
+        using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zlib.Write(content);
+        }
+
+        return compressed.ToArray();
     }
 
     private static void WriteString(BinaryWriter writer, string value)

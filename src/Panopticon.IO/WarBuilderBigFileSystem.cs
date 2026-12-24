@@ -3,85 +3,106 @@ namespace Panopticon.IO;
 public sealed class WarBuilderBigFileSystem : FileSystem
 {
     private readonly Dictionary<string, FileSystemEntry> _files = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, HashSet<string>> _directories = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<WarBuilderArchiveResult> _archiveResults = [];
+
     public IReadOnlyList<WarBuilderArchiveResult> ArchiveResults => _archiveResults;
 
     public WarBuilderBigFileSystem(string installRoot)
     {
-        var bigs = Directory.EnumerateDirectories(installRoot, "*", SearchOption.TopDirectoryOnly)
-            .Where(p => Path.GetFileName(p).Equals("BIGS", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
-        if (bigs == null) return;
-        foreach (var path in Directory.EnumerateFiles(bigs, "*", SearchOption.AllDirectories)
-                     .Where(p => Path.GetExtension(p).Equals(".big", StringComparison.OrdinalIgnoreCase))
-                     .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+        var bigsDirectories = Directory.EnumerateDirectories(installRoot, "*", SearchOption.TopDirectoryOnly)
+            .Where(path => Path.GetFileName(path).Equals("BIGS", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(path => path, StringComparer.Ordinal)
+            .ToArray();
+        if (bigsDirectories.Length > 1)
         {
-            try
-            {
-                var archive = new WarBuilderArchive(path);
-                if (!archive.IsSupported)
-                {
-                    _archiveResults.Add(new(path, false, archive.Error));
-                    continue;
-                }
+            throw new InvalidDataException(
+                $"Install root '{installRoot}' contains duplicate case-insensitive top-level BIGS directories.");
+        }
 
-                var collisions = new List<string>();
-                foreach (var entry in archive.Entries)
-                {
-                    var key = entry.FullName.Replace('\\', '/');
-                    if (_files.ContainsKey(key))
-                    {
-                        collisions.Add(key);
-                        continue;
-                    }
+        if (bigsDirectories.Length == 0)
+        {
+            return;
+        }
 
-                    AddDirectories(key);
-                    _files.Add(key, new FileSystemEntry(this, key, entry.Length, () => archive.Open(entry)));
-                }
-
-                _archiveResults.Add(new(path, true, collisions.Count == 0 ? null :
-                    $"Cross-archive path collision(s), earlier sorted archive wins: {string.Join(", ", collisions)}"));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _archiveResults.Add(new(path, false, ex.Message));
-            }
-
+        var archivePaths = Directory.EnumerateFiles(bigsDirectories[0], "*", SearchOption.AllDirectories)
+            .Where(path => Path.GetExtension(path).Equals(".big", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(path => path, StringComparer.Ordinal)
+            .ToArray();
+        foreach (var archivePath in archivePaths)
+        {
+            AddArchive(archivePath);
         }
     }
 
-    private void AddDirectories(string path)
+    private void AddArchive(string archivePath)
     {
-        var parts = path.Split('/');
-        for (var i = 0; i < parts.Length - 1; i++)
+        var archive = new WarBuilderArchive(archivePath);
+        if (archive.Result.Status != WarBuilderArchiveStatus.Readable)
         {
-            var dir = string.Join('/', parts.Take(i + 1));
-            var parent = i == 0 ? "" : string.Join('/', parts.Take(i));
-            if (!_directories.TryGetValue(parent, out var children)) _directories[parent] = children = new(StringComparer.OrdinalIgnoreCase);
-            children.Add(parts[i]);
-            _directories.TryAdd(dir, new(StringComparer.OrdinalIgnoreCase));
+            _archiveResults.Add(archive.Result);
+            return;
         }
 
-        var parentPath = parts.Length == 1 ? "" : string.Join('/', parts[..^1]);
-        if (!_directories.TryGetValue(parentPath, out var files)) _directories[parentPath] = files = new(StringComparer.OrdinalIgnoreCase);
-        files.Add(parts[^1]);
+        var collisions = new List<string>();
+        foreach (var entry in archive.Entries)
+        {
+            var key = entry.FullName.Replace('\\', '/');
+            if (_files.ContainsKey(key))
+            {
+                collisions.Add(key);
+                continue;
+            }
+
+            _files.Add(key, new FileSystemEntry(this, key, entry.Length, () => archive.Open(entry)));
+        }
+
+        var reason = collisions.Count == 0
+            ? archive.Result.Reason
+            : $"Cross-archive path collision(s), earlier sorted archive wins: {string.Join(", ", collisions)}";
+        _archiveResults.Add(archive.Result with { Reason = reason });
     }
 
-    public override FileSystemEntry? GetFile(string filePath) =>
-        _files.GetValueOrDefault(NormalizeFilePath(filePath).Replace(Path.DirectorySeparatorChar, '/').Trim('/'));
-
-    public override IEnumerable<FileSystemEntry> GetFilesInDirectory(string directoryPath, string searchPattern = "*", SearchOption searchOption = SearchOption.TopDirectoryOnly)
+    public override FileSystemEntry? GetFile(string filePath)
     {
-        var directory = NormalizeFilePath(directoryPath).Replace(Path.DirectorySeparatorChar, '/').Trim('/');
+        var normalizedPath = NormalizeFilePath(filePath)
+            .Replace(Path.DirectorySeparatorChar, '/')
+            .Trim('/');
+        return _files.GetValueOrDefault(normalizedPath);
+    }
+
+    public override IEnumerable<FileSystemEntry> GetFilesInDirectory(
+        string directoryPath,
+        string searchPattern = "*",
+        SearchOption searchOption = SearchOption.TopDirectoryOnly)
+    {
+        var directory = NormalizeFilePath(directoryPath)
+            .Replace(Path.DirectorySeparatorChar, '/')
+            .Trim('/');
         var search = new SearchPattern(searchPattern);
-        return _files.Values.Where(e =>
+        return _files.Values
+            .Where(entry => IsInRequestedDirectory(entry.FilePath, directory, searchOption))
+            .Where(entry => search.Match(Path.GetFileName(entry.FilePath)))
+            .OrderBy(entry => entry.FilePath, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.FilePath, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private static bool IsInRequestedDirectory(string path, string directory, SearchOption searchOption)
+    {
+        var parent = Path.GetDirectoryName(path)?.Replace('\\', '/') ?? "";
+        if (directory.Length == 0)
         {
-            var path = e.FilePath;
-            var parent = Path.GetDirectoryName(path)?.Replace('\\', '/') ?? "";
-            var under = directory.Length == 0 || parent.Equals(directory, StringComparison.OrdinalIgnoreCase) ||
-                        (searchOption == SearchOption.AllDirectories && parent.StartsWith(directory + "/", StringComparison.OrdinalIgnoreCase));
-            return under && search.Match(Path.GetFileName(path));
-        }).OrderBy(e => e.FilePath, StringComparer.OrdinalIgnoreCase).ToArray();
+            return searchOption == SearchOption.AllDirectories || parent.Length == 0;
+        }
+
+        if (parent.Equals(directory, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return searchOption == SearchOption.AllDirectories &&
+               parent.StartsWith(directory + "/", StringComparison.OrdinalIgnoreCase);
     }
 }
