@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Xml.Linq;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.Gltf;
@@ -19,11 +20,17 @@ namespace Panopticon.Tests.Content.Importing.Ron;
 /// <see cref="IModelImporter"/> (ExternalFormatFactory, format <c>RON_BH3</c>), and assigned
 /// exactly one classified outcome with path and reason. Bound proof tests resolve the three
 /// documented proof units through the unit catalog and call <c>ImportUnit</c>, asserting the
-/// actual texture binding, the XML scale on the root bone, and the measured bone, vertex, and
-/// triangle counts. Exact counts are measured values of the documented corpus version
-/// 00.2024.06.2000 and are asserted only when the install reports that version; the
-/// classification invariants (one outcome per file, reasons for Unsupported and Failed, nothing
-/// unclassified or ignored) hold on any install. No assertion requires every file to import.
+/// actual texture binding, the calibrated scale semantics (the XML scale times the empirical
+/// <see cref="RonModelImporter.RonToEngineScale"/> on the root bone's bind scale and bind
+/// translation, one common factor so the XML ratios between units are preserved), the
+/// <c>(u, 1 - v)</c> UV conversion against the raw reader, and the measured bone, vertex, and
+/// triangle counts. A dedicated measurement asserts the imported hoplite bind pose puts the
+/// head pivot about the calibrated 3.685690 engine units above the ground plane of the foot and
+/// toe bone origins.
+/// Exact counts are measured values of the documented corpus version 00.2024.06.2000 and are
+/// asserted only when the install reports that version; the classification invariants (one
+/// outcome per file, reasons for Unsupported and Failed, nothing unclassified or ignored) hold
+/// on any install. No assertion requires every file to import.
 /// Requires RON_PATH; no game asset is copied into the source.
 /// </summary>
 [Trait("Category", "Interactive")]
@@ -66,6 +73,24 @@ public sealed class RonBh3InstalledTests
     private const int ExpectedHopliteNonOpaqueTexels = 1079;
     private const int ExpectedHorseArcherNonOpaqueTexels = 3060;
     private const int ExpectedMediumTankNonOpaqueTexels = 3448;
+
+    // Calibration landmark (RonModelImporter.RonToEngineScale doc): the gear-independent hoplite
+    // head pivot sits about 3.685690 engine units above the ground at XML scale 1.15, the native
+    // Generals ground-to-head stature. The measured bind pose lands at 3.691583 (0.16 percent
+    // above the landmark): the test's ground proxy is the lowest foot or toe bone pivot, while
+    // the calibration measured the lowest foot surface vertex, and a bone pivot sits slightly
+    // inside the foot above the surface. Corpus-version specific; the exact comparison is gated
+    // on the documented install version.
+    private const float ExpectedHopliteHeadPivotGround = 3.685690f;
+    private const float HeadPivotGroundTolerance = 0.01f;
+
+    // Hoplite Biped bone labels carrying the calibration landmarks; names are labels only, the
+    // preorder index binds. The biped rig has no duplicate of these four.
+    private const string HopliteHeadBoneName = "Bip01 Head";
+    private const string HopliteLeftFootBoneName = "Bip01 L Foot";
+    private const string HopliteRightFootBoneName = "Bip01 R Foot";
+    private const string HopliteLeftToeBoneName = "Bip01 L Toe0";
+    private const string HopliteRightToeBoneName = "Bip01 R Toe0";
 
     // One shared catalog for the class: the install tree is indexed once, not once per test.
     private static readonly RonUnitCatalog SharedCatalog = RonInstall.CreateCatalog();
@@ -204,7 +229,7 @@ public sealed class RonBh3InstalledTests
     }
 
     [RonFact]
-    public void UnboundImportModel_ImportsHopliteUntexturedAtUnitScaleOne()
+    public void UnboundImportModel_ImportsHopliteUntexturedAtTheCalibrationFactor()
     {
         var fileSystem = RonInstall.CreateFileSystem();
         var context = new AssetImportContext(fileSystem, language: null);
@@ -219,7 +244,140 @@ public sealed class RonBh3InstalledTests
         var pbr = Assert.Single(mesh.Materials).PbrMetallicRoughness;
         Assert.NotNull(pbr);
         Assert.Null(pbr!.BaseColorTexture);
-        Assert.Equal(1.0f, model.Skeleton.Bones[0].BindScale);
+
+        // The unbound default is relative XML scale 1.0, so it imports at the calibration factor
+        // alone, on the root bone's bind scale and bind translation.
+        var rootBone = model.Skeleton.Bones[0];
+        Assert.Equal(-1, rootBone.ParentIndex);
+        var combined = RonModelImporter.DefaultUnitScale * RonModelImporter.RonToEngineScale;
+        Assert.Equal(combined, rootBone.BindScale);
+        var raw = ReadBh3(fileSystem, "art/hoplite.bh3");
+        Assert.Equal(raw.Bones[0].LocalTranslation * combined, rootBone.BindTranslation);
+        Assert.NotEqual(Vector3.Zero, rootBone.BindTranslation);
+    }
+
+    [RonFact]
+    public void BoundRootScales_KeepTheXmlScaleRatiosUnderOneCalibration()
+    {
+        // One empirical factor scales every XML scale, so the imported root bind scales keep the
+        // XML ratios between the proof units exactly.
+        var rootScales = new[] { Hoplite, HorseArcher, MediumTank }
+            .Select(proof =>
+            {
+                var fileSystem = RonInstall.CreateFileSystem();
+                var context = new AssetImportContext(fileSystem, language: null);
+                var resolve = SharedCatalog.ResolveUnit(proof.UnitKey);
+                Assert.Empty(resolve.Diagnostics.Entries);
+                Assert.NotNull(resolve.Binding);
+                var sink = new ExternalImportDiagnostics();
+                var model = CreateImporter(sink).ImportUnit(resolve.Binding!, context);
+                Assert.NotNull(model);
+                _output.WriteLine($"{proof.UnitKey} root bind scale {model!.Skeleton.Bones[0].BindScale:R}");
+                return (proof, model.Skeleton.Bones[0].BindScale);
+            })
+            .ToArray();
+
+        var hoplite = rootScales.Single(pair => pair.proof.UnitKey == Hoplite.UnitKey);
+        var horseArcher = rootScales.Single(pair => pair.proof.UnitKey == HorseArcher.UnitKey);
+        var mediumTank = rootScales.Single(pair => pair.proof.UnitKey == MediumTank.UnitKey);
+
+        // Relative XML scale 1.0 imports at the calibration factor alone.
+        Assert.Equal(RonModelImporter.RonToEngineScale, horseArcher.BindScale);
+        Assert.Equal(Hoplite.XmlScale * horseArcher.BindScale, hoplite.BindScale);
+        Assert.Equal(MediumTank.XmlScale * horseArcher.BindScale, mediumTank.BindScale);
+    }
+
+    [RonFact]
+    public void HopliteBindPose_HeadPivotGroundMatchesTheGeneralsCalibration()
+    {
+        var fileSystem = RonInstall.CreateFileSystem();
+        var context = new AssetImportContext(fileSystem, language: null);
+        var version = ReadInstallVersion(fileSystem);
+        var corpusIsDocumented = string.Equals(version, DocumentedVersion, StringComparison.Ordinal);
+        var resolve = SharedCatalog.ResolveUnit(Hoplite.UnitKey);
+        Assert.Empty(resolve.Diagnostics.Entries);
+        Assert.NotNull(resolve.Binding);
+
+        var sink = new ExternalImportDiagnostics();
+        var model = CreateImporter(sink).ImportUnit(resolve.Binding!, context);
+        Assert.NotNull(model);
+        var skeleton = model!.Skeleton;
+
+        var head = WorldOrigin(skeleton, RequireBone(skeleton, HopliteHeadBoneName));
+        var leftFoot = WorldOrigin(skeleton, RequireBone(skeleton, HopliteLeftFootBoneName));
+        var rightFoot = WorldOrigin(skeleton, RequireBone(skeleton, HopliteRightFootBoneName));
+        var leftToe = WorldOrigin(skeleton, RequireBone(skeleton, HopliteLeftToeBoneName));
+        var rightToe = WorldOrigin(skeleton, RequireBone(skeleton, HopliteRightToeBoneName));
+
+        // Gear-independent bone-origin landmarks: the head pivot against the ground plane of the
+        // lowest foot and toe pivots; the ankle-height foot pivots are printed for reference.
+        _output.WriteLine($"Install version: {version ?? "<missing>"}; documented corpus: {corpusIsDocumented}");
+        _output.WriteLine(
+            $"Hoplite bind-pose world origins (Z up): head {head.Z:R}, L foot {leftFoot.Z:R}, R foot {rightFoot.Z:R}, L toe {leftToe.Z:R}, R toe {rightToe.Z:R}");
+        var ground = MathF.Min(MathF.Min(leftFoot.Z, rightFoot.Z), MathF.Min(leftToe.Z, rightToe.Z));
+        var headPivotGround = head.Z - ground;
+        _output.WriteLine(
+            $"Head pivot above ground: {headPivotGround:R} engine units (calibrated landmark {ExpectedHopliteHeadPivotGround:R})");
+
+        if (!corpusIsDocumented)
+        {
+            // The numeric landmark is a measured value of the documented corpus. On a different
+            // install version only the geometry is checked: the rig stands, the head pivot above
+            // the ground plane.
+            _output.WriteLine(
+                "Install version differs from the documented corpus; the calibrated landmark value is not asserted.");
+            Assert.True(float.IsFinite(headPivotGround), $"Head pivot ground height {headPivotGround:R} is not finite.");
+            Assert.True(head.Z > ground, $"Head pivot {head.Z:R} is not above the ground plane {ground:R}.");
+            return;
+        }
+
+        // The calibrated factor must land the hoplite head pivot at the native Generals
+        // ground-to-head stature. The remaining difference to the measured bind pose is the
+        // ground proxy: this test reads the lowest foot or toe bone pivot, while the calibration
+        // measured the lowest foot surface vertex, and the pivot sits slightly above the surface.
+        Assert.True(
+            MathF.Abs(headPivotGround - ExpectedHopliteHeadPivotGround) <= HeadPivotGroundTolerance,
+            $"Head pivot ground height {headPivotGround:R} is not within {HeadPivotGroundTolerance:R} of the calibrated {ExpectedHopliteHeadPivotGround:R}.");
+    }
+
+    private static int RequireBone(ImportedSkeleton skeleton, string name)
+    {
+        var index = skeleton.Bones
+            .Select((candidate, position) => (candidate, position))
+            .Where(pair => string.Equals(pair.candidate.Name, name, StringComparison.Ordinal))
+            .Select(pair => (int?)pair.position)
+            .FirstOrDefault();
+        Assert.True(
+            index.HasValue,
+            $"The imported hoplite skeleton carries no bone named '{name}': {string.Join(", ", skeleton.Bones.Select(candidate => candidate.Name))}.");
+        return index!.Value;
+    }
+
+    /// <summary>
+    /// World-space bind origin of one bone under the engine's row-vector composition: child
+    /// local bind matrix times the parent chain, preorder guarantees the chain can be walked
+    /// parent-first.
+    /// </summary>
+    private static Vector3 WorldOrigin(ImportedSkeleton skeleton, int boneIndex)
+    {
+        var world = skeleton.Bones[boneIndex].BindLocalMatrix;
+        for (var parent = skeleton.Bones[boneIndex].ParentIndex; parent >= 0; parent = skeleton.Bones[parent].ParentIndex)
+        {
+            world = Matrix4x4.Multiply(world, skeleton.Bones[parent].BindLocalMatrix);
+        }
+
+        return world.Translation;
+    }
+
+    private static Bh3File ReadBh3(FileSystem fileSystem, string normalizedPath)
+    {
+        var entry = fileSystem.GetFile(normalizedPath);
+        Assert.NotNull(entry);
+        using var stream = entry!.Open();
+        using var buffered = new MemoryStream();
+        stream.CopyTo(buffered);
+        buffered.Position = 0;
+        return Bh3File.Read(buffered, normalizedPath);
     }
 
     private void AssertBoundProofUnit(ProofUnit proof)
@@ -240,7 +398,7 @@ public sealed class RonBh3InstalledTests
             Assert.Equal(proof.ResolvedModelPath, binding.ResolvedModelPath);
             Assert.Equal(proof.TexturePath, binding.TexturePath);
             Assert.Equal(proof.ResolvedTexturePath, binding.ResolvedTexturePath);
-            Assert.Equal(proof.Scale, binding.Scale);
+            Assert.Equal(proof.XmlScale, binding.Scale);
         }
 
         var sink = new ExternalImportDiagnostics();
@@ -294,9 +452,19 @@ public sealed class RonBh3InstalledTests
         var rootBone = skeleton.Bones[0];
         Assert.Equal(-1, rootBone.ParentIndex);
 
-        // The XML scale lands on the root bone's bind transform alone.
-        Assert.Equal(binding.Scale, rootBone.BindScale);
+        // The calibrated scale semantics: the XML scale times the empirical RonToEngineScale
+        // factor on the root bone alone, on both its bind scale and its bind translation. One
+        // common factor, so the XML ratios between units survive.
+        var combined = binding.Scale * RonModelImporter.RonToEngineScale;
+        Assert.Equal(combined, rootBone.BindScale);
         Assert.All(skeleton.Bones.Skip(1), bone => Assert.Equal(1.0f, bone.BindScale));
+
+        // The installed root translation is nonzero and carries the same combined factor as the
+        // root bind scale, measured against the raw reader.
+        var raw = ReadBh3(fileSystem, binding.ResolvedModelPath ?? binding.ModelPath);
+        var rawRootTranslation = raw.Bones[0].LocalTranslation;
+        Assert.NotEqual(Vector3.Zero, rawRootTranslation);
+        Assert.Equal(rawRootTranslation * combined, rootBone.BindTranslation);
 
         if (corpusIsDocumented)
         {
@@ -310,6 +478,18 @@ public sealed class RonBh3InstalledTests
         Assert.Equal(0u, part.StartIndex);
         Assert.Equal((uint)mesh.Indices.Count, part.IndexCount);
         Assert.Equal(0, part.MaterialIndex);
+
+        // Every imported texture coordinate is the raw reader's stored coordinate mapped once
+        // through the engine convention (u, 1 - v).
+        var storedCoordinates = raw.Mesh.TextureCoordinates.Span;
+        Assert.NotNull(part.TextureCoordinates0);
+        var importedCoordinates = part.TextureCoordinates0!;
+        Assert.Equal(mesh.Vertices.Count, importedCoordinates.Count);
+        for (var vertex = 0; vertex < importedCoordinates.Count; vertex++)
+        {
+            Assert.Equal(RonModelImporter.ToEngineUv(storedCoordinates[vertex]), importedCoordinates[vertex]);
+        }
+
         Assert.All(mesh.Vertices, vertex =>
         {
             Assert.Equal(1.0f, vertex.BoneWeight0);
@@ -439,7 +619,7 @@ public sealed class RonBh3InstalledTests
         string ResolvedModelPath,
         string TexturePath,
         string ResolvedTexturePath,
-        float Scale,
+        float XmlScale,
         int Bones,
         int Vertices,
         int Triangles,

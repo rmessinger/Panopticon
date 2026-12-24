@@ -14,12 +14,14 @@ namespace Panopticon.Content.Importing.Ron;
 /// <summary>
 /// Rise of Nations BH3 model importer (format <see cref="FormatId"/>). One BH3 file maps to one
 /// skinned mesh on the file's own bone hierarchy: stored bone-local vertex positions, normals,
-/// and texture coordinates are unchanged; every vertex carries one rigid bone weight of 1.0 from
-/// its bone's vertex range; inverse bind matrices are identity, following the W3D precedent for
-/// formats without a stored inverse bind. Bound units bind the normalized XML texture path as a
-/// virtual path after <see cref="RonTextureInspector"/> validation (the file system resolves
-/// casing at materialization, section 4.3 of the deep dive) and apply the XML scale on the root
-/// bone's bind matrix only; the unbound default imports the raw BH3 at scale 1.0 untextured.
+/// and raw texture coordinates are converted once to the engine convention; every vertex
+/// carries one rigid bone weight of 1.0 from its bone's vertex range; inverse bind matrices are
+/// identity, following the W3D precedent for formats without a stored inverse bind. Bound units
+/// bind the normalized XML texture path as a virtual path after <see cref="RonTextureInspector"/>
+/// validation (the file system resolves casing at materialization, section 4.3 of the deep dive)
+/// and apply the XML scale times the <see cref="RonToEngineScale"/> calibration on the root
+/// bone's bind scale and bind translation; the unbound default imports at the calibration factor
+/// (relative XML scale 1.0) untextured.
 /// Layout, transform constants, and the outcome taxonomy follow
 /// docs/roadmap/deep-dives/c14-rise-of-nations-models.md sections 2.4, 2.6, 3, and 7. No
 /// animation and no team colour: C14b imports neither.
@@ -57,8 +59,19 @@ internal sealed class RonModelImporter : IModelImporter
     /// <summary>Provisional alpha policy: stored alpha is kept in the texture but never rendered.</summary>
     public const ImportedAlphaMode RonProvisionalAlphaMode = ImportedAlphaMode.Opaque;
 
-    /// <summary>Scale for imports without an XML binding.</summary>
+    /// <summary>Scale for imports without an XML binding; the relative XML factor is 1.0.</summary>
     public const float DefaultUnitScale = 1.0f;
+
+    /// <summary>
+    /// Empirical RoN-source to engine-unit calibration, provisional. Measured on gear-independent
+    /// bone origins: the raw XML-scaled hoplite head pivot minus foot sole (35.643748 source
+    /// units at XML scale 1.15) against the native Generals AIRNGR_SKN/AIRNGR_SKL ground-to-head
+    /// landmark (3.685690 engine units, W3dLengths 0.3048, weapon and FX excluded) gives
+    /// 3.685690 / 35.643748 = 0.103404. One landmark pair; crown-height pairs land within about
+    /// 4.3 percent of it, so this is a calibrated multiplier matched to Generals stature, not a
+    /// proven metre conversion. C14c must reuse it on root translations and keys.
+    /// </summary>
+    public const float RonToEngineScale = 0.103404f;
 
     /// <summary>Bind quaternions below this squared length are degenerate, not rotations.</summary>
     public const float MinimumQuaternionLengthSquared = 1e-12f;
@@ -82,8 +95,9 @@ internal sealed class RonModelImporter : IModelImporter
     }
 
     /// <summary>
-    /// Imports one raw BH3 file by normalized path: unbound, so scale 1.0 and no texture. Returns
-    /// null for an invalid key or a missing file; classified read failures throw.
+    /// Imports one raw BH3 file by normalized path: unbound, so the relative XML scale is 1.0 and
+    /// the model imports at the <see cref="RonToEngineScale"/> calibration factor, untextured.
+    /// Returns null for an invalid key or a missing file; classified read failures throw.
     /// </summary>
     public ImportedModel? ImportModel(string name, AssetImportContext context)
     {
@@ -109,8 +123,9 @@ internal sealed class RonModelImporter : IModelImporter
 
     /// <summary>
     /// Imports one resolved UNIT binding: the model path, the XML texture path (never a stem
-    /// inferred from the model), and the XML scale on the root bind matrix. A missing model adds
-    /// an <see cref="AssetMissingReason"/> diagnostic and returns null; a missing texture adds
+    /// inferred from the model), and the XML scale times <see cref="RonToEngineScale"/> on the
+    /// root bind scale and root bind translation. A missing model adds an
+    /// <see cref="AssetMissingReason"/> diagnostic and returns null; a missing texture adds
     /// <see cref="TextureMissingReason"/> and imports untextured.
     /// </summary>
     public ImportedModel? ImportUnit(RonUnitBinding binding, AssetImportContext context)
@@ -149,6 +164,10 @@ internal sealed class RonModelImporter : IModelImporter
                 $"Rise of Nations unit scale {unitScale} for '{unitKey ?? modelPath}' is not a finite positive number ({UnitScaleInvalidReason}).");
         }
 
+        // One combined factor at the importer entry: the relative XML scale times the empirical
+        // RoN calibration. Every scaled quantity below uses this product exactly once.
+        var bindScale = unitScale * RonToEngineScale;
+
         var entry = context.FileSystem.GetFile(modelPath);
         if (entry is null)
         {
@@ -170,7 +189,7 @@ internal sealed class RonModelImporter : IModelImporter
 
         var textureBinding = BuildTextureBinding(texturePath, unitKey, context);
         var skeletonName = unitKey ?? Path.GetFileNameWithoutExtension(modelPath);
-        var skeleton = new ImportedSkeleton(skeletonName, BuildBones(file, unitScale));
+        var skeleton = new ImportedSkeleton(skeletonName, BuildBones(file, bindScale));
         var mesh = BuildMesh(modelPath, file, textureBinding);
         var subObject = new ImportedSubObject(
             unitKey ?? modelPath,
@@ -242,11 +261,15 @@ internal sealed class RonModelImporter : IModelImporter
     /// <summary>
     /// Bones in preorder (parents before children). Duplicate names stay labels only: the
     /// preorder index binds everything, and repeated display names get an index suffix. The root
-    /// bone alone carries the unit scale; the axis pitch constant is zero, so the stored root
-    /// pose passes through in the source Z-up orientation. Bind rotations are validated in
+    /// bone alone carries the combined XML times calibration factor, on both its bind scale and
+    /// its bind translation: the S*R*T composition scales vertices and child chains but adds the
+    /// root translation unscaled, so the raw root translation is pre-multiplied to keep the
+    /// origin at the same factor. Child local translations stay raw and inherit the factor once
+    /// through the hierarchy. The axis pitch constant is zero, so the stored root pose passes
+    /// through in the source Z-up orientation. Bind rotations are validated in
     /// <see cref="ValidateBones"/> before this runs.
     /// </summary>
-    private static List<ImportedBone> BuildBones(Bh3File file, float unitScale)
+    private static List<ImportedBone> BuildBones(Bh3File file, float bindScale)
     {
         var bones = new List<ImportedBone>(file.Bones.Count);
         var usedNames = new HashSet<string>(StringComparer.Ordinal);
@@ -254,16 +277,16 @@ internal sealed class RonModelImporter : IModelImporter
         {
             var rotation = InvertBindQuaternions ? Quaternion.Inverse(bone.LocalRotation) : bone.LocalRotation;
             var translation = bone.LocalTranslation;
-            var bindScale = 1.0f;
+            var scale = 1.0f;
             if (bone.ParentIndex < 0)
             {
                 var pitch = Quaternion.CreateFromAxisAngle(Vector3.UnitX, RootAxisPitchRadians);
                 rotation = pitch * rotation;
-                translation = Vector3.Transform(translation, pitch);
-                bindScale = unitScale;
+                scale = bindScale;
+                translation = Vector3.Transform(translation, pitch) * scale;
             }
 
-            bones.Add(new ImportedBone(DisplayName(bone, usedNames), bone.ParentIndex, translation, rotation, bindScale));
+            bones.Add(new ImportedBone(DisplayName(bone, usedNames), bone.ParentIndex, translation, rotation, scale));
         }
 
         return bones;
@@ -334,7 +357,7 @@ internal sealed class RonModelImporter : IModelImporter
         var sphere = new BoundingSphere(center, Vector3.Distance(center, box.Max));
 
         var part = new ImportedMeshPart(
-            source.TextureCoordinates.ToArray(),
+            ConvertTextureCoordinates(source.TextureCoordinates),
             textureCoordinates1: null,
             startIndex: 0,
             indexCount: (uint)indices.Length,
@@ -352,6 +375,30 @@ internal sealed class RonModelImporter : IModelImporter
             isSkinned: true,
             materials: [BuildMaterial(textureBinding)],
             meshParts: [part]);
+    }
+
+    /// <summary>
+    /// Stored BH3 uv to the engine convention: <c>(u, 1 - v)</c>. The BH3 reference tool note
+    /// writes v as <c>1.0 - v to match 3ds Max</c>, the TGA decoder emits top-down rows, and the
+    /// PBR shaders flip v once per sample (<c>PbrMetallicRoughness.frag</c> <c>SelectUV</c>), so
+    /// the imported value must carry the single complement, exactly as the SHOGUN 2 importer's
+    /// <c>ToEngineUv</c> does; without it every texture samples upside down. Applied once here;
+    /// the reader's raw array is unchanged.
+    /// </summary>
+    internal static Vector2 ToEngineUv(Vector2 stored)
+    {
+        return new Vector2(stored.X, 1.0f - stored.Y);
+    }
+
+    private static Vector2[] ConvertTextureCoordinates(ReadOnlyMemory<Vector2> stored)
+    {
+        var converted = new Vector2[stored.Length];
+        for (var i = 0; i < converted.Length; i++)
+        {
+            converted[i] = ToEngineUv(stored.Span[i]);
+        }
+
+        return converted;
     }
 
     /// <summary>

@@ -20,18 +20,27 @@ namespace Panopticon.Tests.Content.Importing.Ron;
 /// Install-free importer tests for the Rise of Nations BH3 model importer over wholly synthetic
 /// in-memory fixtures (synthetic BH3 bytes plus synthetic TGA textures; no game file). Expected
 /// values are hand-written literals composed independently of the builder and the reader.
-/// Coverage: factory id and ImportModel contract; literal geometry, normals, UVs, rigid weights,
-/// bone order with duplicate names, reversed winding, and identity inverse binds; XML scale as a
-/// root-bind transform with unchanged vertex bits and hierarchy-space bounds scaling; texture
-/// binding as the normalized virtual XML path with the default decoder preserving alpha and the
-/// provisional opaque policy; classified malformed, multipart, unknown-chunk, missing-texture,
-/// and top-left-origin outcomes; zero quaternion and invalid scale rejection.
+/// Coverage: factory id and ImportModel contract; literal geometry, normals, raw-to-engine UVs
+/// (u, 1 - v), rigid weights, bone order with duplicate names, reversed winding, and identity
+/// inverse binds; the XML scale times the empirical RoN calibration as a root-bind scale and
+/// root-bind translation product, with unchanged vertex and child bits, bind-pose world
+/// positions equal to the original source world positions times the product, hierarchy-space
+/// bounds scaling, and the root animation offset composition the C14c keys must satisfy;
+/// texture binding as the normalized virtual XML path with the default decoder preserving alpha
+/// and the provisional opaque policy; classified malformed, multipart, unknown-chunk,
+/// missing-texture, and top-left-origin outcomes; zero quaternion and invalid scale rejection.
 /// </summary>
 public sealed class RonModelImporterTests
 {
     private const string ModelPath = "art/synthetic_model.bh3";
     private const string TexturePath = "art/unit_base.tga";
     private const string UnitKey = "SYNTH-UNIT";
+
+    // Independent literal of the measured RoN-to-engine landmark ratio: raw XML-scaled hoplite
+    // ground-to-head pivot distance 35.643748 source units (XML scale 1.15) against the native
+    // Generals AIRNGR_SKN/AIRNGR_SKL landmark 3.685690 engine units. Pinned to the importer
+    // constant in the golden test so the two literals cannot drift.
+    private const float Calibration = 0.103404f;
 
     // Stored triangle winding is reversed on import; both arrays below are
     // independent literals, and the reversed one is not derived from the stored one.
@@ -65,6 +74,19 @@ public sealed class RonModelImporterTests
         new(0.5f, 0.25f),
         new(1f, 1f),
         new(0.125f, 0.875f),
+        new(0.75f, 0.5f),
+    };
+
+    // Expected imported UVs: both arrays are hand-written literals, the second not derived from
+    // the first. The importer maps stored v once to 1 - v (u unchanged): v 0.25 imports as 0.75,
+    // v 0.875 imports as 0.125, and the self-symmetric v 0.5 pair stays 0.5.
+    private static readonly Vector2[] ImportedUvLiterals =
+    {
+        new(0f, 1f),
+        new(1f, 1f),
+        new(0.5f, 0.75f),
+        new(1f, 0f),
+        new(0.125f, 0.125f),
         new(0.75f, 0.5f),
     };
 
@@ -161,8 +183,9 @@ public sealed class RonModelImporterTests
         Assert.False(mesh.Hidden);
         Assert.False(mesh.CameraOriented);
 
-        // Stored vertex data passes through unchanged: positions, normals, and UVs are the
-        // hand-written literals, and the triangle winding is the independently reversed literal.
+        // Stored vertex data passes through unchanged: positions and normals are the hand-written
+        // literals, triangle winding is the independently reversed literal, and each stored UV
+        // imports exactly once as (u, 1 - v).
         Assert.Equal(6, mesh.Vertices.Count);
         Assert.Equal(12, mesh.Indices.Count);
         Assert.Equal(ReversedIndices, mesh.Indices);
@@ -172,7 +195,13 @@ public sealed class RonModelImporterTests
         }
 
         var part = Assert.Single(mesh.MeshParts);
-        Assert.Equal(Uvs, part.TextureCoordinates0);
+        Assert.Equal(ImportedUvLiterals, part.TextureCoordinates0);
+        Assert.Equal(Uvs.Length, part.TextureCoordinates0!.Count);
+        for (var i = 0; i < Uvs.Length; i++)
+        {
+            Assert.Equal(Uvs[i].X, part.TextureCoordinates0[i].X);
+        }
+
         Assert.Null(part.TextureCoordinates1);
         Assert.Equal(0u, part.StartIndex);
         Assert.Equal(12u, part.IndexCount);
@@ -180,28 +209,34 @@ public sealed class RonModelImporterTests
         Assert.Equal(0, part.MaterialIndex);
 
         // Bones stay in preorder with parent indices from the fixture; the repeated "arm" label
-        // is a display label only and gets the preorder index suffix.
+        // is a display label only and gets the preorder index suffix. Inverse binds are identity
+        // for every bone.
         Assert.Equal(4, model.Skeleton.Bones.Count);
         for (var i = 0; i < BoneDisplayNames.Length; i++)
         {
             Assert.Equal(BoneDisplayNames[i], model.Skeleton.Bones[i].Name);
             Assert.Equal(BoneParentIndices[i], model.Skeleton.Bones[i].ParentIndex);
             Assert.Equal(Matrix4x4.Identity, model.Skeleton.Bones[i].InverseBindMatrix);
-            Assert.Equal(1f, model.Skeleton.Bones[i].BindScale);
         }
 
-        // Scale 1.0 (unbound default). Z-up is preserved: the root bind carries the stored
-        // translation (2, -3, 4) and the inverse convention on the stored quaternion verbatim,
-        // with no axis rotation; these expectations are independent literals, not derived from
-        // RootAxisPitchRadians.
+        // Unbound default: relative XML scale 1.0 times the RoN calibration. Z-up is preserved:
+        // the root bind carries the calibrated translation (2, -3, 4) * Calibration and the
+        // inverse convention on the stored quaternion verbatim, with no axis rotation; these
+        // expectations are independent literals, not derived from RootAxisPitchRadians. Children
+        // keep their raw stored translations and unscaled binds.
+        Assert.Equal(Calibration, RonModelImporter.RonToEngineScale);
         Assert.Equal(0f, RonModelImporter.RootAxisPitchRadians);
+        Assert.Equal(Calibration, model.Skeleton.Bones[0].BindScale);
+        Assert.Equal(RootTranslation * Calibration, model.Skeleton.Bones[0].BindTranslation);
         Assert.Equal(new Quaternion(0f, 0f, 0f, 1f), model.Skeleton.Bones[0].BindRotation);
-        Assert.Equal(new Vector3(2f, -3f, 4f), model.Skeleton.Bones[0].BindTranslation);
         Assert.Equal(new Quaternion(-0.5f, -0.5f, -0.5f, 0.5f), model.Skeleton.Bones[1].BindRotation);
-        Assert.Equal(new Vector3(5f, 6f, -7f), model.Skeleton.Bones[1].BindTranslation);
+        Assert.Equal(ArmTranslation, model.Skeleton.Bones[1].BindTranslation);
+        Assert.Equal(1f, model.Skeleton.Bones[1].BindScale);
         Assert.Equal(new Quaternion(0f, 0f, 0f, 1f), model.Skeleton.Bones[2].BindRotation);
-        Assert.Equal(new Vector3(-1.5f, 2.5f, -0.5f), model.Skeleton.Bones[2].BindTranslation);
-        Assert.Equal(new Vector3(8f, 0.5f, -2f), model.Skeleton.Bones[3].BindTranslation);
+        Assert.Equal(HandTranslation, model.Skeleton.Bones[2].BindTranslation);
+        Assert.Equal(1f, model.Skeleton.Bones[2].BindScale);
+        Assert.Equal(DuplicateArmTranslation, model.Skeleton.Bones[3].BindTranslation);
+        Assert.Equal(1f, model.Skeleton.Bones[3].BindScale);
 
         // Bounds are computed from the unchanged stored positions: exact literals.
         Assert.Equal(BoxMin, mesh.BoundingBox.Min);
@@ -221,11 +256,15 @@ public sealed class RonModelImporterTests
     [Fact]
     public void UnitScale_PreservesVertexBits_ScalesRootMatrixAndHierarchyBox()
     {
-        // XML scales 1, 1.15 (hoplite), 0.9 (Euro_MTank). Stored vertices keep their bits; the
-        // scale lives on the root bind only and scales the hierarchy-space bounds by the factor.
+        // XML scales 1, 1.15 (hoplite), 0.9 (Euro_MTank) stay relative factors over the RoN
+        // calibration. Stored vertices keep their bits; the product lands once on the root bind
+        // scale and root bind translation, so every bind-pose world position, origin included,
+        // equals the original source world position times the product. Children keep raw stored
+        // translations: the hierarchy applies the product exactly once, never twice.
         var scales = new[] { 1f, 1.15f, 0.9f };
         var models = new ImportedModel[scales.Length];
         var boxes = new AxisAlignedBoundingBox[scales.Length];
+        var sourceWorlds = SourceWorldMatrices();
 
         for (var run = 0; run < scales.Length; run++)
         {
@@ -260,16 +299,42 @@ public sealed class RonModelImporterTests
                 AssertVertex(mesh.Vertices[i], Positions[i], Normals[i], (uint)BoneOfVertex[i]);
             }
 
-            // The root bind alone carries the scale. ImportedBone composes S*R*T with an
-            // unscaled translation, so the pinned factor evidence is the BindScale property and
-            // the scaled basis lengths of the local matrix, whatever translation treatment the
-            // exact-matrix path settles on.
+            // The root bind alone carries the product, on the scale and on the translation: the
+            // S*R*T composition adds the root translation unscaled, so it is pre-multiplied.
+            var product = scales[run] * Calibration;
             var root = models[run]!.Skeleton.Bones[0];
-            Assert.Equal(scales[run], root.BindScale);
-            AssertBasisLength(root.BindLocalMatrix, scales[run]);
+            Assert.Equal(product, root.BindScale);
+            Assert.Equal(RootTranslation * product, root.BindTranslation);
+            AssertBasisLength(root.BindLocalMatrix, product);
+
+            // Children keep raw data: unscaled binds and the stored translations verbatim, so
+            // nothing is scaled twice.
             for (var b = 1; b < 4; b++)
             {
                 Assert.Equal(1f, models[run]!.Skeleton.Bones[b].BindScale);
+            }
+
+            Assert.Equal(ArmTranslation, models[run]!.Skeleton.Bones[1].BindTranslation);
+            Assert.Equal(HandTranslation, models[run]!.Skeleton.Bones[2].BindTranslation);
+            Assert.Equal(DuplicateArmTranslation, models[run]!.Skeleton.Bones[3].BindTranslation);
+
+            // Full transform check, not only extents: each vertex's bind-pose world position and
+            // every bone origin equal the original source world position times the product.
+            var worlds = ImportedWorldMatrices(models[run]!.Skeleton);
+            var expectedRootMatrix = Matrix4x4.CreateScale(product)
+                * Matrix4x4.CreateFromQuaternion(new Quaternion(0f, 0f, 0f, 1f))
+                * Matrix4x4.CreateTranslation(RootTranslation * product);
+            Assert.Equal(expectedRootMatrix, worlds[0]);
+            for (var i = 0; i < Positions.Length; i++)
+            {
+                var source = Vector3.Transform(Positions[i], sourceWorlds[BoneOfVertex[i]]);
+                var actual = Vector3.Transform(mesh.Vertices[i].Position, worlds[BoneOfVertex[i]]);
+                AssertClose3(source * product, actual);
+            }
+
+            for (var b = 1; b < worlds.Length; b++)
+            {
+                AssertClose3(sourceWorlds[b].Translation * product, worlds[b].Translation);
             }
 
             // The mesh's stored-space bounds never move with the scale.
@@ -283,9 +348,28 @@ public sealed class RonModelImporterTests
             boxes[run] = HierarchySpaceBox(models[run]!, mesh);
         }
 
-        // Every hierarchy-space bound scales by the factor from the scale 1 run.
+        // Every hierarchy-space bound scales by the relative factor from the scale 1 run.
         AssertScaled(boxes[0], boxes[1], 1.15f);
         AssertScaled(boxes[0], boxes[2], 0.9f);
+
+        // Root animation offset composition regression (the NifAnimationConverter
+        // CreateTranslationOffset precedent, the contract C14c root keys must satisfy): a root
+        // key pre-multiplied by the same product as the bind composes with the calibrated root
+        // bind so the runtime offset collapses to the source-space offset, and the bind key
+        // itself yields the exact zero offset (the rest pose).
+        var hopliteRoot = models[1]!.Skeleton.Bones[0];
+        Vector3 key = new(6f, 1f, -2f);
+        var product1 = 1.15f * Calibration;
+        var offset = Vector3.Transform(key * product1 - hopliteRoot.BindTranslation, Quaternion.Inverse(hopliteRoot.BindRotation)) / hopliteRoot.BindScale;
+        var sourceOffset = Vector3.Transform(key - RootTranslation, Quaternion.Inverse(hopliteRoot.BindRotation));
+        AssertClose3(sourceOffset, offset);
+
+        var bindOffset = Vector3.Transform(RootTranslation * product1 - hopliteRoot.BindTranslation, Quaternion.Inverse(hopliteRoot.BindRotation)) / hopliteRoot.BindScale;
+        Assert.Equal(Vector3.Zero, bindOffset);
+
+        // Composing the offset through the calibrated root bind reproduces the source key at the
+        // product: scaled keys, scaled bind translation, and bind scale cancel consistently.
+        AssertClose3(key * product1, Vector3.Transform(offset, hopliteRoot.BindLocalMatrix));
     }
 
     [Fact]
@@ -651,6 +735,41 @@ public sealed class RonModelImporterTests
     private static void AssertClose(float expected, float actual)
     {
         Assert.True(MathF.Abs(expected - actual) <= 1e-4f, $"expected {expected}, actual {actual}");
+    }
+
+    private static void AssertClose3(Vector3 expected, Vector3 actual)
+    {
+        Assert.True(Vector3.Distance(expected, actual) <= 1e-3f, $"expected {expected}, actual {actual}");
+    }
+
+    /// <summary>
+    /// The original source composition from raw fixture literals: bone local S(1)*R*T with the
+    /// stored translations and the importer's stored-quaternion inverse convention (the only pose
+    /// definition available), composed local-then-parent in the row-vector convention.
+    /// </summary>
+    private static Matrix4x4[] SourceWorldMatrices()
+    {
+        var armRotation = Quaternion.Inverse(ArmRotation); // the importer's stored-quaternion inverse convention
+        var root = Matrix4x4.CreateScale(1f) * Matrix4x4.CreateFromQuaternion(IdentityRotation) * Matrix4x4.CreateTranslation(RootTranslation);
+        var arm = Matrix4x4.CreateScale(1f) * Matrix4x4.CreateFromQuaternion(armRotation) * Matrix4x4.CreateTranslation(ArmTranslation);
+        var hand = Matrix4x4.CreateScale(1f) * Matrix4x4.CreateFromQuaternion(IdentityRotation) * Matrix4x4.CreateTranslation(HandTranslation);
+        var duplicate = Matrix4x4.CreateScale(1f) * Matrix4x4.CreateFromQuaternion(IdentityRotation) * Matrix4x4.CreateTranslation(DuplicateArmTranslation);
+        var armWorld = arm * root;
+        return [root, armWorld, hand * armWorld, duplicate * root];
+    }
+
+    private static Matrix4x4[] ImportedWorldMatrices(ImportedSkeleton skeleton)
+    {
+        var bones = skeleton.Bones;
+        var worlds = new Matrix4x4[bones.Count];
+        for (var b = 0; b < bones.Count; b++)
+        {
+            worlds[b] = bones[b].ParentIndex < 0
+                ? bones[b].BindLocalMatrix
+                : bones[b].BindLocalMatrix * worlds[bones[b].ParentIndex];
+        }
+
+        return worlds;
     }
 
     private static AxisAlignedBoundingBox HierarchySpaceBox(ImportedModel model, ImportedMesh mesh)
