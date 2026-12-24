@@ -31,6 +31,7 @@ public enum BuiltInScenario
     BehavioralParity,
     Shogun2Proof,
     RonBh3Proof,
+    RonBhaProof,
 }
 
 

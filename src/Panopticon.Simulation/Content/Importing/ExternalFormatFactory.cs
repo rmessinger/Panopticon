@@ -52,6 +52,10 @@ internal static class ExternalFormatFactory
         {
             importer = new Shogun2AnimationImporter();
         }
+        else if (formatId == RonAnimationImporter.FormatId)
+        {
+            importer = new RonAnimationImporter(options.Diagnostics);
+        }
         else
         {
             importer = null;

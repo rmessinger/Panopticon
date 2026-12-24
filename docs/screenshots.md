@@ -882,6 +882,70 @@ lands under the scratch root in the temp directory.
 - The test takes about 30 seconds and writes about 45 MB; exclude it by name from routine full
   runs when that matters.
 
+## Recipe: Rise of Nations BHA proof (C14c, headless)
+
+Scenario: `RonBhaProof` (`src/Panopticon.Tools.TestHarness/RonBhaProofScenario.cs`). It imports three installed clips through the C14 importers and writes frame sequences and GIFs. Measured results and limitations: [C14 deep dive, section 2.8](roadmap/deep-dives/c14-rise-of-nations-models.md#28-c14c-proof-and-hoplite-neck-evidence).
+
+| Variable | Value | Role |
+|---|---|---|
+| `RON_PATH` | Rise of Nations install root | Required. Read-only source through `DiskFileSystem` |
+| `CNC_GENERALS_PATH` | Generals install | Rendering host only. No Generals Ranger is loaded or drawn |
+| `RON_BHA_NECK_VISUAL` | Any non-empty value | Optional. Adds the neck diagnostic (below). Unset leaves the proof output unchanged |
+
+`ffmpeg` must be on `PATH`. Without it, frames and `hashes.txt` are still written, no GIF is written, and the run exits 5.
+
+Launch, from the directory that should contain `artifacts/`:
+
+```sh
+RON_PATH="/mnt/pit2/Network Storage/Transfer/Rise of Nations" \
+CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
+  dotnet run --project src/Panopticon.Tools.TestHarness -- \
+  --headless --built-in-scenario RonBhaProof
+```
+
+Diagnostic: prefix `RON_BHA_NECK_VISUAL=1` to the same command.
+
+Output, relative to the working directory:
+
+```text
+artifacts/proofs/ron-bha-proof/ron-c14c-<yyyyMMddTHHmmssfff>/
+  frames/<clip>-NNN.png     sampled frames, 1024 x 1024
+  <clip>.gif                written only for clips that pass every check
+  hashes.txt                SHA-256 of frames and GIFs, relative paths
+  validation_guide.md       per-clip checks, camera, scale, and warm-up handling
+  neck-visual/              diagnostic only
+```
+
+Exit codes: 0 every clip captured and every GIF written; 1 setup error (`RON_PATH` unset or missing, run directory exists, unit catalog failure); 5 a clip failed a check or a GIF was not written. Neck-diagnostic failures are counted in a log line and do not change the exit code.
+
+Run directories are never reused: an existing one causes exit 1. The scenario deletes nothing inside a run directory. Each run's `validation_guide.md` states how warm-up and repeat-render images are handled. That file is authoritative for the run.
+
+Determinism: `hashes.txt` uses relative paths and contains no run-specific text. Compare two runs with:
+
+```sh
+diff <runA>/hashes.txt <runB>/hashes.txt
+```
+
+Empty output means every listed frame and GIF is byte-identical. Results for a measured pair of runs: deep dive section 2.8.
+
+GIFs: the scenario encodes each clip from `frames/<clip>-*.png` at 12 fps with ffmpeg's `palettegen` and `paletteuse` filter, inside the run directory. At 12 fps each frame lasts 83.3 ms, but GIF delays are whole centiseconds, so individual delays read 80 or 90 ms.
+
+Visibility: this recipe publishes nothing. Copy files to the shared viewer only after review, following [Sharing with the user](#sharing-with-the-user) and the [publication acceptance checklist](#publication-acceptance-checklist).
+
+### Neck diagnostic (`RON_BHA_NECK_VISUAL`)
+
+The diagnostic adds `neck-visual/` to the run directory. It holds:
+
+- bind pose and `CHAR_WALK` frames 004 to 007 on blue and white backgrounds, with a proof-camera subset;
+- a double-sided variant of the same poses (cloned import, `DoubleSided = true`). This is diagnostic only; the shipped import keeps the single-sided opaque policy;
+- side-by-side `pairs/` of the captured pixels, with no resampling;
+- `pose-evidence/` text dumps of bone transforms and deformed vertices at each capture time;
+- `metrics.txt` with coverage, enclosed-background pixels, pixel differences, and SHA-256 per file.
+
+The presentation yaw is -60 degrees about Z. The diagnostic changes no geometry, scale, texture, or alpha policy. The proof-camera bind capture is refused, not cropped, when the bind pose does not fit that camera. Warm-up and repeat images are described in `neck-visual/validation_guide.md`.
+
+Limit: the diagnostic images show dependence on pose and sidedness only. They do not establish source-geometry causality on their own.
+
 ## History
 
 Past session transcripts are stored in `~/.local/share/opencode/opencode.db` (SQLite, `part`
