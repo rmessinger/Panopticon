@@ -55,7 +55,8 @@ internal static class HarnessScenarioCatalog
             or BuiltInScenario.NavigationDeadlock
             or BuiltInScenario.BehavioralParity
             or BuiltInScenario.Shogun2Proof
-            or BuiltInScenario.RonBh3Proof;
+            or BuiltInScenario.RonBh3Proof
+            or BuiltInScenario.RonBhaProof;
         var profiles = scenario == BuiltInScenario.ScenarioCapture ? CaptureProfileLoader.EmbeddedCaptureProfileNames().ToArray()
             : scenario is BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? new[] { "vr-terrain-grazing.json", "vr-terrain-default.json" } : [];
         var input = scenario is BuiltInScenario.ScenarioCapture or BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? HarnessProfileInput.FileOrEmbedded
@@ -69,6 +70,7 @@ internal static class HarnessScenarioCatalog
         if (scenario == BuiltInScenario.TerrainZoomProof) codes[2] = "temporal texture error worsened";
         if (scenario == BuiltInScenario.Shogun2Proof) { codes[3] = "Generals Ranger model missing"; codes[5] = "missing texture, absent capture, missing animation target, or failed squad composition or determinism check"; }
         if (scenario == BuiltInScenario.RonBh3Proof) codes[5] = "untextured import, absent capture, or overwrite guard failure";
+        if (scenario == BuiltInScenario.RonBhaProof) codes[5] = "untextured import, absent capture, or coverage, motion, determinism, or GIF failure";
         var summary = scenario switch
         {
             BuiltInScenario.AlpineAssaultUSAvGLA => "Replay a USA versus GLA assault on Alpine Assault.",
@@ -89,6 +91,7 @@ internal static class HarnessScenarioCatalog
             BuiltInScenario.NavigationDeadlock => "Reproduce each navigation deadlock mechanism and record the baseline.",
             BuiltInScenario.Shogun2Proof => "Capture SHOGUN 2 static models and parts textured beside a Generals Ranger, then animate a seeded yari squad charge and horse idle through the animation tables.",
             BuiltInScenario.RonBh3Proof => "Capture installed RoN units textured in bind pose through RonUnitCatalog and RonModelImporter, plus one unscaled lineup beside a Generals Ranger.",
+            BuiltInScenario.RonBhaProof => "Capture installed RoN BHA animation clips as textured frame sequences and GIFs through RonUnitCatalog, RonModelImporter, and RonAnimationImporter.",
             _ => $"Capture and validate {id.Replace("Proof", string.Empty, StringComparison.Ordinal)} rendering features.",
         };
         return new HarnessScenarioDescriptor(id, category, summary, headlessOnly ? HarnessRunModes.Headless : HarnessRunModes.Headless | HarnessRunModes.Windowed, input, profiles, codes, index);

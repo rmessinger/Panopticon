@@ -292,6 +292,83 @@ Team colour evidence (Measured unless marked):
 
 Team colour mechanism: Unknown. C14 applies no tint. `ImportedMesh.HasHouseColor` is `false` for all RoN meshes, which is a provisional statement that no house-colour treatment is applied, not a claim that none exists.
 
+### 2.7 BHA census (C14c, Measured)
+
+A census of the full install by `BhaFile.Read` (`Panopticon.FileFormats.BigHugeGames`) enumerated 2062 `.bha` files, case-insensitive and recursive, in ordinal path order. Each file has one outcome. Anomalies: 0.
+
+| Outcome | Files | Reason |
+|---|---|---|
+| `Imported` | 2032 | None |
+| `ImportedWithDiagnostics` | 10 | `records_past_key_count`, 269 extra records |
+| `Unsupported` | 20 | `multi_root_track_tree` 17, `chunk10_root` 3 |
+| `Failed` | 0 | None |
+
+- The first-root key sum equals the longest track sum in 2062 of 2062 files (2080 of 2080 trees). Maximum delta 8.87e-7 s against a 1e-6 s criterion.
+- The 1/30 s grid (5e-4 s tolerance) holds for 67759 of 67759 first-root keys and 1410686 of 1410686 track keys. For first-root keys, the 1/20 s grid holds for 10.18% and the 1/15 s grid for 33.53%.
+- Inferred: the times are per-key durations (section 2.5). The sum and grid checks agree with that reading and do not prove it. The grid alone does not separate duration from absolute time.
+- The census does not check topology and claims no missing-target count.
+- The 20 `Unsupported` files stay unimported. Their extra roots and chunk 10 records have Unknown meaning (section 8, row 4).
+
+### 2.8 C14c proof and hoplite neck evidence
+
+Proof: two headless `RonBhaProof` runs on 2026-12-24 from the same source. Each run captured 3 of 3 clips, with 0 missing animation targets (validated on all 3 clips), 0 mismatched bones, 0 missing textures, 0 empty frames, 0 static clips, 0 repeat-render mismatches, and 0 GIF failures. Their `hashes.txt` files are identical. The alpha policy is provisional `Opaque` (section 2.6) in every capture.
+
+| Clip | Frames | Clip length (s) | Min coverage | Distinct frames | Bound targets |
+|---|---|---|---|---|---|
+| `hoplite-idle` (CHAR_IDLE1) | 58 | 4.8 | 59.03% | 57 of 58 | 116 channels, 29 bones |
+| `hoplite-walk` (CHAR_WALK) | 12 | 1.0333 | 60.30% | 12 of 12 | 116 channels, 29 bones |
+| `horsearcher-walk` (CHAR_SLOG) | 24 | 2.0 | 63.56% | 24 of 24 | 164 channels, 41 bones |
+
+Frame counts follow the proof's sampling, `clamp(round(duration * 12), 2, 240)`, which depends on the inferred duration (section 2.7).
+
+Runtime against source. An independent derivation from the pinned reference (Reference) was compared with engine dumps of the hoplite bind pose and CHAR_WALK frames 004 to 007, at the proof's sample times. The comparison ran in a probe outside the repository (`/tmp/opencode/c14/probes/c14c-neck-source/`). Values are engine units. Source units equal engine units divided by the bind root scale 0.11891460.
+
+| Set | Max bone translation diff | Max vertex diff (181 vertices) |
+|---|---|---|
+| Bind | 4.960e-7 | 7.248e-7 |
+| Walk 004 | 2.611e-6 | 2.929e-6 |
+| Walk 005 | 2.511e-6 | 2.778e-6 |
+| Walk 006 | 3.034e-6 | 3.126e-6 |
+| Walk 007 | 1.295e-6 | 1.679e-6 |
+
+The runtime's stored-times-relative-times-yaw check matches the dumped world matrices within 4.3e-7 engine units in all five sets. The largest vertex difference is 3.13e-6 engine units, or 2.6e-5 source units.
+
+This supports the existing source and reference-model limitation (sections 3 and 8, row 8). It is not evidence that the original game renders this geometry, and it says nothing about geometry the source file does not contain.
+
+Neck geometry (from the pose dumps):
+
+- Bone 7, `Bip01 Neck`, carries 3 vertices (indices 14 to 16), each bound to bone 7 with weight 1.0.
+- In every dumped pose, the three vertices share one deformed position (pre-yaw, engine units):
+
+| Pose | Vertices 14, 15, 16 |
+|---|---|
+| Bind | (-0.00508, 0.02927, 3.67522) |
+| Walk 004 | (-0.19203, 0.27497, 3.51654) |
+| Walk 005 | (-0.19729, 0.33432, 3.59321) |
+| Walk 006 | (-0.17667, 0.28088, 3.64164) |
+| Walk 007 | (-0.18826, 0.18366, 3.62774) |
+
+- The importer adds no vertices. The coincidence appears in the reference-derived positions, which match the runtime within 3.13e-6 engine units, so it comes from the source data.
+- Neck to head is the bind-chosen partner seam, 14 pairs, bind gap 1.555 to 5.073 source units.
+
+Rendered evidence (`neck-visual/metrics.txt`, run `ron-c14c-20261224T150821665`, and an independent crop-level visual review of the raw PNGs):
+
+- Visual review, bind pose and walk frames 004 to 007, both backgrounds: the rear-neck notch shows clear background in the bind pose and in every sampled walk pose. The head and torso still meet in projection. The notch takes the clear colour of the active background (blue or off-white) and remains in the two-sided variants.
+- Visual review, two-sided against single-sided: frame 005 has 28 neck-region RGB pixels that change, 18 of which stop matching the clear colour. The bind pose, 004, 006, and 007 show no RGB change in the crop.
+- Metrics, two-sided against single-sided, all bind and walk frames on both backgrounds: coverage changes by at most 0.01 percentage points, and enclosed-background pixels by at most 13. Pixel differences per pair are 49077 to 60722 of 1048576. The variant therefore changes more than shading: a small amount of coverage changes in the neck region at 005, and the metric changes are small everywhere else.
+- Reading: in the reviewed poses the two-sided variant fills at most a few neck-region pixels, and only at 005. Backface geometry is not the main cause of the notch at the viewed pixels. The gap persists under the two-sided variant, so this rules out a backface-only explanation for the reviewed poses. It does not show that the source mesh is closed or complete at the neck.
+- Source and runtime: the bind and walk dumps match the reference-derived positions (section above). The three neck vertices coincide in every pose, so the notch's geometric input is present in the source positions, not added by the importer. That is consistent with the rendered gap. It does not establish that the original game renders the same geometry or the same gap.
+
+Uncertainty and limits:
+
+- Whether the original game's mesh is open at the neck is Unknown. The proof's evidence is a model-side reproduction, not a comparison with the original game's rendering.
+- The derivation and vertex comparison run in a probe outside the repository, so these figures cannot be regenerated from the repository alone.
+- Full-sequence visual review (independent, all 94 proof frames): no ground plane is drawn, hoof contact is uncertain, and real-time cadence is uncertain. The idle loop from frame 057 to 000 shows fast forearm movement while the source endpoints nearly match.
+- Timing: sampling is the fixed 12 fps grid over the inferred clip duration (section 2.7). Whether the sampled cadence matches the game's real-time cadence is Unknown. GIF delays are 80 or 90 ms.
+- The proof draws no ground plane or grid (`StandaloneCaptureOptions` sets only the background and camera fit). Hoof contact against a ground is not assessed by any automated check.
+- The neck gap is measured under the provisional `Opaque` policy. Its relation to alpha is Unknown; the cutout investigation (section 2.6) is deferred.
+- Warm-up and repeat-render handling is stated per run in `validation_guide.md`, not here.
+
 ---
 
 ## 3. Handedness, units, and scale
