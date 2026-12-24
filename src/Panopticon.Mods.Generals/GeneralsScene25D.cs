@@ -34,6 +34,11 @@ public class GeneralsScene25D(IScene3D scene3D, AssetStore assetStore) : Scene25
     private readonly AssetStore _assetStore = assetStore;
     private AnimationTemplate LevelUpAnimation => _assetStore.Animations.GetLazyAssetReferenceByName(GameData.LevelGainAnimationName).Value;
 
+    protected override bool HasPips(GameObject obj, bool focused) => focused || obj.Rank > 0;
+
+    protected override bool HasTransientAnimations(GameObject gameObject) =>
+        gameObject.ActiveCashEvent.HasValue || gameObject.ExperienceTracker.ShowRankUpAnimation;
+
     /// <summary>
     /// Draws veterancy, container, and ammo pips specific to Generals/Zero Hour
     /// </summary>

@@ -531,6 +531,29 @@ public class ObjectDefinition : BaseAsset
     /// </summary>
     internal bool SkipIdleObjectLogicTicks { get; set; }
 
+    private (int BehaviorCount, bool HasPropagandaTower)? _propagandaTowerCache;
+
+    /// <summary>
+    /// Whether this definition declares a PropagandaTowerBehaviorModuleData. Behavior modules are created
+    /// once per object from <see cref="Behaviors"/>, so the answer holds for every object of the definition.
+    /// The cache is revalidated against the module count because loading can still add or remove modules.
+    /// </summary>
+    internal bool HasPropagandaTowerBehavior
+    {
+        get
+        {
+            var count = Behaviors.Count;
+            if (_propagandaTowerCache is { } cache && cache.BehaviorCount == count)
+            {
+                return cache.HasPropagandaTower;
+            }
+
+            var hasPropagandaTower = Behaviors.Values.Any(behavior => behavior.Data is PropagandaTowerBehaviorModuleData);
+            _propagandaTowerCache = (count, hasPropagandaTower);
+            return hasPropagandaTower;
+        }
+    }
+
     public Dictionary<BitArray<WeaponSetConditions>, WeaponTemplateSet> WeaponSets { get; internal set; } = new Dictionary<BitArray<WeaponSetConditions>, WeaponTemplateSet>();
     public List<ArmorTemplateSet> ArmorSets { get; internal set; } = [];
     public LazyAssetReference<CommandSet> CommandSet { get; set; }
