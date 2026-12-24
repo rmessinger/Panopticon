@@ -47,6 +47,12 @@ public sealed class CaptureAttackCommand : CaptureCommand
     /// </summary>
     public string WeaponName { get; set; } = "";
 
+    /// <summary>
+    /// Fire even when the target is outside the weapon's range, so the attacker can stand out of a
+    /// wide shot. The weapon keeps this for the rest of the run.
+    /// </summary>
+    public bool IgnoreRange { get; set; } = false;
+
     public override string Describe() => $"Attack {SourceActorId} -> {TargetActorId}"
         + (string.IsNullOrWhiteSpace(WeaponName) ? "" : $" with {WeaponName}");
 }

@@ -110,7 +110,8 @@ dotnet run --project src/Panopticon.Tools.TestHarness -- \
 humvee-tow, scorpion-missile, toxin-truck, dragon-tank).
 Commands: `Attack` (direct weapon
 targeting, no movement order; optional `WeaponName` addresses a specific slot weapon by its
-template name, e.g. a secondary TOW), `Construct` (real `Order.CreateBuildObject` dispatch; the created
+template name, e.g. a secondary TOW; `IgnoreRange` lets it fire from outside its range, for a
+shooter that must stay out of a wide shot), `Construct` (real `Order.CreateBuildObject` dispatch; the created
 building binds to the command's result ID and is tracked), `ApplyImpulse` (mass-independent
 delta velocity via `PhysicsBehavior.ApplyForce`), `Move` (real pathfinded move order through
 `AIUpdate.SetTargetPoint`; raises the MOVING condition flag on dispatch, clears on arrival),

@@ -123,7 +123,7 @@ public class CaptureProfileTests
             },
             Commands =
             [
-                new CaptureAttackCommand { Frame = 3, SourceActorId = "dozer", TargetActorId = "car" },
+                new CaptureAttackCommand { Frame = 3, SourceActorId = "dozer", TargetActorId = "car", IgnoreRange = true },
                 new CaptureConstructCommand { Frame = 10, BuilderActorId = "dozer", BuildingDefinition = "AmericaBarracks", X = 400, Y = 200, ResultActorId = "barracks" },
                 new CaptureApplyImpulseCommand { Frame = 10, ActorId = "car", DeltaVelocityX = 1.5f, DeltaVelocityZ = 0.25f },
             ],
@@ -162,6 +162,7 @@ public class CaptureProfileTests
         var attack = Assert.IsType<CaptureAttackCommand>(loaded.Commands[0]);
         Assert.Equal(3, attack.Frame);
         Assert.Equal("dozer", attack.SourceActorId);
+        Assert.True(attack.IgnoreRange);
         var construct = Assert.IsType<CaptureConstructCommand>(loaded.Commands[1]);
         Assert.Equal("barracks", construct.ResultActorId);
         var impulse = Assert.IsType<CaptureApplyImpulseCommand>(loaded.Commands[2]);

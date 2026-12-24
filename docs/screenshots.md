@@ -278,13 +278,15 @@ needs `--padding 320` on this profile for the crop to keep the whole ring and th
 the default padding crops to the actors and projectile.
 
 Corpse barrage: `capture-missile-corpse.json` kills a lone Ranger with one off-screen burst and
-lands 15 `WeaponImpact` SCUDs on its corpse over 3 s, each from its own direction. They dive at a
-real SCUD-B's impact speed of 1400 m/s, 44 to 54 degrees below the horizon. That is 47 m per frame,
-so each one crosses the view as a motion-blurred streak in the single frame before its impact. `HideInjuries` takes the Ranger straight from the burst into its
-death animation. The low camera is 51 m from the Ranger and about 9 m above it. `LookAt` sits
-beyond the craters, because a crater under it would move the camera. The crater rim hides the
-corpse after the first impacts. The glow of 15 SCUD explosions adds up and whites out the sky until
-about 8 s after the last impact, so the clip runs until it clears. Run it with
+lands 15 `WeaponImpact` SCUDs on its corpse over 3 s, starting 1 s after the death animation ends,
+each from its own direction. They dive at a real SCUD-B's impact speed of 1400 m/s, 44 to 54
+degrees below the horizon. That is 47 m per frame, so each one crosses the view as a motion-blurred
+streak just before its impact. `HideInjuries` takes the Ranger straight from the burst into its
+death animation. The low camera is 100 m from the Ranger and about 9 m above it. The view there is
+wider than a rifle's range, so the shooter stands outside it and its `Attack` sets `IgnoreRange`.
+`LookAt` sits beyond the craters, because a crater under it would move the camera. The crater rim
+hides the corpse after the first impacts. The glow of 15 SCUD explosions adds up and whites out the
+sky until about 8 s after the last impact, so the clip runs until it clears. Run it with
 `--fixed-render-clock` so the death animation plays at simulation speed.
 
 Repeat hits: `capture-crater-repeat.json` lands the same 15 m stamp on one spot at three frames,

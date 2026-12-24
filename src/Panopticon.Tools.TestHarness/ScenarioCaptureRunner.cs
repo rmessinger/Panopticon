@@ -1042,6 +1042,7 @@ public static class ScenarioCaptureRunner
                     // Command the weapon directly rather than through an AttackObject order: the
                     // order's move step suppresses fire for several units, and any approach would
                     // drift the actors out of the framing the capture just fitted.
+                    weapon.IgnoreRange |= attack.IgnoreRange;
                     weapon.SetTarget(new WeaponTarget(game.Scene3D.GameObjects, target.Id));
                     return (Dispatched(command), null);
                 }
