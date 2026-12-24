@@ -963,9 +963,9 @@ class MainApiTests(EndToEndBase):
             seen["roads"] = os.path.basename(str(path))
             return real_load(path)
 
-        def derive(roads, ctx, blockers):
+        def derive(roads, ctx, blockers, extend_blockers=None):
             seen["map"] = sidewalks.MAP_RECTANGLE
-            return real_derive(roads, ctx, blockers)
+            return real_derive(roads, ctx, blockers, extend_blockers=extend_blockers)
 
         osm_doc = {"elements": []}
         with mock.patch.object(sidewalks, "load_roads", side_effect=load), \
@@ -1115,6 +1115,141 @@ class RealValidatorTests(EndToEndBase):
         del broken["stages"]["pedestrian"]["coverage"]
         with self.assertRaises(main.prep.Failure):
             main.validate_vector_result(self.out, broken)
+
+
+# ---------------------------------------------------------------------------
+# stage_sidewalks extend_ends (WP1252).
+# ---------------------------------------------------------------------------
+
+SIDEWALK_CROSS_ROADS = (
+    ("TRONROUT_EW", "Route à 1 chaussée", "7", [(640700, 5506950), (640900, 5506950)]),
+    ("TRONROUT_NS", "Route à 1 chaussée", "7", [(640800, 5506800), (640800, 5507000)]),
+)
+
+# Captured from the pre-change stage (git b17445ddb) on the fixture built by SidewalkStageBase.
+UNEXTENDED_SIDEWALK_KML_SHA256 = "599db76c693c2925aedb562b5b191fed2c9230d57a930eca4c314917e84fca1d"
+UNEXTENDED_INVENTORY_CANONICAL_SHA256 = "098a6d7a37a473d65d0ea5c4748ac15fa4838de4c501a90c4acf88e4b14862f5"
+
+
+def sidewalk_osm_elements():
+    """One tagged OSM way exactly on the east-west troncon; the north-south troncon stays untagged."""
+    def node(node_id, x, y):
+        lon, lat = to_wgs84(x, y)
+        return {"type": "node", "id": node_id, "lat": lat, "lon": lon}
+
+    return [node(1, 640700, 5506950), node(2, 640800, 5506950), node(3, 640900, 5506950),
+            {"type": "way", "id": 21, "nodes": [1, 2, 3],
+             "tags": {"highway": "residential", "sidewalk": "both"}}]
+
+
+def sidewalk_osm_seam(elements):
+    """fetch_osm_map seam: ignores the URL and answers the fixed fixture elements."""
+    document = {"elements": elements}
+    return lambda url: (json.dumps(document).encode("utf-8"), document)
+
+
+class SidewalkStageBase(Base):
+    """Prerequisite stages for stage_sidewalks, with two crossing paved roads."""
+
+    def build_prerequisites(self):
+        write_text(os.path.join(self.out, vec.REL["roads_raw"]), roads_kml(*SIDEWALK_CROSS_ROADS))
+        write_text(os.path.join(self.out, vec.REL["buildings"]),
+                   buildings_kml(sq(641200, 5507000, 641210, 5507010)))
+        write_text(os.path.join(self.out, vec.REL["ortho"]), "")
+        vec.stage_water(self.out, SUP, self.wfs, self.run, self.pins)
+        vec.stage_bridges(self.out, self.wfs)
+        vec.stage_overlays(self.out, SUP, self.wfs, {"elements": []},
+                           vec.load_old_paved_raw(self.pins["paved_inputs"]), ortho_stub)
+        vec.stage_native_and_widths(self.out, {BRIDGE}, boundary=SUP)
+
+    @staticmethod
+    def read_inventory(root):
+        return json.loads(_text(os.path.join(root, "derivation", "sidewalk-inventory.json")))
+
+    @classmethod
+    def canonical_inventory_sha(cls, root):
+        inventory = cls.read_inventory(root)
+        inventory.pop("generated")
+        return hashlib.sha256(json.dumps(inventory, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+class SidewalkCountsTests(unittest.TestCase):
+    def test_counts_without_extension_keep_the_record_shape(self):
+        counts = sidewalks.counts_record([], sidewalks.empty_accounting(), [])
+        self.assertNotIn("extended", counts)
+        self.assertEqual(["roads", "sides", "sidesSelected", "candidates", "trimmedCrossings",
+                          "clipped", "droppedShort", "emitted"], list(counts))
+
+    def test_counts_with_extension_carry_the_extended_totals(self):
+        total = sidewalks.empty_accounting(extend=True)
+        total["extended"] = {"ends": 2, "lengthMeters": 2.4384}
+        counts = sidewalks.counts_record([], total, [])
+        self.assertEqual({"ends": 2, "lengthMeters": 2.4384}, counts["extended"])
+        self.assertEqual(["roads", "sides", "sidesSelected", "candidates", "trimmedCrossings",
+                          "clipped", "droppedShort", "extended", "emitted"], list(counts))
+
+
+class SidewalkStageTests(SidewalkStageBase):
+    def test_unextended_stage_is_byte_identical_to_the_pre_change_output(self):
+        self.build_prerequisites()
+        vec.stage_sidewalks(self.out, SUP, sidewalk_osm_seam(sidewalk_osm_elements()), extend_ends=False)
+        kml_path = os.path.join(self.out, vec.REL["widths_sidewalks"])
+        self.assertEqual(UNEXTENDED_SIDEWALK_KML_SHA256, sha(kml_path))
+        self.assertEqual(UNEXTENDED_INVENTORY_CANONICAL_SHA256,
+                         self.canonical_inventory_sha(self.out))
+
+    def test_extend_ends_moves_cut_ends_toward_the_crossing(self):
+        self.build_prerequisites()
+        seam = sidewalk_osm_seam(sidewalk_osm_elements())
+        extended_root = os.path.join(self.tmp, "extended-root")
+        shutil.copytree(self.out, extended_root)
+        vec.stage_sidewalks(self.out, SUP, seam, extend_ends=False)
+        vec.stage_sidewalks(extended_root, SUP, seam, extend_ends=True)
+        plain, extended = self.read_inventory(self.out), self.read_inventory(extended_root)
+        self.assertNotIn("extended", plain["counts"])
+        self.assertNotIn("extendEnds", plain["rules"])
+        self.assertGreater(extended["counts"]["extended"]["ends"], 0)
+        self.assertTrue(extended["rules"]["extendEnds"])
+        self.assertNotEqual(sha(os.path.join(self.out, vec.REL["widths_sidewalks"])),
+                            sha(os.path.join(extended_root, vec.REL["widths_sidewalks"])))
+        plain_points = {row["id"]: row["points"] for row in plain["polylines"]}
+        self.assertEqual(sorted(plain_points), sorted(row["id"] for row in extended["polylines"]))
+        moved = 0
+        for row in extended["polylines"]:
+            before = plain_points[row["id"]]
+            for end in (0, -1):
+                gap = float(np.hypot(row["points"][end][0] - before[end][0],
+                                     row["points"][end][1] - before[end][1]))
+                if gap > 1e-3:
+                    moved += 1
+                    self.assertTrue(sidewalks.MIN_EXTENSION_M <= gap <= sidewalks.MAX_EXTENSION_M, msg=row["id"])
+        self.assertEqual(extended["counts"]["extended"]["ends"], moved)
+
+
+class StageVectorsSidewalkExtensionTests(Base):
+    """The production stage_vectors derivation extends sidewalk ends and receipts the rule (WP1252)."""
+
+    def setUp(self):
+        super().setUp()
+        write_text(os.path.join(self.out, vec.REL["roads_raw"]), roads_kml(*SIDEWALK_CROSS_ROADS))
+        write_text(os.path.join(self.out, vec.REL["buildings"]),
+                   buildings_kml(sq(641200, 5507000, 641210, 5507010)))
+        write_text(os.path.join(self.out, vec.REL["ortho"]), "")
+
+    def run_vectors(self):
+        overpass_doc = {"elements": []}
+        return vec.stage_vectors(
+            self.out, SUP, self.wfs, make_fake_run(),
+            fetch_overpass=lambda query: ("https://fixture.invalid/interpreter",
+                                          json.dumps(overpass_doc).encode("utf-8"), overpass_doc),
+            fetch_osm_map=sidewalk_osm_seam(sidewalk_osm_elements()),
+            read_ortho_fn=ortho_stub, pins=self.pins)
+
+    def test_stage_vectors_receipts_extended_sidewalk_ends(self):
+        self.run_vectors()
+        inventory = SidewalkStageBase.read_inventory(self.out)
+        self.assertTrue(inventory["rules"]["extendEnds"])
+        self.assertGreater(inventory["counts"]["extended"]["ends"], 0)
 
 
 if __name__ == "__main__":

@@ -936,7 +936,10 @@ def stage_native_and_widths(out, bridge_ids, boundary=None):
 # ---------------------------------------------------------------------------
 
 
-def stage_sidewalks(out, superset, fetch_osm_map):
+def stage_sidewalks(out, superset, fetch_osm_map, extend_ends: bool = False):
+    """extend_ends extends blocker-trimmed ends to the drawn road, deck and polygon edges (WP1252).
+
+    With extend_ends the emitted polylines validate against the extension stop set widened by VALIDATION_DELTA_M."""
     west, south, east, north = lonlat_bbox(superset)
     url = sidewalks.OSM_MAP_URL.format(west=f"{west:.6f}", south=f"{south:.6f}",
                                        east=f"{east:.6f}", north=f"{north:.6f}")
@@ -965,15 +968,25 @@ def stage_sidewalks(out, superset, fetch_osm_map):
         tagged, footways = sidewalks.load_osm(Path(os.path.join(out, osm_rel)))
         ctx = sidewalks.SideContext.build(tagged, footways, buildings)
         blockers = sidewalks.build_blockers(roads, buildings, water_polygons, bridge_lines, paved_polygons)
-        records, polylines, total = sidewalks.derive_all(roads, ctx, blockers)
+        if extend_ends:
+            extension = sidewalks.build_extension_blockers(roads, buildings, water_polygons, bridge_lines,
+                                                           paved_polygons)
+            records, polylines, total = sidewalks.derive_all(roads, ctx, blockers, extend_blockers=extension)
+            validation = sidewalks.build_extension_blockers(roads, buildings, water_polygons, bridge_lines,
+                                                            paved_polygons, delta=-sidewalks.VALIDATION_DELTA_M)
+        else:
+            records, polylines, total = sidewalks.derive_all(roads, ctx, blockers)
+            validation = sidewalks.build_blockers(roads, buildings, water_polygons, bridge_lines, paved_polygons,
+                                                  delta=-sidewalks.VALIDATION_DELTA_M)
         sidewalks.check_ledger(total)
         items = [{"id": polyline["id"], "points": polyline["points"]} for polyline in polylines]
-        sidewalks.validate_emitted(items, sidewalks.build_blockers(
-            roads, buildings, water_polygons, bridge_lines, paved_polygons,
-            delta=-sidewalks.VALIDATION_DELTA_M))
+        sidewalks.validate_emitted(items, validation)
         for polyline in polylines:
             sidewalks.check_round_trip(polyline["points"])
         kml = sidewalks.sidewalk_kml(polylines).encode("utf-8")
+        rules = sidewalks.rules_record()
+        if extend_ends:
+            rules["extendEnds"] = True
         inventory = {
             "generated": sidewalks.now_iso(),
             "aoi": {"epsg": 32631, "xmin": tuple_aoi[0], "ymin": tuple_aoi[1],
@@ -989,7 +1002,7 @@ def stage_sidewalks(out, superset, fetch_osm_map):
                 "parking": _file_record(out, REL["parking"]),
                 "pedestrian": _file_record(out, REL["pedestrian"]),
             },
-            "rules": sidewalks.rules_record(),
+            "rules": rules,
             "counts": sidewalks.rounded(sidewalks.counts_record(records, total, polylines)),
             "roads": sidewalks.rounded(records),
             "polylines": [{"id": polyline["id"], "cleabs": polyline["cleabs"], "side": polyline["side"],
@@ -1040,7 +1053,7 @@ def stage_vectors(out, superset, wfs, run, *, fetch_overpass=None, fetch_osm_map
     bridge_record = stage_bridges(out, wfs, original=(pins["original_bridges"], pins["original_bridges_sha256"]))
     overlays = stage_overlays(out, superset, wfs, overpass_doc, old_raw, read_ortho_fn)
     native_record = stage_native_and_widths(out, bridge_record["selectedIds"], boundary=_aoi_tuple(superset))
-    sidewalk_record = stage_sidewalks(out, superset, fetch_osm_map)
+    sidewalk_record = stage_sidewalks(out, superset, fetch_osm_map, extend_ends=True)
     textures_record = stage_textures(out, pins)
     vegetation_record = stage_vegetation(out, wfs)
     coverage = _coverage_statements(superset)

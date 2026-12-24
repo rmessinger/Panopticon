@@ -60,6 +60,11 @@ def road(cleabs, points, template=PAVED_TEMPLATE):
     return Road(cleabs, "Route à 1 chaussée", template, line(points))
 
 
+def extension_for(roads=(), buildings=(), water=(), bridges=(), paved=(), delta=0.0):
+    return module.build_extension_blockers(list(roads), list(buildings), list(water), list(bridges), list(paved),
+                                           delta=delta)
+
+
 def blockers_for(roads=(), buildings=(), water=(), bridges=(), paved=(), delta=0.0):
     return build_blockers(list(roads), list(buildings), list(water), list(bridges), list(paved), delta=delta)
 
@@ -610,6 +615,310 @@ class BuildEndToEndTests(unittest.TestCase):
 
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+# Drawn edges: RoadWidth x InTexture / 2, the ribbon the engine draws.
+DRAWN_ROAD_HALF = TEMPLATE_WIDTH_UNITS[PAVED_TEMPLATE] * module.TEMPLATE_WIDTH_IN_TEXTURE[PAVED_TEMPLATE] / 2 \
+    * METERS_PER_GAME_UNIT
+RIBBON_HALF = TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE] * module.TEMPLATE_WIDTH_IN_TEXTURE[SIDEWALK_TEMPLATE] / 2 \
+    * METERS_PER_GAME_UNIT
+# Extended ends stop one EXTENSION_STOP_BACKOFF_M short of the blocker edge; this bounds that offset.
+EXTENSION_TOLERANCE_M = 2e-4
+# Slanted fixture: the offset at y = OFFSET crosses both slanted edges, away from any axis-aligned bounds.
+TRIANGLE = np.array([[-8.0, 3.0], [8.0, 3.0], [0.0, 9.0]])
+TRIANGLE_EDGES = [((0.0, 9.0), (8.0, 3.0)), ((-8.0, 3.0), (0.0, 9.0))]
+# Centreline ends stop at the drawn road or deck edge, then back off by the stop backoff.
+ROAD_STOP_M = DRAWN_ROAD_HALF + module.EXTENSION_STOP_BACKOFF_M
+# The stop set shrinks capsules by ORIGIN_TOLERANCE_M (1e-6); stop checks allow that plus rounding.
+STOP_TOL_M = 1e-5
+# Ribbon corners beside a road or deck edge clear it by at least this much.
+CORNER_ROAD_TOLERANCE_M = 1e-3
+CORNER_POLYGON_TOLERANCE_M = 1e-3
+GOLDEN_UNEXTENDED_DIGEST = "417eedeccdff903a98e9fef89088b8e7f61afcb56d3d5c6129815e3a5ee69bd0"
+
+
+def derive_all_digest(**options):
+    roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]]), road("W", [[30, 60], [90, 60]])]
+    tagged = [OsmLine(1, "E", "both", line([[-50, 0], [50, 0]])),
+              OsmLine(2, "N", "left", line([[0, -50], [0, 50]])),
+              OsmLine(3, "W", "no", line([[30, 60], [90, 60]]))]
+    buildings = [rect(-5, 5, 5, 20)]
+    ctx = SideContext.build(tagged, [], buildings)
+    blockers = blockers_for(roads=roads, buildings=buildings, water=[rect(20, -5, 30, 10)],
+                            bridges=[line([[-20, -20], [-20, 20]])], paved=[rect(40, -5, 45, 10)])
+    with mock.patch.object(module, "MAP_RECTANGLE", (-1e9, -1e9, 1e9, 1e9)):
+        records, polylines, total = module.derive_all(roads, ctx, blockers, **options)
+    payload = json.dumps({"records": records, "total": total,
+                          "polylines": [{**p, "points": p["points"].tolist()} for p in polylines]}, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def ledger_parts(accounting):
+    clipped = sum(accounting["clipped"][name]["lengthMeters"]
+                  for name in ("building", "water", "bridgeDeck", "pavedArea", "mapExtent"))
+    return (accounting["emitted"]["lengthMeters"] + accounting["trimmedCrossings"]["lengthMeters"]
+            + clipped + accounting["droppedShort"]["lengthMeters"])
+
+
+def clearance_to_polygon(point, ring) -> float:
+    """Distance from point to the ring edges: positive outside, negative inside."""
+    edges = list(zip(ring, np.roll(ring, -1, axis=0)))
+    distance = float(min_distance_to_segments(point[None, :], edges)[0])
+    inside = bool(module.blocked_mask(point[None, :], [module.Polygon([ring], 0.0)]).any())
+    return -distance if inside else distance
+
+
+class ExtensionTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(module, "MAP_RECTANGLE", (-1e9, -1e9, 1e9, 1e9))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def derive(self, points, side="left", extend=True, **fixtures):
+        blockers = blockers_for(**fixtures)
+        stops = extension_for(**fixtures) if extend else None
+        return derive_side(line(points), side, blockers, extend_blockers=stops)
+
+    def derive_validated(self, points, **fixtures):
+        """Extended left side, accepted by validate_emitted against the stage's validation blockers."""
+        pieces, accounting = self.derive(points, **fixtures)
+        self.assertGreater(accounting["extended"]["ends"], 0)
+        items = [{"id": f"SW-TEST-{number}", "points": piece} for number, piece in enumerate(pieces, 1)]
+        validate_emitted(items, extension_for(delta=-module.VALIDATION_DELTA_M, **fixtures))
+        return pieces
+
+    def test_building_extended_end_passes_validation(self):
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       buildings=[rect(-5, 5, 5, 20)])
+        self.assertAlmostEqual(5 + module.CLIP_MARGIN_M, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+
+    def test_water_extended_end_passes_validation(self):
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       water=[rect(-5, -5, 5, 10)])
+        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+
+    def test_paved_area_extended_end_passes_validation(self):
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       paved=[rect(-5, -5, 5, 10)])
+        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+
+    def test_crossing_road_extended_end_passes_validation(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=roads)
+        self.assertAlmostEqual(ROAD_STOP_M, abs(pieces[0][-1, 0]), delta=STOP_TOL_M)
+
+    def check_slanted_corners(self, points, polygon, margin, **fixtures):
+        """Validated extension whose centreline moves toward the slanted edge and whose ribbon corners clear it."""
+        pieces = self.derive_validated(points, **fixtures)
+        baseline, _ = self.derive(points, extend=False, **fixtures)
+        self.assertEqual(2, len(pieces))
+        for piece, before, end_index in ((pieces[0], baseline[0], -1), (pieces[1], baseline[1], 0)):
+            self.assertGreaterEqual(np.hypot(*(piece[end_index] - before[end_index])), module.MIN_EXTENSION_M)
+            for corner in self.ribbon_corners(piece, end_index):
+                self.assertGreaterEqual(clearance_to_polygon(corner, polygon), margin - CORNER_POLYGON_TOLERANCE_M,
+                                        corner)
+
+    def test_slanted_water_edge_end_clears_corners_and_validates(self):
+        self.check_slanted_corners([[-50, 0], [50, 0]], TRIANGLE, 0.0, roads=[road("E", [[-50, 0], [50, 0]])],
+                                   water=[TRIANGLE])
+
+    def test_slanted_paved_edge_end_clears_corners_and_validates(self):
+        self.check_slanted_corners([[-50, 0], [50, 0]], TRIANGLE, 0.0, roads=[road("E", [[-50, 0], [50, 0]])],
+                                   paved=[TRIANGLE])
+
+    def test_slanted_building_edge_end_clears_corners_and_validates(self):
+        self.check_slanted_corners([[-50, 0], [50, 0]], TRIANGLE, module.CLIP_MARGIN_M,
+                                   roads=[road("E", [[-50, 0], [50, 0]])], buildings=[TRIANGLE])
+
+    def test_bridge_deck_extended_end_passes_validation(self):
+        pieces = self.derive_validated([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                       bridges=[line([[0, -20], [0, 20]])])
+        self.assertAlmostEqual(ROAD_STOP_M, abs(pieces[0][-1, 0]), delta=STOP_TOL_M)
+
+    def assert_extended_ledger(self, accounting, tolerance=1e-6):
+        extended = accounting.get("extended", {}).get("lengthMeters", 0.0)
+        self.assertLessEqual(abs(accounting["candidates"]["lengthMeters"] + extended - ledger_parts(accounting)),
+                             tolerance)
+
+    def test_crossing_road_end_extends_to_the_reduced_corridor(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads)
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(ROAD_STOP_M, abs(pieces[0][-1, 0]), delta=STOP_TOL_M)
+        self.assertAlmostEqual(ROAD_STOP_M, abs(pieces[1][0, 0]), delta=STOP_TOL_M)
+        # The reduced stop set sits one trim tolerance inside the road half width.
+        self.assertAlmostEqual(module.EXTENSION_STOP_BACKOFF_M, abs(pieces[0][-1, 0]) - DRAWN_ROAD_HALF, delta=STOP_TOL_M)
+        self.assertAlmostEqual(-50, pieces[0][0, 0], places=9)
+        self.assertAlmostEqual(50, pieces[1][-1, 0], places=9)
+        self.assertEqual(2, accounting["extended"]["ends"])
+        per_end = CORRIDOR - DRAWN_ROAD_HALF - module.EXTENSION_STOP_BACKOFF_M
+        self.assertAlmostEqual(2 * per_end, accounting["extended"]["lengthMeters"], delta=2 * STOP_TOL_M)
+        self.assertEqual(1, accounting["trimmedCrossings"]["cuts"])
+        self.assert_extended_ledger(accounting)
+        module.check_ledger(accounting)
+
+    def test_building_end_extends_to_the_wall(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, buildings=[rect(-5, 5, 5, 20)])
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(5 + module.CLIP_MARGIN_M, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+        self.assertNotAlmostEqual(5 + SIDEWALK_HALF + 0.05, abs(pieces[0][-1, 0]), places=3)
+        self.assert_extended_ledger(accounting)
+
+    def test_parallel_run_beside_a_building_is_not_extended(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, buildings=[rect(-100, 7.9, 100, 20)])
+        self.assertEqual(1, len(pieces))
+        self.assertAlmostEqual(-50, pieces[0][0, 0], places=9)
+        self.assertAlmostEqual(50, pieces[0][-1, 0], places=9)
+        self.assertEqual(0, accounting["extended"]["ends"])
+        self.assertEqual(0.0, accounting["extended"]["lengthMeters"])
+
+    def test_water_end_reaches_the_shore(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, water=[rect(-5, -5, 5, 10)])
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+        self.assertAlmostEqual(5, abs(pieces[1][0, 0]), delta=EXTENSION_TOLERANCE_M)
+        self.assert_extended_ledger(accounting)
+
+    def test_paved_area_end_reaches_the_polygon_edge(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, paved=[rect(-5, -5, 5, 10)])
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(5, abs(pieces[0][-1, 0]), delta=EXTENSION_TOLERANCE_M)
+        self.assert_extended_ledger(accounting)
+
+    def test_bridge_deck_end_reaches_the_reduced_deck_corridor(self):
+        roads = [road("E", [[-50, 0], [50, 0]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads, bridges=[line([[0, -20], [0, 20]])])
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(ROAD_STOP_M, abs(pieces[0][-1, 0]), delta=STOP_TOL_M)
+        self.assert_extended_ledger(accounting)
+
+    def ribbon_corners(self, piece, end_index):
+        """Both drawn ribbon corners (end +/- RIBBON_HALF along the normal) of a piece end."""
+        end = piece[end_index]
+        toward = piece[1] if end_index == 0 else piece[-2]
+        heading = end - toward
+        unit = heading / np.hypot(*heading)
+        normal = np.array([-unit[1], unit[0]]) * RIBBON_HALF
+        return [end + normal, end - normal]
+
+    def test_oblique_crossing_keeps_both_ribbon_corners_off_the_road(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("C", [[-50, -50], [50, 50]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=roads)
+        self.assertEqual(2, len(pieces))
+        self.assertEqual(2, accounting["extended"]["ends"])
+        crossing = [((-50.0, -50.0), (50.0, 50.0))]
+        for piece, end_index in ((pieces[0], -1), (pieces[1], 0)):
+            for corner in self.ribbon_corners(piece, end_index):
+                distance = min_distance_to_segments(corner[None, :], crossing)[0]
+                self.assertGreaterEqual(distance, DRAWN_ROAD_HALF - CORNER_ROAD_TOLERANCE_M, corner)
+
+    def test_oblique_bridge_keeps_both_ribbon_corners_off_the_deck(self):
+        deck = [[-20, -20], [20, 20]]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                         bridges=[line(deck)])
+        self.assertEqual(2, len(pieces))
+        segment = [((-20.0, -20.0), (20.0, 20.0))]
+        for piece, end_index in ((pieces[0], -1), (pieces[1], 0)):
+            for corner in self.ribbon_corners(piece, end_index):
+                distance = min_distance_to_segments(corner[None, :], segment)[0]
+                self.assertGreaterEqual(distance, DRAWN_ROAD_HALF - CORNER_ROAD_TOLERANCE_M, corner)
+
+    def test_width_scaled_crossing_ends_stop_at_the_drawn_ribbon_edge(self):
+        # Width-scaled road (roadWidthScale 0.4166): the drawn ribbon half width is 1.9999 m, not the offset.
+        scale = 0.4166
+        east, north = [[-50, 0], [50, 0]], [[0, -50], [0, 50]]
+        roads = [Road("E", "Route", PAVED_TEMPLATE, line(east), scale),
+                 Road("N", "Route", PAVED_TEMPLATE, line(north), scale)]
+        ctx = SideContext.build([OsmLine(1, "E", "both", line(east))], [], [])
+        _, polylines, total = module.derive_all(roads, ctx, blockers_for(roads=roads),
+                                                extend_blockers=extension_for(roads=roads))
+        drawn = module.drawn_half_width(PAVED_TEMPLATE, scale)
+        self.assertEqual(4, total["extended"]["ends"])
+        for polyline in polylines:
+            (near,) = [end for end in (polyline["points"][0], polyline["points"][-1]) if abs(end[0]) < 10]
+            self.assertGreaterEqual(abs(near[0]), drawn - 1e-3)
+            self.assertLessEqual(abs(near[0]), drawn + 3e-4)
+
+    def test_bridge_deck_crossing_stops_at_the_drawn_deck_edge_plus_backoff(self):
+        pieces, _ = self.derive([[-50, 0], [50, 0]], roads=[road("E", [[-50, 0], [50, 0]])],
+                                bridges=[line([[0, -20], [0, 20]])])
+        self.assertEqual(2, len(pieces))
+        self.assertAlmostEqual(DRAWN_ROAD_HALF + module.EXTENSION_STOP_BACKOFF_M, abs(pieces[0][-1, 0]), delta=STOP_TOL_M)
+        self.assertAlmostEqual(DRAWN_ROAD_HALF + module.EXTENSION_STOP_BACKOFF_M, abs(pieces[1][0, 0]), delta=STOP_TOL_M)
+
+    def test_perpendicular_crossing_stops_at_the_reduced_corridor(self):
+        # The centreline stops at the drawn road edge and backs off, so the gap to that edge is the backoff.
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        pieces, _ = self.derive([[-50, 0], [50, 0]], roads=roads)
+        gap = module.EXTENSION_STOP_BACKOFF_M
+        for piece, end_index in ((pieces[0], -1), (pieces[1], 0)):
+            self.assertAlmostEqual(ROAD_STOP_M, abs(piece[end_index, 0]), delta=STOP_TOL_M)
+            self.assertAlmostEqual(gap, abs(piece[end_index, 0]) - DRAWN_ROAD_HALF, delta=STOP_TOL_M)
+
+    def test_oblique_building_wall_keeps_both_ribbon_corners_clear(self):
+        # Road D runs at 45 degrees into the wall x = 6, so the sidewalk meets it obliquely.
+        wall = rect(6, -20, 20, 20)
+        roads = [road("D", [[-30, -30], [30, 30]])]
+        pieces, accounting = self.derive([[-30, -30], [30, 30]], roads=roads, buildings=[wall])
+        self.assertGreater(accounting["extended"]["ends"], 0)
+        # Blocked at a margin of CLIP_MARGIN_M - 1e-3: a corner inside the wall or closer than that is blocked.
+        clearance = list(blockers_for(buildings=[wall], delta=-SIDEWALK_HALF - 1e-3)["building"])
+        for piece in pieces:
+            for end_index in (0, -1):
+                for corner in self.ribbon_corners(piece, end_index):
+                    self.assertFalse(module.blocked_mask(corner[None, :], clearance).any(), corner)
+
+    def test_map_rectangle_end_is_not_extended(self):
+        roads = [road("E", [[X0 + 1100, Y0 + 500], [X0 + 1200, Y0 + 500]])]
+        with mock.patch.object(module, "MAP_RECTANGLE", MAP_RECTANGLE):
+            blockers = blockers_for(roads=roads)
+            stops = extension_for(roads=roads)
+            pieces, accounting = derive_side(line([[X0 + 1100, Y0 + 500], [X0 + 1200, Y0 + 500]]), "left",
+                                             blockers, extend_blockers=stops)
+        self.assertEqual(1, len(pieces))
+        self.assertAlmostEqual(MAP_RECTANGLE[2], pieces[0][-1, 0], delta=1e-9)
+        self.assertEqual(0, accounting["extended"]["ends"])
+
+    def test_extension_off_keeps_the_accounting_shape_and_ledger(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        pieces, accounting = self.derive([[-50, 0], [50, 0]], extend=False, roads=roads)
+        self.assertNotIn("extended", accounting)
+        self.assertEqual({"candidates", "trimmedCrossings", "clipped", "droppedShort", "emitted"},
+                         set(module.empty_accounting()))
+        self.assertEqual({"ends": 0, "lengthMeters": 0.0}, module.empty_accounting(extend=True)["extended"])
+        self.assertAlmostEqual(CORRIDOR, abs(pieces[0][-1, 0]), places=6)
+        module.check_ledger(accounting)
+
+    def test_probe_past_the_maximum_extends_only_the_maximum(self):
+        self.assertAlmostEqual(2 * SIDEWALK_HALF, module.MAX_EXTENSION_M, places=12)
+        grown, ends, added = module.extend_blocked_ends(line([[0, 0], [10, 0]]), BlockerIndex([]), False, True)
+        self.assertEqual(1, ends)
+        self.assertAlmostEqual(2 * SIDEWALK_HALF, added, places=9)
+        self.assertAlmostEqual(10 + 2 * SIDEWALK_HALF, grown[-1, 0], places=9)
+        grown, ends, added = module.extend_blocked_ends(line([[0, 0], [10, 0]]), BlockerIndex([]), True, False)
+        self.assertAlmostEqual(-2 * SIDEWALK_HALF, grown[0, 0], places=9)
+        self.assertAlmostEqual(2 * SIDEWALK_HALF, added, places=9)
+
+    def test_derive_all_with_extension_reports_extended_totals(self):
+        roads = [road("E", [[-50, 0], [50, 0]]), road("N", [[0, -50], [0, 50]])]
+        tagged = [OsmLine(1, "E", "both", line([[-50, 0], [50, 0]]))]
+        ctx = SideContext.build(tagged, [], [])
+        blockers = blockers_for(roads=roads)
+        stops = extension_for(roads=roads)
+        _, polylines, total = module.derive_all(roads, ctx, blockers, extend_blockers=stops)
+        self.assertEqual(4, len(polylines))
+        self.assertEqual(4, total["extended"]["ends"])
+        self.assertAlmostEqual(4 * (CORRIDOR - DRAWN_ROAD_HALF - module.EXTENSION_STOP_BACKOFF_M),
+                               total["extended"]["lengthMeters"], delta=4 * STOP_TOL_M)
+        module.check_ledger(total)
+        self.assert_extended_ledger(total)
+
+    def test_derive_all_without_extension_matches_the_unextended_output(self):
+        self.assertEqual(GOLDEN_UNEXTENDED_DIGEST, derive_all_digest(extend_blockers=None))
 
 
 if __name__ == "__main__":

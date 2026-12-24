@@ -116,6 +116,9 @@ CLIP_MARGIN_M = 0.05
 SIDES = ("left", "right")
 OFFSET_METERS = (TEMPLATE_WIDTH_UNITS[PAVED_TEMPLATE] + TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE]) / 2 * METERS_PER_GAME_UNIT
 SIDEWALK_HALF_METERS = TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE] / 2 * METERS_PER_GAME_UNIT
+# Drawn sidewalk ribbon half width (texture-scaled); the extension corner probes track it.
+SIDEWALK_RIBBON_HALF_METERS = TEMPLATE_WIDTH_UNITS[SIDEWALK_TEMPLATE] * TEMPLATE_WIDTH_IN_TEXTURE[SIDEWALK_TEMPLATE] \
+    / 2 * METERS_PER_GAME_UNIT
 # The import clips features to this chunk-rounded map rectangle anchored at the AOI south-west
 # corner; the inset keeps boundary points inside after the WGS84 round trip.
 MAP_CHUNKS = 3
@@ -129,6 +132,13 @@ ROUND_TRIP_TOLERANCE_M = 0.002
 POINT_MERGE_M = 1e-9
 CUT_EPS_M = 1e-9
 RUN_JOIN_TOLERANCE_M = 1e-6
+# Opt-in end extension: probes run at most one sidewalk width past a blocker cut, stop at the
+# reduced blocker sets, and are skipped when shorter than MIN_EXTENSION_M. A stop by a blocker
+# is backed off by EXTENSION_STOP_BACKOFF_M so the end lies strictly outside polygon boundaries.
+MAX_EXTENSION_M = 2 * SIDEWALK_HALF_METERS
+MIN_EXTENSION_M = 1e-3
+EXTENSION_STOP_BACKOFF_M = 1e-4
+ORIGIN_TOLERANCE_M = 1e-6
 ACCOUNTING_DIGITS = 9
 SIDE_SOURCES = ("osm-sidewalk-tag", "osm-footway-line", "rule")
 
@@ -415,15 +425,44 @@ def build_blockers(roads, buildings, water, bridges, paved, delta: float = 0.0) 
             "pavedArea": BlockerIndex(paved_polygons)}
 
 
-def empty_accounting() -> dict:
+def drawn_half_width(template: str, width_scale: float | None = None) -> float:
+    """Drawn ribbon half width in metres: RoadWidth x InTexture / 2, the edge the engine draws."""
+    return road_width_units(template, width_scale) * TEMPLATE_WIDTH_IN_TEXTURE[template] / 2 * METERS_PER_GAME_UNIT
+
+
+def build_extension_blockers(roads, buildings, water, bridges, paved, delta: float = 0.0) -> dict[str, BlockerIndex]:
+    """Stop set for end extension: road and deck capsules at the drawn edge, polygons at their boundary.
+
+    Building margin is CLIP_MARGIN_M; water and paved margins are 0. delta is added to each radius and margin."""
+    road_capsules = []
+    for road in roads:
+        pts = dedupe(road.points)
+        if len(pts) >= 2:
+            road_capsules.extend(corridor_capsules(pts, drawn_half_width(road.template, road.width_scale) + delta))
+    bridge_capsules = []
+    for span in bridges:
+        pts = dedupe(span)
+        if len(pts) >= 2:
+            bridge_capsules.extend(corridor_capsules(pts, drawn_half_width(PAVED_TEMPLATE) + delta))
+    return {"road": BlockerIndex(road_capsules),
+            "building": BlockerIndex([Polygon(as_rings(polygon), CLIP_MARGIN_M + delta) for polygon in buildings]),
+            "water": BlockerIndex([Polygon(as_rings(polygon), delta) for polygon in water]),
+            "bridgeDeck": BlockerIndex(bridge_capsules),
+            "pavedArea": BlockerIndex([Polygon(as_rings(polygon), delta) for polygon in paved])}
+
+
+def empty_accounting(extend: bool = False) -> dict:
     def step():
         return {"cuts": 0, "lengthMeters": 0.0}
-    return {"candidates": {"polylines": 0, "segments": 0, "lengthMeters": 0.0},
-            "trimmedCrossings": step(),
-            "clipped": {"building": step(), "water": step(), "bridgeDeck": step(), "pavedArea": step(),
-                        "mapExtent": step()},
-            "droppedShort": {"polylines": 0, "lengthMeters": 0.0},
-            "emitted": {"polylines": 0, "segments": 0, "lengthMeters": 0.0}}
+    accounting = {"candidates": {"polylines": 0, "segments": 0, "lengthMeters": 0.0},
+                  "trimmedCrossings": step(),
+                  "clipped": {"building": step(), "water": step(), "bridgeDeck": step(), "pavedArea": step(),
+                              "mapExtent": step()},
+                  "droppedShort": {"polylines": 0, "lengthMeters": 0.0},
+                  "emitted": {"polylines": 0, "segments": 0, "lengthMeters": 0.0}}
+    if extend:
+        accounting["extended"] = {"ends": 0, "lengthMeters": 0.0}
+    return accounting
 
 
 def add_into(total: dict, part: dict) -> None:
@@ -464,9 +503,112 @@ def apply_step(pieces: list[np.ndarray], clip, step: dict) -> list[np.ndarray]:
     return out
 
 
-def derive_side(points, side: str, blockers: dict[str, BlockerIndex], offset_meters: float = OFFSET_METERS):
-    """Offset one side of a troncon and clip it; returns (kept pieces, accounting)."""
-    accounting = empty_accounting()
+def reduced_stops(extend_blockers: dict[str, BlockerIndex]) -> BlockerIndex:
+    """Union of the stop sets. Capsules shrink by ORIGIN_TOLERANCE_M so a probe tangent to a drawn edge is not
+    blocked at its origin by rounding; a sidewalk corner of a width-scaled road lies exactly on its parent's edge."""
+    stops = []
+    for index in extend_blockers.values():
+        for blocker in index:
+            if isinstance(blocker, Capsule):
+                blocker = Capsule(blocker.a, blocker.b, blocker.radius - ORIGIN_TOLERANCE_M)
+            stops.append(blocker)
+    return BlockerIndex(stops)
+
+
+def probe_reach(origin: np.ndarray, unit: np.ndarray, stops: BlockerIndex) -> float:
+    """Distance along unit from origin to the first stop, backed off; 0.0 when origin is blocked or off the map."""
+    probe = np.array([origin, origin + unit * MAX_EXTENSION_M])
+    within_map = clip_rectangle(probe, MAP_RECTANGLE)
+    if not within_map:
+        return 0.0
+    reach = keep_unblocked(within_map[0], stops)
+    if not reach or math.hypot(*(reach[0][0] - origin)) > ORIGIN_TOLERANCE_M:
+        return 0.0
+    stop = reach[0][-1]
+    along = float((stop - origin) @ unit)
+    if math.hypot(*(stop - within_map[0][-1])) > ORIGIN_TOLERANCE_M:
+        # Polygon boundaries count as blocked, so a stop on one would be rejected by validate_emitted.
+        along -= EXTENSION_STOP_BACKOFF_M
+    return max(along, 0.0)
+
+
+def tail_extension(points: np.ndarray, stops: BlockerIndex) -> tuple[np.ndarray, float]:
+    """Extend the last point along the terminal segment up to the first stop; returns (points, added length)."""
+    if len(points) < 2:
+        return points, 0.0
+    end = points[-1]
+    heading = end - points[-2]
+    norm = math.hypot(*heading)
+    if norm <= POINT_MERGE_M:
+        return points, 0.0
+    unit = heading / norm
+    lateral = np.array([-unit[1], unit[0]]) * SIDEWALK_RIBBON_HALF_METERS
+    # The ribbon corners track the centreline offset by one half width; the shortest reach keeps both clear.
+    along = min(probe_reach(end, unit, stops), probe_reach(end + lateral, unit, stops),
+                probe_reach(end - lateral, unit, stops))
+    if along < MIN_EXTENSION_M:
+        return points, 0.0
+    new_end = end + unit * along
+    if len(points) == 2:
+        candidate = np.vstack([points[:1], new_end])
+    else:
+        candidate = np.vstack([points, new_end])
+    clipped = clip_rectangle(candidate, MAP_RECTANGLE)
+    if len(clipped) != 1:
+        return points, 0.0
+    return clipped[0], polyline_length(clipped[0]) - polyline_length(points)
+
+
+def extend_blocked_ends(piece, stops: BlockerIndex, extend_start: bool, extend_end: bool):
+    """Extend the flagged ends of a piece to the stop set; returns (piece, ends extended, added length)."""
+    current = np.asarray(piece, dtype=float)
+    ends = 0
+    added = 0.0
+    if extend_end:
+        current, grown = tail_extension(current, stops)
+        if grown > 0.0:
+            ends += 1
+            added += grown
+    if extend_start:
+        reversed_piece, grown = tail_extension(current[::-1], stops)
+        if grown > 0.0:
+            current = reversed_piece[::-1]
+            ends += 1
+            added += grown
+    return current, ends, added
+
+
+def is_blocker_cut(point, offset: np.ndarray) -> bool:
+    """A piece end made by a blocker cut: not an original polyline end and not on the map edge."""
+    at_original_end = min(math.hypot(*(point - offset[0])), math.hypot(*(point - offset[-1])))
+    if at_original_end <= ORIGIN_TOLERANCE_M:
+        return False
+    xmin, ymin, xmax, ymax = MAP_RECTANGLE
+    x, y = point
+    on_map_edge = min(abs(x - xmin), abs(x - xmax), abs(y - ymin), abs(y - ymax)) <= ORIGIN_TOLERANCE_M
+    return not on_map_edge
+
+
+def extend_cut_pieces(pieces: list[np.ndarray], offset: np.ndarray, stops: BlockerIndex,
+                      step: dict) -> list[np.ndarray]:
+    out = []
+    for piece in pieces:
+        extend_start = is_blocker_cut(piece[0], offset)
+        extend_end = is_blocker_cut(piece[-1], offset)
+        if extend_start or extend_end:
+            piece, ends, added = extend_blocked_ends(piece, stops, extend_start, extend_end)
+            step["ends"] += ends
+            step["lengthMeters"] += added
+        out.append(piece)
+    return out
+
+
+def derive_side(points, side: str, blockers: dict[str, BlockerIndex], offset_meters: float = OFFSET_METERS,
+                extend_blockers: dict[str, BlockerIndex] | None = None):
+    """Offset one side of a troncon and clip it; returns (kept pieces, accounting).
+
+    extend_blockers, when given, holds the reduced blocker sets. Blocker-cut ends are then extended to them."""
+    accounting = empty_accounting(extend=extend_blockers is not None)
     troncon = dedupe(points)
     if len(troncon) < 2:
         return [], accounting
@@ -483,6 +625,8 @@ def derive_side(points, side: str, blockers: dict[str, BlockerIndex], offset_met
     pieces = apply_step(pieces, blocker_clip(blockers["bridgeDeck"]), accounting["clipped"]["bridgeDeck"])
     pieces = apply_step(pieces, blocker_clip(blockers["pavedArea"]), accounting["clipped"]["pavedArea"])
     pieces = apply_step(pieces, rectangle_clip(MAP_RECTANGLE), accounting["clipped"]["mapExtent"])
+    if extend_blockers is not None:
+        pieces = extend_cut_pieces(pieces, offset, reduced_stops(extend_blockers), accounting["extended"])
     kept = []
     for piece in pieces:
         length = polyline_length(piece)
@@ -497,8 +641,9 @@ def derive_side(points, side: str, blockers: dict[str, BlockerIndex], offset_met
     return kept, accounting
 
 
-def derive_all(roads: list[Road], ctx: SideContext, blockers: dict[str, BlockerIndex]):
-    total = empty_accounting()
+def derive_all(roads: list[Road], ctx: SideContext, blockers: dict[str, BlockerIndex],
+               extend_blockers: dict[str, BlockerIndex] | None = None):
+    total = empty_accounting(extend=extend_blockers is not None)
     records = []
     polylines = []
     for road in roads:
@@ -517,7 +662,8 @@ def derive_all(roads: list[Road], ctx: SideContext, blockers: dict[str, BlockerI
         emitted_polylines = emitted_segments = 0
         emitted_length = 0.0
         for side in decision.sides:
-            pieces, accounting = derive_side(road.points, side, blockers, offset_meters)
+            pieces, accounting = derive_side(road.points, side, blockers, offset_meters,
+                                             extend_blockers=extend_blockers)
             add_into(total, accounting)
             for number, piece in enumerate(pieces, 1):
                 length = polyline_length(piece)
@@ -539,8 +685,10 @@ def check_ledger(total: dict, tolerance: float = 1e-6) -> None:
                   for name in ("building", "water", "bridgeDeck", "pavedArea", "mapExtent"))
     parts = total["emitted"]["lengthMeters"] + total["trimmedCrossings"]["lengthMeters"] + clipped \
         + total["droppedShort"]["lengthMeters"]
-    if abs(total["candidates"]["lengthMeters"] - parts) > tolerance:
-        raise ValueError(f"length accounting does not add up: {total['candidates']['lengthMeters']} vs {parts}")
+    extended = total.get("extended", {}).get("lengthMeters", 0.0)
+    if abs(total["candidates"]["lengthMeters"] + extended - parts) > tolerance:
+        raise ValueError(f"length accounting does not add up: {total['candidates']['lengthMeters']} "
+                         f"+ {extended} vs {parts}")
 
 
 def validate_emitted(items: list[dict], blockers: dict[str, BlockerIndex]) -> None:
@@ -846,7 +994,7 @@ def counts_record(records: list[dict], total: dict, polylines: list[dict]) -> di
         by_source[source] = {"polylines": len(mine), "segments": sum(len(p["points"]) - 1 for p in mine),
                              "lengthMeters": sum(p["lengthMeters"] for p in mine)}
     emitted = total["emitted"]
-    return {
+    counts = {
         "roads": {"paved": len(paved), "path": len(paths)},
         "sides": {source: sum(1 for record in paved if record["sideSource"] == source) for source in SIDE_SOURCES},
         "sidesSelected": {name: selected.get(name, 0) for name in ("both", "left", "right", "none")},
@@ -854,9 +1002,13 @@ def counts_record(records: list[dict], total: dict, polylines: list[dict]) -> di
         "trimmedCrossings": total["trimmedCrossings"],
         "clipped": total["clipped"],
         "droppedShort": total["droppedShort"],
-        "emitted": {"polylines": emitted["polylines"], "segments": emitted["segments"],
-                    "lengthMeters": emitted["lengthMeters"], "bySource": by_source},
     }
+    if "extended" in total:
+        counts["extended"] = {"ends": total["extended"]["ends"],
+                              "lengthMeters": total["extended"]["lengthMeters"]}
+    counts["emitted"] = {"polylines": emitted["polylines"], "segments": emitted["segments"],
+                         "lengthMeters": emitted["lengthMeters"], "bySource": by_source}
+    return counts
 
 
 def build(inputs: Path, expect: dict[str, str]) -> str:
