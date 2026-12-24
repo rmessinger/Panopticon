@@ -167,8 +167,15 @@ public sealed class GeneratedBridgeLayoutTests
 
             var largest = 0f;
 
+            // Non-cap faces are index-paired. Caps are compared as polygons in CapPolygonComparison: the
+            // ear-clip triangulation of a cap may legitimately flip a diagonal under rotation.
             for (var index = 0; index < a.Faces.Count; index++)
             {
+                if (a.FaceKinds[index] == GeneratedBridgeFaceKind.Cap)
+                {
+                    continue;
+                }
+
                 var expected = new[]
                 {
                     Vector3.Transform(a.Faces[index].A, rotation),
@@ -184,6 +191,7 @@ public sealed class GeneratedBridgeLayoutTests
             }
 
             Assert.True(largest <= 1e-2f * S, $"rotated layout differs by {largest} at a vertex.");
+            CapPolygonComparison.AssertCapsMatch(a, b, rotation, 1e-2f * S);
         });
     }
 

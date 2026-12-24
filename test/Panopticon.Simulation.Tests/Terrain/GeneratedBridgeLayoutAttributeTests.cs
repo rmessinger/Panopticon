@@ -221,12 +221,30 @@ public sealed class GeneratedBridgeLayoutAttributeTests
             var b = layoutB!;
             Assert.Equal(a.VertexAttributes.Count, b.VertexAttributes.Count);
 
+            // VertexAttributes are stored per face corner: index = 3 * face + corner. Cap faces are skipped
+            // here and checked through their matched corners below.
             for (var index = 0; index < a.VertexAttributes.Count; index++)
             {
+                if (a.FaceKinds[index / 3] == GeneratedBridgeFaceKind.Cap)
+                {
+                    continue;
+                }
+
                 var expectedNormal = Vector3.Normalize(Vector3.TransformNormal(a.VertexAttributes[index].Normal, rotation));
                 Assert.True(Vector3.Distance(expectedNormal, b.VertexAttributes[index].Normal) <= NormalTolerance, $"normal {index} did not rotate with the route.");
                 AssertTexcoordEqual(a.VertexAttributes[index].Uv0, b.VertexAttributes[index].Uv0, index);
                 AssertTexcoordEqual(a.VertexAttributes[index].Uv1, b.VertexAttributes[index].Uv1, index);
+            }
+
+            // Cap corners: matched by nearest rotated position, so the triangulation may differ in diagonal.
+            foreach (var pair in CapPolygonComparison.AssertCapsMatch(a, b, rotation, 1e-2f * S))
+            {
+                var expectedAttributes = a.VertexAttributes[(3 * pair.FaceA) + pair.CornerA];
+                var actualIndex = (3 * pair.FaceB) + pair.CornerB;
+                var expectedNormal = Vector3.Normalize(Vector3.TransformNormal(expectedAttributes.Normal, rotation));
+                Assert.True(Vector3.Distance(expectedNormal, b.VertexAttributes[actualIndex].Normal) <= NormalTolerance, $"cap normal of face {pair.FaceA} corner {pair.CornerA} did not rotate with the route.");
+                AssertTexcoordEqual(expectedAttributes.Uv0, b.VertexAttributes[actualIndex].Uv0, actualIndex);
+                AssertTexcoordEqual(expectedAttributes.Uv1, b.VertexAttributes[actualIndex].Uv1, actualIndex);
             }
         });
     }

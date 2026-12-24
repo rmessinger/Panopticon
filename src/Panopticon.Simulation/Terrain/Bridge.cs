@@ -608,6 +608,21 @@ public sealed class Bridge : DisposableBase
     internal static bool GeneratedBridgePitchCorrectionEnabled = true;
 
     /// <summary>
+    /// Direction the deck's +X axis is aligned to. Generated bridges with the correction enabled use
+    /// the terrain-sampled anchor direction so the deck pitch equals the anchor slope; every other
+    /// case keeps the MapObject direction.
+    /// </summary>
+    internal static Vector3 PlacementDirection(bool generated, bool correctionEnabled, Vector3 start, Vector3 end, Vector3 startWithHeight, Vector3 endWithHeight)
+    {
+        if (generated && correctionEnabled)
+        {
+            return Vector3.Normalize(endWithHeight - startWithHeight);
+        }
+
+        return Vector3.Normalize(end - start);
+    }
+
+    /// <summary>
     /// The generated-bridge provenance check: the MapObject must carry the
     /// "generated" → "bridge" property the package converter writes onto bridge
     /// PlacedObjects. Legacy bridge MapObjects have no such property.
@@ -679,7 +694,9 @@ public sealed class Bridge : DisposableBase
         var (numSpans, totalLength) = BridgeSurface.FitSpans(distance, lengthLeft, lengthSpan, lengthRight);
         var scaleX = distance / totalLength;
 
-        var rotationAroundZ = QuaternionUtility.CreateRotation(Vector3.UnitX, Vector3.Normalize(endPosition - startPosition));
+        var rotationAroundZ = QuaternionUtility.CreateRotation(
+            Vector3.UnitX,
+            PlacementDirection(_isGeneratedBridge, GeneratedBridgePitchCorrectionEnabled, startPosition, endPosition, startPositionWithHeight, endPositionWithHeight));
 
         // Generated bridges (WP1029 rework): the axis alignment (rotationAroundZ) already
         // pitches the deck to the site slope - it maps +X onto the anchor direction
