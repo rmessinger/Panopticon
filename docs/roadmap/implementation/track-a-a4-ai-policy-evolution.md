@@ -1,6 +1,6 @@
 # Implementation Plan: Track A · A4 Neural-Policy Evolution (WI-A4-11..16)
 
-> Checklist item: A4 experiment follow-on (pluggable AI, evolution harness).
+> Scope: A4 experiment follow-on (pluggable AI, evolution harness).
 > Source of truth: [deep-dives/a4-pluggable-ai.md](../deep-dives/a4-pluggable-ai.md) §4,
 > [neural-network-ai-policy.md](../deep-dives/neural-network-ai-policy.md) (125-float genome
 > contract). This file is the WI-A4-11 design: every algorithm choice and serialized field the

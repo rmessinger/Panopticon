@@ -40,10 +40,8 @@ Every agent working from this guide follows the same loop:
    The change is not done until they pass.
 5. Update status in OpenProject. Set the ticket's status per the
    [ticket lifecycle](#ticket-lifecycle) with `op_update_work_package`, then verify the write by
-   reading the ticket back. Roadmap docs are a temporary reference: update the matching phase row's
-   Status in the [track doc](../README.md#tracks-at-a-glance) and the matching item(s) in the
-   [implementation checklist](../implementation-checklist.md) as secondary bookkeeping; a doc entry
-   never substitutes for the OpenProject write.
+   reading the ticket back. When the phase changes state, update its
+   [track document](../README.md#tracks-at-a-glance).
 6. Record the result. Add an OpenProject completion comment with
    `op_add_work_package_comment` (see [Recording results](#recording-results)). This lets the next
    agent or a human continue without re-discovering the work.

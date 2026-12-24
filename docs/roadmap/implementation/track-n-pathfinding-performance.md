@@ -5,7 +5,7 @@ Source of truth: [deep-dives/n-multi-unit-pathfinding.md](../deep-dives/n-multi-
 
 > Audience: human overview; agents load the cards.
 
-| Card | Phase | Title | Checklist item | Status |
+| Card | Phase | Title | Scope | Status |
 |---|---|---|---|---|
 | [`WI-N0-01`](https://projects.reid-corp.com/work_packages/696) | N0 | `path` span and request counters by origin | N0-1 | Done |
 | [`WI-N0-02`](https://projects.reid-corp.com/work_packages/697) | N0 | `PathfindingLoad` scenario and baseline report | N0-2 | Done |
@@ -390,7 +390,7 @@ order UX is reviewed against per-unit paths.
 Source of truth: [deep-dives/n-navigation-deadlocks.md](../deep-dives/n-navigation-deadlocks.md) :
 [Architecture diagrams §8](../deep-dives/n-navigation-deadlocks.md#8-architecture-diagrams).
 
-| Card | Phase | Title | Checklist item | Status |
+| Card | Phase | Title | Scope | Status |
 |---|---|---|---|---|
 | [`WI-N6-01`](https://projects.reid-corp.com/work_packages/728) | N6 | Movement progress and stall attribution | N6-1 | Done |
 | [`WI-N6-02`](https://projects.reid-corp.com/work_packages/729) | N6 | `NavigationDeadlock` scenario and baseline | N6-2 | Done |
@@ -409,7 +409,7 @@ Delivery: stacked group PRs into `main` via the `gh stack` extension (superseded
 
 Source of truth: [deep-dives/n-navigation-deadlocks.md](../deep-dives/n-navigation-deadlocks.md) : [§4 N21](../deep-dives/n-navigation-deadlocks.md#n21-structure-passability-coverage).
 
-| Card | Phase | Title | Checklist item | Status |
+| Card | Phase | Title | Scope | Status |
 |---|---|---|---|---|
 | [`WI-N21-01`](https://projects.reid-corp.com/work_packages/723) | N21 | Structure passability coverage | N21-1 | Done |
 
@@ -771,7 +771,7 @@ Artifacts: `/tmp/opencode/n10-01/` (24 runs), logs `~/log/n10-01/`.
 Source of truth: [deep-dives/n-confined-passage-queueing.md](../deep-dives/n-confined-passage-queueing.md) :
 [Architecture diagrams §8](../deep-dives/n-confined-passage-queueing.md#8-architecture-diagrams).
 
-| Card | Phase | Title | Checklist item | Status |
+| Card | Phase | Title | Scope | Status |
 |---|---|---|---|---|
 | [`WI-N11-01`](https://projects.reid-corp.com/work_packages/702) | N11 | Passage finder and cross-section cache | N11-1 | Ready |
 | [`WI-N11-02`](https://projects.reid-corp.com/work_packages/703) | N11 | Passage cases and option-off baseline | N11-2 | Done |
@@ -895,7 +895,7 @@ evidence, not a validated result. Reports and review contact sheet:
 Source of truth: [deep-dives/n-layered-navigation.md](../deep-dives/n-layered-navigation.md) :
 [Architecture diagrams §9](../deep-dives/n-layered-navigation.md#9-architecture-diagrams).
 
-| Card | Phase | Title | Checklist item | Status |
+| Card | Phase | Title | Scope | Status |
 |---|---|---|---|---|
 | [`WI-N15-01`](https://projects.reid-corp.com/work_packages/709) | N15 | Navigation plan and layer contract | N15-1 | Blocked |
 | [`WI-N15-02`](https://projects.reid-corp.com/work_packages/710) | N15 | Layered cases, layer spans, and option-off baseline | N15-2 | Blocked |

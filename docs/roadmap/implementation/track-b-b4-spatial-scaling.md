@@ -5,7 +5,7 @@ Source of truth: [deep-dives/b4-spatial-pathfinding-scaling.md](../deep-dives/b4
 
 Audience: human overview; agents load the cards.
 
-| Card | Title | Checklist item |
+| Card | Title | Scope |
 |---|---|---|
 | [`WI-B4-01`](https://projects.reid-corp.com/work_packages/345) | Partition counters and hot-path audit | B4 |
 | [`WI-B4-02`](https://projects.reid-corp.com/work_packages/346) | Allocation-free, pair-once partition update | B4 |

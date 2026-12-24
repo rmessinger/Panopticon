@@ -1,6 +1,6 @@
 # Deep Dive: A4-4 Domain State Projection
 
-> Expands phase A4 of [Track A: Foundations](../track-a-foundations.md); checklist item A4-4.
+> Expands phase A4 of [Track A: Foundations](../track-a-foundations.md); sub-phase A4-4.
 > Extends the [A4-1 Simulation Domain Model seam](a4-simulation-domain-model.md). First consumer:
 > [Track W](../track-w-western-front.md) phase W0.
 >

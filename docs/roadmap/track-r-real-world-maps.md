@@ -29,7 +29,7 @@ New cards use `WI-R<phase>-NN` IDs, starting with `WI-R2-01`. New source types o
 bathymetry, or scanned historical maps) take the next phase number.
 
 > The Milestone column states the demonstrable outcome that marks each phase done. Granular steps
-> live in [`implementation-checklist.md`](implementation-checklist.md).
+> live in [OpenProject](agent/README.md#ticket-workflow).
 
 | Phase | Goal | Milestone | Status | Depends on |
 |---|---|---|---|---|

@@ -2,7 +2,6 @@
 
 > Track: [Track P: Playable Baseline](../track-p-playable-baseline.md)
 > Phase: [P0: ReplaySketch arbitrary-command harness](../deep-dives/p0-playable-baseline-harness.md), sub-phase P0-2: Generic definition/player resolution
-> Checklist item: [implementation-checklist.md](../implementation-checklist.md), second item under P0
 >
 > Audience: human overview of the implementation plan. Agent context sits below the divider.
 
@@ -30,7 +29,7 @@ does not use them for fallbacks.
 There is also a residual use of `KnownDefinitions.UsaBarracksName` as a last-resort
 fallback in `ActionTreeController.cs:305`, which is similarly unnecessary.
 
-Checklist item AC:
+Acceptance criteria:
 - A scenario referencing any object definition by name (incl. a non-USA/GLA faction)
   exports orders with the correct definition hash
 - No faction names remain hardcoded in `ReplayExporter`
@@ -116,8 +115,8 @@ Add three tests in `ReplaySketchTests.cs`:
 
 ## Out of Scope (Later P0 Items)
 
-- Generic player targeting (`PlayerIndex` resolution from scenario) → checklist item 3
-- Runtime object references via auto-handles and query selectors → checklist item 4
-- Full `OrderType` mapping for move/attack/ability → checklist item 5
-- Validation/assertion layer → checklist item 6
-- Headless run-and-assert entry point → checklist item 7
+- Generic player targeting (`PlayerIndex` resolution from scenario) → [player owner targeting](track-p-p0-2b-player-owner-targeting.md)
+- Runtime object references via auto-handles and query selectors → [runtime object references](track-p-p0-3-runtime-object-references.md)
+- Full `OrderType` mapping for move/attack/ability → [ordertype mapping](track-p-p0-4-ordertype-mapping.md)
+- Validation/assertion layer → [assertion layer](track-p-p0-5-assertion-layer.md)
+- Headless run-and-assert entry point → [run and assert entry point](track-p-p0-6-run-and-assert-entry-point.md)

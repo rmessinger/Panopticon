@@ -2,7 +2,7 @@
 
 > Audience: human overview above the divider; agent-context detail below it.
 
-Implements checklist item A4-4 of [Track A](../track-a-foundations.md). Design source of truth:
+Implements sub-phase A4-4 of [Track A](../track-a-foundations.md). Design source of truth:
 [deep-dives/a4-4-domain-state-projection.md](../deep-dives/a4-4-domain-state-projection.md),
 including its [architecture diagrams](../deep-dives/a4-4-domain-state-projection.md#8-architecture-diagrams).
 

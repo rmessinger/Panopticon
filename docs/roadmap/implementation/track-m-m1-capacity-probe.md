@@ -1,6 +1,6 @@
 # Track M · M1: Capacity probe implementation plan
 
-Source of truth: [M1 checklist items](../implementation-checklist.md#m1-capacity-probe),
+Source of truth: [Track M, M1](../track-m-mass-battle.md),
 [mass battle charter](../deep-dives/mass-battle-1k.md). Cards:
 [`WI-M1-01..03`](../agent/cards/).
 

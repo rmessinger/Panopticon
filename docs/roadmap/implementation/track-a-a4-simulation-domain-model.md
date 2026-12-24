@@ -1,6 +1,6 @@
 # Implementation Plan: Track A · A4-1 Simulation Domain Model Seam
 
-> Checklist item: A4-1 (domain-agnostic entities/topology/interactions/metrics).
+> Scope: A4-1 (domain-agnostic entities/topology/interactions/metrics).
 > Source of truth: [deep-dives/a4-simulation-domain-model.md](../deep-dives/a4-simulation-domain-model.md).
 > This file records the WI-A4-05 audit findings; the deep dive holds the design.
 

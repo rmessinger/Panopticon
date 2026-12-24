@@ -2,19 +2,18 @@
 
 > Track: [Track P: Playable Baseline](../track-p-playable-baseline.md)
 > Phase: [P0: ReplaySketch arbitrary-command harness](../deep-dives/p0-playable-baseline-harness.md), sub-phase P0-1: Open command model
-> Checklist item: [implementation-checklist.md](../implementation-checklist.md), first item under P0
 >
 > Audience: human overview of the implementation plan. Agent context sits below the divider.
 
 ## Problem
 
-The first item in the roadmap implementation checklist (P0-1) is to replace the closed
+P0-1 replaces the closed
 `ActionType` enum with an open command model (`CommandSpec`) that can express any engine
 `OrderType`. Today, ReplaySketch can only author five canned action shapes
 (`Construct`, `GatherResources`, `RecruitBasicUnit`, `AttackEnemyBase`, `EnemyBaseDestroyed`).
 The roadmap's "playable baseline" track needs to drive arbitrary game commands.
 
-Checklist item AC:
+Acceptance criteria:
 - A scenario can specify a command as `OrderType` + typed args → exports to the matching engine `Order`
 - A unit test covers ≥1 command per `OrderArgumentType`
 - The five legacy `ActionType`s still round-trip (existing `alpine-assault-usa-vs-gla.json` loads & exports unchanged)
@@ -89,9 +88,9 @@ New `CommandSpecTests` class in `ReplaySketchTests.cs`:
 
 ## Out of scope (later P0 items)
 
-- Object-id auto-handles (implicit handle keyed to producing command) → checklist item 4
-- Query selectors for world/enemy objects → checklist item 4
+- Object-id auto-handles (implicit handle keyed to producing command) → [runtime object references](track-p-p0-3-runtime-object-references.md)
+- Query selectors for world/enemy objects → [runtime object references](track-p-p0-3-runtime-object-references.md)
 - Removal of `KnownDefinitions` / faction-agnostic resolution → agent card `WI-P0-03`
 - `DeferredAction` trigger redesign for `CommandSpec`-based triggers → later item
-- Validation/assertion layer → checklist item 6
-- Headless run-and-assert entry point → checklist item 7
+- Validation/assertion layer → [assertion layer](track-p-p0-5-assertion-layer.md)
+- Headless run-and-assert entry point → [run and assert entry point](track-p-p0-6-run-and-assert-entry-point.md)

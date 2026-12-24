@@ -28,7 +28,7 @@ B1 owns benchmark mechanics; this chain owns selection and orchestration.
 | WI-A4-38 | Experiment definitions round-trip JSON; all implementations construct through the registry; invalid bindings fail before any benchmark; registry identity is stable and versioned. |
 | WI-A4-39 | Axis expansion produces stable keyed cells; each cell runs B1 warmup and measurement; failed cells are explicit without erasing successful ones. |
 | WI-A4-40 | Reports carry bindings, identities, samples, aggregates, hardware context, and failures; artifact references are relative; unsupported schema versions fail clearly. |
-| WI-A4-41 | One two-cell experiment differs only in the swept seam binding, produces one A5-compatible report with no caller branching, and the harness checklist item is ticked. |
+| WI-A4-41 | One two-cell experiment differs only in the swept seam binding, produces one A5-compatible report with no caller branching. |
 
 ## Smoke invocation
 

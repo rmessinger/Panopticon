@@ -15,7 +15,7 @@
 
 > The Milestone column states the single demonstrable outcome that marks each phase done (its
 > definition-of-done); the granular steps to get there live in
-> [`implementation-checklist.md`](implementation-checklist.md).
+> [OpenProject](agent/README.md#ticket-workflow).
 
 | Phase | Goal | Milestone | Status | Depends on |
 |---|---|---|---|---|

@@ -24,7 +24,7 @@ sector, experiment sweeps, distribution, and long runs, each gated on the owning
 ## Phases
 
 > The Milestone column states the demonstrable outcome that marks each phase done. Granular steps
-> live in [`implementation-checklist.md`](implementation-checklist.md).
+> live in [OpenProject](agent/README.md#ticket-workflow).
 
 | Phase | Goal | Milestone | Status | Depends on |
 |---|---|---|---|---|

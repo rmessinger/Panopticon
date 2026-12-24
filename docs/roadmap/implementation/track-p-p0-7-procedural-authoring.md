@@ -2,7 +2,7 @@
 
 > Track: [Track P: Playable Baseline](../track-p-playable-baseline.md)
 > Phase: [P0: ReplaySketch arbitrary-command harness](../deep-dives/p0-playable-baseline-harness.md), sub-phase P0-6: Procedural authoring at scale
-> Checklist item: [implementation-checklist.md](../implementation-checklist.md), P0 item "Support procedural/programmatic authoring of large command sets with efficient .rep emission"
+> Scope: "Support procedural/programmatic authoring of large command sets with efficient .rep emission"
 > Related: full authoring-tool scale is A5-5 ([visualization.md](../deep-dives/a5-visualization.md)); this is the minimal P0 slice.
 >
 > Audience: human overview of the implementation plan. Agent context sits below the divider.
@@ -15,7 +15,7 @@ the settled scale Decision). There is no programmatic way to generate thousands 
 emit them to a `.rep` within a known time/memory budget. Without this, P4/P6/P7 stress scenarios and
 B-track benchmarks cannot be authored at all.
 
-Checklist item AC:
+Acceptance criteria:
 - A programmatic API generates large command sets (not hand-entry) and emits a valid `.rep`.
 - A documented budget: ≥10k generated orders export and load within a stated time/memory bound,
   exercised by a test.

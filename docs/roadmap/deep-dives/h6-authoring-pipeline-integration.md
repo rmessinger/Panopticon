@@ -36,8 +36,7 @@ Out of scope:
 
 Track milestone wording, reconciled against this scope: the track doc says ModCollector staging is
 part of H6. Under this document, H6 covers only the pack load side of that staging. The downloader
-is Track D. The shared track doc (`track-h-storage-formats.md`), the implementation checklist, and
-the roadmap tree need the same wording change. That reconciliation happens outside this change set.
+is Track D. The shared track doc (`track-h-storage-formats.md`) needs the same wording change. That reconciliation happens outside this change set.
 
 Milestone (track doc): WorldBuilder authors, saves, and reloads a map in the new format, and a
 ModCollector-staged content pack's object definitions load through the new format alongside built-in

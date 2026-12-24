@@ -1,6 +1,6 @@
 # Track M · M4: Army AI implementation plan
 
-Source of truth: [M4 checklist items](../implementation-checklist.md#m4-army-ai),
+Source of truth: [Track M, M4](../track-m-mass-battle.md),
 [mass battle charter](../deep-dives/mass-battle-1k.md) :
 [M4 architecture diagrams §9](../deep-dives/mass-battle-1k.md#9-architecture-diagrams). Cards:
 [`WI-M4-01..06`](../agent/cards/).

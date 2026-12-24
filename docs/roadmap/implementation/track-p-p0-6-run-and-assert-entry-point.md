@@ -2,7 +2,7 @@
 
 > Track: [Track P: Playable Baseline](../track-p-playable-baseline.md)
 > Phase: [P0: ReplaySketch arbitrary-command harness](../deep-dives/p0-playable-baseline-harness.md), sub-phase P0-5: Run-and-assert entry point
-> Checklist items: [implementation-checklist.md](../implementation-checklist.md), P0 items "Provide a headless run-and-assert entry point cheap agents can call" and "Tests: author and validate an arbitrary command set end to end"
+> Scope: "Provide a headless run-and-assert entry point cheap agents can call" and "Tests: author and validate an arbitrary command set end to end"
 > Depends on: [track-p-p0-5-assertion-layer.md](track-p-p0-5-assertion-layer.md), because the evaluator and report this wraps depend on that layer.
 >
 > Audience: human overview of the implementation plan. Agent context sits below the divider.
@@ -16,7 +16,7 @@ runs them headlessly with no renderer/window, and returns a machine-readable pas
 whole point : "an arbitrary, procedurally-generated order set … runs headlessly and is asserted
 pass/fail" (the P0 milestone) : needs exactly that entry point.
 
-Checklist item ACs:
+Acceptance criteria:
 - One CLI/library call takes a scenario/command file and returns exit code 0/non-zero + a JSON
   report; documented invocation; runnable headlessly in CI.
 - An automated test authors a multi-command scenario, runs it headlessly, and asserts
@@ -60,7 +60,7 @@ decoupled from the windowed `TestHarness`.
   invocation in the [P0 deep dive](../deep-dives/p0-playable-baseline-harness.md) and the
   [agent](../agent/README.md) so cheap agents can call it.
 
-### End-to-end test (the second checklist item)
+### End-to-end test
 
 - A test in `Panopticon.Simulation.Tests` (extends `MockedGameTest`/headless boot, `Category!=Interactive`)
   that programmatically authors a multi-command scenario (e.g. build → produce → move → attack),

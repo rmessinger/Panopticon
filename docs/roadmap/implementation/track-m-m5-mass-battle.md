@@ -1,6 +1,6 @@
 # Track M · M5: 1000 vs 1000 battle implementation plan
 
-Source of truth: [M5 checklist items](../implementation-checklist.md#m5-1000-vs-1000-battle),
+Source of truth: [Track M, M5](../track-m-mass-battle.md),
 [mass battle charter](../deep-dives/mass-battle-1k.md) :
 [M5 architecture diagrams §9](../deep-dives/mass-battle-1k.md#m5-battle). Cards:
 [`WI-M5-01..10`](../agent/cards/).
@@ -55,7 +55,7 @@ Code read for the plan: the M1/M4 probe runner and profile records, `MassBattleP
 
 ## Card sequence
 
-| Card | Checklist | Prerequisites | Status |
+| Card | Scope | Prerequisites | Status |
 |---|---|---|---|
 | [`WI-M5-01`](https://projects.reid-corp.com/work_packages/682) army AI side setup | M5-1 | M4 | `Done` |
 | [`WI-M5-02`](https://projects.reid-corp.com/work_packages/683) roster deployment profile | M5-1 | M3 | `Done` |
