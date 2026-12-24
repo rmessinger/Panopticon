@@ -298,23 +298,20 @@ public sealed class Shogun2AnimationImporterTests
     {
         Assert.True(ExternalFormatFactory.TryCreateAnimationImporter(
             Shogun2AnimationImporter.FormatId,
-            new GltfImportOptions(),
-            null,
+            new ExternalImporterOptions(new GltfImportOptions(), null, null),
             out var animationImporter));
         var anim = Assert.IsType<Shogun2AnimationImporter>(animationImporter);
         Assert.Equal("ANIM", anim.Id);
 
         Assert.True(ExternalFormatFactory.TryCreateAnimationImporter(
             ExternalAssetInspection.GltfFormatId,
-            new GltfImportOptions(),
-            null,
+            new ExternalImporterOptions(new GltfImportOptions(), null, null),
             out var gltfImporter));
         Assert.IsType<GltfAnimationImporter>(gltfImporter);
 
         Assert.False(ExternalFormatFactory.TryCreateAnimationImporter(
             "NOT_A_FORMAT",
-            new GltfImportOptions(),
-            null,
+            new ExternalImporterOptions(new GltfImportOptions(), null, null),
             out var unknown));
         Assert.Null(unknown);
     }

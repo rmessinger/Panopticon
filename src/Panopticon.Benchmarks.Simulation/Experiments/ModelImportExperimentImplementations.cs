@@ -43,10 +43,14 @@ public static class ModelImportExperimentImplementations
     private static OnDemandAssetLoadStrategy CreateGltf(IPathResolver texturePathResolver)
     {
         if (!ExternalFormatFactory.TryCreateModelImporter(
-                ExternalAssetInspection.GltfFormatId, new GltfImportOptions(), null, out var modelImporter)
+                ExternalAssetInspection.GltfFormatId,
+                new ExternalImporterOptions(new GltfImportOptions(), null, null),
+                out var modelImporter)
             || modelImporter is null
             || !ExternalFormatFactory.TryCreateAnimationImporter(
-                ExternalAssetInspection.GltfFormatId, new GltfImportOptions(), null, out var animationImporter)
+                ExternalAssetInspection.GltfFormatId,
+                new ExternalImporterOptions(new GltfImportOptions(), null, null),
+                out var animationImporter)
             || animationImporter is null)
         {
             throw new InvalidOperationException("The glTF importers are not available through the C1 factory.");

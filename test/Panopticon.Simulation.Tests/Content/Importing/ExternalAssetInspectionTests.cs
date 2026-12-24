@@ -340,29 +340,25 @@ public class ExternalAssetInspectionTests
     {
         Assert.True(ExternalFormatFactory.TryCreateModelImporter(
             ExternalAssetInspection.GltfFormatId,
-            GltfImportOptions.Default,
-            null,
+            new ExternalImporterOptions(GltfImportOptions.Default, null, null),
             out var modelImporter));
         Assert.IsType<GltfModelImporter>(modelImporter);
 
         Assert.True(ExternalFormatFactory.TryCreateAnimationImporter(
             ExternalAssetInspection.GltfFormatId,
-            GltfImportOptions.Default,
-            null,
+            new ExternalImporterOptions(GltfImportOptions.Default, null, null),
             out var animationImporter));
         Assert.IsType<GltfAnimationImporter>(animationImporter);
 
         Assert.False(ExternalFormatFactory.TryCreateModelImporter(
             "W3D",
-            GltfImportOptions.Default,
-            null,
+            new ExternalImporterOptions(GltfImportOptions.Default, null, null),
             out var unknownModelImporter));
         Assert.Null(unknownModelImporter);
 
         Assert.False(ExternalFormatFactory.TryCreateAnimationImporter(
             "W3D",
-            GltfImportOptions.Default,
-            null,
+            new ExternalImporterOptions(GltfImportOptions.Default, null, null),
             out var unknownAnimationImporter));
         Assert.Null(unknownAnimationImporter);
     }
