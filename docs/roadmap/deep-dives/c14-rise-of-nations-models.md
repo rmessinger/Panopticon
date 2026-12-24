@@ -34,7 +34,7 @@ C14b supports:
 
 - `.bh3` static meshes (chunks 0 to 7, Rise of Nations dialect), imported as rigid, bone-local vertices with a skeleton bind pose;
 - `.tga` textures through the existing `Panopticon.Data.Tga.TgaFile` decoder, with decoded alpha preserved (section 2.6);
-- a proof-only XML scale transform on the root bind pose (section 3).
+- the empirical `RonToEngineScale` calibration times the XML scale on the root bind pose (section 3).
 
 C14c supports:
 
@@ -102,7 +102,7 @@ Counts from the independent chunk scanner, reconciled with the strict parser (Me
 | 0 | Root | 1847 | One per file |
 | 1 | Mesh container | 1850 | 1844 single-pair files, plus 3 two-pair files (2 × 3 = 6) |
 | 2 | Positions, Vector4 | 1850 | One per mesh |
-| 3 | Normals, then 4 pad bytes per vertex | 1850 | One per mesh |
+| 3 | u32 count, tightly packed float3 normals, then a 4-byte-per-vertex pad block | 1850 | One per mesh |
 | 4 | Texture coordinates | 1850 | One per mesh |
 | 5 | u16 indices | 1850 | One per mesh |
 | 6 | Bone node | 34501 | Sum of bone counts (Checked) |
@@ -118,7 +118,8 @@ Two-pair files: `art/citizen6_fem_Na.BH3`, `art/granary_3kz.BH3`, and `art/merch
 Vertices (Measured):
 
 - Positions carry four floats. The w component equals 1.0 bit-exact for every vertex of every file. The importer stores xyz. A file with w not equal to 1.0 is classified `Failed` with reason `position_w_not_one`. No corpus file triggers it.
-- The 4-byte pad after each normal is nonzero in 1787 of 1847 files and all zero in 60. The probe sample shows MSVC debug-heap fill values (0xcdcdcdcd, 0xdddddddd, 0xfdfdfdfd) and initialized floats (2.0, -1.0, 0.0, 1.0).
+- Normals chunk layout (Checked against the reader contract and strict coverage): a u32 count, then one tightly packed float3 array at 12 bytes per vertex, then one pad block of 4 bytes per vertex. Strict coverage fixes the chunk at 4 + 16n bytes. The pad is a single trailing block, not an interleaved field after each normal; the reader reads the float3 array and skips the block.
+- The pad block is nonzero in 1787 of 1847 files and all zero in 60. The probe sample shows MSVC debug-heap fill values (0xcdcdcdcd, 0xdddddddd, 0xfdfdfdfd) and initialized floats (2.0, -1.0, 0.0, 1.0).
 - Inferred: the exporter wrote uninitialized memory there. This is not proven, because debug-looking values do not establish that the bytes carry no meaning. The reader skips the pad.
 - The largest single-pair mesh has 1243 vertices (`art/CTW_army_USA_attack.BH3`). All fit u16 indices.
 
@@ -141,7 +142,7 @@ Vertex space (Reference, Inferred for C14):
 
 - The reference converter transforms each vertex by its own bone's world matrix when building glTF (`Bh3GltfConverter`, vertex builder). The stored positions are therefore bone-local.
 - C14 keeps the stored positions unchanged. The bind pose lives on the skeleton (`ImportedBone` bind transform). Each vertex is rigidly bound to its bone with `ImportedVertex` `BoneIndex0` and weight 1.0.
-- `InverseBindMatrix` is identity, following the `ImportedBone` comment that identity is used for formats without a stored inverse bind (the W3D precedent). Whether the C1 materializer produces a correct bind pose from bone-local positions with identity inverse bind is Unknown until the proof capture. This is the first thing C14b verifies.
+- `InverseBindMatrix` is identity, following the `ImportedBone` comment that identity is used for formats without a stored inverse bind (the W3D precedent). The rest-pose mapping is a code-path fact: the capture's skin path computes `position * (InverseBindMatrix * bone world)`, so with identity each bone-local position maps through its bone's world bind matrix and the rest pose reproduces the stored bone-local geometry. This establishes the mapping only. Whether the bind pose is the intended one under animation, and how C14c clips behave on it, remains Unknown until the proof capture (section 8, #8).
 
 Rigid and blended evidence:
 
@@ -237,6 +238,8 @@ Consequences for C14c:
 
 Decoder: the existing `Panopticon.Data.Tga.TgaFile` (`src/Panopticon.Simulation/Data/Tga/TgaFile.cs`, checked). It reads uncompressed truecolor and black-and-white, and RLE truecolor. It rejects colour maps. `ConvertPixelsToRgba8(tgaFile)` returns RGBA and preserves the 32-bit alpha channel unless `alphaToOpaque` is set. C14b calls it with the default, so alpha is kept. Its row inversion is unconditional (data is bottom-up), and it ignores the descriptor bit. Every RoN file is bottom-left (Measured), so that is correct for this corpus. C14b checks the descriptor bit and classifies a top-left file `Unsupported`, reason `tga_origin_top_left`, rather than inverting it.
 
+UV orientation (Checked): the reader keeps the stored BH3 texture coordinates; the importer converts each to `(u, 1 - v)` (`ToEngineUv`). The reference tool note writes v as `1.0 - v to match 3ds Max` (Reference). The decoder emits top-down rows and the PBR shader flips v once per sample (`SelectUV` in `PbrMetallicRoughness.frag`), so the imported value carries the single complement, as the SHOGUN 2 importer does; without it every texture samples upside down.
+
 One gap: the 8-bit grayscale path of `ConvertPixelsToRgba8` writes alpha 255. The single 8-bit file (`art/RoNlogo_gear_ring_bump.tga`, which has 8 alpha bits) is UI, not a unit texture. C14 does not import it.
 
 Header variants (Measured):
@@ -271,6 +274,14 @@ Alpha policy (C14b, provisional):
 - Alpha 0 texels therefore display their stored RGB in the proof capture. This is a known visible artifact of the provisional policy. It is accepted only to avoid asserting a cutoff the evidence does not support.
 - The final render alpha policy is chosen from proof evidence, not from this document. The choice is one constant plus a material change, and it must be recorded in the proof.
 
+Localized cutout investigation (Checked, 2026-12-24; deferred, not shipped):
+
+- Scope, per the operator's constraint: a localized alpha-tested material only if defensible; otherwise the mode stays `Opaque` and the candidate, counts, and residual are reported. No blanket cutout and no team-colour speculation.
+- Predicate (Measured): edge-connected patches with exactly 4 boundary edges/vertices (components can have 2, 4, or 10 faces), four UV corners sampling alpha zero, and sag/diagonal at most 0.08 with coincident transfer matched 156 of 860 pairs into 467 patches covering 970 faces; clear texture-padding regions appear as false positives. A further 411 pairs with alpha-zero hits lie outside the candidate and may overlap it, and 7062 alpha-zero-touching faces lie outside the candidate. The predicate was rejected and the cutout deferred; `Opaque` remains the shipped mode and alpha meaning stays Unknown.
+- Material experiment (diagnostic only): a near-zero sampled-alpha cutoff of 1/1024 on the whole mesh removed the dark shield corners but damaged the lower garment, the neck, and the horse ear region; the two-sided variant filled neither neck gap. Samples are filtered values, not texels: an isolated source alpha of 1/255 exceeds the cutoff, while filtering can create small sampled values. The label is "near-zero sampled alpha", never an exact texel claim.
+- Vision review of the source and the renders: identified atlas features match on all three units; the shipped mode is neutral `Opaque` and the shield artifact remains; the background gap follows the backdrop and normal versus two-sided renders are visually identical there; the source bind geometry suggests open meshes. No fix is inferred from any of this.
+- Evidence: `/mnt/pit2/Network Storage/temp/ron-c14b-20261224T121635-alphaexp-{baseline,mask,doublesided}-shieldedge-hoplite.png` with the matching `-alphaexp-{baseline,mask,doublesided}-neck-` variants for hoplite and horse archer on blue and white backgrounds.
+
 Team colour evidence (Measured unless marked):
 
 - `Data/alternatecolors.xml` has nine team entries in each of the UNIT, TEXT, and BUILD sections.
@@ -293,20 +304,39 @@ Inference: the claim is consistent with the data and is not proven.
 
 Quaternion convention (Unknown): the probe compared plain and inverse readings on the horse archer. All 319 vertices fall inside the XML sphere under both. The test cannot discriminate, because the bind quaternions are near identity.
 
-Decisions for C14b:
+Coordinate correction (Checked code path and run observation; not a visual acceptance):
 
-- Winding reversal and the root -90 degree X rotation are named constants. The proof capture decides them.
-- The quaternion convention is one constant with two values. The default is the reference convention, because it is the only evidence of a working pipeline. Correctness is Unknown until the proof capture.
+- The reference's -90 degree X pitch is its BH3 Z-up to glTF Y-up conversion, a property of the glTF target. It is not a requirement of BH3 itself.
+- Panopticon is Z-up like the BH3 source: the capture camera uses Z as up (`StandaloneModelCapture` passes `Vector3.UnitZ` as the camera up) and the ground transform levels subjects on Z. A -90 degree root pitch therefore tips every subject rendered in Panopticon.
+- The first proof capture applied the reference pitch and tipped all subjects; the capture failed and is retained as failure evidence. The importer keeps the stored root orientation: `RonModelImporter.RootAxisPitchRadians` is 0 radians, so the source Z-up pose passes through unchanged. No C14 stage applies the -90 degree pitch.
+- This replaces the earlier decision that carried the reference rotation into C14b as a constant awaiting the proof. The correction rests on the engine code path and the retained failed capture. The pitch-0 captures passed the appearance review recorded below; that review does not settle the winding and quaternion constants.
 
-XML scale (proposed transform for proofs, labelled unverified):
+Decisions for C14b (implementation constants, not evidence):
 
-- `RonUnitBinding` reads the UNIT `scale` attribute. The `RonModelImporter` receives it as a parameter (`unitScale`, default 1.0 when no unit is bound).
-- The scale is applied as a uniform transform on the root bone's bind local matrix (`ImportedBone` `bindLocalMatrix` with `bindScale`). Child bones inherit it through the hierarchy.
-- Stored vertex positions are not modified. The scale is a skeleton transform, not a change to source values.
-- Tests cover 1.0, 1.15 (hoplite), and 0.9 (Euro_MTank). Each test asserts that the stored positions are bit-identical before and after, that the root bind matrix carries the expected scale factor, and that the proof capture's bounding box scales by that factor within tolerance.
-- The correctness of applying `scale` to the rendered model is Unknown. The proof capture against the game's own reference rendering, where one exists, is the evidence. The scale is applied in C14 and is not deferred.
+- Root axis pitch: 0 radians, named constant. The -90 degree value belongs to the reference's glTF conversion and is used nowhere in C14.
+- Winding reversal: applied, reference default, one named constant. Provisional; no posed-clip capture has tested it.
+- Quaternion convention: inverted, reference default, one named constant. Provisional; the probe above cannot discriminate and no posed clip has been captured.
 
-Units: no metre conversion is established. Source units are kept. Reference horse archer bounds are about 20 by 48 by 28 units (local BH3 bounds, Measured). Their relation to metres is Unknown.
+Scale calibration (empirical, provisional):
+
+- `RonUnitBinding` reads the UNIT `scale` attribute. `RonModelImporter` receives it as `unitScale` (1.0 when no unit is bound) and combines it once with the common calibration constant `RonToEngineScale = 0.103404`.
+- The combined factor applies on the root bone only: its bind scale and its bind translation are each scaled exactly once, and child bones inherit the factor through the hierarchy. Stored vertex positions are unchanged; the scale is a skeleton transform, not a change to source values.
+- Derivation (Measured, empirical bracket): gear-independent sole-to-head bone origins after the XML scale give the hoplite 35.643748 source units against the native Ranger ground-to-head landmark of 3.685690 engine units, a quotient of 0.103404. The whole-crown rendered ratio 41.272135 / 4.452673 suggests 0.107886. Neither model has a separable plume and the rigs differ, so the landmarks bracket the factor. The range is empirical and is not physical metres.
+- The relative XML scales stay in force; the calibration is one common multiplier on top. The unbound default imports at XML scale 1.0 and carries the calibration factor alone.
+- C14c is unproven on scale: source translation keys and offsets, including root-motion scaling, must stay consistent with the calibration. Nothing implements that; this is a design constraint, not code.
+- Tests cover 1.0, 1.15 (hoplite), and 0.9 (Euro_MTank). Each test asserts that the stored positions are bit-identical before and after, that the root bind matrix carries the combined factor, and that the proof capture's bounding box scales by that factor within tolerance.
+- Whether the calibrated output matches the game's own rendering is Unknown. The current evidence is the pairwise Ranger review below.
+
+Appearance and scale review (Checked, 2026-12-24 calibrated captures):
+
+- Reviewed evidence: `/mnt/pit2/Network Storage/temp/ron-c14b-20261224T115122-side-{hoplite,mediumtank,horsearcher}-ranger.png` and the solo `ron-c14b-20261224T115122-{hoplite,mediumtank,horsearcher}.png`, each pair on one baseline with a level long-distance perspective camera and both subjects at the same depth. The latest prefix `ron-c14b-20261224T120221` shares the exact render and adds neck-background and UV-overlay variants. These supersede the first run's illegible comparison.
+- Verdicts, limited to what was reviewed: hoplite and medium tank visible appearance pass; horse archer overall appearance and pose pass, with fine anatomy uncertain. All three pairwise Ranger comparisons pass qualitatively at the calibrated scale, and the reviewer reads the calibrated sizes as plausible. Exact height ratios were not visually verified, and the captures do not establish canonical fidelity.
+- UV mapping reads as expected: atlas emblems, hatches, and the horse archer caparison land where their textures intend (visual only).
+- Measured post-calibration rendered heights (engine units): hoplite 4.268, medium tank 3.898, horse archer 5.693, against the Ranger's 4.453.
+- Neck gaps show against contrasting backgrounds (`ron-c14b-20261224T120221-neck-{hoplite,horsearcher}-{blue,white}.png`), so they are coverage gaps; whether the cause is geometry or culling is uncertain until verified.
+- Rejected pre-calibration baseline (historical, prefix `ron-c14b-20261224T110602`): raw source scale rendered Ranger 4.453, hoplite 41.272, medium tank 37.698, horse archer 55.054 engine units, ratios 9.269, 8.466, and 12.364 against the Ranger. The operator rejected that scale; only the crown pair feeds the calibration bracket above.
+
+Units: no metre conversion is established. Source units are kept. Reference horse archer bounds are about 20 by 48 by 28 units (local BH3 bounds, Measured). Their relation to metres is Unknown; real-world scale is an operator decision.
 
 ---
 
@@ -428,7 +458,7 @@ Format ids are family scoped: `RON_BH3` and `RON_BHA` here; `ROL_BH3` and `ROL_B
 | Phase | Ticket | Deliverable | Depends on |
 |---|---|---|---|
 | C14a | [#1258](https://projects.reid-corp.com/work_packages/1258) | `RonDefinition` (identifier `ron`, `RON_PATH`) and probe, `RonUnitCatalog` for `unit_graphics.xml` and `anim_graphics.xml`, path normalisation (section 4.2), collision detection, `<SKELETONS>` parse only. Factory signature change (section 6.1) with its call sites | C1 |
-| C14b | [#1259](https://projects.reid-corp.com/work_packages/1259) | `RON_BH3` reader and importer in `Panopticon.FileFormats.BigHugeGames` (chunk container, BH3 chunks 0 to 7, the outcome taxonomy of section 7). Rigid import with bone-local positions and bind pose. `TgaFile` reuse. Provisional alpha policy. Texture binding. Proof-only XML scale transform | C14a, C3 |
+| C14b | [#1259](https://projects.reid-corp.com/work_packages/1259) | `RON_BH3` reader and importer in `Panopticon.FileFormats.BigHugeGames` (chunk container, BH3 chunks 0 to 7, the outcome taxonomy of section 7). Rigid import with bone-local positions and bind pose. `TgaFile` reuse. Provisional alpha policy. Texture binding. Empirical `RonToEngineScale` calibration times the XML scale on the root bind | C14a, C3 |
 | C14c | [#1260](https://projects.reid-corp.com/work_packages/1260) | BHA baseline (chunks 0, 7, 8; shared with C11c #1197), topology validation against the bound BH3, key-to-channel mapping, `CHAR_*` binding | C14b, C2, C4c |
 
 Track C rows match these dependencies.
@@ -518,11 +548,11 @@ Reference matching: the reference uses depth-first zipping (`ZipMatchingTreesDep
 | 2 | Meaning of the normal pad bytes when not debug fill | Skipped | Probe of values by vertex class |
 | 3 | Meaning of the second BH3 mesh pair | `Unsupported` | Proof with a file that needs it |
 | 4 | Meaning of BHA chunk 10 and extra chunk 8 roots | `Unsupported` | Proof with a file that needs them |
-| 5 | Use of texture alpha (team mask, antialiasing, other) | Stored, provisional `Opaque` material mode (section 2.6) | Proof capture; any team-colour card |
+| 5 | Use of texture alpha (team mask, antialiasing, other) | Stored, provisional `Opaque` material mode (section 2.6) | Localized-cutout predicate rejected, cutout deferred (section 2.6); any team-colour card |
 | 6 | Quaternion convention (plain or inverse) | Reference convention; one constant | Proof capture of a posed clip |
-| 7 | Handedness and winding | Reference reversal; one constant | Proof capture |
-| 8 | Whether bone-local positions with identity inverse bind render correctly in C1 | Stated in section 2.4; C14b verifies first | Proof capture |
-| 9 | Meaning of XML `scale` in game rendering | Applied as proof transform on the root bind (section 3) | Capture against any available rendering evidence |
+| 7 | Triangle winding direction | Reference reversal; one constant (section 3) | Proof capture |
+| 8 | Bind-pose semantics beyond the rest-pose mapping: animation binds, C14c behaviour | Rest-pose mapping is a code-path fact with identity inverse bind (section 2.4); the rest stays Unknown | Posed-clip capture; the static rest pose passed appearance review (section 3) |
+| 9 | Meaning of XML `scale` in game rendering | `RonToEngineScale` times the XML scale on the root bind (section 3) | Pairwise Ranger comparisons passed qualitatively at the calibrated scale (section 3); the factor is empirical, not physical metres |
 | 10 | Skeleton model role | Not loaded | Investigation after C14c |
 | 11 | Node index in `RESTRICTION` | Not applied | Gameplay card |
 | 12 | Whether expansion content changes asset sets | Not separated | Census of a base-only install |
