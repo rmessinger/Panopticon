@@ -444,9 +444,10 @@ public class CaptureProfileTests
     }
 
     [Fact]
-    public void WeaponImpactAndKeepCorpse_RoundTrip()
+    public void WeaponImpactAndActorDeathOptions_RoundTrip()
     {
         var profile = ValidProfile();
+        profile.Actors[0].HideInjuries = true;
         profile.Actors[0].KeepCorpse = true;
         profile.Commands =
         [
@@ -458,11 +459,13 @@ public class CaptureProfileTests
                 WeaponName = "W",
                 DiveFrames = 4,
                 DiveHeadingDegrees = 330f,
+                DiveAngleDegrees = 55f,
             },
         ];
         Assert.Empty(CaptureProfileValidator.Validate(profile));
 
         var loaded = RoundTrip(profile);
+        Assert.True(loaded.Actors[0].HideInjuries);
         Assert.True(loaded.Actors[0].KeepCorpse);
         var impact = Assert.IsType<CaptureWeaponImpactCommand>(Assert.Single(loaded.Commands));
         Assert.Equal("tank", impact.AfterDeathOf);
@@ -470,6 +473,7 @@ public class CaptureProfileTests
         Assert.Equal("W", impact.WeaponName);
         Assert.Equal(4, impact.DiveFrames);
         Assert.Equal(330f, impact.DiveHeadingDegrees);
+        Assert.Equal(55f, impact.DiveAngleDegrees);
     }
 
     [Fact]
@@ -488,11 +492,13 @@ public class CaptureProfileTests
         [
             new CaptureWeaponImpactCommand { Frame = 5, DiveFrames = -1, TargetActorId = "tank", WeaponName = "W" },
             new CaptureWeaponImpactCommand { Frame = 5, DiveFrames = 6, TargetActorId = "tank", WeaponName = "W" },
+            new CaptureWeaponImpactCommand { Frame = 5, DiveFrames = 2, DiveAngleDegrees = 0f, TargetActorId = "tank", WeaponName = "W" },
         ];
 
         errors = CaptureProfileValidator.Validate(profile);
         Assert.Contains(errors, e => e.Contains("DiveFrames must not be negative"));
         Assert.Contains(errors, e => e.Contains("would start its dive before frame 0"));
+        Assert.Contains(errors, e => e.Contains("DiveAngleDegrees must be above 0 and at most 90"));
     }
 
     [Fact]

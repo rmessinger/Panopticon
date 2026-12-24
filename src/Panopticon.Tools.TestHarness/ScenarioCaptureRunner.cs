@@ -272,6 +272,11 @@ public static class ScenarioCaptureRunner
                 spawned.BodyModule?.SetMaxHealth(actor.MaxHealth, MaxHealthChangeType.FullyHeal);
             }
 
+            if (spawned.BodyModule is ActiveBody body)
+            {
+                body.HideInjuries = actor.HideInjuries;
+            }
+
             foreach (var slowDeath in spawned.BehaviorModules.OfType<SlowDeathBehavior>())
             {
                 slowDeath.KeepCorpse = actor.KeepCorpse;
@@ -900,14 +905,17 @@ public static class ScenarioCaptureRunner
 
     /// <summary>
     /// Puts a missile where it falls onto <paramref name="impactPoint"/> after the command's
-    /// DiveFrames, arriving at full speed and at the angle a missile ends its normal arc.
+    /// DiveFrames, arriving at full speed. Without a DiveAngleDegrees it arrives as it would at the
+    /// end of its normal arc.
     /// </summary>
     private static void StartDive(Game game, GameObject projectile, MissileAIUpdate missile, Vector3 impactPoint, CaptureWeaponImpactCommand impact)
     {
         ProjectileNugget.SetLeadingEdgeRotationPivot(projectile);
 
         // A parabola's slope at its end is four times its apex height over its range.
-        var angle = MathF.Atan(4f * missile.ModuleData.ParabolicApexHeightFactor);
+        var angle = impact.DiveAngleDegrees is { } degrees
+            ? MathUtility.ToRadians(degrees)
+            : MathF.Atan(4f * missile.ModuleData.ParabolicApexHeightFactor);
         var heading = MathUtility.ToRadians(impact.DiveHeadingDegrees);
         var direction = new Vector3(
             MathF.Cos(angle) * MathF.Cos(heading),

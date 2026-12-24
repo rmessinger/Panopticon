@@ -146,6 +146,12 @@ public sealed class CaptureWeaponImpactCommand : CaptureCommand
     /// <summary>Compass direction the dive travels toward, in the same degrees as an actor's facing.</summary>
     public float DiveHeadingDegrees { get; set; } = 0f;
 
+    /// <summary>
+    /// How far below the horizon the missile points at the impact; 90 is straight down. Null uses the
+    /// angle at which the missile ends its normal arc.
+    /// </summary>
+    public float? DiveAngleDegrees { get; set; }
+
     public override int StartFrame => Frame - DiveFrames;
 
     public override string Describe() => $"WeaponImpact {WeaponName} on {TargetActorId}";

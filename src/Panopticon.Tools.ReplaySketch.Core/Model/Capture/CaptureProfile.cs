@@ -162,6 +162,12 @@ public class CaptureActor
     public float MaxHealth { get; set; } = 0f;
 
     /// <summary>
+    /// Keep the actor's undamaged model and animations until it dies, so a burst that kills it goes
+    /// straight into the death animation. Its health still drops as usual.
+    /// </summary>
+    public bool HideInjuries { get; set; } = false;
+
+    /// <summary>
     /// Leave the actor's corpse on the ground after death instead of letting it sink and disappear.
     /// It is drawn lower or higher as craters reshape the ground under it. Aircraft crash deaths ignore it.
     /// </summary>

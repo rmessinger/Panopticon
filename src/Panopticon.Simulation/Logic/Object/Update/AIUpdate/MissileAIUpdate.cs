@@ -53,6 +53,9 @@ public sealed class MissileAIUpdate : AIUpdate
     // Below this speed the velocity direction is too noisy to orient the model by.
     private const float VelocityOrientationMinSpeed = 40f;
 
+    /// <summary>Height in metres under which the end of a move counts as landing.</summary>
+    private const float LandingTolerance = 0.1f;
+
     /// <summary>
     /// Set by <see cref="MissileAIUpdateModuleData.CreateModule"/>: fly the launch-computed
     /// parabola (see <see cref="ParabolicTrajectory"/>) instead of homing directly. The SCUD
@@ -236,7 +239,14 @@ public sealed class MissileAIUpdate : AIUpdate
     {
         if (_unpoweredDescent)
         {
-            GameObject.Physics?.RequestOrientToVelocity();
+            // The move that lands loses its downward speed, so turning to it would lay the missile flat.
+            var gravity = new Vector3(0f, 0f, GameEngine.AssetStore.GameData.Current.Gravity);
+            var next = GameObject.Translation + GameObject.Physics.Velocity + gravity;
+            if (next.Z > GameEngine.Game.TerrainLogic.GetGroundHeight(next.X, next.Y) + LandingTolerance)
+            {
+                GameObject.Physics.RequestOrientToVelocity();
+            }
+
             return;
         }
 

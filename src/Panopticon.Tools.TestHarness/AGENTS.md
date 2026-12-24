@@ -119,7 +119,8 @@ flipping weapon sets; schedule it a frame before an `Attack` that names an upgra
 `WeaponImpact` (detonates one round of the projectile weapon `WeaponName` at `TargetActorId`, or
 at the centre of its corpse, with the weapon's own damage, crater, and FX; `Frame` is the impact
 frame). By default no projectile is visible. `DiveFrames` shows a guided missile for that many
-frames before the impact, falling nose first toward `DiveHeadingDegrees`.
+frames before the impact, falling nose first toward `DiveHeadingDegrees` at `DiveAngleDegrees` below
+the horizon (default: the end of the missile's normal arc).
 Any command with `AfterDeathOf` counts its `Frame` from the end of that actor's death animation,
 and must start at least 1 frame after it, dive included. A command that never runs fails the
 capture with exit code 5.
@@ -150,9 +151,9 @@ with `"PhysicsBackend": "Bepu"` (example: `capture-impulse-bepu.json`), and acto
 at an absolute world height; omit it to place the actor on terrain. Actor
 `PitchDegrees`/`RollDegrees` orient the
 spawn (roll 180 = upside down; example: `capture-car-flipped.json`). Actor `MaxHealth` replaces
-the definition's health at spawn, and `KeepCorpse` stops the corpse from sinking and disappearing
-while keeping it on the ground when craters form under it
-(example for both: `capture-missile-corpse.json`). `DiskFileSystem` resolves
+the definition's health at spawn. `HideInjuries` keeps the undamaged look until death, and
+`KeepCorpse` stops the corpse from sinking and disappearing while keeping it on the ground when
+craters form under it (example for all three: `capture-missile-corpse.json`). `DiskFileSystem` resolves
 loose override files case-insensitively, so patched models dropped into `<install>/Art/W3D/`
 load regardless of query casing.
 

@@ -175,6 +175,11 @@ public static class CaptureProfileValidator
                         errors.Add($"WeaponImpact command '{impact.Describe()}' needs a WeaponName.");
                     }
 
+                    if (impact.DiveAngleDegrees is { } angle && !(angle > 0f && angle <= 90f))
+                    {
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' DiveAngleDegrees must be above 0 and at most 90 (got {angle}).");
+                    }
+
                     if (impact.DiveFrames < 0)
                     {
                         errors.Add($"WeaponImpact command '{impact.Describe()}' DiveFrames must not be negative (got {impact.DiveFrames}).");
