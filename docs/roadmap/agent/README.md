@@ -116,12 +116,18 @@ OP acceptance: <specific test results and evidence for every listed ticket>
 ```
 
 Use this only when merging will approve the cited evidence. Leave out tickets
-that still need review or post-merge checks. The action matches the `main` push
-to its merged PR, runs its own tests, and processes Developed Panopticon tickets
-whose workflow allows closure. It does not wait for other Actions workflows.
-For failures, check **Close accepted OpenProject tickets** and verify the ticket
-before retrying. Already Closed tickets are skipped. The `openproject-closure`
-environment supplies `OPENPROJECT_TOKEN` only on `main`.
+that still need review or post-merge checks. Each PR keeps its own closure
+lines. The action processes every PR whose merge commit lands on `main` in the
+push, runs its own tests, and closes Developed Panopticon tickets whose
+workflow allows closure. It does not wait for other Actions workflows. Merging
+into a feature branch closes nothing. When several PRs are first merged into a
+feature branch and then reach `main` through one final PR, only that final PR
+is read, so consolidate the IDs and evidence in its description. A failed run
+means at least one PR or commit needs attention; the other PRs were still
+processed. Check `Close accepted OpenProject tickets`, fix the PR descriptions
+or the reported commits, and rerun: tickets that are already
+Closed are skipped. The `openproject-closure` environment supplies
+`OPENPROJECT_TOKEN` only on `main`.
 
 - A ticket is startable when its status is open (not `Closed`, not `Rejected`, not `On hold`) and
   every `follows` prerequisite is `Closed`. A prerequisite that is `Developed` on an open branch

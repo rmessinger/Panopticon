@@ -16,12 +16,11 @@ DEVELOPED = "/api/v3/statuses/8"
 CLOSED = "/api/v3/statuses/12"
 
 
-def read_closure(event):
-    pr = event["pull_request"]
-    if not pr.get("merged") or pr["base"]["ref"] != "main":
-        raise ValueError("Closure requires a PR merged into main.")
+def read_closure(pull_request, repository):
+    if not pull_request.get("merged"):
+        raise ValueError("Closure requires a merged PR.")
 
-    lines = (pr.get("body") or "").splitlines()
+    lines = (pull_request.get("body") or "").splitlines()
     trailers = [line for line in lines if line.startswith("Closes OP:")]
     if not trailers:
         return [], ""
@@ -33,8 +32,9 @@ def read_closure(event):
         raise ValueError("Use one trailer in the form Closes OP: 123, 456.")
 
     ids = list(dict.fromkeys(int(item) for item in trailers[0].removeprefix("Closes OP:").split(",")))
-    url = f"https://github.com/{event['repository']['full_name']}/pull/{pr['number']}"
-    note = f"Acceptance for merged PR {url} (commit `{pr['merge_commit_sha']}`): {evidence[0]}"
+    url = f"https://github.com/{repository}/pull/{pull_request['number']}"
+    note = (f"Acceptance for merged PR {url} "
+            f"(commit `{pull_request['merge_commit_sha']}`): {evidence[0]}")
     return ids, note
 
 
@@ -103,31 +103,46 @@ def close_ticket(request, ticket_id, note, actor_id):
     return "Closed (verified)"
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("event_path", help="JSON file containing the merged PR metadata.")
-    parser.add_argument("--validate", action="store_true", help="Check the PR event without contacting OpenProject.")
-    args = parser.parse_args()
+    parser.add_argument("event_path", help="JSON file containing the PRs merged by this push.")
+    parser.add_argument("--validate", action="store_true", help="Check every PR without contacting OpenProject.")
+    args = parser.parse_args(argv)
     with open(args.event_path, encoding="utf-8") as source:
-        ids, note = read_closure(json.load(source))
-    if not ids or args.validate:
-        print(f"Explicit closure targets: {ids}")
-        return 0
+        event = json.load(source)
+    full_name = event["repository"]["full_name"]
+    for sha in event.get("unresolved", []):
+        print(f"Commit {sha} has no matching merged PR; review it.", file=sys.stderr)
 
-    token = os.environ.get("OPENPROJECT_TOKEN")
-    if not token:
-        raise ValueError("OPENPROJECT_TOKEN is missing from the openproject-closure environment.")
-    request = openproject_client(token)
-    actor_id = request("/users/me")["id"]
-    failures = []
-    for ticket_id in ids:
+    request = None
+    actor_id = None
+    failed = False
+    for pull_request in event["pull_requests"]:
+        number = pull_request.get("number", "?")
         try:
-            result = close_ticket(request, ticket_id, note, actor_id)
-            print(f"OP #{ticket_id}: {result}")
+            ids, note = read_closure(pull_request, full_name)
+            if ids and not args.validate:
+                if request is None:
+                    token = os.environ.get("OPENPROJECT_TOKEN")
+                    if not token:
+                        raise ValueError("OPENPROJECT_TOKEN is missing from the openproject-closure environment.")
+                    request = openproject_client(token)
+                    actor_id = request("/users/me")["id"]
+                for ticket_id in ids:
+                    try:
+                        result = close_ticket(request, ticket_id, note, actor_id)
+                        print(f"PR #{number}, OP #{ticket_id}: {result}")
+                    except (OSError, ValueError, KeyError) as error:
+                        failed = True
+                        print(f"PR #{number}, OP #{ticket_id}: {error}", file=sys.stderr)
+            else:
+                print(f"PR #{number}: closure targets {ids}")
         except (OSError, ValueError, KeyError) as error:
-            failures.append(ticket_id)
-            print(f"OP #{ticket_id}: {error}", file=sys.stderr)
-    return 1 if failures else 0
+            failed = True
+            print(f"PR #{number}: {error}", file=sys.stderr)
+    if event.get("unresolved"):
+        failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
