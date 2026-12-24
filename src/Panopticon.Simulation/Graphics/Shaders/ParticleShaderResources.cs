@@ -4,6 +4,7 @@ using System.Numerics;
 using Panopticon.Graphics.Mathematics;
 using Panopticon.Graphics.ParticleSystems;
 using Panopticon.Rendering;
+using Panopticon.Utilities.Extensions;
 using Veldrid;
 
 namespace Panopticon.Graphics.Shaders;
@@ -18,6 +19,7 @@ internal sealed class ParticleShaderResources : ShaderSetBase
     private readonly ConstantBuffer<ParticleConstantsVS> _particleConstantsBufferIsGroundAlignedTrue;
 
     private readonly Dictionary<ParticleMaterialKey, Material> _cachedMaterials = new();
+    private readonly Dictionary<int, (DeviceBuffer Buffer, uint NumIndices)> _sharedIndexBuffers = new();
 
     public ParticleShaderResources(ShaderSetStore store)
         : base(store, "Particle", ParticleVertex.VertexDescriptor)
@@ -93,6 +95,43 @@ internal sealed class ParticleShaderResources : ShaderSetBase
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Returns an index buffer shared by every particle system with the same particle capacity.
+    /// The buffer is owned by this shader set and must not be disposed by callers.
+    /// </summary>
+    internal DeviceBuffer GetSharedIndexBuffer(int maxParticles, out uint numIndices)
+    {
+        if (!_sharedIndexBuffers.TryGetValue(maxParticles, out var entry))
+        {
+            var indices = BuildIndices(maxParticles);
+            var buffer = AddDisposable(GraphicsDevice.CreateStaticBuffer(indices, BufferUsage.IndexBuffer));
+            entry = (buffer, (uint)indices.Length);
+            _sharedIndexBuffers.Add(maxParticles, entry);
+        }
+
+        numIndices = entry.NumIndices;
+        return entry.Buffer;
+    }
+
+    internal static ushort[] BuildIndices(int maxParticles)
+    {
+        var numIndices = (uint)maxParticles * 2 * 3; // Two triangles per particle.
+        var indices = new ushort[numIndices];
+        var indexCounter = 0;
+        for (ushort i = 0; i < maxParticles * 4; i += 4)
+        {
+            indices[indexCounter++] = (ushort)(i + 0);
+            indices[indexCounter++] = (ushort)(i + 2);
+            indices[indexCounter++] = (ushort)(i + 1);
+
+            indices[indexCounter++] = (ushort)(i + 1);
+            indices[indexCounter++] = (ushort)(i + 2);
+            indices[indexCounter++] = (ushort)(i + 3);
+        }
+
+        return indices;
     }
 
     private readonly record struct ParticleMaterialKey(
