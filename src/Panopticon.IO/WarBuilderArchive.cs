@@ -131,30 +131,54 @@ public sealed class WarBuilderArchive
 
     private string NormalizeEntryPath(string path, string extension, uint index)
     {
-        if (string.IsNullOrWhiteSpace(path) ||
-            path.StartsWith('/') ||
-            path.StartsWith('\\') ||
-            Path.IsPathRooted(path) ||
-            path.Contains(':') ||
-            path.Replace('\\', '/').Split('/').Any(part => part is "" or "." or ".."))
-        {
-            throw Bad($"entry {index} has invalid path '{path}'");
-        }
-
         path = path.Replace('\\', '/');
+        ValidateEntryPath(path, index);
         if (extension.Length == 0)
         {
             return path;
         }
 
-        var normalizedExtension = extension.TrimStart('.');
+        if (string.IsNullOrWhiteSpace(extension) ||
+            !string.Equals(extension, extension.Trim(), StringComparison.Ordinal) ||
+            extension.Contains('/') ||
+            extension.Contains('\\') ||
+            extension.Contains(':') ||
+            Path.IsPathRooted(extension) ||
+            extension is "." or ".." ||
+            (extension.StartsWith("..", StringComparison.Ordinal)))
+        {
+            throw Bad($"entry {index} ('{path}') has invalid extension '{extension}'");
+        }
+
+        var normalizedExtension = extension.StartsWith(".", StringComparison.Ordinal)
+            ? extension[1..]
+            : extension;
+        if (normalizedExtension.Length == 0 || normalizedExtension.StartsWith(".", StringComparison.Ordinal))
+        {
+            throw Bad($"entry {index} ('{path}') has invalid extension '{extension}'");
+        }
+
         var existingExtension = Path.GetExtension(path).TrimStart('.');
         if (!existingExtension.Equals(normalizedExtension, StringComparison.OrdinalIgnoreCase))
         {
             path += "." + normalizedExtension;
         }
 
+        ValidateEntryPath(path, index);
         return path;
+    }
+
+    private void ValidateEntryPath(string path, uint index)
+    {
+        if (string.IsNullOrWhiteSpace(path) ||
+            path.StartsWith('/') ||
+            path.StartsWith('\\') ||
+            Path.IsPathRooted(path) ||
+            path.Contains(':') ||
+            path.Split('/').Any(part => part is "" or "." or ".."))
+        {
+            throw Bad($"entry {index} ('{path}') has invalid path");
+        }
     }
 
     public Stream Open(WarBuilderArchiveEntry entry)

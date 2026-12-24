@@ -14,18 +14,58 @@ public sealed class WarBuilderArchiveTests
         using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
         var expected = Encoding.UTF8.GetBytes("synthetic WAR-BUILDER data");
         var path = Write(temporary, new SyntheticWarBuilderBigBuilder.Entry(
-            "Data/Ünicode.bin", expected, Extension: ".BIN"));
+            "Data/\u00DCnicode.bin", expected, Extension: ".BIN"));
         var archive = new WarBuilderArchive(path);
 
         Assert.Equal(WarBuilderArchiveStatus.Readable, archive.Result.Status);
         Assert.Single(archive.Entries);
-        Assert.Equal("Data/Ünicode.bin", archive.Entries[0].FullName);
+        Assert.Equal("Data/\u00DCnicode.bin", archive.Entries[0].FullName);
         Assert.Equal((uint)expected.Length, archive.Entries[0].Length);
         using var stream = archive.Open(archive.Entries[0]);
         using var output = new MemoryStream();
         stream.CopyTo(output);
         Assert.Equal(expected, output.ToArray());
         Assert.False(stream.CanWrite);
+    }
+
+    [Fact]
+    public void ValidMultiEntryArchiveReadsBothPayloadsAtTheirDistinctOffsets()
+    {
+        using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
+        var first = Encoding.UTF8.GetBytes("first independent payload");
+        var second = Encoding.UTF8.GetBytes("second payload is longer");
+        var path = Path.Combine(temporary.Path, "multi.big");
+        File.WriteAllBytes(path, SyntheticWarBuilderBigBuilder.BuildBytes(
+            new SyntheticWarBuilderBigBuilder.Entry("alpha/one.bin", first),
+            new SyntheticWarBuilderBigBuilder.Entry("beta/two.dat", second)).Bytes);
+        var archive = new WarBuilderArchive(path);
+
+        Assert.Equal(WarBuilderArchiveStatus.Readable, archive.Result.Status);
+        Assert.Equal(2, archive.Entries.Count);
+        Assert.Equal(["alpha/one.bin", "beta/two.dat"], archive.Entries.Select(entry => entry.FullName));
+        Assert.Equal([(uint)first.Length, (uint)second.Length], archive.Entries.Select(entry => entry.Length));
+        Assert.NotEqual(archive.Entries[0].Offset, archive.Entries[1].Offset);
+        Assert.Equal(first, ReadAll(archive.Open(archive.Entries[0])));
+        Assert.Equal(second, ReadAll(archive.Open(archive.Entries[1])));
+    }
+
+    [Theory]
+    [InlineData("../evil")]
+    [InlineData("/absolute")]
+    [InlineData("..\\evil")]
+    [InlineData("x:y")]
+    public void MaliciousExtensionsAreRejectedWithArchiveAndEntryContext(string extension)
+    {
+        using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
+        var path = Path.Combine(temporary.Path, "extension.big");
+        File.WriteAllBytes(path, SyntheticWarBuilderBigBuilder.BuildBytes(
+            new SyntheticWarBuilderBigBuilder.Entry("safe/item.bin", [1], Extension: extension)).Bytes);
+        var archive = new WarBuilderArchive(path);
+
+        Assert.Equal(WarBuilderArchiveStatus.Failed, archive.Result.Status);
+        Assert.Contains(path, archive.Result.Reason);
+        Assert.Contains("safe/item.bin", archive.Result.Reason);
+        Assert.Contains("entry 0", archive.Result.Reason);
     }
 
     [Theory]
@@ -199,5 +239,15 @@ public sealed class WarBuilderArchiveTests
         var path = Path.Combine(temporary.Path, "fixture.big");
         File.WriteAllBytes(path, bytes);
         return new WarBuilderArchive(path);
+    }
+
+    private static byte[] ReadAll(Stream stream)
+    {
+        using (stream)
+        using (var output = new MemoryStream())
+        {
+            stream.CopyTo(output);
+            return output.ToArray();
+        }
     }
 }
