@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data;
 using Panopticon.Graphics;
 using Panopticon.Logic;
@@ -36,32 +37,33 @@ public static class NavigationDeadlockRunner
 
     // Wall geometry mirrors RoutingChokeRunner: the wall runs along X at WallY with a gap at
     // CorridorCenterX; the corridor cases reuse it.
-    private const float CorridorCenterX = 1000f;
-    private const float WallY = 1000f;
-    private const float WallSpanFrom = 550f;
-    private const float WallSpanTo = 1450f;
-    private const float WallSpacing = 80f;
-    private const float UnitSpacing = 60f;
-    private const float ArrivalRadius = 90f;
+    private const float FeetToMeters = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+    internal const float CorridorCenterX = 1000f * FeetToMeters;
+    internal const float WallY = 1000f * FeetToMeters;
+    internal const float WallSpanFrom = 550f * FeetToMeters;
+    internal const float WallSpanTo = 1450f * FeetToMeters;
+    private const float WallSpacing = 80f * FeetToMeters;
+    private const float UnitSpacing = 60f * FeetToMeters;
+    internal const float ArrivalRadius = 90f * FeetToMeters;
     private const int SettleFrames = 30;
     private const int CaptureWidth = 1280;
     private const int CaptureHeight = 720;
 
     private static float CaptureCameraHeight(string caseName) => caseName switch
     {
-        NavigationDeadlockCasePlanner.HeadOnPair => 500f,
-        NavigationDeadlockCasePlanner.CrowdGoal100 => 1000f,
-        NavigationDeadlockCasePlanner.AsyncNoRoute => 1100f,
-        NavigationDeadlockCasePlanner.SquadOffsetRetrace => 700f,
-        _ => 1300f,
+        NavigationDeadlockCasePlanner.HeadOnPair => 500f * FeetToMeters,
+        NavigationDeadlockCasePlanner.CrowdGoal100 => 1000f * FeetToMeters,
+        NavigationDeadlockCasePlanner.AsyncNoRoute => 1100f * FeetToMeters,
+        NavigationDeadlockCasePlanner.SquadOffsetRetrace => 700f * FeetToMeters,
+        _ => 1300f * FeetToMeters,
     };
 
     private static Vector2 CaptureCenter(string caseName) => caseName switch
     {
-        NavigationDeadlockCasePlanner.HeadOnPair => new Vector2(CorridorCenterX, 800f),
-        NavigationDeadlockCasePlanner.CrowdGoal100 => new Vector2(CorridorCenterX, 900f),
-        NavigationDeadlockCasePlanner.AsyncNoRoute => new Vector2(CorridorCenterX, 1000f),
-        _ => new Vector2(CorridorCenterX, 1000f),
+        NavigationDeadlockCasePlanner.HeadOnPair => new Vector2(CorridorCenterX, 800f * FeetToMeters),
+        NavigationDeadlockCasePlanner.CrowdGoal100 => new Vector2(CorridorCenterX, 900f * FeetToMeters),
+        NavigationDeadlockCasePlanner.AsyncNoRoute => new Vector2(CorridorCenterX, 1000f * FeetToMeters),
+        _ => new Vector2(CorridorCenterX, 1000f * FeetToMeters),
     };
     private const int RetraceSampleStride = 10;
 
@@ -286,7 +288,7 @@ public static class NavigationDeadlockRunner
                 continue;
             }
 
-            var pitch = 2.0f * unit.Geometry.BoundingCircleRadius + 2.5f;
+            var pitch = 2.0f * unit.Geometry.BoundingCircleRadius + 2.5f * FeetToMeters;
             passageHoldRadius = Math.Max(passageHoldRadius, 3.0f * pitch);
             foreach (var span in PassageFinder.FindSpans(navigation, route, pitch, passageCache))
             {
@@ -512,8 +514,8 @@ public static class NavigationDeadlockRunner
     private static CaseSetup SetupHeadOnPair(
         Game game, ObjectDefinition unitDefinition, Player owner, OrderProcessor orderProcessor)
     {
-        var first = Spawn(game, unitDefinition, owner, CorridorCenterX - 120, 800);
-        var second = Spawn(game, unitDefinition, owner, CorridorCenterX + 120, 800);
+        var first = Spawn(game, unitDefinition, owner, CorridorCenterX - 120 * FeetToMeters, 800 * FeetToMeters);
+        var second = Spawn(game, unitDefinition, owner, CorridorCenterX + 120 * FeetToMeters, 800 * FeetToMeters);
 
         void IssueOrders()
         {
@@ -550,11 +552,11 @@ public static class NavigationDeadlockRunner
     {
         BuildWallWithGap(game, wallDefinition, neutral, gapWidth: 120);
 
-        var south = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700, columns: 5, rows: 4);
-        var north = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 1400, columns: 5, rows: 4);
+        var south = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700 * FeetToMeters, columns: 5, rows: 4);
+        var north = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 1400 * FeetToMeters, columns: 5, rows: 4);
 
-        var southGoal = new Vector3(CorridorCenterX, 1500, 0);
-        var northGoal = new Vector3(CorridorCenterX, 640, 0);
+        var southGoal = new Vector3(CorridorCenterX, 1500 * FeetToMeters, 0);
+        var northGoal = new Vector3(CorridorCenterX, 640 * FeetToMeters, 0);
 
         void IssueOrders()
         {
@@ -585,8 +587,8 @@ public static class NavigationDeadlockRunner
 
     private static CaseSetup SetupCrowdGoal(Game game, ObjectDefinition unitDefinition, Player owner, OrderProcessor orderProcessor)
     {
-        var units = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700, columns: 10, rows: 10);
-        var goal = new Vector3(CorridorCenterX, 1100, 0);
+        var units = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700 * FeetToMeters, columns: 10, rows: 10);
+        var goal = new Vector3(CorridorCenterX, 1100 * FeetToMeters, 0);
 
         void IssueOrders()
         {
@@ -615,11 +617,11 @@ public static class NavigationDeadlockRunner
 
         // Two idle tanks straddle the gap center so no tank-wide slot remains at the choke;
         // the single-file column queues behind them instead of jamming among itself.
-        var idleA = Spawn(game, unitDefinition, owner, CorridorCenterX - 30, WallY);
-        var idleB = Spawn(game, unitDefinition, owner, CorridorCenterX + 30, WallY);
+        var idleA = Spawn(game, unitDefinition, owner, CorridorCenterX - 30 * FeetToMeters, WallY);
+        var idleB = Spawn(game, unitDefinition, owner, CorridorCenterX + 30 * FeetToMeters, WallY);
 
-        var column = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700, columns: 1, rows: 10);
-        var goal = new Vector3(CorridorCenterX, 1280, 0);
+        var column = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700 * FeetToMeters, columns: 1, rows: 10);
+        var goal = new Vector3(CorridorCenterX, 1280 * FeetToMeters, 0);
 
         void IssueOrders()
         {
@@ -651,12 +653,12 @@ public static class NavigationDeadlockRunner
         OrderProcessor orderProcessor,
         ITestHarnessReporter reporter)
     {
-        var pocketCenter = new Vector3(CorridorCenterX, 1350, 0);
-        BuildSealedPocket(game, wallDefinition, neutral, pocketCenter, innerRadius: 90, outerRadius: 200, pitch: 30);
+        var pocketCenter = new Vector3(CorridorCenterX, 1350 * FeetToMeters, 0);
+        BuildSealedPocket(game, wallDefinition, neutral, pocketCenter, innerRadius: 90 * FeetToMeters, outerRadius: 200 * FeetToMeters, pitch: 30 * FeetToMeters);
 
-        var units = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700, columns: 5, rows: 1);
-        var victim = Spawn(game, unitDefinition, owner, 700, 700);
-        var victimGoal = new Vector3(700, 1400, 0);
+        var units = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700 * FeetToMeters, columns: 5, rows: 1);
+        var victim = Spawn(game, unitDefinition, owner, 700 * FeetToMeters, 700 * FeetToMeters);
+        var victimGoal = new Vector3(700 * FeetToMeters, 1400 * FeetToMeters, 0);
 
         void IssueOrders()
         {
@@ -714,7 +716,7 @@ public static class NavigationDeadlockRunner
     {
         // A closed wall row forces the squad march around its east end; the block spawns
         // adjacent to the row so follower offsets retrace along the wall face.
-        for (var x = 700f; x <= 1300f; x += WallSpacing)
+        for (var x = 700f * FeetToMeters; x <= 1300f * FeetToMeters; x += WallSpacing)
         {
             Spawn(game, wallDefinition, neutral, x, WallY);
         }
@@ -724,11 +726,11 @@ public static class NavigationDeadlockRunner
         {
             for (var column = 0; column < 4; column++)
             {
-                members.Add(Spawn(game, unitDefinition, owner, 850 + column * UnitSpacing, 930 - row * UnitSpacing));
+                members.Add(Spawn(game, unitDefinition, owner, 850 * FeetToMeters + column * UnitSpacing, 930 * FeetToMeters - row * UnitSpacing));
             }
         }
 
-        var destination = new Vector3(1500, 1050, 0);
+        var destination = new Vector3(1500 * FeetToMeters, 1050 * FeetToMeters, 0);
 
         void IssueOrders()
         {
@@ -754,8 +756,8 @@ public static class NavigationDeadlockRunner
     {
         BuildWallWithGap(game, wallDefinition, neutral, gapWidth: 120);
 
-        var column = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700, columns: 5, rows: 8);
-        var goal = new Vector3(CorridorCenterX, 1300, 0);
+        var column = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700 * FeetToMeters, columns: 5, rows: 8);
+        var goal = new Vector3(CorridorCenterX, 1300 * FeetToMeters, 0);
 
         void IssueOrders()
         {
@@ -772,7 +774,7 @@ public static class NavigationDeadlockRunner
             Goals = column.ToDictionary(unit => unit.Id.Index, _ => goal),
             IdleUnits = [],
             AsyncOrderPaths = false,
-            SetupNote = "Forty tanks through one 120-unit gap as a single selection.",
+            SetupNote = "Forty tanks through one 120-legacy-foot gap as a single selection.",
             IssueOrders = IssueOrders,
         };
     }
@@ -782,9 +784,9 @@ public static class NavigationDeadlockRunner
     {
         BuildWallWithGap(game, wallDefinition, neutral, gapWidth: 120);
 
-        var southWest = SpawnBlock(game, unitDefinition, owner, 760, 760, columns: 5, rows: 4);
-        var southEast = SpawnBlock(game, unitDefinition, owner, 1240, 760, columns: 5, rows: 4);
-        var sharedGoal = new Vector3(CorridorCenterX, 1300, 0);
+        var southWest = SpawnBlock(game, unitDefinition, owner, 760 * FeetToMeters, 760 * FeetToMeters, columns: 5, rows: 4);
+        var southEast = SpawnBlock(game, unitDefinition, owner, 1240 * FeetToMeters, 760 * FeetToMeters, columns: 5, rows: 4);
+        var sharedGoal = new Vector3(CorridorCenterX, 1300 * FeetToMeters, 0);
 
         void IssueOrders()
         {
@@ -817,9 +819,9 @@ public static class NavigationDeadlockRunner
     {
         BuildWallWithGap(game, wallDefinition, neutral, gapWidth: 120);
 
-        var infantry = SpawnBlock(game, infantryDefinition, owner, CorridorCenterX, 730, columns: 10, rows: 2);
-        var tanks = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 660, columns: 5, rows: 2);
-        var goal = new Vector3(CorridorCenterX, 1300, 0);
+        var infantry = SpawnBlock(game, infantryDefinition, owner, CorridorCenterX, 730 * FeetToMeters, columns: 10, rows: 2);
+        var tanks = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 660 * FeetToMeters, columns: 5, rows: 2);
+        var goal = new Vector3(CorridorCenterX, 1300 * FeetToMeters, 0);
 
         void IssueOrders()
         {
@@ -845,16 +847,16 @@ public static class NavigationDeadlockRunner
     private static CaseSetup SetupPassageOpposedOneLane(
         Game game, ObjectDefinition unitDefinition, ObjectDefinition wallDefinition, Player owner, Player neutral, OrderProcessor orderProcessor)
     {
-        // One tank lane: the gap fits a single tank pitch, so the columns must alternate.
-        // BuildWallWithGap quantizes: wall centers 550+80k; only gapWidth <= 20 skips a single
-        // center (1030), realizing the intended one-tank-lane ~70-unit slot between the 870 and
-        // 1030 wall faces. Wider values skip both centers and open a ~160-unit 4-lane gap.
+        // The legacy one-tank-lane target is narrower than the opening produced by these walls.
+        // BuildWallWithGap quantizes: wall centers 550+80k legacy feet; gapWidth <= 20 legacy
+        // feet skips one center (1030), leaving an approximately 70-legacy-foot slot between
+        // the 870 and 1030 legacy-foot wall faces. Wider values skip both and open ~160 legacy feet.
         BuildWallWithGap(game, wallDefinition, neutral, gapWidth: 20);
 
-        var south = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700, columns: 1, rows: 10);
-        var north = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 1300, columns: 1, rows: 10);
-        var northGoal = new Vector3(CorridorCenterX, 1350, 0);
-        var southGoal = new Vector3(CorridorCenterX, 650, 0);
+        var south = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 700 * FeetToMeters, columns: 1, rows: 10);
+        var north = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 1300 * FeetToMeters, columns: 1, rows: 10);
+        var northGoal = new Vector3(CorridorCenterX, 1350 * FeetToMeters, 0);
+        var southGoal = new Vector3(CorridorCenterX, 650 * FeetToMeters, 0);
 
         void IssueOrders()
         {
@@ -880,7 +882,7 @@ public static class NavigationDeadlockRunner
             Goals = goals,
             IdleUnits = [],
             AsyncOrderPaths = false,
-            SetupNote = "A one-tank-lane gap with two ten-tank columns ordered through in opposite directions.",
+            SetupNote = "Two ten-tank columns ordered through an intended one-tank-lane gap in opposite directions (actual opening is about two lanes).",
             IssueOrders = IssueOrders,
         };
     }
@@ -890,8 +892,8 @@ public static class NavigationDeadlockRunner
     {
         BuildWallWithGap(game, wallDefinition, neutral, gapWidth: 120);
 
-        var members = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 720, columns: 4, rows: 3);
-        var destination = new Vector3(CorridorCenterX, 1300, 0);
+        var members = SpawnBlock(game, unitDefinition, owner, CorridorCenterX, 720 * FeetToMeters, columns: 4, rows: 3);
+        var destination = new Vector3(CorridorCenterX, 1300 * FeetToMeters, 0);
 
         void IssueOrders()
         {
@@ -1024,8 +1026,8 @@ public static class NavigationDeadlockRunner
 
             case NavigationDeadlockCasePlanner.PassageOpposed1Lane:
                 {
-                    // WI-N11-02: the minimum realizable wall slot (gapWidth 20 skips one
-                    // 80-spaced wall center) leaves a ~90-unit opening = 2 tank lanes at pitch
+                    // WI-N11-02: the minimum realizable wall slot (gapWidth 20 legacy feet skips one
+                    // 80-legacy-foot-spaced wall center) leaves a ~90-legacy-foot opening = 2 tank lanes at pitch
                     // 4 cells. A one-tank-lane slot needs sub-footprint walls; the target reads
                     // at most two lanes, revised with reason in the results section.
                     var spans = detectedPassages.Count > 0
@@ -1087,6 +1089,7 @@ public static class NavigationDeadlockRunner
 
     private static void BuildWallWithGap(Game game, ObjectDefinition wallDefinition, Player neutral, float gapWidth)
     {
+        gapWidth *= FeetToMeters;
         var wallCount = 0;
         for (var x = WallSpanFrom; x <= WallSpanTo; x += WallSpacing)
         {

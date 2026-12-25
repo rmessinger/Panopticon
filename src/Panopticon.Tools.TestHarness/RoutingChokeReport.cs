@@ -7,7 +7,7 @@ public sealed record RoutingChokeReport(
     string Scenario,
     string MapPath,
     int UnitCount,
-    int GapWidth,
+    float GapWidth,
     int FramesRun,
     int FrameLimit,
     int Arrived,

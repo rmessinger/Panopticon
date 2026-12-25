@@ -341,8 +341,8 @@ ejecta burst of any ground burst that leaves a crater (`capture-weapon-crater.js
 The scenario hides the particle render layer, including building smoke, without changing
 particle updates or simulation RNG consumption. Other scenarios retain particle rendering.
 The capture camera looks straight down with north (`+Y`) at the top of the image.
-Runs stop when all units arrive, paths are exhausted, or no unit moves at least one world
-unit for `RoutingChokeProgressTimeoutFrames` (default 90, three seconds). Retained waypoints
+Runs stop when all units arrive, paths are exhausted, or no unit moves at least one legacy
+world foot (0.3048 m) for `RoutingChokeProgressTimeoutFrames` (default 90, three seconds). Retained waypoints
 alone do not prevent deadlock termination. The terminal frame is captured even off stride.
 `RoutingChokeHasTimedGate` suppresses early termination for scenarios with a gate or moving
 barrier that can reopen. The current static wall has no such gate. The report records
@@ -359,8 +359,8 @@ passability values. Orange cells contain objects; red cells include structures. 
 use `Geometry.BoundingCircleRadius`, the movement collision footprint. Colored lines connect
 each unit's current position to its remaining planned waypoints; dots mark waypoints.
 The grid covers the routing corridor, projected onto the terrain. The header records the
-logic frame and cell size. Per-pair movement clearance also adds 2.5 world units beyond the
-combined radii; that extra clearance is not part of the cyan outlines.
+logic frame and cell size. Per-pair movement clearance also adds 2.5 legacy feet (0.762 m)
+beyond the combined radii; that extra clearance is not part of the cyan outlines.
 
 ## Recipe: physics seam test scene (headless)
 

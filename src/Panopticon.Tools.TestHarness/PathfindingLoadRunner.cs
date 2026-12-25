@@ -48,8 +48,8 @@ public static class PathfindingLoadRunner
     private const int SquadlessSettleFrames = 5;
 
     // Impassable-pocket scan: placement bounds inflated by this margin, stepped at this stride.
-    private const float ImpassableScanInflation = 200f;
-    private const float ImpassableScanStride = 40f;
+    private const float ImpassableScanInflation = 60.96f;
+    private const float ImpassableScanStride = 12.192f;
 
     public static int Run(GameInstallation installation, TestHarnessConfig config, ITestHarnessReporter reporter)
     {

@@ -135,32 +135,32 @@ public class PathfindingLoadScenarioTests
               "id": "sideA",
               "side": "FactionAmerica",
               "color": "409FFF",
-              "zone": { "x": 1900, "y": 370, "width": 2200, "height": 1400 },
+              "zone": { "x": 579.12, "y": 112.78, "width": 670.56, "height": 426.72 },
               "facingDegrees": 90,
               "airfieldDefinition": "AmericaAirfield",
-              "airfieldAnchors": [ { "x": 2450, "y": 150 }, { "x": 3450, "y": 150 } ]
+              "airfieldAnchors": [ { "x": 746.76, "y": 45.72 }, { "x": 1051.56, "y": 45.72 } ]
             },
             {
               "id": "sideB",
               "side": "FactionAmerica",
               "color": "FF5040",
-              "zone": { "x": 1900, "y": 2250, "width": 2200, "height": 1400 },
+              "zone": { "x": 579.12, "y": 685.8, "width": 670.56, "height": 426.72 },
               "facingDegrees": -90,
               "airfieldDefinition": "AmericaAirfield",
-              "airfieldAnchors": [ { "x": 2450, "y": 3830 }, { "x": 3450, "y": 3830 } ]
+              "airfieldAnchors": [ { "x": 746.76, "y": 1167.38 }, { "x": 1051.56, "y": 1167.38 } ]
             }
           ],
           "capacity": {
             "unitsPerSide": 40,
             "spacingFactor": 2.0,
-            "minPitch": 25,
+            "minPitch": 7.62,
             "blocks": [
               { "definition": "AmericaInfantryRanger", "count": 20 }
             ],
             "aircraft": { "definition": "AmericaJetAurora", "count": 0 }
           },
           "reachability": {
-            "arrivalRadius": 60,
+            "arrivalRadius": 18.29,
             "maxSpeedSafetyFactor": 2.0,
             "minTimeoutFrames": 900,
             "maxFrameBudget": 30000

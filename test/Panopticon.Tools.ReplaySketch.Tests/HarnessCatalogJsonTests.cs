@@ -1,12 +1,29 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Panopticon.Tools.ReplaySketch.Model.HarnessLauncher;
+using Panopticon.Tools.ReplaySketch.ViewModels;
 using Panopticon.Tools.TestHarness;
 
 namespace Panopticon.Tests.Tools.ReplaySketch;
 
 public sealed class HarnessCatalogJsonTests
 {
+    [Fact]
+    public void RoutingChokeGapWidth_AcceptsFractionalMetricValueAndPublishesFloatMetadata()
+    {
+        const float gapWidth = 12.345f;
+        var config = JsonSerializer.Deserialize<TestHarnessConfig>(
+            """{"RoutingChokeGapWidth":12.345}""", Program.JsonOptions);
+        var parameter = HarnessScenarioCatalog.Parameters().Single(p => p.Name == nameof(TestHarnessConfig.RoutingChokeGapWidth));
+        var row = new HarnessParameterRow(parameter) { Text = "12.345" };
+
+        Assert.Equal(gapWidth, config!.RoutingChokeGapWidth);
+        Assert.Equal(HarnessParameterKind.Float, parameter.Kind);
+        Assert.Contains("metric world units", parameter.Description);
+        Assert.True(row.TryGetValue(out var value));
+        Assert.Equal(gapWidth, value!.GetValue<float>());
+    }
+
     [Fact]
     public void PublishedCatalog_RoundTripsWithStringEnumsAndDefaults()
     {

@@ -461,9 +461,10 @@ CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
    --headless --built-in-scenario RoutingChoke
 ```
 
-Knobs (all optional): `RoutingChokeUnitCount` (default 40), `RoutingChokeGapWidth` (default
-120 world units), `RoutingChokeFrameLimit` (default 9000), `RoutingChokeMapPath` (default
-alpine assault), `RoutingChokeReportPath` (default `artifacts/routing-choke/routing-choke.json`),
+Knobs (all optional): `RoutingChokeUnitCount` (default 40), `RoutingChokeGapWidth` (metric world
+units, minimum 12.192 meters, default 36.576 meters, equivalent to the legacy 120-foot gap),
+`RoutingChokeFrameLimit` (default 9000), `RoutingChokeMapPath` (default alpine assault),
+`RoutingChokeReportPath` (default `artifacts/routing-choke/routing-choke.json`),
 `RoutingChokeCaptureDirectory` + `RoutingChokeCaptureStride` (default 15) for a PNG sequence
 plus a `manifest.json` compatible with `scripts/annotate_capture_gif.py` (the manifest carries
 per-frame unit screen positions; actors and projectile lists are minimal, so `--labels` and

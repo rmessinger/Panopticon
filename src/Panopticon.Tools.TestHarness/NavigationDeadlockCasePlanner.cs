@@ -30,10 +30,10 @@ internal static class NavigationDeadlockCasePlanner
         new(QueueBehindIdle, "A column ordered through a gap held by idle friendly units."),
         new(AsyncNoRoute, "Async order paths on, goal sealed inside a structure ring; the empty async result settles NoRoute."),
         new(SquadOffsetRetrace, "A squad march whose follower offsets retrace across impassable cells."),
-        new(PassageColumn40, "Forty tanks through one 120-unit wall gap as a single selection."),
+        new(PassageColumn40, "Forty tanks through one 120-legacy-foot wall gap as a single selection."),
         new(PassageConverge2x20, "Two 20-tank groups at 45 degrees converge on one shared goal through the gap."),
         new(PassageMixed30, "Twenty infantry and ten tanks in one selection through the gap."),
-        new(PassageOpposed1Lane, "A one-tank-lane gap with two ten-tank columns ordered through in opposite directions."),
+        new(PassageOpposed1Lane, "Two ten-tank columns ordered through the intended one-tank-lane gap in opposite directions; the realized opening is about two lanes."),
         new(PassageSquad12, "A twelve-unit squad march through the gap in spread formation."),
     ];
 
