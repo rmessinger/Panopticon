@@ -229,10 +229,63 @@ Limitations:
   graphics unit (section 4.1).
 - XML comes from the text copies in `multiplayer_data.big`, not the effective patched set
   (OP #1282).
-- The bind pose is rigid under the dominant influence only.
+- Skinning blends up to four influences per render vertex (section 4.3); bind positions still come
+  from the dominant influence entry.
 - The team map's specular channels and the normal-map green convention are not verified or mapped.
 - PBR renders markedly darker than the fixed-function Ranger; a diagnostic showed the normal map is
   not the cause and the renderer lighting is unchanged.
+
+### 4.3 Installed verification (C11c)
+
+The committed BHA importer and converter were run against the same installed game (section 4.1
+environment). Clip census:
+
+| Clips | Imported | Unsupported (`multi_root_track_tree`) | Unsupported (`timeline_sum_mismatch`) |
+|---|---|---|---|
+| 1927 | 1833 | 65 | 29 |
+
+`timeline_sum_mismatch` marks a non-root track whose key sum outlasts the root track; those clips
+are not proven malformed.
+
+Key timing: a stored key duration is the interval to the next key; key 0 sits at t=0, and the clip
+length is the root track's duration sum. Corpus evidence: 90507 of 90542 tracks (1927 clips) end in
+a zero-duration key, and the other 35 (duration 1/30 s) hold the last key to the end; static
+two-key tracks are stored as [length, 0]. The earlier cumulative-end reading produced a visible
+walk-loop pop. The 1/30 s grid is observed, not proven as a unit rule. The RoN converter keeps its
+own cumulative-end reading; it has not been checked against this evidence.
+
+Format key `ROL_BHA`: `<UNIT>#stance=<name>&seed=<n>&lod=<n>` (seed and lod optional, default 0).
+Skinning blends up to four influences per render vertex.
+
+Proof: the TestHarness built-in scenario `RiseOfLegendsBhaProof` (env `RISE_OF_LEGENDS_PATH` and
+`CNC_GENERALS_PATH`, seed 1, 12 fps):
+
+| Unit | LOD | Stance | Clip | Tracks/bones | Duration | Frames |
+|---|---|---|---|---|---|---|
+| ASSASSIN | 0 | Idle | `Imp_Musk_idle_1` | 23/83 | 4.367 s | 52 |
+| ASSASSIN | 0 | Walk | `Imp_Musk_walk_1` | 23/83 | 0.700 s | 8 |
+| JAGUARKNIGHT | 2 and 3 | Idle | `jaguarknight_idle1` | 50/50 | 2.700 s | 32 |
+| JAGUARKNIGHT | 2 and 3 | Walk | `jaguarknight_walk` | 50/50 | 1.100 s | 13 |
+
+No clip in the table reports a missing target; two runs produced identical hashes (158 entries).
+Independent visual review: the idles and the Assassin walk pass; the Jaguar walk keeps a brief
+forepaw roll at frames 11 to 00 on both LODs, with loop closure measured at 0 translation delta,
+so the roll is in the clip data. Evidence files:
+`c11c-rol-bha-v1-{assassin,jaguarknight-lod2,jaguarknight-lod3}-{idle,walk}.gif`,
+`c11c-rol-bha-v1-scale-{assassin,jaguarknight-lod2}.png`, `frames/c11c-rol-bha-v1/`.
+
+Limitations:
+
+- Assassin Walk seed 3 (`imp_musk_walk_2`) fails `target_missing` (`BONE05`).
+- The Jaguar LOD 1 model is unsupported: six influences on one render vertex.
+- `art/units/vinci/imp_musk_shot_1.bha` is absent from every archive (section 4.1); no substitute
+  is imported.
+- `EXISTREF` attachments (the Assassin musket at `grip0 $$$`) are recorded on the stance choice but
+  not loaded or rendered.
+- 60 Assassin bones carry no track and keep the bind pose.
+- The catalog needs the text XML from `multiplayer_data.big` injected, because the merged file
+  system serves the binary XML copies (section 4.1; OP #1282).
+- Foot planting and sliding are not verified (no floor marker).
 
 ## 5. References
 
@@ -253,10 +306,11 @@ Limitations:
 
 ## 7. Risks
 
-- Chunk 51 and 50 semantics are confirmed for the bind pose: multi-influence positions coincide
-  within 0.06 source units (section 4.2). C11c still verifies blending under animation.
-- The `.bha` key time unit (first key at 0.0667 s suggests 15 fps) and key encoding need
-  confirmation.
+- Chunk 51 and 50 semantics are confirmed: multi-influence positions coincide within 0.06 source
+  units for the bind pose (section 4.2), and blending is verified under animation (section 4.3).
+- The `.bha` key time unit and encoding question is resolved by the corpus reading: a key duration
+  is the interval to the next key with key 0 at t=0 (section 4.3); the 1/30 s grid is observed, not
+  proven as a unit rule.
 - Coordinates are 3ds Max Z-up with a per-unit XML `scale`. Source rigs are mirrored relative to
   the engine (joints named R at +Y); the model importer reflects Y once at the source-to-engine
   boundary (section 4.2), and the animation and attachment importers must reuse the same

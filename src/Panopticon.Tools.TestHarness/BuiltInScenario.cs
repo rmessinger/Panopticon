@@ -33,6 +33,7 @@ public enum BuiltInScenario
     RonBh3Proof,
     RonBhaProof,
     RiseOfLegendsBh3Proof,
+    RiseOfLegendsBhaProof,
 }
 
 

@@ -16,13 +16,15 @@ namespace Panopticon.Content.Importing.RiseOfLegends;
 /// <summary>
 /// Rise of Legends BH3 model importer (format <see cref="FormatId"/>). One BH3
 /// file maps to one skinned mesh over the file's bone hierarchy. The reader's
-/// skin entries are collapsed to one rigid engine vertex per render vertex:
-/// each render vertex takes position, normal, and bone from its dominant skin
-/// entry (highest weight, ties to the lowest entry index) with weight 1, the
-/// C11b rigid bind pose; influence blending is C11c. Normals are normalized,
-/// with a (0, 0, 1) fallback for degenerate ones under one summary diagnostic.
-/// Stored UVs import once as (u, 1 - v). Positions, normals, bone
-/// translations, and bind rotations cross the
+/// skin entries blend into one engine vertex per render vertex: position and
+/// normal come from the dominant skin entry (highest weight, ties to the
+/// lowest entry index) so calibrated bind geometry does not move, while the
+/// four skinning slots carry the normalized blend of all that render vertex's
+/// stored weights aggregated onto their owning bones. More than four distinct
+/// nonzero influences refuse the import instead of truncating. Normals are
+/// normalized, with a (0, 0, 1) fallback for degenerate ones under one
+/// summary diagnostic. Stored UVs import once as (u, 1 - v). Positions,
+/// normals, bone translations, and bind rotations cross the
 /// <see cref="RiseOfLegendsCoordinates"/> Y-reflection boundary, and triangle
 /// winding flips with it (second and third index swapped), because stored BH3
 /// data carries joints named "R" at +Y, the anatomical left, while the engine
@@ -83,8 +85,13 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     public const string NormalDegenerateReason = "normal_degenerate";
     public const string BoneRotationInvalidReason = "bone_rotation_invalid";
     public const string UnitScaleInvalidReason = "unit_scale_invalid";
+    public const string SkinInfluenceLimitReason = "skin_influence_limit";
+    public const string SkinWeightSumInvalidReason = "skin_weight_sum_invalid";
 
     private const string EmbeddedImageMimeType = "image/png";
+
+    /// <summary>Skinning slots per vertex; the runtime constraint the import refuses to exceed.</summary>
+    private const int MaximumBoneInfluences = 4;
 
     private readonly ExternalImportDiagnostics? _diagnostics;
     private readonly Vector3 _teamColor;
@@ -320,10 +327,16 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     }
 
     /// <summary>
-    /// One engine vertex per render vertex, from the dominant skin entry
-    /// (highest weight, ties to the lowest entry index). The owning bone is
-    /// the one whose vertex range contains that entry, with rigid weight 1.
-    /// Positions and normalized normals cross the
+    /// One engine vertex per render vertex. Position and normal come from the
+    /// dominant skin entry (highest weight, ties to the lowest entry index),
+    /// so calibrated bind geometry does not move. The skinning slots come from
+    /// chunks 51/50: each entry's stored weight accumulates onto the bone
+    /// whose range contains the entry, zero weights consume no slot, duplicate
+    /// influences of one bone sum into a single slot, and the retained weights
+    /// normalize to sum 1. Slots order by descending weight, ties to the
+    /// lowest bone index. More than four distinct retained influences refuse
+    /// the import under <see cref="SkinInfluenceLimitReason"/> rather than
+    /// truncating. Positions and normalized normals cross the
     /// <see cref="RiseOfLegendsCoordinates"/> Y-reflection boundary; the
     /// (0, 0, 1) fallback is unaffected by it. Bounds follow from the
     /// converted positions. Triangle winding flips with the reflection: the
@@ -341,27 +354,71 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         var source = file.Mesh;
         var renderVertices = source.RenderVertexCount;
 
-        var references = source.SkinVertexReferences.Span;
-        var weights = source.SkinWeights.Span;
-        var dominant = new int[renderVertices];
-        var dominantWeight = new float[renderVertices];
-        for (var entry = 0; entry < source.SkinEntryCount; entry++)
-        {
-            var renderVertex = (int)references[entry];
-            // The strict comparison keeps the lowest entry index on weight ties.
-            if (weights[entry] > dominantWeight[renderVertex])
-            {
-                dominantWeight[renderVertex] = weights[entry];
-                dominant[renderVertex] = entry;
-            }
-        }
-
         var boneOfEntry = new int[source.SkinEntryCount];
         foreach (var bone in file.Bones)
         {
             for (var i = bone.VertexStart; i < bone.VertexStart + bone.VertexCount; i++)
             {
                 boneOfEntry[i] = bone.Index;
+            }
+        }
+
+        var references = source.SkinVertexReferences.Span;
+        var weights = source.SkinWeights.Span;
+        var dominant = new int[renderVertices];
+        var dominantWeight = new float[renderVertices];
+        var influences = new Dictionary<uint, float>?[renderVertices];
+        for (var entry = 0; entry < source.SkinEntryCount; entry++)
+        {
+            var renderVertex = (int)references[entry];
+            var weight = weights[entry];
+            // The strict comparison keeps the lowest entry index on weight ties.
+            if (weight > dominantWeight[renderVertex])
+            {
+                dominantWeight[renderVertex] = weight;
+                dominant[renderVertex] = entry;
+            }
+
+            if (weight <= 0f)
+            {
+                continue;
+            }
+
+            var bone = (uint)boneOfEntry[entry];
+            if (influences[renderVertex] is { } aggregate)
+            {
+                aggregate[bone] = aggregate.GetValueOrDefault(bone) + weight;
+            }
+            else
+            {
+                influences[renderVertex] = new Dictionary<uint, float> { [bone] = weight };
+            }
+        }
+
+        for (var renderVertex = 0; renderVertex < renderVertices; renderVertex++)
+        {
+            var aggregate = influences[renderVertex];
+            if (aggregate is null)
+            {
+                // Unreachable behind the reader's per-render-vertex sum and
+                // reference validation; guarded so no zero sum normalizes.
+                Add(ExternalImportStatus.Failed, SkinWeightSumInvalidReason, modelPath, unitKey, $"render vertex {renderVertex}");
+                throw new BigHugeGamesMalformedException(
+                    SkinWeightSumInvalidReason,
+                    $"Rise of Legends render vertex {renderVertex} of '{modelPath}' (unit '{unitKey ?? "<unbound>"}') has no positive skin weight.");
+            }
+
+            if (aggregate.Count > MaximumBoneInfluences)
+            {
+                Add(
+                    ExternalImportStatus.Unsupported,
+                    SkinInfluenceLimitReason,
+                    modelPath,
+                    unitKey,
+                    $"render vertex {renderVertex} bones {aggregate.Count}");
+                throw new BigHugeGamesUnsupportedException(
+                    SkinInfluenceLimitReason,
+                    $"Rise of Legends render vertex {renderVertex} of '{modelPath}' (unit '{unitKey ?? "<unbound>"}') blends {aggregate.Count} distinct bones; at most {MaximumBoneInfluences} influences are supported.");
             }
         }
 
@@ -385,11 +442,27 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
                 normal = RiseOfLegendsCoordinates.TransformPosition(Vector3.Normalize(normal));
             }
 
+            var pairs = influences[renderVertex]!.ToArray();
+            // Descending weight, ties to the lowest bone index: bone indices
+            // are unique per vertex, so the comparison is total and stable.
+            Array.Sort(pairs, (a, b) => a.Value != b.Value ? b.Value.CompareTo(a.Value) : a.Key.CompareTo(b.Key));
+            var total = 0f;
+            foreach (var pair in pairs)
+            {
+                total += pair.Value;
+            }
+
             vertices[renderVertex] = new ImportedVertex(
                 position,
                 normal,
-                boneIndex0: (uint)boneOfEntry[entry],
-                boneWeight0: 1.0f);
+                boneIndex0: pairs[0].Key,
+                boneIndex1: pairs.Length > 1 ? pairs[1].Key : 0u,
+                boneIndex2: pairs.Length > 2 ? pairs[2].Key : 0u,
+                boneIndex3: pairs.Length > 3 ? pairs[3].Key : 0u,
+                boneWeight0: pairs[0].Value / total,
+                boneWeight1: pairs.Length > 1 ? pairs[1].Value / total : 0f,
+                boneWeight2: pairs.Length > 2 ? pairs[2].Value / total : 0f,
+                boneWeight3: pairs.Length > 3 ? pairs[3].Value / total : 0f);
             xyz[renderVertex] = position;
         }
 

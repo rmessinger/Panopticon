@@ -22,13 +22,16 @@ namespace Panopticon.Tests.Content.Importing.RiseOfLegends;
 /// Install-free importer tests for the Rise of Legends BH3 model importer over wholly synthetic
 /// in-memory fixtures (synthetic BH3 bytes plus synthetic uncompressed ARGB32 DDS textures named
 /// .tga; no game file). Expected values are hand-written literals composed independently of the
-/// builder and the reader. Coverage: factory id and diagnostics wiring; the rigid dominant-entry
-/// vertex collapse (highest weight, tie to the lowest entry index), normalized normals with the
-/// zero-normal fallback, the UV flip (u, 1 - v), the Y-reflection coordinate boundary (positions
-/// and normals mirrored, winding flipped, bind translations mirrored, bind rotations conjugated),
-/// inverted bind quaternions, per-bone scale passthrough with the XML-scale root factor; the
-/// team color composite with exact pixels for alpha 0, 255, and 128, the empty mask fallback,
-/// and the normal map virtual path; missing model, missing texture, malformed, and unknown-chunk
+/// builder and the reader. Coverage: factory id and diagnostics wiring; the dominant-entry
+/// geometry selection (highest weight, tie to the lowest entry index) with normalized four-slot
+/// blended weights aggregated per bone from chunks 51/50 (duplicates sum into one slot, zero
+/// weights consume no slot, more than four distinct bones refuse the import), normalized normals
+/// with the zero-normal fallback, the UV flip (u, 1 - v), the Y-reflection coordinate boundary
+/// (positions and normals mirrored, winding flipped, bind translations mirrored, bind rotations
+/// conjugated), inverted bind quaternions, per-bone scale passthrough with the XML-scale root
+/// factor; the team color composite with exact pixels for alpha 0, 255, and 128, the empty mask
+/// fallback, and the normal map virtual path; missing model, missing texture, malformed, and
+/// unknown-chunk
 /// classified outcomes.
 /// </summary>
 public sealed class RiseOfLegendsModelImporterTests
@@ -41,9 +44,10 @@ public sealed class RiseOfLegendsModelImporterTests
 
     private const float Calibration = 0.012571f;
 
-    // Six skin entries over four render vertices: render vertex 0 blends two
-    // influences, render vertex 1 ties both weights at 0.5, and render
-    // vertices 2 and 3 are single-influence.
+    // Six skin entries over four render vertices: render vertices 0 and 1
+    // each carry two entries bound to one bone (0.25 + 0.75 and 0.5 + 0.5,
+    // aggregated into a single weight-1 slot), and render vertices 2 and 3
+    // are single-influence.
     private static readonly uint[] SkinReferences = { 0, 0, 1, 1, 2, 3 };
     private static readonly float[] SkinWeights = { 0.25f, 0.75f, 0.5f, 0.5f, 1f, 1f };
 
@@ -90,8 +94,8 @@ public sealed class RiseOfLegendsModelImporterTests
 
     // Independent expected vertex literals: positions come from the dominant
     // entry mirrored across Y, normals are the normalized dominant normals
-    // mirrored across Y (or (0, 0, 1) for the zero normal), and each vertex
-    // carries one rigid bone.
+    // mirrored across Y (or (0, 0, 1) for the zero normal), and each vertex's
+    // entries bind one bone, so the aggregated blend is a single weight-1 slot.
     private static readonly Vector3[] ExpectedVertexPositions =
     {
         new(1.5f, -2.5f, -3.5f),
@@ -189,10 +193,11 @@ public sealed class RiseOfLegendsModelImporterTests
             var vertex = mesh.Vertices[i];
             AssertClose3(ExpectedVertexPositions[i], vertex.Position);
             AssertClose3(ExpectedVertexNormals[i], vertex.Normal);
-            Assert.Equal(ExpectedVertexBones[i], vertex.BoneIndex0);
-            Assert.Equal(1f, vertex.BoneWeight0);
-            Assert.Equal(0u, vertex.BoneIndex1);
-            Assert.Equal(0f, vertex.BoneWeight1);
+            AssertSlot(vertex, 0, ExpectedVertexBones[i], 1f);
+            AssertSlot(vertex, 1, 0u, 0f);
+            AssertSlot(vertex, 2, 0u, 0f);
+            AssertSlot(vertex, 3, 0u, 0f);
+            AssertNormalized(vertex);
         }
 
         // The stored UV set imports exactly once as (u, 1 - v).
@@ -239,6 +244,173 @@ public sealed class RiseOfLegendsModelImporterTests
         Assert.Equal(1f, material.PbrMetallicRoughness!.RoughnessFactor);
         Assert.Equal(ImportedAlphaMode.Opaque, material.PbrMetallicRoughness!.AlphaMode);
         Assert.False(material.PbrMetallicRoughness!.DoubleSided);
+    }
+
+    [Fact]
+    public void Blend_Weights_KeepDominantGeometry_AndCarryNormalizedNonDominantInfluence()
+    {
+        // Render vertex 0 blends blade 0.7494 over origin 0.2501: the raw sum
+        // 0.9995 sits inside the reader's 1e-3 tolerance, so the import must
+        // normalize the two slots to sum 1 while the geometry stays on the
+        // dominant entry 2. Render vertex 1 carries a zero-weight blade
+        // influence that consumes no slot next to its origin weight 1.
+        var bytes = WeightedModel(
+            [new Vector3(10f, 0f, 0f), new Vector3(20f, 0f, 0f), new Vector3(30f, 0f, 0f), new Vector3(40f, 0f, 0f)],
+            [new Vector3(0f, 1f, 0f), new Vector3(3f, 4f, 0f), new Vector3(0f, 0f, 5f), new Vector3(0f, 0f, 0f)],
+            [new Vector2(0f, 0f), new Vector2(1f, 1f)],
+            [0, 1, 0],
+            [0, 1, 0, 1],
+            [0.2501f, 1f, 0.7494f, 0f],
+            BoneChain(("origin", 0, 2), ("blade", 2, 2)));
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, bytes);
+        var importer = new RiseOfLegendsModelImporter();
+
+        var model = importer.ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        Assert.Equal(2, mesh.Vertices.Count);
+
+        var blended = mesh.Vertices[0];
+        AssertClose3(new Vector3(30f, 0f, 0f), blended.Position);
+        AssertClose3(new Vector3(0f, 0f, 1f), blended.Normal);
+        AssertSlot(blended, 0, 1u, 0.7497749f);
+        AssertSlot(blended, 1, 0u, 0.2502251f);
+        AssertSlot(blended, 2, 0u, 0f);
+        AssertSlot(blended, 3, 0u, 0f);
+        AssertNormalized(blended);
+
+        var single = mesh.Vertices[1];
+        AssertClose3(new Vector3(20f, 0f, 0f), single.Position);
+        AssertClose3(new Vector3(0.6f, 0.8f, 0f), single.Normal);
+        AssertSlot(single, 0, 0u, 1f);
+        AssertSlot(single, 1, 0u, 0f);
+        AssertSlot(single, 2, 0u, 0f);
+        AssertSlot(single, 3, 0u, 0f);
+        AssertNormalized(single);
+    }
+
+    [Fact]
+    public void EqualWeightTie_KeepsLowestEntryGeometry_WithNormalizedHalfWeights()
+    {
+        // Entries 0 and 1 tie at 0.5 across the two bones: the geometry comes
+        // from entry 0 (the lowest index wins the tie) and the equal blend
+        // orders the lower bone index first at 0.5 each.
+        var bytes = WeightedModel(
+            [new Vector3(1f, 2f, 3f), new Vector3(9f, 8f, 7f)],
+            [new Vector3(0f, 3f, 4f), new Vector3(-5f, 0f, 0f)],
+            [new Vector2(0.5f, 0.5f)],
+            [0, 0, 0],
+            [0, 0],
+            [0.5f, 0.5f],
+            BoneChain(("origin", 0, 1), ("blade", 1, 1)));
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, bytes);
+        var importer = new RiseOfLegendsModelImporter();
+
+        var model = importer.ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        var vertex = Assert.Single(mesh.Vertices);
+        AssertClose3(new Vector3(1f, 2f, 3f), vertex.Position);
+        AssertClose3(new Vector3(0f, 0.6f, 0.8f), vertex.Normal);
+        AssertSlot(vertex, 0, 0u, 0.5f);
+        AssertSlot(vertex, 1, 1u, 0.5f);
+        AssertSlot(vertex, 2, 0u, 0f);
+        AssertSlot(vertex, 3, 0u, 0f);
+        AssertNormalized(vertex);
+    }
+
+    [Fact]
+    public void DuplicateEntries_ForOneBone_AggregateIntoOneSlotWithoutDoubleCounting()
+    {
+        // Entries 0 and 1 both bind origin (0.25 and 0.75): one slot with the
+        // summed weight 1, not two slots and not a doubled sum, with the
+        // dominant entry 1 keeping the geometry.
+        var bytes = WeightedModel(
+            [new Vector3(5f, 0f, 0f), new Vector3(6f, 0f, 0f)],
+            [new Vector3(0f, 0f, 2f), new Vector3(0f, 4f, 0f)],
+            [new Vector2(0f, 1f)],
+            [0, 0, 0],
+            [0, 0],
+            [0.25f, 0.75f],
+            BoneChain(("origin", 0, 2)));
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, bytes);
+        var importer = new RiseOfLegendsModelImporter();
+
+        var model = importer.ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        var vertex = Assert.Single(mesh.Vertices);
+        AssertClose3(new Vector3(6f, 0f, 0f), vertex.Position);
+        AssertClose3(new Vector3(0f, 1f, 0f), vertex.Normal);
+        AssertSlot(vertex, 0, 0u, 1f);
+        AssertSlot(vertex, 1, 0u, 0f);
+        AssertSlot(vertex, 2, 0u, 0f);
+        AssertSlot(vertex, 3, 0u, 0f);
+        AssertNormalized(vertex);
+    }
+
+    [Fact]
+    public void ExactlyFourInfluences_ImportAcrossAllSlots_Normalized()
+    {
+        // Four distinct bones at 0.4, 0.3, 0.2, 0.1 fill every slot in
+        // descending weight order; the dominant entry 0 keeps the geometry.
+        var bytes = WeightedModel(
+            [new Vector3(0f, 7f, 0f), new Vector3(1f, 7f, 0f), new Vector3(2f, 7f, 0f), new Vector3(3f, 7f, 0f)],
+            [new Vector3(2f, 0f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 0f)],
+            [new Vector2(0f, 0f)],
+            [0, 0, 0],
+            [0, 0, 0, 0],
+            [0.4f, 0.3f, 0.2f, 0.1f],
+            BoneChain(("b0", 0, 1), ("b1", 1, 1), ("b2", 2, 1), ("b3", 3, 1)));
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, bytes);
+        var importer = new RiseOfLegendsModelImporter();
+
+        var model = importer.ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        var vertex = Assert.Single(mesh.Vertices);
+        AssertClose3(new Vector3(0f, 7f, 0f), vertex.Position);
+        AssertClose3(new Vector3(1f, 0f, 0f), vertex.Normal);
+        AssertSlot(vertex, 0, 0u, 0.4f);
+        AssertSlot(vertex, 1, 1u, 0.3f);
+        AssertSlot(vertex, 2, 2u, 0.2f);
+        AssertSlot(vertex, 3, 3u, 0.1f);
+        AssertNormalized(vertex);
+    }
+
+    [Fact]
+    public void FiveDistinctBones_RefuseUnsupported_WithNoPartialModel()
+    {
+        var bytes = WeightedModel(
+            [new Vector3(0f, 7f, 0f), new Vector3(1f, 7f, 0f), new Vector3(2f, 7f, 0f), new Vector3(3f, 7f, 0f), new Vector3(4f, 7f, 0f)],
+            [new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 0f)],
+            [new Vector2(0f, 0f)],
+            [0, 0, 0],
+            [0, 0, 0, 0, 0],
+            [0.2f, 0.2f, 0.2f, 0.2f, 0.2f],
+            BoneChain(("b0", 0, 1), ("b1", 1, 1), ("b2", 2, 1), ("b3", 3, 1), ("b4", 4, 1)));
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, bytes);
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsModelImporter(diagnostics);
+
+        var exception = Assert.Throws<BigHugeGamesUnsupportedException>(
+            () => importer.ImportUnit(Binding(1f, []), new AssetImportContext(fileSystem, null)));
+        Assert.Equal(RiseOfLegendsModelImporter.SkinInfluenceLimitReason, exception.Reason);
+        Assert.Contains(ModelPath, exception.Message, StringComparison.Ordinal);
+        Assert.Contains(UnitKey, exception.Message, StringComparison.Ordinal);
+
+        var entry = Assert.Single(diagnostics.Entries);
+        Assert.Equal(ExternalImportStatus.Unsupported, entry.Status);
+        Assert.Equal(RiseOfLegendsModelImporter.SkinInfluenceLimitReason, entry.Reason);
+        Assert.Equal(ModelPath, entry.Path);
+        Assert.Equal(UnitKey, entry.UnitKey);
+        Assert.Contains("render vertex 0", entry.Slot, StringComparison.Ordinal);
+        Assert.Contains("bones 5", entry.Slot, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1101,6 +1273,73 @@ public sealed class RiseOfLegendsModelImporterTests
                 Vector3.Zero,
                 1f,
                 0)));
+    }
+
+    /// <summary>
+    /// A weighted mesh over the given skin arrays, references, weights, and
+    /// bone trees, with the index chunk and UV chunk sized to the render
+    /// vertex arrays.
+    /// </summary>
+    private static byte[] WeightedModel(
+        IReadOnlyList<Vector3> positions,
+        IReadOnlyList<Vector3> normals,
+        IReadOnlyList<Vector2> storedUvs,
+        ushort[] indices,
+        uint[] references,
+        float[] weights,
+        params byte[][] boneTrees)
+    {
+        var mesh = SyntheticBh3LegendsBuilder.MeshChunk(
+            SyntheticBh3LegendsBuilder.PositionsChunk(positions),
+            SyntheticBh3LegendsBuilder.NormalsChunk(normals),
+            SyntheticBh3LegendsBuilder.UvChunk(storedUvs),
+            SyntheticBh3LegendsBuilder.IndexChunk(indices),
+            SyntheticBh3LegendsBuilder.SkinReferenceChunk(references),
+            SyntheticBh3LegendsBuilder.SkinWeightChunk(weights));
+        return SyntheticBh3LegendsBuilder.Model(boneTrees.Prepend(mesh).ToArray());
+    }
+
+    /// <summary>A nested bone node chain whose records cover the given entry ranges in preorder.</summary>
+    private static byte[] BoneChain(params (string Name, int Start, int Count)[] bones)
+    {
+        var tree = SyntheticBh3LegendsBuilder.BoneNode(
+            SyntheticBh3LegendsBuilder.BoneRecord(
+                bones[^1].Name,
+                bones[^1].Start,
+                bones[^1].Count,
+                IdentityRotation,
+                BladeTranslation,
+                1f,
+                0));
+        for (var i = bones.Length - 2; i >= 0; i--)
+        {
+            tree = SyntheticBh3LegendsBuilder.BoneNode(
+                SyntheticBh3LegendsBuilder.BoneRecord(bones[i].Name, bones[i].Start, bones[i].Count, IdentityRotation, BladeTranslation, 1f, 0),
+                tree);
+        }
+
+        return tree;
+    }
+
+    /// <summary>Asserts one skinning slot against hand-written bone and weight literals.</summary>
+    private static void AssertSlot(ImportedVertex vertex, int slot, uint boneIndex, float weight)
+    {
+        var (actualBone, actualWeight) = slot switch
+        {
+            0 => (vertex.BoneIndex0, vertex.BoneWeight0),
+            1 => (vertex.BoneIndex1, vertex.BoneWeight1),
+            2 => (vertex.BoneIndex2, vertex.BoneWeight2),
+            _ => (vertex.BoneIndex3, vertex.BoneWeight3),
+        };
+        Assert.Equal(boneIndex, actualBone);
+        Assert.True(MathF.Abs(actualWeight - weight) <= 1e-4f, $"slot {slot}: expected weight {weight}, actual {actualWeight}");
+    }
+
+    /// <summary>The four slot weights of a vertex must sum to 1.</summary>
+    private static void AssertNormalized(ImportedVertex vertex)
+    {
+        var sum = vertex.BoneWeight0 + vertex.BoneWeight1 + vertex.BoneWeight2 + vertex.BoneWeight3;
+        Assert.True(MathF.Abs(sum - 1f) <= 1e-5f, $"weights sum to {sum}");
     }
 
     private static RiseOfLegendsUnitBinding Binding(float scale, IReadOnlyList<RiseOfLegendsUnitTexture> textures)
