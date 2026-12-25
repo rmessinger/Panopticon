@@ -23,6 +23,7 @@ namespace Panopticon.Tests.Content.Importing.RiseOfLegends;
 /// asserted device-free in RiseOfLegendsModelImporterTests; the Model guard needs a materialized
 /// Model, which needs the device.
 /// </summary>
+[Collection("GraphicsTests")]
 public sealed class RiseOfLegendsStaticOnlyRuntimeTests
 {
     private const string OverLimitModelPath = "synthetic/static_only.bh3-legends";
