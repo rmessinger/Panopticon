@@ -299,6 +299,14 @@ public class W3dModelDraw : DrawModule
             flags);
     }
 
+    internal static ModelConditionState FindModelConditionState(
+        List<ModelConditionState> conditionStates,
+        BitArray<ModelConditionFlag> flags)
+    {
+        var best = FindBestFittingConditionState(conditionStates, flags);
+        return best?.DrawsAs ?? best;
+    }
+
     public override void UpdateConditionState(BitArray<ModelConditionFlag> flags, IRandom random)
     {
         if (!flags.BitsChanged)
@@ -313,7 +321,7 @@ public class W3dModelDraw : DrawModule
             return;
         }
 
-        var bestConditionState = FindBestFittingConditionState(_data.ConditionStates, flags);
+        var bestConditionState = FindModelConditionState(_data.ConditionStates, flags);
         SetActiveConditionState(bestConditionState, random);
 
         // Muzzle flash visibility mirrors the FiringA flag. The bone indices (skeleton bones and
@@ -953,16 +961,23 @@ public class W3dModelDrawModuleData : DrawModuleData, IParseCallbacks
 
     public void OnParsed()
     {
+        ModelConditionState defaultState = null;
+
         foreach (var conditionState in _conditionStatesGenerals)
         {
-            // TODO: If this ConditionState only has animation properties set,
-            // skip creating a ModelConditionState for it.
-
-            if (conditionState.NonAnimationPropertySet)
+            // A state with only animations looks like the default state. It still has to take part in
+            // the lookup, or its flags would match an unrelated state with a different model.
+            if (conditionState.NonAnimationPropertySet || defaultState != null)
             {
                 var modelConditionState = new ModelConditionState();
                 conditionState.CopyTo(modelConditionState);
+                modelConditionState.DrawsAs = conditionState.NonAnimationPropertySet ? null : defaultState;
                 ConditionStates.Add(modelConditionState);
+
+                if (ConditionStates.Count == 1 && !conditionState.ConditionFlags[0].AnyBitSet)
+                {
+                    defaultState = modelConditionState;
+                }
             }
 
             if (conditionState.AnimationPropertySet)

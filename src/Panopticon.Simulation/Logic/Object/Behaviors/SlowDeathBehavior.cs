@@ -30,6 +30,12 @@ public class SlowDeathBehavior : UpdateModule, IDieModule
 
     public int ProbabilityModifier => _moduleData.ProbabilityModifier;
 
+    /// <summary>
+    /// Leaves the corpse where it fell: it never sinks and is never destroyed. For scripted
+    /// captures only; not persisted. Subclasses with their own update ignore it.
+    /// </summary>
+    internal bool KeepCorpse { get; set; }
+
     internal SlowDeathBehavior(GameObject gameObject, IGameEngine gameEngine, SlowDeathBehaviorModuleData moduleData)
         : base(gameObject, gameEngine)
     {
@@ -133,6 +139,11 @@ public class SlowDeathBehavior : UpdateModule, IDieModule
         {
             ExecutePhaseActions(SlowDeathPhase.Midpoint);
             _passedMidpoint = true;
+        }
+
+        if (KeepCorpse)
+        {
+            return UpdateSleepTime.None;
         }
 
         // Destruction

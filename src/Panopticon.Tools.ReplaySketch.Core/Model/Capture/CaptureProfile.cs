@@ -53,7 +53,7 @@ public class CaptureProfile
     /// </summary>
     public bool RenderEveryFrame { get; set; } = false;
 
-    /// <summary>Close every GUI window before capturing so no HUD element intrudes on the crop.</summary>
+    /// <summary>Close every GUI window and hide floating cash amounts so only the 3D scene is captured.</summary>
     public bool HideHud { get; set; } = true;
 
     /// <summary>Directory for the PNG sequence and manifest. Empty uses the runner's default.</summary>
@@ -160,6 +160,18 @@ public class CaptureActor
 
     /// <summary>Max health forced onto the actor; 0 keeps the definition's value.</summary>
     public float MaxHealth { get; set; } = 0f;
+
+    /// <summary>
+    /// Keep the actor's undamaged model and animations until it dies, so a burst that kills it goes
+    /// straight into the death animation. Its health still drops as usual.
+    /// </summary>
+    public bool HideInjuries { get; set; } = false;
+
+    /// <summary>
+    /// Leave the actor's corpse on the ground after death instead of letting it sink and disappear.
+    /// It is drawn lower or higher as craters reshape the ground under it. Aircraft crash deaths ignore it.
+    /// </summary>
+    public bool KeepCorpse { get; set; } = false;
 }
 
 public enum CaptureCameraMode

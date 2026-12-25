@@ -879,6 +879,7 @@ public class CursorMappingTests : MockedGameTest
         public PlayerScriptsList PlayerScripts => throw new NotSupportedException();
         public IGameObjectCollection GameObjects => throw new NotSupportedException();
         public bool ShowObjects { get; set; }
+        public bool ShowCashText { get; set; }
         public CameraCollection Cameras => throw new NotSupportedException();
         public WaypointCollection Waypoints => throw new NotSupportedException();
         public WorldLighting Lighting => throw new NotSupportedException();

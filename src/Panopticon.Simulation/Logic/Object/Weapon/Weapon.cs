@@ -41,11 +41,19 @@ public sealed class Weapon : IPersistableObject
 
     public bool HasValidTarget => IsTargetInRange(CurrentTarget);
 
+    /// <summary>Lets the weapon fire at any distance. Not saved; only scenario captures set it.</summary>
+    internal bool IgnoreRange { get; set; }
+
     internal bool IsTargetInRange(WeaponTarget target)
     {
         if (target == null || target.IsDestroyed)
         {
             return false;
+        }
+
+        if (IgnoreRange)
+        {
+            return true;
         }
 
         var targetPosition = target.TargetPosition;

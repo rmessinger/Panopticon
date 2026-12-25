@@ -253,14 +253,14 @@ The first F3 ticket records which stock Generals weapons qualify under the defau
 ### 5.3 Crater dirt exposure mask
 
 Crater dirt is a per-texel exposure mask stored in the F1 deformation layer, not a decal. Each
-`TerrainDeltaTile` holds a lazily allocated 64 by 64 byte mask: 4 texels per lattice cell per
-axis, about 0.76 m per texel, 4 KB per touched tile. Only tiles the disc intersects allocate a
-tile or a mask. `TerrainDeformationLayer.Apply` writes a soft disc of radius `1.2 * stamp.Radius`
-with a noisy edge. The edge noise comes from `TerrainNoise` (value noise seeded by the stamp
-centre), so it is stable for a given impact point and uses no logic random draws. Disc texels
-compose by max: order independent and idempotent. Ejecta exposure (section 5.4) follows deposit
-thickness, which depends on impact order. A stamp that changes no height writes no exposure. The
-read API is `GetExposure(texelX, texelY)` and `CopyExposure(bounds, destination)`;
+`TerrainDeltaTile` holds a lazily allocated 64 by 64 byte mask: 4 texels per lattice cell per axis,
+about 0.76 m per texel, 4 KB per touched tile. Only tiles the disc intersects allocate a tile or a
+mask. `TerrainDeformationLayer.Apply` writes a soft disc of radius `1.2 * stamp.Radius` with a noisy
+edge. The edge noise comes from `TerrainNoise` (value noise seeded by the stamp centre), so it is
+stable for a given impact point and uses no logic random draws. Disc texels compose by max: order
+independent and idempotent. Ejecta exposure (section 5.4) follows the ground's total rise, which
+depends on impact order. A stamp that changes no height writes no exposure. The read API is
+`GetExposure(texelX, texelY)` and `CopyExposure(bounds, destination)`;
 `TerrainDeformationResult.ExposureTexelBounds` is the changed texel rectangle.
 
 `TerrainLogic` raises `ExposureChanged(Rectangle)` after `HeightsChanged`; `CraterApplied` stays
@@ -336,11 +336,11 @@ the section 5.1 guards already reject bridge and water centres.
 `EjectaOuterRadiusFactor * Radius`, so normals, patches (section 4), shadow decals, and roads
 refresh over the rim. A 15 m crater changes heights over a 75 m wide square.
 
-The exposure mask (section 5.3) also covers ejecta: outside the bowl disc a texel takes
-`clamp(thickness / EjectaExposureThickness, 0, 1)`, where `thickness` is this stamp's deposit
-interpolated at the texel. Composition stays per-texel max. A texel takes the max of the disc
-value and the ejecta value, and the bilinear interpolation carries a thin tail up to about one
-cell beyond the ring.
+The exposure mask (section 5.3) also covers ejecta: outside the bowl disc a texel takes `clamp(rise
+/ EjectaExposureThickness, 0, 1)`, where `rise` is the texel's interpolated height above the base
+ground after the stamp, so thin deposits from repeated impacts add up to full dirt. Composition
+stays per-texel max. A texel takes the max of the disc value and the ejecta value, and the bilinear
+interpolation carries a thin tail up to about one cell beyond the ring.
 
 Slopes: a single default crater keeps the 27 degree lip slope of section 5.2 plus a rim of about
 a third of the depth. Repeat hits deepen a bowl toward `MaxExcavation` and can exceed the 45

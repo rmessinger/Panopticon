@@ -49,6 +49,7 @@ public interface IScene3D : IDisposable
     PlayerScriptsList PlayerScripts { get; }
     IGameObjectCollection GameObjects { get; }
     bool ShowObjects { get; set; }
+    bool ShowCashText { get; set; }
     CameraCollection Cameras { get; }
     WaypointCollection Waypoints { get; }
     WorldLighting Lighting { get; }

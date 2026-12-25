@@ -42,25 +42,27 @@ public sealed class ProjectileNugget : WeaponEffectNugget
     [AddedIn(SageGame.Bfme2)]
     public WeaponSlot WeaponLaunchBoneSlotOverride { get; private set; } = WeaponSlot.NoWeapon;
 
+    internal WeaponTemplate CreateWarheadTemplate()
+    {
+        if (!IsConvertedFromLegacyData)
+        {
+            return WarheadTemplate.Value;
+        }
+
+        var warheadTemplate = new WeaponTemplate();
+        warheadTemplate.ProjectileCollidesWith = ParentWeaponTemplate.ProjectileCollidesWith;
+        warheadTemplate.RadiusDamageAffects = ParentWeaponTemplate.RadiusDamageAffects;
+        warheadTemplate.Nuggets.AddRange(ParentWeaponTemplate.Nuggets.OfType<DamageNugget>());
+        warheadTemplate.CraterRadius = ParentWeaponTemplate.CraterRadius;
+        warheadTemplate.CraterDepth = ParentWeaponTemplate.CraterDepth;
+        warheadTemplate.EnsureCraterNugget();
+        return warheadTemplate;
+    }
+
     internal override void Execute(WeaponEffectExecutionContext context)
     {
         var projectileTemplate = ProjectileTemplate.Value;
-
-        WeaponTemplate warheadTemplate;
-        if (IsConvertedFromLegacyData)
-        {
-            warheadTemplate = new WeaponTemplate();
-            warheadTemplate.ProjectileCollidesWith = ParentWeaponTemplate.ProjectileCollidesWith;
-            warheadTemplate.RadiusDamageAffects = ParentWeaponTemplate.RadiusDamageAffects;
-            warheadTemplate.Nuggets.AddRange(ParentWeaponTemplate.Nuggets.OfType<DamageNugget>());
-            warheadTemplate.CraterRadius = ParentWeaponTemplate.CraterRadius;
-            warheadTemplate.CraterDepth = ParentWeaponTemplate.CraterDepth;
-            warheadTemplate.EnsureCraterNugget();
-        }
-        else
-        {
-            warheadTemplate = WarheadTemplate.Value;
-        }
+        var warheadTemplate = CreateWarheadTemplate();
 
         var projectileObject = context.GameEngine.GameLogic.CreateObject(
             projectileTemplate,
@@ -155,7 +157,7 @@ public sealed class ProjectileNugget : WeaponEffectNugget
             new Vector3(bounds.Min.X - bounds.Max.X, 0f, 0f));
     }
 
-    private static void SetLeadingEdgeRotationPivot(GameObject projectileObject)
+    internal static void SetLeadingEdgeRotationPivot(GameObject projectileObject)
     {
         if (projectileObject.Client?.TryGetModelSpaceBounds(out var bounds) != true)
         {

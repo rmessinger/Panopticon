@@ -327,6 +327,54 @@ public sealed class TerrainEjectaDepositTests
         }
     }
 
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(0, 6)]
+    [InlineData(10, 1)]
+    [InlineData(10, 6)]
+    public void RaisedGroundShowsDirtInProportionToItsTotalRise(int borderWidth, int stampCount)
+    {
+        var layer = new TerrainDeformationLayer(LoadedStore(), LatticeCountX, LatticeCountY, Scale, borderWidth);
+        var stamp = Stamp(60 - borderWidth, 50 - borderWidth, radiusCells: 5f, depth: 1f);
+
+        for (var i = 0; i < stampCount; i++)
+        {
+            layer.Apply(stamp);
+        }
+
+        float Rise(int x, int y) => MathF.Max(layer.GetDelta(x, y), 0f);
+        var fullDirt = 0;
+
+        for (var ty = 100; ty < 300; ty++)
+        {
+            for (var tx = 140; tx < 340; tx++)
+            {
+                var latticeX = (tx + 0.5f) / TerrainDeltaTile.ExposureTexelsPerCell;
+                var latticeY = (ty + 0.5f) / TerrainDeltaTile.ExposureTexelsPerCell;
+                var x = (int)latticeX;
+                var y = (int)latticeY;
+                var top = float.Lerp(Rise(x, y), Rise(x + 1, y), latticeX - x);
+                var bottom = float.Lerp(Rise(x, y + 1), Rise(x + 1, y + 1), latticeX - x);
+                var rise = float.Lerp(top, bottom, latticeY - y);
+                var expected = 255f * Math.Clamp(rise / TerrainExcavationRules.Default.EjectaExposureThickness, 0f, 1f);
+                var actual = layer.GetExposure(tx, ty);
+                var distance = Vector2.Distance(new Vector2(latticeX, latticeY), new Vector2(60f, 50f));
+
+                Assert.True(actual >= expected - 1f, $"texel ({tx},{ty}) rose {rise} m but its exposure is {actual}, not {expected}");
+
+                // Outside the bowl's dirt disc, only raised ground shows dirt.
+                if (distance > 5f * 1.2f)
+                {
+                    Assert.True(actual <= expected + 1f, $"texel ({tx},{ty}) rose {rise} m but its exposure is {actual}, not {expected}");
+                    fullDirt += actual == 255 ? 1 : 0;
+                }
+            }
+        }
+
+        // One hit thins out below full dirt beyond the disc. Repeated hits build the ring up to it.
+        Assert.Equal(stampCount > 1, fullDirt > 1000);
+    }
+
     [Fact]
     public void ResultBoundsCoverTheEjectaExtentAndEveryChangedVertex()
     {

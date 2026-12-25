@@ -123,7 +123,7 @@ public class CaptureProfileTests
             },
             Commands =
             [
-                new CaptureAttackCommand { Frame = 3, SourceActorId = "dozer", TargetActorId = "car" },
+                new CaptureAttackCommand { Frame = 3, SourceActorId = "dozer", TargetActorId = "car", IgnoreRange = true },
                 new CaptureConstructCommand { Frame = 10, BuilderActorId = "dozer", BuildingDefinition = "AmericaBarracks", X = 400, Y = 200, ResultActorId = "barracks" },
                 new CaptureApplyImpulseCommand { Frame = 10, ActorId = "car", DeltaVelocityX = 1.5f, DeltaVelocityZ = 0.25f },
             ],
@@ -162,6 +162,7 @@ public class CaptureProfileTests
         var attack = Assert.IsType<CaptureAttackCommand>(loaded.Commands[0]);
         Assert.Equal(3, attack.Frame);
         Assert.Equal("dozer", attack.SourceActorId);
+        Assert.True(attack.IgnoreRange);
         var construct = Assert.IsType<CaptureConstructCommand>(loaded.Commands[1]);
         Assert.Equal("barracks", construct.ResultActorId);
         var impulse = Assert.IsType<CaptureApplyImpulseCommand>(loaded.Commands[2]);
@@ -401,6 +402,107 @@ public class CaptureProfileTests
         Assert.Equal(2, frameTwo.Count);
         Assert.IsType<CaptureAttackCommand>(frameTwo[0]);
         Assert.IsType<CaptureConstructCommand>(frameTwo[1]);
+    }
+
+    [Fact]
+    public void Schedule_AfterDeathCommands_CountFromTheResolvedFrame()
+    {
+        var schedule = new CaptureSchedule(new CaptureProfile
+        {
+            Commands =
+            [
+                new CaptureWeaponImpactCommand { Frame = 5, AfterDeathOf = "a", TargetActorId = "a", WeaponName = "W" },
+                new CaptureWeaponImpactCommand { Frame = 5, AfterDeathOf = "b", TargetActorId = "b", WeaponName = "W" },
+            ],
+        });
+
+        Assert.Empty(schedule.DueAt(5));
+        Assert.Equal(2, schedule.AwaitingDeath.Count);
+
+        schedule.ResolveDeath("a", 20);
+
+        var due = Assert.IsType<CaptureWeaponImpactCommand>(Assert.Single(schedule.DueAt(25)));
+        Assert.Equal("a", due.TargetActorId);
+        Assert.Equal("b", Assert.Single(schedule.AwaitingDeath).AfterDeathOf);
+    }
+
+    [Fact]
+    public void Schedule_DivingImpact_StartsBeforeItsImpactFrame()
+    {
+        var schedule = new CaptureSchedule(new CaptureProfile
+        {
+            Commands =
+            [
+                new CaptureWeaponImpactCommand { Frame = 40, DiveFrames = 30, TargetActorId = "a", WeaponName = "W" },
+                new CaptureWeaponImpactCommand { Frame = 40, DiveFrames = 30, AfterDeathOf = "a", TargetActorId = "a", WeaponName = "W" },
+            ],
+        });
+        schedule.ResolveDeath("a", 100);
+
+        Assert.Single(schedule.DueAt(10));
+        Assert.Single(schedule.DueAt(110));
+        Assert.Empty(schedule.DueAt(40));
+    }
+
+    [Fact]
+    public void WeaponImpactAndActorDeathOptions_RoundTrip()
+    {
+        var profile = ValidProfile();
+        profile.Actors[0].HideInjuries = true;
+        profile.Actors[0].KeepCorpse = true;
+        profile.Commands =
+        [
+            new CaptureWeaponImpactCommand
+            {
+                Frame = 5,
+                AfterDeathOf = "tank",
+                TargetActorId = "tank",
+                WeaponName = "W",
+                DiveFrames = 4,
+                DiveSpeed = 1400f,
+                DiveHeadingDegrees = 330f,
+                DiveAngleDegrees = 55f,
+            },
+        ];
+        Assert.Empty(CaptureProfileValidator.Validate(profile));
+
+        var loaded = RoundTrip(profile);
+        Assert.True(loaded.Actors[0].HideInjuries);
+        Assert.True(loaded.Actors[0].KeepCorpse);
+        var impact = Assert.IsType<CaptureWeaponImpactCommand>(Assert.Single(loaded.Commands));
+        Assert.Equal("tank", impact.AfterDeathOf);
+        Assert.Equal("tank", impact.TargetActorId);
+        Assert.Equal("W", impact.WeaponName);
+        Assert.Equal(4, impact.DiveFrames);
+        Assert.Equal(1400f, impact.DiveSpeed);
+        Assert.Equal(330f, impact.DiveHeadingDegrees);
+        Assert.Equal(55f, impact.DiveAngleDegrees);
+    }
+
+    [Fact]
+    public void Validator_RejectsBrokenWeaponImpacts()
+    {
+        var profile = ValidProfile();
+        profile.Commands = [new CaptureWeaponImpactCommand { Frame = 0, AfterDeathOf = "ghost", TargetActorId = "missing" }];
+
+        var errors = CaptureProfileValidator.Validate(profile);
+        Assert.Contains(errors, e => e.Contains("death of unknown actor 'ghost'"));
+        Assert.Contains(errors, e => e.Contains("must start at least 1 frame after the death of 'ghost'"));
+        Assert.Contains(errors, e => e.Contains("unknown actor 'missing'"));
+        Assert.Contains(errors, e => e.Contains("needs a WeaponName"));
+
+        profile.Commands =
+        [
+            new CaptureWeaponImpactCommand { Frame = 5, DiveFrames = -1, TargetActorId = "tank", WeaponName = "W" },
+            new CaptureWeaponImpactCommand { Frame = 5, DiveFrames = 6, TargetActorId = "tank", WeaponName = "W" },
+            new CaptureWeaponImpactCommand { Frame = 5, DiveFrames = 2, DiveAngleDegrees = 0f, TargetActorId = "tank", WeaponName = "W" },
+        ];
+
+        errors = CaptureProfileValidator.Validate(profile);
+        Assert.Contains(errors, e => e.Contains("DiveFrames must not be negative"));
+        Assert.Contains(errors, e => e.Contains("needs a DiveSpeed above 0"));
+        Assert.Contains(errors, e => e.Contains("would start its dive before frame 0"));
+        Assert.Contains(errors, e => e.Contains("DiveAngleDegrees must be above 0 and at most 90"));
     }
 
     [Fact]

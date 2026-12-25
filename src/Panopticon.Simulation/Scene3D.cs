@@ -100,6 +100,9 @@ public sealed class Scene3D : DisposableBase, IScene3D
     /// <summary>Cumulative count of shadow-decal model lookups (diagnostics for culling tests).</summary>
     internal int ShadowDecalModelLookupCount { get; private set; }
 
+    /// <summary>Shows the floating amounts that rise from an object when it earns or loses cash.</summary>
+    public bool ShowCashText { get; set; } = true;
+
     public CameraCollection Cameras { get; }
     public WaypointCollection Waypoints { get; }
 

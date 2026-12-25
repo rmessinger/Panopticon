@@ -108,7 +108,7 @@ so orientation decides whether the shooter is readable or lost in the bloom.
 away behind the shooter, and the missile crosses open ground.
 
 `HideHud` (default true) closes every GUI window before capturing, otherwise the minimap corner
-intrudes on the crop.
+intrudes on the crop. It also hides floating cash text.
 
 Separation 120 with `DesiredSpanFraction` 0.70 settles the camera at height 115 and puts a
 projectile in 54 of 86 frames. The earlier 60-unit separation gave only 36 of 110.

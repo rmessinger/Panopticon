@@ -9,7 +9,7 @@ namespace Panopticon.Terrain;
 /// excavation and a signed delta against the copied base height: stamps excavate with diminishing returns and the
 /// removed volume is deposited as rim and ejecta around the stamp, written through <see cref="ITerrainHeightTarget"/>
 /// as base + delta. Each tile also stores a lazily allocated dirt exposure mask composed per texel by max, so
-/// disc exposure is order independent and idempotent while ejecta exposure follows each stamp's deposit thickness;
+/// disc exposure is order independent and idempotent while ejecta exposure follows the ground's total rise;
 /// the mask runs at 4 texels per lattice cell per axis, stored per tile next to the deltas.
 /// </summary>
 public sealed class TerrainDeformationLayer
@@ -102,13 +102,17 @@ public sealed class TerrainDeformationLayer
         var lowered = new bool[windowWidth * windowHeight];
         var (changed, removedCm) = Excavate(stamp, rawMinX, rawMinY, windowWidth, windowHeight, lowered);
 
-        float[] depositMetres = null;
+        float[] riseMetres = null;
 
         if (removedCm > 0)
         {
-            var (depositChanged, deposit) = Deposit(stamp, filter, rawMinX, rawMinY, windowWidth, windowHeight, lowered, removedCm);
-            changed += depositChanged;
-            depositMetres = deposit;
+            var deposited = Deposit(stamp, filter, rawMinX, rawMinY, windowWidth, windowHeight, lowered, removedCm);
+
+            if (deposited > 0)
+            {
+                changed += deposited;
+                riseMetres = CopyRise(rawMinX, rawMinY, windowWidth, windowHeight);
+            }
         }
 
         if (changed == 0)
@@ -116,7 +120,7 @@ public sealed class TerrainDeformationLayer
             return new TerrainDeformationResult(default, 0);
         }
 
-        var exposureBounds = WriteExposure(stamp, depositMetres, rawMinX, rawMinY, windowWidth, windowHeight);
+        var exposureBounds = WriteExposure(stamp, riseMetres, rawMinX, rawMinY, windowWidth, windowHeight);
         Version++;
         var (minX, maxX) = ClipAxis(stamp.Center.X, ejectaRadius, _latticeWidth);
         var (minY, maxY) = ClipAxis(stamp.Center.Y, ejectaRadius, _latticeHeight);
@@ -258,9 +262,9 @@ public sealed class TerrainDeformationLayer
 
     /// <summary>
     /// Spreads the removed volume over the rim and ejecta ring, including out-of-lattice vertices in the
-    /// normalisation, and returns how many in-lattice vertices received deposit plus the per-vertex metres.
+    /// normalisation, and returns how many in-lattice vertices received deposit.
     /// </summary>
-    private (int Changed, float[] DepositMetres) Deposit(
+    private int Deposit(
         in TerrainDeformationStamp stamp,
         ITerrainDepositFilter filter,
         int windowMinX,
@@ -276,7 +280,7 @@ public sealed class TerrainDeformationLayer
 
         if (depositTotalCm <= 0)
         {
-            return (0, null);
+            return 0;
         }
 
         var innerRadius = stamp.Radius * _rules.RimInnerRadiusFactor;
@@ -327,11 +331,10 @@ public sealed class TerrainDeformationLayer
 
         if (weightSum <= 0d || candidates.Count == 0)
         {
-            return (0, null);
+            return 0;
         }
 
         var shares = DistributeByLargestRemainder(candidates, weightSum, depositTotalCm);
-        var depositMetres = new float[windowWidth * windowHeight];
         var changed = 0;
 
         for (var i = 0; i < candidates.Count; i++)
@@ -347,11 +350,26 @@ public sealed class TerrainDeformationLayer
             var delta = Math.Clamp(tile.DeltaCm[index] + shares[i], short.MinValue, short.MaxValue);
             tile.DeltaCm[index] = (short)delta;
             _target.SetHeight(x, y, tile.BaseHeights[index] + (delta / 100f));
-            depositMetres[((y - windowMinY) * windowWidth) + (x - windowMinX)] = shares[i] / 100f;
             changed++;
         }
 
-        return (changed, depositMetres);
+        return changed;
+    }
+
+    /// <summary>Metres each window vertex stands above its base height; 0 for lowered, untouched, and out-of-lattice vertices.</summary>
+    private float[] CopyRise(int windowMinX, int windowMinY, int windowWidth, int windowHeight)
+    {
+        var rise = new float[windowWidth * windowHeight];
+
+        for (var y = Math.Max(windowMinY, 0); y <= Math.Min(windowMinY + windowHeight - 1, _latticeHeight - 1); y++)
+        {
+            for (var x = Math.Max(windowMinX, 0); x <= Math.Min(windowMinX + windowWidth - 1, _latticeWidth - 1); x++)
+            {
+                rise[((y - windowMinY) * windowWidth) + (x - windowMinX)] = MathF.Max(GetDelta(x, y), 0f);
+            }
+        }
+
+        return rise;
     }
 
     /// <summary>Splits the deposit whole centimetres across weighted candidates by largest remainder; ties break toward smaller y, then smaller x.</summary>
@@ -424,8 +442,8 @@ public sealed class TerrainDeformationLayer
         return unchecked(((uint)(int)MathF.Round(stamp.Center.X * 4f) * 73856093u) ^ ((uint)(int)MathF.Round(stamp.Center.Y * 4f) * 19349663u));
     }
 
-    /// <summary>Composes one stamp's dirt exposure disc plus ejecta thickness into the tile masks by per-texel max and returns the tight changed-texel rectangle.</summary>
-    private Rectangle WriteExposure(in TerrainDeformationStamp stamp, float[] depositMetres, int windowMinX, int windowMinY, int windowWidth, int windowHeight)
+    /// <summary>Composes one stamp's dirt exposure disc plus the raised ground around it into the tile masks by per-texel max and returns the tight changed-texel rectangle.</summary>
+    private Rectangle WriteExposure(in TerrainDeformationStamp stamp, float[] riseMetres, int windowMinX, int windowMinY, int windowWidth, int windowHeight)
     {
         var dirtRadius = stamp.Radius * DirtExposureRadiusScale;
         var ejectaRadius = stamp.Radius * _rules.EjectaOuterRadiusFactor;
@@ -433,7 +451,7 @@ public sealed class TerrainDeformationLayer
         var centreLatticeY = (stamp.Center.Y / _horizontalScale) + _borderWidth;
 
         // One cell of margin beyond the ejecta reach so the bilinear interpolation sees every contributing window cell.
-        var reachCells = depositMetres is null
+        var reachCells = riseMetres is null
             ? dirtRadius / _horizontalScale
             : (ejectaRadius + _horizontalScale) / _horizontalScale;
         var texelMinX = (int)Math.Clamp(MathF.Floor((centreLatticeX - reachCells) * TerrainDeltaTile.ExposureTexelsPerCell), 0f, ExposureWidth - 1);
@@ -466,10 +484,10 @@ public sealed class TerrainDeformationLayer
                     value = (int)MathF.Round(255f * (1f - TerrainNoise.Smoothstep(edgeStart, edgeStart + ExposureFeather, normalised)));
                 }
 
-                if (depositMetres is not null)
+                if (riseMetres is not null)
                 {
-                    var thickness = SampleDeposit(depositMetres, windowMinX, windowMinY, windowWidth, windowHeight, latticeX, latticeY);
-                    var ejectaValue = (int)MathF.Round(255f * Math.Clamp(thickness / _rules.EjectaExposureThickness, 0f, 1f));
+                    var rise = SampleRise(riseMetres, windowMinX, windowMinY, windowWidth, windowHeight, latticeX, latticeY);
+                    var ejectaValue = (int)MathF.Round(255f * Math.Clamp(rise / _rules.EjectaExposureThickness, 0f, 1f));
                     value = Math.Max(value, ejectaValue);
                 }
 
@@ -507,20 +525,18 @@ public sealed class TerrainDeformationLayer
             exposureMaxY - exposureMinY + 1);
     }
 
-    /// <summary>Bilinear deposit thickness at a texel centre; samples outside the window rectangle read as 0.</summary>
-    private float SampleDeposit(float[] depositMetres, int windowMinX, int windowMinY, int windowWidth, int windowHeight, float latticeX, float latticeY)
+    /// <summary>Bilinear rise at a texel centre; samples outside the window rectangle read as 0.</summary>
+    private static float SampleRise(float[] riseMetres, int windowMinX, int windowMinY, int windowWidth, int windowHeight, float latticeX, float latticeY)
     {
         float Cell(int sampleX, int sampleY) =>
             sampleX < windowMinX || sampleY < windowMinY || sampleX >= windowMinX + windowWidth || sampleY >= windowMinY + windowHeight
                 ? 0f
-                : depositMetres[((sampleY - windowMinY) * windowWidth) + (sampleX - windowMinX)];
+                : riseMetres[((sampleY - windowMinY) * windowWidth) + (sampleX - windowMinX)];
 
-        var lx = latticeX - _borderWidth;
-        var ly = latticeY - _borderWidth;
-        var x0 = (int)MathF.Floor(lx);
-        var y0 = (int)MathF.Floor(ly);
-        var fx = lx - x0;
-        var fy = ly - y0;
+        var x0 = (int)MathF.Floor(latticeX);
+        var y0 = (int)MathF.Floor(latticeY);
+        var fx = latticeX - x0;
+        var fy = latticeY - y0;
         var top = ((1f - fx) * Cell(x0, y0)) + (fx * Cell(x0 + 1, y0));
         var bottom = ((1f - fx) * Cell(x0, y0 + 1)) + (fx * Cell(x0 + 1, y0 + 1));
 

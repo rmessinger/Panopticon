@@ -34,6 +34,12 @@ public class ActiveBody : BodyModule
     private bool _lastDamageCleared;
     private bool _indestructible;
 
+    /// <summary>
+    /// Keeps the undamaged look until death, however low the health gets. For scripted captures
+    /// only; not persisted.
+    /// </summary>
+    internal bool HideInjuries { get; set; }
+
     private BitArray<ArmorSetCondition> _currentArmorSetFlags = new();
     private ArmorTemplateSet? _currentArmorSet;
     private Armor _currentArmor = Armor.NoArmor;
@@ -814,7 +820,8 @@ public class ActiveBody : BodyModule
         GameObject.ModelConditionFlags.Set(ModelConditionFlag.ReallyDamaged, false);
         GameObject.ModelConditionFlags.Set(ModelConditionFlag.Rubble, false);
 
-        if (GetDamageConditionFlag(_currentDamageState) is { } flag)
+        if (GetDamageConditionFlag(_currentDamageState) is { } flag
+            && (!HideInjuries || _currentDamageState == BodyDamageType.Rubble))
         {
             GameObject.ModelConditionFlags.Set(flag, true);
         }

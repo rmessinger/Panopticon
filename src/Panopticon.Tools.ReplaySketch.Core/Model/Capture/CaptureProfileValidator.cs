@@ -149,8 +149,53 @@ public static class CaptureProfileValidator
                     $"Command '{command.Describe()}' frame {command.Frame} is outside 0..{profile.DurationFrames - 1}.");
             }
 
+            if (!string.IsNullOrWhiteSpace(command.AfterDeathOf))
+            {
+                if (!actorIds.Contains(command.AfterDeathOf))
+                {
+                    errors.Add($"Command '{command.Describe()}' waits for the death of unknown actor '{command.AfterDeathOf}'.");
+                }
+
+                if (command.StartFrame < 1)
+                {
+                    errors.Add($"Command '{command.Describe()}' must start at least 1 frame after the death of '{command.AfterDeathOf}' (got {command.StartFrame}).");
+                }
+            }
+
             switch (command)
             {
+                case CaptureWeaponImpactCommand impact:
+                    if (!actorIds.Contains(impact.TargetActorId))
+                    {
+                        errors.Add($"WeaponImpact command references unknown actor '{impact.TargetActorId}'.");
+                    }
+
+                    if (string.IsNullOrWhiteSpace(impact.WeaponName))
+                    {
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' needs a WeaponName.");
+                    }
+
+                    if (!(impact.DiveAngleDegrees > 0f && impact.DiveAngleDegrees <= 90f))
+                    {
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' DiveAngleDegrees must be above 0 and at most 90 (got {impact.DiveAngleDegrees}).");
+                    }
+
+                    if (impact.DiveFrames > 0 && !(impact.DiveSpeed > 0f))
+                    {
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' needs a DiveSpeed above 0 to show its dive (got {impact.DiveSpeed}).");
+                    }
+
+                    if (impact.DiveFrames < 0)
+                    {
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' DiveFrames must not be negative (got {impact.DiveFrames}).");
+                    }
+                    else if (impact.Frame >= 0 && impact.StartFrame < 0)
+                    {
+                        errors.Add($"WeaponImpact command '{impact.Describe()}' would start its dive before frame 0; raise Frame or lower DiveFrames.");
+                    }
+
+                    break;
+
                 case CaptureAttackCommand attack:
                     if (!actorIds.Contains(attack.SourceActorId))
                     {

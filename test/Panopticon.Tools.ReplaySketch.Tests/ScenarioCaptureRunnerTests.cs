@@ -44,6 +44,22 @@ public class ScenarioCaptureRunnerTests
         Assert.Contains(outcome.ExpectationResults, e => e.Passed && e.Expectation.Contains("completes"));
     }
 
+    [Fact]
+    public async System.Threading.Tasks.Task MissileCorpseProfile_DivesEveryMissileOntoTheCorpse()
+    {
+        var outcome = await RunProfileAsync("capture-missile-corpse.json", "missile-corpse-test");
+
+        if (outcome == null)
+        {
+            return;
+        }
+
+        Assert.Equal(0, outcome.ExitCode);
+        // Each of the 15 missiles is in the air for its 4 dive frames, and no two overlap.
+        Assert.Equal(60, outcome.FramesWithProjectiles);
+        Assert.Equal(15, outcome.CommandResults.Count(c => c.Status == "Dispatched" && c.Command.StartsWith("WeaponImpact")));
+    }
+
     private static async System.Threading.Tasks.Task<CaptureRunResult?> RunProfileAsync(string embeddedName, string directorySuffix)
     {
         var installationService = new GeneralsInstallationService();

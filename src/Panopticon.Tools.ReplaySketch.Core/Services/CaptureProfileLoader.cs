@@ -185,6 +185,9 @@ public static class CaptureProfileLoader
                     move.X *= MetersPerLegacyUnit;
                     move.Y *= MetersPerLegacyUnit;
                     break;
+                case CaptureWeaponImpactCommand impact:
+                    impact.DiveSpeed *= MetersPerLegacyUnit;
+                    break;
             }
         }
 

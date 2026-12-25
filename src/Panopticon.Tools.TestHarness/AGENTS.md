@@ -82,8 +82,8 @@ Spawns the attacker and target, fits the camera to both, commands the weapon dir
 logic frame, and writes `manifest.json` with per-frame screen projections, radii, health, and
 projectile positions. Knobs live under `EngagementCapture` in `TestHarness.json`; notably
 `AxisAngleDegrees` (orients the pair so firing FX vent behind the attacker rather than over him)
-and `HideHud` (closes GUI windows so the minimap stays out of the crop). Background and measured
-angle comparisons: `docs/system-investigations/engagement-capture-findings.md`.
+and `HideHud` (closes GUI windows so the minimap stays out of the crop, and hides floating cash
+text such as "$200"). Background and measured angle comparisons: `docs/system-investigations/engagement-capture-findings.md`.
 
 Exit codes: 1 unknown object definition, 4 camera could not be fitted or attacker has no
 weapon, 5 no projectile ever observed. Render `scripts/annotate_engagement_gif.py <captureDir>
@@ -110,12 +110,22 @@ dotnet run --project src/Panopticon.Tools.TestHarness -- \
 humvee-tow, scorpion-missile, toxin-truck, dragon-tank).
 Commands: `Attack` (direct weapon
 targeting, no movement order; optional `WeaponName` addresses a specific slot weapon by its
-template name, e.g. a secondary TOW), `Construct` (real `Order.CreateBuildObject` dispatch; the created
+template name, e.g. a secondary TOW; `IgnoreRange` lets it fire from outside its range, for a
+shooter that must stay out of a wide shot), `Construct` (real `Order.CreateBuildObject` dispatch; the created
 building binds to the command's result ID and is tracked), `ApplyImpulse` (mass-independent
 delta velocity via `PhysicsBehavior.ApplyForce`), `Move` (real pathfinded move order through
 `AIUpdate.SetTargetPoint`; raises the MOVING condition flag on dispatch, clears on arrival),
 `GrantUpgrade` (researches an upgrade for the actor's owner and refreshes its upgrade modules,
-flipping weapon sets; schedule it a frame before an `Attack` that names an upgraded weapon).
+flipping weapon sets; schedule it a frame before an `Attack` that names an upgraded weapon),
+`WeaponImpact` (detonates one round of the projectile weapon `WeaponName` at `TargetActorId`, or
+at the centre of its corpse, with the weapon's own damage, crater, and FX; `Frame` is the impact
+frame). By default no projectile is visible. `DiveFrames` shows it for that many frames before the
+impact, in a straight nose-first dive at `DiveSpeed` m/s toward `DiveHeadingDegrees`,
+`DiveAngleDegrees` below the horizon (default 45). Frames with a dive are rendered with motion blur
+over half a frame.
+Any command with `AfterDeathOf` counts its `Frame` from the end of that actor's death animation,
+and must start at least 1 frame after it, dive included. A command that never runs fails the
+capture with exit code 5.
 Camera modes: `AutoFit` (one-time fit of subjects + framing points; the camera never moves),
 `Explicit` (fixed `LookAt` + `Height`), `Follow` (fits like AutoFit, or honors
 `InitialCameraHeight` when the follow subject is the lone subject, then pans every logic frame
@@ -142,7 +152,10 @@ belongs in the profile's `SettleFrames`. A profile selects the physics backend f
 with `"PhysicsBackend": "Bepu"` (example: `capture-impulse-bepu.json`), and actor `"Z"` spawns
 at an absolute world height; omit it to place the actor on terrain. Actor
 `PitchDegrees`/`RollDegrees` orient the
-spawn (roll 180 = upside down; example: `capture-car-flipped.json`). `DiskFileSystem` resolves
+spawn (roll 180 = upside down; example: `capture-car-flipped.json`). Actor `MaxHealth` replaces
+the definition's health at spawn. `HideInjuries` keeps the undamaged look until death, and
+`KeepCorpse` stops the corpse from sinking and disappearing while keeping it on the ground when
+craters form under it (example for all three: `capture-missile-corpse.json`). `DiskFileSystem` resolves
 loose override files case-insensitively, so patched models dropped into `<install>/Art/W3D/`
 load regardless of query casing.
 

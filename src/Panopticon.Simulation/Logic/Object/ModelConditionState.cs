@@ -79,6 +79,12 @@ public class ModelConditionState : IConditionState<ModelConditionFlag>
 
     public LazyAssetReference<Model> Model;
 
+    /// <summary>
+    /// The default state this one draws as when it only declared animations, otherwise null.
+    /// Resolving to the same object keeps the active model instance across the state change.
+    /// </summary>
+    internal ModelConditionState DrawsAs { get; set; }
+
     [AddedIn(SageGame.Bfme)]
     public string Skeleton { get; private set; }
 
