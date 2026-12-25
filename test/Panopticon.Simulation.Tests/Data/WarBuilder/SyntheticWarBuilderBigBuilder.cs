@@ -11,11 +11,12 @@ internal static class SyntheticWarBuilderBigBuilder
     internal sealed record Entry(
         string Path,
         byte[] Content,
-        string? Extension = null,
+        string Tag = "",
         byte[]? Compressed = null,
         uint? DeclaredLength = null,
         ulong FirstReserved = 0,
         uint SecondReserved = 0,
+        ushort EntryFlags = 0,
         uint? OffsetOverride = null,
         uint? CompressedLengthOverride = null);
 
@@ -59,14 +60,24 @@ internal static class SyntheticWarBuilderBigBuilder
         Entry[] entries,
         string magic,
         uint headerLength,
-        byte marker)
+        byte marker,
+        uint headerFlags = 0,
+        uint? duplicateEntryCount = null,
+        ushort sentinel = 0xffff,
+        byte trailingMarker = 0,
+        uint? magicCharacterCount = null)
     {
         using var output = new MemoryStream();
         using var writer = new BinaryWriter(output, Encoding.Unicode, leaveOpen: true);
         writer.Write(headerLength);
         writer.Write(marker);
+        writer.Write(magicCharacterCount ?? (uint)magic.Length);
         writer.Write(Encoding.Unicode.GetBytes(magic));
+        writer.Write(headerFlags);
         writer.Write((uint)entries.Length);
+        writer.Write(duplicateEntryCount ?? (uint)entries.Length);
+        writer.Write(sentinel);
+        writer.Write(trailingMarker);
         var rows = new List<(Entry Entry, int OffsetField, byte[] Compressed)>();
         foreach (var entry in entries)
         {
@@ -77,7 +88,8 @@ internal static class SyntheticWarBuilderBigBuilder
             writer.Write(entry.DeclaredLength ?? (uint)entry.Content.Length);
             writer.Write(entry.SecondReserved);
             writer.Write(0u);
-            WriteString(writer, entry.Extension ?? Path.GetExtension(entry.Path));
+            WriteString(writer, entry.Tag);
+            writer.Write(entry.EntryFlags);
             rows.Add((entry, offsetField, entry.Compressed ?? Compress(entry.Content)));
         }
 
@@ -116,7 +128,6 @@ internal static class SyntheticWarBuilderBigBuilder
     private static void WriteString(BinaryWriter writer, string value)
     {
         writer.Write((uint)value.Length);
-        writer.Write((byte)1);
         writer.Write(Encoding.Unicode.GetBytes(value));
     }
 }

@@ -14,12 +14,14 @@ public sealed class WarBuilderArchiveTests
         using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
         var expected = Encoding.UTF8.GetBytes("synthetic WAR-BUILDER data");
         var path = Write(temporary, new SyntheticWarBuilderBigBuilder.Entry(
-            "Data/\u00DCnicode.bin", expected, Extension: ".BIN"));
+            ".\\Data/\u00DCnicode.bin", expected, Tag: "bxml", EntryFlags: 264));
         var archive = new WarBuilderArchive(path);
 
         Assert.Equal(WarBuilderArchiveStatus.Readable, archive.Result.Status);
         Assert.Single(archive.Entries);
         Assert.Equal("Data/\u00DCnicode.bin", archive.Entries[0].FullName);
+        Assert.Equal("bxml", archive.Entries[0].Tag);
+        Assert.Equal((ushort)264, archive.Entries[0].EntryFlags);
         Assert.Equal((uint)expected.Length, archive.Entries[0].Length);
         using var stream = archive.Open(archive.Entries[0]);
         using var output = new MemoryStream();
@@ -49,43 +51,23 @@ public sealed class WarBuilderArchiveTests
         Assert.Equal(second, ReadAll(archive.Open(archive.Entries[1])));
     }
 
-    [Theory]
-    [InlineData("../evil")]
-    [InlineData("/absolute")]
-    [InlineData("..\\evil")]
-    [InlineData("x:y")]
-    public void MaliciousExtensionsAreRejectedWithArchiveAndEntryContext(string extension)
-    {
-        using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
-        var path = Path.Combine(temporary.Path, "extension.big");
-        File.WriteAllBytes(path, SyntheticWarBuilderBigBuilder.BuildBytes(
-            new SyntheticWarBuilderBigBuilder.Entry("safe/item.bin", [1], Extension: extension)).Bytes);
-        var archive = new WarBuilderArchive(path);
-
-        Assert.Equal(WarBuilderArchiveStatus.Failed, archive.Result.Status);
-        Assert.Contains(path, archive.Result.Reason);
-        Assert.Contains("safe/item.bin", archive.Result.Reason);
-        Assert.Contains("entry 0", archive.Result.Reason);
-    }
-
-    [Theory]
-    [InlineData("bin")]
-    [InlineData(".bin")]
-    public void RecordedExtensionIsAppendedExactlyOnce(string extension)
+    [Fact]
+    public void TagIsMetadataAndNeverChangesTheEntryPath()
     {
         using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
         var path = Path.Combine(temporary.Path, "fixture.big");
         File.WriteAllBytes(path, SyntheticWarBuilderBigBuilder.BuildBytes(
-            new SyntheticWarBuilderBigBuilder.Entry("Data/asset", [1], Extension: extension)).Bytes);
+            new SyntheticWarBuilderBigBuilder.Entry(".\\Data/asset", [1], Tag: "../danger.bin")).Bytes);
         var archive = new WarBuilderArchive(path);
 
-        Assert.Equal("Data/asset.bin", Assert.Single(archive.Entries).FullName);
+        var entry = Assert.Single(archive.Entries);
+        Assert.Equal("Data/asset", entry.FullName);
+        Assert.Equal("../danger.bin", entry.Tag);
     }
 
     [Theory]
     [InlineData(10u, "WAR-BUILDER", (byte)1, WarBuilderArchiveStatus.Failed)]
     [InlineData(11u, "WAR-BUILDER", (byte)0, WarBuilderArchiveStatus.Failed)]
-    [InlineData(11u, "BAD-BUILDER", (byte)1, WarBuilderArchiveStatus.Failed)]
     [InlineData(11u, "WAR-BUILDER", (byte)2, WarBuilderArchiveStatus.Unsupported)]
     public void HeaderFailuresAreExplicit(uint headerLength, string magic, byte marker, WarBuilderArchiveStatus status)
     {
@@ -96,6 +78,62 @@ public sealed class WarBuilderArchiveTests
 
         Assert.Equal(status, archive.Result.Status);
         Assert.False(string.IsNullOrWhiteSpace(archive.Result.Reason));
+        Assert.Contains(archive.Result.ArchivePath, archive.Result.Reason);
+    }
+
+    [Theory]
+    [InlineData("PLAYTEST-10", WarBuilderArchiveStatus.Unsupported)]
+    [InlineData("DESKTOP-MATT", WarBuilderArchiveStatus.Unsupported)]
+    [InlineData("BAD-BUILDER", WarBuilderArchiveStatus.Failed)]
+    public void AlternateMagicIsClassified(string magic, WarBuilderArchiveStatus status)
+    {
+        using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
+        var archive = Read(temporary, SyntheticWarBuilderBigBuilder.BuildBytes(
+            [new SyntheticWarBuilderBigBuilder.Entry("x.bin", [1])], magic, 11, 1).Bytes);
+        Assert.Equal(status, archive.Result.Status);
+        Assert.Contains(archive.Result.ArchivePath, archive.Result.Reason);
+    }
+
+    [Theory]
+    [InlineData(1u, WarBuilderArchiveStatus.Unsupported)]
+    [InlineData(0u, WarBuilderArchiveStatus.Readable)]
+    public void HeaderFlagsAreClassified(uint flags, WarBuilderArchiveStatus status)
+    {
+        using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
+        var archive = Read(temporary, SyntheticWarBuilderBigBuilder.BuildBytes(
+            [new SyntheticWarBuilderBigBuilder.Entry("x.bin", [1])], "WAR-BUILDER", 11, 1, flags).Bytes);
+        Assert.Equal(status, archive.Result.Status);
+        Assert.Equal(status == WarBuilderArchiveStatus.Readable ? 1 : 0, archive.Entries.Count);
+    }
+
+    [Fact]
+    public void DuplicateEntryCountAndHeaderSentinelAreValidated()
+    {
+        using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
+        var mismatch = Read(temporary, SyntheticWarBuilderBigBuilder.BuildBytes(
+            [new SyntheticWarBuilderBigBuilder.Entry("x.bin", [1])], "WAR-BUILDER", 11, 1,
+            duplicateEntryCount: 2).Bytes);
+        Assert.Equal(WarBuilderArchiveStatus.Failed, mismatch.Result.Status);
+
+        var sentinel = Read(temporary, SyntheticWarBuilderBigBuilder.BuildBytes(
+            [new SyntheticWarBuilderBigBuilder.Entry("x.bin", [1])], "WAR-BUILDER", 11, 1,
+            sentinel: 0).Bytes);
+        Assert.Equal(WarBuilderArchiveStatus.Failed, sentinel.Result.Status);
+
+        var marker = Read(temporary, SyntheticWarBuilderBigBuilder.BuildBytes(
+            [new SyntheticWarBuilderBigBuilder.Entry("x.bin", [1])], "WAR-BUILDER", 11, 1,
+            trailingMarker: 1).Bytes);
+        Assert.Equal(WarBuilderArchiveStatus.Failed, marker.Result.Status);
+    }
+
+    [Fact]
+    public void SecondMagicCountIsValidated()
+    {
+        using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
+        var archive = Read(temporary, SyntheticWarBuilderBigBuilder.BuildBytes(
+            [new SyntheticWarBuilderBigBuilder.Entry("x.bin", [1])], "WAR-BUILDER", 11, 1,
+            magicCharacterCount: 10).Bytes);
+        Assert.Equal(WarBuilderArchiveStatus.Failed, archive.Result.Status);
         Assert.Contains(archive.Result.ArchivePath, archive.Result.Reason);
     }
 
@@ -204,15 +242,17 @@ public sealed class WarBuilderArchiveTests
     }
 
     [Fact]
-    public void DuplicateNormalizedPathsAreRejectedWithinArchive()
+    public void DuplicateNormalizedPathsRemainPhysicalEntriesWithinArchive()
     {
         using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
         var archive = Read(temporary, SyntheticWarBuilderBigBuilder.BuildBytes(
             new SyntheticWarBuilderBigBuilder.Entry("Data/file.bin", [1]),
             new SyntheticWarBuilderBigBuilder.Entry("data\\FILE.BIN", [2])).Bytes);
 
-        Assert.Equal(WarBuilderArchiveStatus.Failed, archive.Result.Status);
-        Assert.Contains("duplicate", archive.Result.Reason);
+        Assert.Equal(WarBuilderArchiveStatus.Readable, archive.Result.Status);
+        Assert.Equal(2, archive.Entries.Count);
+        Assert.Equal("Data/file.bin", archive.Entries[0].FullName);
+        Assert.Equal("data/FILE.BIN", archive.Entries[1].FullName);
     }
 
     [Fact]

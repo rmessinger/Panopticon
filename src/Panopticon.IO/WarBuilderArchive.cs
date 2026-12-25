@@ -57,10 +57,21 @@ public sealed class WarBuilderArchive
             throw Bad($"header marker must be 1, found {marker}");
         }
 
-        var magic = ReadChars(stream, 11, "header magic");
+        var magicLength = ReadUInt32(stream, "header magic character count");
+        if (magicLength > MaximumStringCharacters)
+        {
+            throw Bad($"invalid header magic character count {magicLength}");
+        }
+
+        var magic = ReadChars(stream, checked((int)magicLength), "header magic");
+        var headerFlags = ReadUInt32(stream, "header flags");
+        var count = ReadUInt32(stream, "entry count");
+        var duplicateCount = ReadUInt32(stream, "duplicate entry count");
+        var sentinel = ReadUInt16(stream, "header sentinel");
+        var trailingMarker = ReadByte(stream, "header trailing marker");
         if (magic != "WAR-BUILDER")
         {
-            if (magic.StartsWith("WAR", StringComparison.OrdinalIgnoreCase))
+            if (magic is "PLAYTEST-10" or "DESKTOP-MATT")
             {
                 throw new UnsupportedArchiveException(
                     $"Archive '{_path}': unsupported WAR-BUILDER variant '{magic}'.");
@@ -69,16 +80,25 @@ public sealed class WarBuilderArchive
             throw Bad($"invalid magic '{magic}'");
         }
 
-        var count = ReadUInt32(stream, "entry count");
+        if (headerFlags != 0)
+        {
+            throw new UnsupportedArchiveException(
+                $"Archive '{_path}': unsupported WAR-BUILDER header flags {headerFlags}.");
+        }
+
+        if (duplicateCount != count || sentinel != 0xffff || trailingMarker != 0)
+        {
+            throw Bad("invalid header duplicate count, sentinel, or trailing marker");
+        }
+
         if (count > MaximumEntryCount || count > stream.Length / 24)
         {
             throw Bad("entry count exceeds supported archive bounds");
         }
 
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (uint index = 0; index < count; index++)
         {
-            ReadEntry(stream, index, paths);
+            ReadEntry(stream, index);
         }
 
         var indexEnd = stream.Position;
@@ -89,7 +109,7 @@ public sealed class WarBuilderArchive
         }
     }
 
-    private void ReadEntry(Stream stream, uint index, HashSet<string> paths)
+    private void ReadEntry(Stream stream, uint index)
     {
         var path = ReadCountedString(stream, $"entry {index} path");
         if (ReadUInt64(stream, $"entry {index} reserved field") != 0)
@@ -105,13 +125,9 @@ public sealed class WarBuilderArchive
         }
 
         _ = ReadUInt32(stream, $"entry {index} time");
-        var extension = ReadCountedString(stream, $"entry {index} extension");
-        path = NormalizeEntryPath(path, extension, index);
-        if (!paths.Add(path))
-        {
-            throw Bad($"entry {index} duplicates normalized path '{path}'");
-        }
-
+        var tag = ReadCountedString(stream, $"entry {index} tag");
+        var entryFlags = ReadUInt16(stream, $"entry {index} flags");
+        path = NormalizeEntryPath(path, index);
         if (offset > stream.Length - sizeof(uint))
         {
             throw Bad($"entry {index} payload offset is outside the archive");
@@ -126,42 +142,15 @@ public sealed class WarBuilderArchive
         }
 
         stream.Position = savedPosition;
-        _entries.Add(new WarBuilderArchiveEntry(path, length, offset, compressedLength, _path));
+        _entries.Add(new WarBuilderArchiveEntry(path, length, offset, compressedLength, _path, tag, entryFlags));
     }
 
-    private string NormalizeEntryPath(string path, string extension, uint index)
+    private string NormalizeEntryPath(string path, uint index)
     {
         path = path.Replace('\\', '/');
-        ValidateEntryPath(path, index);
-        if (extension.Length == 0)
+        if (path.StartsWith("./", StringComparison.Ordinal))
         {
-            return path;
-        }
-
-        if (string.IsNullOrWhiteSpace(extension) ||
-            !string.Equals(extension, extension.Trim(), StringComparison.Ordinal) ||
-            extension.Contains('/') ||
-            extension.Contains('\\') ||
-            extension.Contains(':') ||
-            Path.IsPathRooted(extension) ||
-            extension is "." or ".." ||
-            (extension.StartsWith("..", StringComparison.Ordinal)))
-        {
-            throw Bad($"entry {index} ('{path}') has invalid extension '{extension}'");
-        }
-
-        var normalizedExtension = extension.StartsWith(".", StringComparison.Ordinal)
-            ? extension[1..]
-            : extension;
-        if (normalizedExtension.Length == 0 || normalizedExtension.StartsWith(".", StringComparison.Ordinal))
-        {
-            throw Bad($"entry {index} ('{path}') has invalid extension '{extension}'");
-        }
-
-        var existingExtension = Path.GetExtension(path).TrimStart('.');
-        if (!existingExtension.Equals(normalizedExtension, StringComparison.OrdinalIgnoreCase))
-        {
-            path += "." + normalizedExtension;
+            path = path[2..];
         }
 
         ValidateEntryPath(path, index);
@@ -252,6 +241,13 @@ public sealed class WarBuilderArchive
         return BinaryPrimitives.ReadUInt32LittleEndian(bytes);
     }
 
+    private static ushort ReadUInt16(Stream stream, string field)
+    {
+        Span<byte> bytes = stackalloc byte[sizeof(ushort)];
+        ReadFully(stream, bytes, field);
+        return BinaryPrimitives.ReadUInt16LittleEndian(bytes);
+    }
+
     private static ulong ReadUInt64(Stream stream, string field)
     {
         Span<byte> bytes = stackalloc byte[sizeof(ulong)];
@@ -265,11 +261,6 @@ public sealed class WarBuilderArchive
         if (count > MaximumStringCharacters)
         {
             throw new InvalidDataException($"invalid {field} character count {count}");
-        }
-
-        if (ReadByte(stream, $"{field} marker") != 1)
-        {
-            throw new InvalidDataException($"invalid {field} marker");
         }
 
         var byteCount = checked((int)((ulong)count * sizeof(char)));
