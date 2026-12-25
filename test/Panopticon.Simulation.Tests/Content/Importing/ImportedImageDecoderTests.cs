@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Panopticon.Content.Importing;
@@ -194,6 +195,23 @@ public sealed class ImportedImageDecoderTests
                 fileSystem));
     }
 
+    [Fact]
+    public void ExternalSource_NonSeekableStream_Decodes()
+    {
+        // WAR-BUILDER archive entries open as forward-only streams; the decoder must buffer them.
+        var encoded = EncodeTestImage("png", out var width, out var height);
+        var fileSystem = new NonSeekableEntryFileSystem("textures/base.png", encoded);
+
+        var decoded = ImportedImageDecoder.Decode(
+            ImportedImageSource.CreateVirtualPath("textures/base.png"),
+            fileSystem);
+
+        Assert.Equal(width, decoded.Width);
+        Assert.Equal(height, decoded.Height);
+        Assert.Equal(255, decoded.RgbaPixels.ToArray()[0]);
+        Assert.Equal(0, decoded.RgbaPixels.ToArray()[1]);
+    }
+
     [Theory]
     [InlineData("external")]
     [InlineData("embedded")]
@@ -297,5 +315,58 @@ public sealed class ImportedImageDecoderTests
         }
 
         return stream.ToArray();
+    }
+
+    private sealed class NonSeekableStream : Stream
+    {
+        private readonly MemoryStream _inner;
+
+        public NonSeekableStream(byte[] bytes) => _inner = new MemoryStream(bytes);
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override void Flush()
+        {
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class NonSeekableEntryFileSystem : FileSystem
+    {
+        private readonly string _path;
+        private readonly byte[] _bytes;
+
+        public NonSeekableEntryFileSystem(string path, byte[] bytes)
+        {
+            _path = path;
+            _bytes = bytes;
+        }
+
+        public override FileSystemEntry? GetFile(string filePath)
+        {
+            return filePath == _path
+                ? new FileSystemEntry(this, _path, (uint)_bytes.Length, () => new NonSeekableStream(_bytes))
+                : null;
+        }
+
+        public override IEnumerable<FileSystemEntry> GetFilesInDirectory(
+            string directoryPath,
+            string searchPattern = "*",
+            SearchOption searchOption = SearchOption.TopDirectoryOnly)
+        {
+            return [];
+        }
     }
 }

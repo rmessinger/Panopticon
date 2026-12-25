@@ -2,6 +2,7 @@
 
 using System;
 using Panopticon.Content.Importing.Gltf;
+using Panopticon.Content.Importing.RiseOfLegends;
 using Panopticon.Content.Importing.Ron;
 using Panopticon.Content.Importing.Shogun2;
 
@@ -30,6 +31,10 @@ internal static class ExternalFormatFactory
         else if (formatId == RonModelImporter.FormatId)
         {
             importer = new RonModelImporter(options.Diagnostics);
+        }
+        else if (formatId == RiseOfLegendsModelImporter.FormatId)
+        {
+            importer = new RiseOfLegendsModelImporter(options.Diagnostics);
         }
         else
         {

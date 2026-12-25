@@ -32,6 +32,7 @@ public enum BuiltInScenario
     Shogun2Proof,
     RonBh3Proof,
     RonBhaProof,
+    RiseOfLegendsBh3Proof,
 }
 
 

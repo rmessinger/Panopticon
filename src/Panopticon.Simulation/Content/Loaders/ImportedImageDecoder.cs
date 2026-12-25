@@ -43,6 +43,18 @@ internal static class ImportedImageDecoder
                 ?? throw new FileNotFoundException(
                     $"Imported image '{source.VirtualPath}' was not found in the file system.");
             stream = entry.Open();
+            if (!stream.CanSeek)
+            {
+                // Archive entry streams (WAR-BUILDER) are forward-only; the format probes and
+                // every decoder below need seeking.
+                using (stream)
+                {
+                    var memory = new MemoryStream();
+                    stream.CopyTo(memory);
+                    memory.Position = 0;
+                    stream = memory;
+                }
+            }
         }
         else
         {

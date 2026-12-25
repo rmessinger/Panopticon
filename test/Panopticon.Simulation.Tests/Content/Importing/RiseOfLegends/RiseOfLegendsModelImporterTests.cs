@@ -1,0 +1,623 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using Panopticon.Content.Importing;
+using Panopticon.Content.Importing.Gltf;
+using Panopticon.Content.Importing.RiseOfLegends;
+using Panopticon.Content.Loaders;
+using Panopticon.FileFormats.BigHugeGames;
+using Panopticon.IO;
+using Panopticon.Mathematics;
+using Panopticon.Tests.Content;
+using Xunit;
+
+namespace Panopticon.Tests.Content.Importing.RiseOfLegends;
+
+/// <summary>
+/// Install-free importer tests for the Rise of Legends BH3 model importer over wholly synthetic
+/// in-memory fixtures (synthetic BH3 bytes plus synthetic uncompressed ARGB32 DDS textures named
+/// .tga; no game file). Expected values are hand-written literals composed independently of the
+/// builder and the reader. Coverage: factory id and diagnostics wiring; the rigid dominant-entry
+/// vertex collapse (highest weight, tie to the lowest entry index), normalized normals with the
+/// zero-normal fallback, the UV flip (u, 1 - v), unchanged winding, inverted bind quaternions,
+/// per-bone scale passthrough with the XML-scale root factor; the team color composite with
+/// exact pixels for alpha 0, 255, and 128, the empty mask fallback, and the normal map virtual
+/// path; missing model, missing texture, malformed, and unknown-chunk classified outcomes.
+/// </summary>
+public sealed class RiseOfLegendsModelImporterTests
+{
+    private const string ModelPath = "art/synthetic_legends_model.bh3";
+    private const string DiffusePath = "art/units/vinci/synth_diffuse.tga";
+    private const string NormalPath = "art/units/vinci/synth_dot3.tga";
+    private const string TeamPath = "art/units/vinci/synth_team.tga";
+    private const string UnitKey = "SYNTH-UNIT";
+
+    private const float Calibration = 0.012571f;
+
+    // Six skin entries over four render vertices: render vertex 0 blends two
+    // influences, render vertex 1 ties both weights at 0.5, and render
+    // vertices 2 and 3 are single-influence.
+    private static readonly uint[] SkinReferences = { 0, 0, 1, 1, 2, 3 };
+    private static readonly float[] SkinWeights = { 0.25f, 0.75f, 0.5f, 0.5f, 1f, 1f };
+
+    private static readonly Vector3[] SkinPositions =
+    {
+        new(0.5f, -2.25f, 3.75f),
+        new(1.5f, 2.5f, -3.5f),
+        new(-4.5f, 5.5f, 6.5f),
+        new(7.25f, -8.5f, 9.125f),
+        new(-10.5f, 11f, -12.25f),
+        new(13.5f, -14.75f, 15f),
+    };
+
+    // Dominant entries are 1, 2, 4, and 5; entry 5 carries the zero normal.
+    private static readonly Vector3[] SkinNormals =
+    {
+        new(0f, -1f, 0f),
+        new(1.745f, 0f, 0f),
+        new(3f, 4f, 0f),
+        new(0.6f, 0.8f, 0f),
+        new(-0.5f, 0f, -0.5f),
+        new(0f, 0f, 0f),
+    };
+
+    private static readonly Vector2[] RenderUvs =
+    {
+        new(0f, 0f),
+        new(0.25f, 0.5f),
+        new(0.75f, 0.125f),
+        new(1f, 1f),
+    };
+
+    // Hand-written expected imports, not derived from RenderUvs: stored v
+    // imports once as 1 - v.
+    private static readonly Vector2[] ImportedUvLiterals =
+    {
+        new(0f, 1f),
+        new(0.25f, 0.5f),
+        new(0.75f, 0.875f),
+        new(1f, 0f),
+    };
+
+    private static readonly ushort[] StoredIndices = { 0, 1, 2, 0, 2, 3 };
+
+    // Independent expected vertex literals: positions come from the dominant
+    // entry, normals are the normalized dominant normals (or (0, 0, 1) for the
+    // zero normal), and each vertex carries one rigid bone.
+    private static readonly Vector3[] ExpectedVertexPositions =
+    {
+        new(1.5f, 2.5f, -3.5f),
+        new(-4.5f, 5.5f, 6.5f),
+        new(-10.5f, 11f, -12.25f),
+        new(13.5f, -14.75f, 15f),
+    };
+
+    private static readonly Vector3[] ExpectedVertexNormals =
+    {
+        new(1f, 0f, 0f),
+        new(0.6f, 0.8f, 0f),
+        new(-0.70710678f, 0f, -0.70710678f),
+        new(0f, 0f, 1f),
+    };
+
+    private static readonly uint[] ExpectedVertexBones = { 0, 1, 1, 1 };
+
+    private static readonly Vector3 BoxMin = new(-10.5f, -14.75f, -12.25f);
+    private static readonly Vector3 BoxMax = new(13.5f, 11f, 15f);
+
+    private static readonly Quaternion OriginRotation = new(0.5f, 0.5f, 0.5f, 0.5f);
+    private static readonly Quaternion IdentityRotation = new(0f, 0f, 0f, 1f);
+    private static readonly Vector3 OriginTranslation = new(1f, 2f, 3f);
+    private static readonly Vector3 BladeTranslation = new(4f, 5f, 6f);
+
+    [Fact]
+    public void Factory_ResolvesRolBh3ImporterAndWiresDiagnostics()
+    {
+        Assert.Equal("ROL_BH3", RiseOfLegendsModelImporter.FormatId);
+
+        var diagnostics = new ExternalImportDiagnostics();
+        Assert.True(ExternalFormatFactory.TryCreateModelImporter(
+            RiseOfLegendsModelImporter.FormatId,
+            new ExternalImporterOptions(GltfImportOptions.Default, null, diagnostics),
+            out var importer));
+        Assert.IsType<RiseOfLegendsModelImporter>(importer);
+        Assert.Equal(RiseOfLegendsModelImporter.FormatId, importer!.Id);
+
+        // The factory-provided sink receives the diagnostics of the factory-provided importer.
+        Assert.Null(importer.ImportModel("art/absent.bh3", new AssetImportContext(new MemoryFileSystem(), null)));
+        var entry = Assert.Single(diagnostics.Entries);
+        Assert.Equal(ExternalImportStatus.Failed, entry.Status);
+        Assert.Equal("asset_missing", entry.Reason);
+        Assert.Equal("art/absent.bh3", entry.Path);
+
+        Assert.False(ExternalFormatFactory.TryCreateModelImporter(
+            "ROL_BHA",
+            new ExternalImporterOptions(GltfImportOptions.Default, null, null),
+            out var animationIdModelImporter));
+        Assert.Null(animationIdModelImporter);
+    }
+
+    [Fact]
+    public void Golden_UnitImport_MatchesIndependentLiterals()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, GoldenModelBytes());
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsModelImporter(diagnostics);
+
+        var model = importer.ImportUnit(Binding(1.15f, []), new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+        Assert.Equal(UnitKey, model!.Name);
+        Assert.Equal(UnitKey, model.Skeleton.Name);
+
+        // One summary diagnostic for the zero normal; nothing else.
+        var entry = Assert.Single(diagnostics.Entries);
+        Assert.Equal(ExternalImportStatus.ImportedWithDiagnostics, entry.Status);
+        Assert.Equal(RiseOfLegendsModelImporter.NormalDegenerateReason, entry.Reason);
+        Assert.Equal(ModelPath, entry.Path);
+        Assert.Equal(UnitKey, entry.UnitKey);
+        Assert.Equal("count 1", entry.Slot);
+
+        var mesh = Assert.IsType<ImportedMesh>(model.SubObjects[0].RenderObject);
+        Assert.Equal(4, mesh.Vertices.Count);
+        Assert.Equal(6, mesh.Indices.Count);
+
+        // Winding keeps the stored order; no reversal.
+        Assert.Equal(StoredIndices, mesh.Indices);
+        for (var i = 0; i < 4; i++)
+        {
+            var vertex = mesh.Vertices[i];
+            AssertClose3(ExpectedVertexPositions[i], vertex.Position);
+            AssertClose3(ExpectedVertexNormals[i], vertex.Normal);
+            Assert.Equal(ExpectedVertexBones[i], vertex.BoneIndex0);
+            Assert.Equal(1f, vertex.BoneWeight0);
+            Assert.Equal(0u, vertex.BoneIndex1);
+            Assert.Equal(0f, vertex.BoneWeight1);
+        }
+
+        // The stored UV set imports exactly once as (u, 1 - v).
+        var part = Assert.Single(mesh.MeshParts);
+        Assert.Equal(4, part.TextureCoordinates0!.Count);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(ImportedUvLiterals[i], part.TextureCoordinates0[i]);
+        }
+
+        Assert.Equal(BoxMin, mesh.BoundingBox.Min);
+        Assert.Equal(BoxMax, mesh.BoundingBox.Max);
+        var center = (BoxMin + BoxMax) / 2f;
+        Assert.Equal(center, mesh.BoundingSphere.Center);
+        Assert.Equal(Vector3.Distance(center, BoxMax), mesh.BoundingSphere.Radius);
+
+        // Bones keep the preorder; bind rotations are the inverse of the
+        // stored quaternions; inverse binds stay identity; per-bone scale
+        // passes through; the root alone carries the XML-scale product.
+        var product = 1.15f * Calibration;
+        Assert.Equal(2, model.Skeleton.Bones.Count);
+        var origin = model.Skeleton.Bones[0];
+        Assert.Equal("origin", origin.Name);
+        Assert.Equal(-1, origin.ParentIndex);
+        Assert.Equal(new Quaternion(-0.5f, -0.5f, -0.5f, 0.5f), origin.BindRotation);
+        Assert.Equal(OriginTranslation * product, origin.BindTranslation);
+        Assert.Equal(2f * product, origin.BindScale);
+        Assert.Equal(Matrix4x4.Identity, origin.InverseBindMatrix);
+
+        var blade = model.Skeleton.Bones[1];
+        Assert.Equal("blade", blade.Name);
+        Assert.Equal(0, blade.ParentIndex);
+        Assert.Equal(IdentityRotation, blade.BindRotation);
+        Assert.Equal(BladeTranslation, blade.BindTranslation);
+        Assert.Equal(1.5f, blade.BindScale);
+        Assert.Equal(Matrix4x4.Identity, blade.InverseBindMatrix);
+
+        // Untextured import: no base color and no normal binding.
+        var material = Assert.Single(mesh.Materials);
+        Assert.Null(material.PbrMetallicRoughness!.BaseColorTexture);
+        Assert.Null(material.PbrMetallicRoughness!.NormalTexture);
+        Assert.Equal(0f, material.PbrMetallicRoughness!.MetallicFactor);
+        Assert.Equal(1f, material.PbrMetallicRoughness!.RoughnessFactor);
+        Assert.Equal(ImportedAlphaMode.Opaque, material.PbrMetallicRoughness!.AlphaMode);
+        Assert.False(material.PbrMetallicRoughness!.DoubleSided);
+    }
+
+    [Fact]
+    public void ImportModel_IsUnboundUntextured_AndSkeletonImportReturnsNull()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, CleanModelBytes());
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsModelImporter(diagnostics);
+
+        var model = importer.ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+        Assert.Equal(ModelPath, model!.Name);
+        Assert.Empty(diagnostics.Entries);
+
+        // Unbound default: relative XML scale 1.0, so the root carries only
+        // the calibration factor over the stored bone scale.
+        Assert.Equal(2f * Calibration, model.Skeleton.Bones[0].BindScale);
+        Assert.Equal(OriginTranslation * Calibration, model.Skeleton.Bones[0].BindTranslation);
+        var mesh = Assert.IsType<ImportedMesh>(model.SubObjects[0].RenderObject);
+        Assert.Null(Assert.Single(mesh.Materials).PbrMetallicRoughness!.BaseColorTexture);
+
+        Assert.Null(importer.ImportSkeleton(ModelPath, new AssetImportContext(fileSystem, null)));
+    }
+
+    [Fact]
+    public void TeamColorComposite_BakesExactPixels_AndEmbedsDecodedNormal()
+    {
+        // One diffuse row and one team mask row; the mask alpha per texel is
+        // 0, 255, and 128, so the composite output is the hand-computed
+        // literal of lerp(diffuse, mask.r * teamColor, mask.a) at the default
+        // Vinci team color (0.8, 0.08, 0.05).
+        var diffusePixels = new (byte R, byte G, byte B, byte A)[]
+        {
+            (100, 50, 25, 255),
+            (100, 50, 25, 255),
+            (100, 50, 25, 255),
+        };
+        var teamPixels = new (byte R, byte G, byte B, byte A)[]
+        {
+            (255, 255, 255, 0),
+            (255, 255, 255, 255),
+            (200, 0, 0, 128),
+        };
+        var expectedComposite = new byte[]
+        {
+            100, 50, 25, 255,
+            204, 20, 13, 255,
+            130, 33, 17, 255,
+        };
+
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, CleanModelBytes());
+        fileSystem.AddFile(DiffusePath, SyntheticRiseOfLegendsDds.UncompressedArgb32(3, 1, diffusePixels));
+        fileSystem.AddFile(NormalPath, SyntheticRiseOfLegendsDds.UncompressedArgb32(1, 1, [(0, 0, 255, 255)]));
+        fileSystem.AddFile(TeamPath, SyntheticRiseOfLegendsDds.UncompressedArgb32(3, 1, teamPixels));
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsModelImporter(diagnostics);
+
+        var textures = new RiseOfLegendsUnitTexture[]
+        {
+            new(RiseOfLegendsTextures.DiffuseMapRole, DiffusePath),
+            new(RiseOfLegendsTextures.NormalMapRole, NormalPath),
+            new(RiseOfLegendsTextures.TeamColorMapRole, TeamPath),
+        };
+        var model = importer.ImportUnit(Binding(1f, textures), new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+        Assert.Empty(diagnostics.Entries);
+
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        var material = Assert.Single(mesh.Materials).PbrMetallicRoughness!;
+
+        var baseColor = material.BaseColorTexture!;
+        Assert.Equal(ImportedImageSourceKind.EmbeddedBytes, baseColor.ImageSource.Kind);
+        Assert.Equal(DiffusePath, baseColor.ImageSource.DiagnosticName);
+        Assert.Equal("image/png", baseColor.ImageSource.MimeType);
+        Assert.Equal(ImportedTextureRole.BaseColor, baseColor.Role);
+
+        // The team color is baked into the embedded PNG; decoding it back
+        // reproduces the exact composite literals.
+        var decoded = ImportedImageDecoder.Decode(baseColor.ImageSource, fileSystem);
+        Assert.Equal(3, decoded.Width);
+        Assert.Equal(1, decoded.Height);
+        Assert.Equal(expectedComposite, decoded.RgbaPixels.ToArray());
+
+        // The uncompressed 32-bit normal map decodes at import and embeds as
+        // a PNG under the Normal role (the shared decoder cannot decode that
+        // layout, so a virtual path would crash materialization).
+        var normal = material.NormalTexture!;
+        Assert.Equal(ImportedImageSourceKind.EmbeddedBytes, normal.ImageSource.Kind);
+        Assert.Equal(NormalPath, normal.ImageSource.DiagnosticName);
+        Assert.Equal("image/png", normal.ImageSource.MimeType);
+        Assert.Equal(ImportedTextureRole.Normal, normal.Role);
+        var decodedNormal = ImportedImageDecoder.Decode(normal.ImageSource, fileSystem);
+        Assert.Equal(new byte[] { 0, 0, 255, 255 }, decodedNormal.RgbaPixels.ToArray());
+    }
+
+    [Fact]
+    public void DegenerateUvTriangle_WithNormalMap_PregeneratesCompleteTangentBasis()
+    {
+        // Triangle (0, 2, 3) collapses to zero UV area (v3 repeats v0's UV), the shipped corpus's
+        // failure mode; with a normal map bound the import must still give every vertex a finite
+        // unit tangent and binormal so materialization needs no further generation.
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, CleanModelBytesWithUvs(
+            new Vector2(0f, 1f),
+            new Vector2(1f, 1f),
+            new Vector2(1f, 0f),
+            new Vector2(0f, 1f)));
+        fileSystem.AddFile(NormalPath, SyntheticRiseOfLegendsDds.UncompressedArgb32(1, 1, [(0, 0, 255, 255)]));
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsModelImporter(diagnostics);
+
+        var textures = new RiseOfLegendsUnitTexture[] { new(RiseOfLegendsTextures.NormalMapRole, NormalPath) };
+        var model = importer.ImportUnit(Binding(1f, textures), new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+        Assert.DoesNotContain(diagnostics.Entries, diagnostic => diagnostic.Status is ExternalImportStatus.Failed or ExternalImportStatus.Unsupported);
+
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        var material = Assert.Single(mesh.Materials).PbrMetallicRoughness!;
+        Assert.NotNull(material.NormalTexture);
+        Assert.Equal(4, mesh.Vertices.Count);
+        foreach (var vertex in mesh.Vertices)
+        {
+            var tangent = vertex.Tangent;
+            var binormal = vertex.Binormal;
+            Assert.NotNull(tangent);
+            Assert.NotNull(binormal);
+            Assert.True(IsFiniteUnit(tangent!.Value), $"tangent {tangent}");
+            Assert.True(IsFiniteUnit(binormal!.Value), $"binormal {binormal}");
+            Assert.True(MathF.Abs(Vector3.Dot(vertex.Normal, tangent.Value)) < 1e-4f, $"normal-tangent dot {Vector3.Dot(vertex.Normal, tangent.Value)}");
+            Assert.True(MathF.Abs(Vector3.Dot(vertex.Normal, binormal.Value)) < 1e-4f, $"normal-binormal dot {Vector3.Dot(vertex.Normal, binormal.Value)}");
+            Assert.True(MathF.Abs(Vector3.Dot(tangent.Value, binormal.Value)) < 1e-4f, $"tangent-binormal dot {Vector3.Dot(tangent.Value, binormal.Value)}");
+        }
+    }
+
+    private static bool IsFiniteUnit(Vector3 value)
+    {
+        return float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z)
+            && MathF.Abs(value.Length() - 1f) < 1e-4f;
+    }
+
+    [Fact]
+    public void TruncatedCompressedDiffuse_FailsAsTextureMalformed_AndImportsWithoutTheMap()
+    {
+        // A DXT5 header declaring a 512x512 surface with no block bytes: the
+        // decode must end in the classified malformed outcome (an
+        // InvalidDataException, never a bare index or end-of-stream error).
+        var payload = SyntheticRiseOfLegendsDds.DxtFiveMagic(512, 512);
+        using (var stream = new MemoryStream(payload))
+        {
+            Assert.ThrowsAny<InvalidDataException>(() => RiseOfLegendsTextures.Decode(stream));
+        }
+
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, CleanModelBytes());
+        fileSystem.AddFile(DiffusePath, payload);
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsModelImporter(diagnostics);
+
+        var textures = new RiseOfLegendsUnitTexture[] { new(RiseOfLegendsTextures.DiffuseMapRole, DiffusePath) };
+        var model = importer.ImportUnit(Binding(1f, textures), new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+
+        var entry = Assert.Single(diagnostics.Entries);
+        Assert.Equal(ExternalImportStatus.Failed, entry.Status);
+        Assert.Equal(RiseOfLegendsTextures.TextureMalformedReason, entry.Reason);
+        Assert.Equal(DiffusePath, entry.Path);
+        Assert.Equal(UnitKey, entry.UnitKey);
+
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        Assert.Null(Assert.Single(mesh.Materials).PbrMetallicRoughness!.BaseColorTexture);
+    }
+
+    [Fact]
+    public void NormalMapHeader_ClassifiesBindingPerPayloadFormat()
+    {
+        const string compressedPath = "art/units/vinci/synth_dot3_dxt.tga";
+        const string corruptPath = "art/units/vinci/synth_dot3_truncated.tga";
+        const string otherPath = "art/units/vinci/synth_dot3_palettized.tga";
+        var compressed = SyntheticRiseOfLegendsDds.DxtFiveMagic(4, 4);
+        var corrupt = compressed[..64]; // shorter than any DDS header
+        var other = SyntheticRiseOfLegendsDds.UncompressedArgb32(1, 1, [(0, 128, 255, 255)]);
+        other[88] = 24; // 24 bits per pixel: an RGB layout the importer never decodes
+
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, CleanModelBytes());
+        fileSystem.AddFile(NormalPath, SyntheticRiseOfLegendsDds.UncompressedArgb32(1, 1, [(0, 0, 255, 255)]));
+        fileSystem.AddFile(compressedPath, compressed);
+        fileSystem.AddFile(corruptPath, corrupt);
+        fileSystem.AddFile(otherPath, other);
+
+        ImportedTextureBinding? Bind(string path)
+        {
+            var diagnostics = new ExternalImportDiagnostics();
+            var importer = new RiseOfLegendsModelImporter(diagnostics);
+            var textures = new RiseOfLegendsUnitTexture[] { new(RiseOfLegendsTextures.NormalMapRole, path) };
+            var model = importer.ImportUnit(Binding(1f, textures), new AssetImportContext(fileSystem, null));
+            Assert.NotNull(model);
+            var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+            return Assert.Single(mesh.Materials).PbrMetallicRoughness!.NormalTexture;
+        }
+
+        // Compressed header: the shared decoder takes the map by virtual path.
+        var compressedBinding = Bind(compressedPath);
+        Assert.Equal(ImportedImageSourceKind.VirtualPath, compressedBinding!.ImageSource.Kind);
+        Assert.Equal(compressedPath, compressedBinding.ImageSource.VirtualPath);
+
+        // Uncompressed 32-bit header: decoded here, embedded as a PNG.
+        var decodedBinding = Bind(NormalPath);
+        Assert.Equal(ImportedImageSourceKind.EmbeddedBytes, decodedBinding!.ImageSource.Kind);
+        Assert.Equal(NormalPath, decodedBinding.ImageSource.DiagnosticName);
+        var decoded = ImportedImageDecoder.Decode(decodedBinding.ImageSource, fileSystem);
+        Assert.Equal(new byte[] { 0, 0, 255, 255 }, decoded.RgbaPixels.ToArray());
+
+        // Corrupt header: texture_malformed, no normal map.
+        Assert.Null(Bind(corruptPath));
+
+        // Undecodable header: texture_unsupported, no normal map.
+        Assert.Null(Bind(otherPath));
+    }
+
+    [Fact]
+    public void TeamColorMaskEmpty_BindsDiffuseDirectlyWithDiagnostic()
+    {
+        var diffusePixels = new (byte R, byte G, byte B, byte A)[] { (100, 50, 25, 255) };
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, CleanModelBytes());
+        fileSystem.AddFile(DiffusePath, SyntheticRiseOfLegendsDds.UncompressedArgb32(1, 1, diffusePixels));
+        fileSystem.AddFile(TeamPath, SyntheticRiseOfLegendsDds.UncompressedArgb32(1, 1, [(255, 255, 255, 0)]));
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsModelImporter(diagnostics);
+
+        var textures = new RiseOfLegendsUnitTexture[]
+        {
+            new(RiseOfLegendsTextures.DiffuseMapRole, DiffusePath),
+            new(RiseOfLegendsTextures.TeamColorMapRole, TeamPath),
+        };
+        var model = importer.ImportUnit(Binding(1f, textures), new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+
+        var entry = Assert.Single(diagnostics.Entries);
+        Assert.Equal(ExternalImportStatus.ImportedWithDiagnostics, entry.Status);
+        Assert.Equal(RiseOfLegendsModelImporter.TeamColorMaskEmptyReason, entry.Reason);
+        Assert.Equal(TeamPath, entry.Path);
+        Assert.Equal(UnitKey, entry.UnitKey);
+
+        // The empty mask binds the diffuse texels directly, so the embedded
+        // PNG decodes back to the diffuse pixels unchanged.
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        var source = Assert.Single(mesh.Materials).PbrMetallicRoughness!.BaseColorTexture!.ImageSource;
+        var decoded = ImportedImageDecoder.Decode(source, fileSystem);
+        Assert.Equal(new byte[] { 100, 50, 25, 255 }, decoded.RgbaPixels.ToArray());
+    }
+
+    [Fact]
+    public void MissingTextures_ImportUntexturedPerMapWithDiagnostics()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, CleanModelBytes());
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsModelImporter(diagnostics);
+
+        var textures = new RiseOfLegendsUnitTexture[]
+        {
+            new(RiseOfLegendsTextures.DiffuseMapRole, DiffusePath),
+            new(RiseOfLegendsTextures.NormalMapRole, NormalPath),
+        };
+        var model = importer.ImportUnit(Binding(1f, textures), new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+
+        Assert.Equal(2, diagnostics.Entries.Count);
+        Assert.All(diagnostics.Entries, diagnostic =>
+        {
+            Assert.Equal(ExternalImportStatus.ImportedWithDiagnostics, diagnostic.Status);
+            Assert.Equal(RiseOfLegendsModelImporter.TextureMissingReason, diagnostic.Reason);
+            Assert.Equal(UnitKey, diagnostic.UnitKey);
+        });
+        Assert.Equal([DiffusePath, NormalPath], diagnostics.Entries.Select(entry => entry.Path).ToArray());
+
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        var material = Assert.Single(mesh.Materials).PbrMetallicRoughness!;
+        Assert.Null(material.BaseColorTexture);
+        Assert.Null(material.NormalTexture);
+    }
+
+    [Fact]
+    public void MalformedModel_ThrowsFailedDiagnosticWithoutModel()
+    {
+        var bytes = SyntheticBh3LegendsBuilder.Concat(CleanModelBytes(), new byte[] { 0xab });
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, bytes);
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsModelImporter(diagnostics);
+
+        var exception = Assert.Throws<BigHugeGamesMalformedException>(
+            () => importer.ImportModel(ModelPath, new AssetImportContext(fileSystem, null)));
+        Assert.Equal("coverage_mismatch", exception.Reason);
+
+        var entry = Assert.Single(diagnostics.Entries);
+        Assert.Equal(ExternalImportStatus.Failed, entry.Status);
+        Assert.Equal("coverage_mismatch", entry.Reason);
+        Assert.Equal(ModelPath, entry.Path);
+    }
+
+    [Fact]
+    public void UnknownChunk_ImportsFullyWithClassifiedDiagnostic()
+    {
+        var bytes = SyntheticBh3LegendsBuilder.Model(
+            SyntheticBh3LegendsBuilder.MeshChunk(
+                SyntheticBh3LegendsBuilder.PositionsChunk(SkinPositions),
+                SyntheticBh3LegendsBuilder.NormalsChunk(SkinNormals.Take(5).Append(new Vector3(1f, 0f, 0f)).ToArray()),
+                SyntheticBh3LegendsBuilder.UvChunk(RenderUvs),
+                SyntheticBh3LegendsBuilder.IndexChunk(StoredIndices),
+                SyntheticBh3LegendsBuilder.SkinReferenceChunk(SkinReferences),
+                SyntheticBh3LegendsBuilder.SkinWeightChunk(SkinWeights),
+                SyntheticBh3LegendsBuilder.UnknownChunk(SyntheticBh3LegendsBuilder.UnknownMeshChunkId, new byte[] { 1, 2, 3, 4 })),
+            GoldenBoneNodes());
+
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, bytes);
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsModelImporter(diagnostics);
+
+        var model = importer.ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+
+        var entry = Assert.Single(diagnostics.Entries);
+        Assert.Equal(ExternalImportStatus.ImportedWithDiagnostics, entry.Status);
+        Assert.Equal(RiseOfLegendsModelImporter.UnknownChunkSkippedReason, entry.Reason);
+        Assert.Equal(ModelPath, entry.Path);
+        Assert.Contains("id 110", entry.Slot, StringComparison.Ordinal);
+
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        Assert.Equal(4, mesh.Vertices.Count);
+    }
+
+    // ---- fixture composition -----------------------------------------------------------
+
+    private static byte[] GoldenMeshChunk()
+    {
+        return SyntheticBh3LegendsBuilder.MeshChunk(
+            SyntheticBh3LegendsBuilder.PositionsChunk(SkinPositions),
+            SyntheticBh3LegendsBuilder.NormalsChunk(SkinNormals),
+            SyntheticBh3LegendsBuilder.UvChunk(RenderUvs),
+            SyntheticBh3LegendsBuilder.IndexChunk(StoredIndices),
+            SyntheticBh3LegendsBuilder.SkinReferenceChunk(SkinReferences),
+            SyntheticBh3LegendsBuilder.SkinWeightChunk(SkinWeights));
+    }
+
+    private static byte[] GoldenBoneNodes()
+    {
+        // Preorder: origin covers skin entries 0 to 1 (scale 2 stored), blade
+        // covers 2 to 5 (scale 1.5 stored).
+        return SyntheticBh3LegendsBuilder.BoneNode(
+            SyntheticBh3LegendsBuilder.BoneRecord("origin", 0, 2, OriginRotation, OriginTranslation, 2f, 0),
+            SyntheticBh3LegendsBuilder.BoneNode(
+                SyntheticBh3LegendsBuilder.BoneRecord("blade", 2, 4, IdentityRotation, BladeTranslation, 1.5f, 0)));
+    }
+
+    private static byte[] GoldenModelBytes()
+    {
+        return SyntheticBh3LegendsBuilder.Model(GoldenMeshChunk(), GoldenBoneNodes());
+    }
+
+    /// <summary>
+    /// The golden mesh with entry 5's zero normal replaced by (1, 0, 0), so
+    /// tests that are not about the normal fallback import with no
+    /// diagnostics at all.
+    /// </summary>
+    private static byte[] CleanModelBytes()
+    {
+        return CleanModelBytesWithUvs(RenderUvs);
+    }
+
+    private static byte[] CleanModelBytesWithUvs(params Vector2[] storedUvs)
+    {
+        var normals = SkinNormals.ToArray();
+        normals[5] = new Vector3(1f, 0f, 0f);
+        var mesh = SyntheticBh3LegendsBuilder.MeshChunk(
+            SyntheticBh3LegendsBuilder.PositionsChunk(SkinPositions),
+            SyntheticBh3LegendsBuilder.NormalsChunk(normals),
+            SyntheticBh3LegendsBuilder.UvChunk(storedUvs),
+            SyntheticBh3LegendsBuilder.IndexChunk(StoredIndices),
+            SyntheticBh3LegendsBuilder.SkinReferenceChunk(SkinReferences),
+            SyntheticBh3LegendsBuilder.SkinWeightChunk(SkinWeights));
+        return SyntheticBh3LegendsBuilder.Model(mesh, GoldenBoneNodes());
+    }
+
+    private static RiseOfLegendsUnitBinding Binding(float scale, IReadOnlyList<RiseOfLegendsUnitTexture> textures)
+    {
+        return new RiseOfLegendsUnitBinding(UnitKey, ModelPath, "synth.fx", scale, textures);
+    }
+
+    private static void AssertClose3(Vector3 expected, Vector3 actual)
+    {
+        Assert.True(Vector3.Distance(expected, actual) <= 1e-4f, $"expected {expected}, actual {actual}");
+    }
+}
