@@ -1,5 +1,6 @@
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using Panopticon.Content.Translation;
@@ -51,6 +52,8 @@ public class Player : IPersistableObject
     internal readonly SyncedSpecialPowerTimerCollection SyncedSpecialPowerTimers = [];
     private readonly List<ObjectIdSet> _controlGroups = new();
     private readonly ObjectIdSet _destroyedObjects = new();
+    private ObjectKindIndex? _ownedObjectKindIndex;
+    private int _trackedOwnedObjectCount;
 
     private bool _bombardmentActive;
     private bool _holdTheLineActive;
@@ -170,6 +173,10 @@ public class Player : IPersistableObject
 
     public HashSet<Player> Enemies { get; internal set; }
 
+    /// <summary>
+    /// Direct mutation is unsupported after the derived object index is activated. The count guard
+    /// cannot detect an equal-count replacement; use AddOwnedObject and RemoveOwnedObject.
+    /// </summary>
     public HashSet<GameObject> OwnedObjects { get; } = new();
 
     public int BuildingCount { get; private set; }
@@ -885,6 +892,12 @@ public class Player : IPersistableObject
         {
             UnitCount++;
         }
+
+        if (_ownedObjectKindIndex != null)
+        {
+            _ownedObjectKindIndex.Add(gameObject);
+            _trackedOwnedObjectCount++;
+        }
     }
 
     public void RemoveOwnedObject(GameObject gameObject)
@@ -901,6 +914,47 @@ public class Player : IPersistableObject
         else
         {
             UnitCount--;
+        }
+
+        if (_ownedObjectKindIndex != null)
+        {
+            _ownedObjectKindIndex.Remove(gameObject);
+            _trackedOwnedObjectCount--;
+        }
+    }
+
+    internal IReadOnlyList<GameObject> GetObjectsByKind(ObjectKinds kind)
+    {
+        EnsureOwnedObjectKindIndex();
+        return _ownedObjectKindIndex!.GetObjectsByKind(kind, OwnedObjects);
+    }
+
+    internal IReadOnlyList<GameObject> GetObjectsByDefinition(ObjectDefinition definition)
+    {
+        EnsureOwnedObjectKindIndex();
+        return _ownedObjectKindIndex!.GetObjectsByDefinition(definition, OwnedObjects);
+    }
+
+    internal void OnOwnedObjectIdChanged(GameObject gameObject)
+    {
+        if (_ownedObjectKindIndex != null && OwnedObjects.Contains(gameObject))
+        {
+            _ownedObjectKindIndex.Remove(gameObject);
+            _ownedObjectKindIndex.Add(gameObject);
+        }
+    }
+
+    private void EnsureOwnedObjectKindIndex()
+    {
+        if (_ownedObjectKindIndex == null)
+        {
+            _trackedOwnedObjectCount = OwnedObjects.Count;
+            _ownedObjectKindIndex = new ObjectKindIndex();
+        }
+
+        if (_trackedOwnedObjectCount != OwnedObjects.Count)
+        {
+            throw new InvalidOperationException("OwnedObjects was mutated directly. Use AddOwnedObject and RemoveOwnedObject.");
         }
     }
 
