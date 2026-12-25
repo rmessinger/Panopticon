@@ -24,10 +24,12 @@ namespace Panopticon.Tests.Content.Importing.RiseOfLegends;
 /// .tga; no game file). Expected values are hand-written literals composed independently of the
 /// builder and the reader. Coverage: factory id and diagnostics wiring; the rigid dominant-entry
 /// vertex collapse (highest weight, tie to the lowest entry index), normalized normals with the
-/// zero-normal fallback, the UV flip (u, 1 - v), unchanged winding, inverted bind quaternions,
-/// per-bone scale passthrough with the XML-scale root factor; the team color composite with
-/// exact pixels for alpha 0, 255, and 128, the empty mask fallback, and the normal map virtual
-/// path; missing model, missing texture, malformed, and unknown-chunk classified outcomes.
+/// zero-normal fallback, the UV flip (u, 1 - v), the Y-reflection coordinate boundary (positions
+/// and normals mirrored, winding flipped, bind translations mirrored, bind rotations conjugated),
+/// inverted bind quaternions, per-bone scale passthrough with the XML-scale root factor; the
+/// team color composite with exact pixels for alpha 0, 255, and 128, the empty mask fallback,
+/// and the normal map virtual path; missing model, missing texture, malformed, and unknown-chunk
+/// classified outcomes.
 /// </summary>
 public sealed class RiseOfLegendsModelImporterTests
 {
@@ -87,33 +89,46 @@ public sealed class RiseOfLegendsModelImporterTests
     private static readonly ushort[] StoredIndices = { 0, 1, 2, 0, 2, 3 };
 
     // Independent expected vertex literals: positions come from the dominant
-    // entry, normals are the normalized dominant normals (or (0, 0, 1) for the
-    // zero normal), and each vertex carries one rigid bone.
+    // entry mirrored across Y, normals are the normalized dominant normals
+    // mirrored across Y (or (0, 0, 1) for the zero normal), and each vertex
+    // carries one rigid bone.
     private static readonly Vector3[] ExpectedVertexPositions =
     {
-        new(1.5f, 2.5f, -3.5f),
-        new(-4.5f, 5.5f, 6.5f),
-        new(-10.5f, 11f, -12.25f),
-        new(13.5f, -14.75f, 15f),
+        new(1.5f, -2.5f, -3.5f),
+        new(-4.5f, -5.5f, 6.5f),
+        new(-10.5f, -11f, -12.25f),
+        new(13.5f, 14.75f, 15f),
     };
 
     private static readonly Vector3[] ExpectedVertexNormals =
     {
         new(1f, 0f, 0f),
-        new(0.6f, 0.8f, 0f),
+        new(0.6f, -0.8f, 0f),
         new(-0.70710678f, 0f, -0.70710678f),
         new(0f, 0f, 1f),
     };
 
     private static readonly uint[] ExpectedVertexBones = { 0, 1, 1, 1 };
 
-    private static readonly Vector3 BoxMin = new(-10.5f, -14.75f, -12.25f);
-    private static readonly Vector3 BoxMax = new(13.5f, 11f, 15f);
+    // Reflection flips winding: the second and third index of every stored
+    // triangle swap, so the imported geometric normal still agrees with the
+    // mirrored normals.
+    private static readonly ushort[] ExpectedIndices = { 0, 2, 1, 0, 3, 2 };
+
+    private static readonly Vector3 BoxMin = new(-10.5f, -11f, -12.25f);
+    private static readonly Vector3 BoxMax = new(13.5f, 14.75f, 15f);
 
     private static readonly Quaternion OriginRotation = new(0.5f, 0.5f, 0.5f, 0.5f);
     private static readonly Quaternion IdentityRotation = new(0f, 0f, 0f, 1f);
     private static readonly Vector3 OriginTranslation = new(1f, 2f, 3f);
     private static readonly Vector3 BladeTranslation = new(4f, 5f, 6f);
+
+    // Expected engine-space bind literals, hand-written as the Y reflection of
+    // the stored fixture values above; the inverted origin quaternion
+    // (-0.5, -0.5, -0.5, 0.5) conjugates to (0.5, -0.5, 0.5, 0.5).
+    private static readonly Quaternion ExpectedOriginBindRotation = new(0.5f, -0.5f, 0.5f, 0.5f);
+    private static readonly Vector3 ExpectedOriginBindTranslation = new(1f, -2f, 3f);
+    private static readonly Vector3 ExpectedBladeBindTranslation = new(4f, -5f, 6f);
 
     [Fact]
     public void Factory_ResolvesRolBh3ImporterAndWiresDiagnostics()
@@ -167,8 +182,8 @@ public sealed class RiseOfLegendsModelImporterTests
         Assert.Equal(4, mesh.Vertices.Count);
         Assert.Equal(6, mesh.Indices.Count);
 
-        // Winding keeps the stored order; no reversal.
-        Assert.Equal(StoredIndices, mesh.Indices);
+        // Winding flips with the reflection: second and third index swapped per triangle.
+        Assert.Equal(ExpectedIndices, mesh.Indices);
         for (var i = 0; i < 4; i++)
         {
             var vertex = mesh.Vertices[i];
@@ -195,15 +210,16 @@ public sealed class RiseOfLegendsModelImporterTests
         Assert.Equal(Vector3.Distance(center, BoxMax), mesh.BoundingSphere.Radius);
 
         // Bones keep the preorder; bind rotations are the inverse of the
-        // stored quaternions; inverse binds stay identity; per-bone scale
-        // passes through; the root alone carries the XML-scale product.
+        // stored quaternions conjugated by the Y reflection; inverse binds
+        // stay identity; per-bone scale passes through; the root alone
+        // carries the XML-scale product over the mirrored translation.
         var product = 1.15f * Calibration;
         Assert.Equal(2, model.Skeleton.Bones.Count);
         var origin = model.Skeleton.Bones[0];
         Assert.Equal("origin", origin.Name);
         Assert.Equal(-1, origin.ParentIndex);
-        Assert.Equal(new Quaternion(-0.5f, -0.5f, -0.5f, 0.5f), origin.BindRotation);
-        Assert.Equal(OriginTranslation * product, origin.BindTranslation);
+        Assert.Equal(ExpectedOriginBindRotation, origin.BindRotation);
+        Assert.Equal(ExpectedOriginBindTranslation * product, origin.BindTranslation);
         Assert.Equal(2f * product, origin.BindScale);
         Assert.Equal(Matrix4x4.Identity, origin.InverseBindMatrix);
 
@@ -211,7 +227,7 @@ public sealed class RiseOfLegendsModelImporterTests
         Assert.Equal("blade", blade.Name);
         Assert.Equal(0, blade.ParentIndex);
         Assert.Equal(IdentityRotation, blade.BindRotation);
-        Assert.Equal(BladeTranslation, blade.BindTranslation);
+        Assert.Equal(ExpectedBladeBindTranslation, blade.BindTranslation);
         Assert.Equal(1.5f, blade.BindScale);
         Assert.Equal(Matrix4x4.Identity, blade.InverseBindMatrix);
 
@@ -239,9 +255,10 @@ public sealed class RiseOfLegendsModelImporterTests
         Assert.Empty(diagnostics.Entries);
 
         // Unbound default: relative XML scale 1.0, so the root carries only
-        // the calibration factor over the stored bone scale.
+        // the calibration factor over the stored bone scale and the mirrored
+        // translation.
         Assert.Equal(2f * Calibration, model.Skeleton.Bones[0].BindScale);
-        Assert.Equal(OriginTranslation * Calibration, model.Skeleton.Bones[0].BindTranslation);
+        Assert.Equal(ExpectedOriginBindTranslation * Calibration, model.Skeleton.Bones[0].BindTranslation);
         var mesh = Assert.IsType<ImportedMesh>(model.SubObjects[0].RenderObject);
         Assert.Null(Assert.Single(mesh.Materials).PbrMetallicRoughness!.BaseColorTexture);
 
@@ -357,6 +374,294 @@ public sealed class RiseOfLegendsModelImporterTests
             Assert.True(MathF.Abs(Vector3.Dot(vertex.Normal, binormal.Value)) < 1e-4f, $"normal-binormal dot {Vector3.Dot(vertex.Normal, binormal.Value)}");
             Assert.True(MathF.Abs(Vector3.Dot(tangent.Value, binormal.Value)) < 1e-4f, $"tangent-binormal dot {Vector3.Dot(tangent.Value, binormal.Value)}");
         }
+    }
+
+    // Asymmetric bind: a parent rotation that is neither symmetric nor
+    // axis-aligned and not the 120 degree (0.5, 0.5, 0.5, 0.5) one, and a child
+    // with its own rotation and an offset on all three axes.
+    private static readonly Quaternion ChainParentRotationStored = new(0.116251f, 0.232502f, 0.348753f, 0.900447f);
+    private static readonly Vector3 ChainParentTranslationStored = new(2f, 4f, -6f);
+    private static readonly Quaternion ChainChildRotationStored = new(-0.183204f, 0.458010f, 0.274806f, 0.825336f);
+    private static readonly Vector3 ChainChildTranslationStored = new(7f, -3f, 5f);
+
+    private static readonly Vector3[] ChainPositions =
+    {
+        new(1.5f, -2.25f, 3.75f),
+        new(2.5f, 3.5f, -4.25f),
+        new(-6.5f, 7.5f, 8.125f),
+    };
+
+    private static readonly Vector3[] ChainNormals =
+    {
+        new(1f, 0f, 0f),
+        new(0f, 1f, 0f),
+        new(0f, 0f, 1f),
+    };
+
+    /// <summary>
+    /// The importer's bone-chain composition must be the Y reflection of the
+    /// source composition: every imported vertex, transformed through its
+    /// imported bone chain, equals the calibration times the reflection of the
+    /// source composition computed here from the raw stored values (inverse
+    /// stored quaternion, scale, translation, parent chain), independent of
+    /// the converter under test.
+    /// </summary>
+    [Fact]
+    public void AsymmetricBindChain_ComposesAsTheReflectedSource()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, ChainModelBytes());
+        var model = new RiseOfLegendsModelImporter().ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+
+        // Source side: the raw stored values, composed parent-first under the
+        // engine's row-vector convention.
+        var parentLocal = Matrix4x4.CreateScale(1.75f)
+            * Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(ChainParentRotationStored))
+            * Matrix4x4.CreateTranslation(ChainParentTranslationStored);
+        var childLocal = Matrix4x4.CreateScale(1.3f)
+            * Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(ChainChildRotationStored))
+            * Matrix4x4.CreateTranslation(ChainChildTranslationStored);
+        var parentWorld = parentLocal;
+        var childWorld = childLocal * parentWorld;
+
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        var bones = model.Skeleton.Bones;
+        Assert.Equal(2, bones.Count);
+        Assert.Equal("chainRoot", bones[0].Name);
+        Assert.Equal("chainTip", bones[1].Name);
+        var engineParentWorld = bones[0].BindLocalMatrix;
+        var engineChildWorld = bones[1].BindLocalMatrix * engineParentWorld;
+
+        for (var i = 0; i < mesh.Vertices.Count; i++)
+        {
+            var sourceWorld = i == 0 ? parentWorld : childWorld;
+            var engineWorld = i == 0 ? engineParentWorld : engineChildWorld;
+            var expected = ReflectY(Vector3.Transform(ChainPositions[i], sourceWorld)) * Calibration;
+            var actual = Vector3.Transform(mesh.Vertices[i].Position, engineWorld);
+            Assert.True(Vector3.Distance(expected, actual) <= 1e-4f, $"vertex {i}: expected {expected}, actual {actual}");
+        }
+    }
+
+    /// <summary>
+    /// Chirality: the stored rig has the hand named "R" at source +Y and the
+    /// hand named "L" at source -Y; after import the R hand must sit at
+    /// engine -Y and the L hand at +Y, the anatomically correct sides.
+    /// </summary>
+    [Fact]
+    public void Chirality_RightHandImportsToNegativeY_AndLeftHandToPositiveY()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, ChiralityModelBytes());
+        var model = new RiseOfLegendsModelImporter().ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+
+        var bones = model!.Skeleton.Bones;
+        Assert.Equal(3, bones.Count);
+        var worlds = new Matrix4x4[bones.Count];
+        for (var b = 0; b < bones.Count; b++)
+        {
+            worlds[b] = bones[b].ParentIndex < 0
+                ? bones[b].BindLocalMatrix
+                : bones[b].BindLocalMatrix * worlds[bones[b].ParentIndex];
+        }
+
+        var rightHand = IndexOfBone(bones, "Bip01 R Hand");
+        var leftHand = IndexOfBone(bones, "Bip01 L Hand");
+        Assert.True(rightHand >= 0, "no R Hand bone");
+        Assert.True(leftHand >= 0, "no L Hand bone");
+
+        var right = worlds[rightHand].Translation;
+        var left = worlds[leftHand].Translation;
+        Assert.True(right.Y < 0f, $"R Hand imported at +Y ({right})");
+        Assert.True(left.Y > 0f, $"L Hand imported at -Y ({left})");
+        AssertEqual3(
+            new Vector3(right.X, 0f, right.Z),
+            new Vector3(left.X, 0f, left.Z));
+
+        // The model still faces +X: positions and normals keep their X sign.
+        var mesh = Assert.IsType<ImportedMesh>(model.SubObjects[0].RenderObject);
+        Assert.Equal(1f, mesh.Vertices[0].Normal.X);
+        Assert.Equal(2f, mesh.Vertices[0].Position.X);
+    }
+
+    /// <summary>
+    /// For a stored mesh whose vertex normals agree with the stored geometric
+    /// normal, the imported geometric normal (cross in imported index order)
+    /// must still agree with the imported vertex normals and equal the Y
+    /// reflection of the source one.
+    /// </summary>
+    [Fact]
+    public void OutwardNormals_GeometricNormalReflects_AndStillAgrees()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, OutwardModelBytes());
+        var model = new RiseOfLegendsModelImporter().ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        Assert.Equal(6, mesh.Vertices.Count);
+        for (var triangle = 0; triangle < mesh.Indices.Count; triangle += 3)
+        {
+            var i0 = mesh.Indices[triangle];
+            var i1 = mesh.Indices[triangle + 1];
+            var i2 = mesh.Indices[triangle + 2];
+            var k = triangle / 3;
+
+            // Source geometric normal in stored index order; the imported
+            // normal, crossed in the imported (winding-flipped) order, must
+            // equal its Y reflection.
+            var source = Vector3.Cross(
+                OutwardPositions[(3 * k) + 1] - OutwardPositions[3 * k],
+                OutwardPositions[(3 * k) + 2] - OutwardPositions[3 * k]);
+            var imported = Vector3.Cross(
+                mesh.Vertices[i1].Position - mesh.Vertices[i0].Position,
+                mesh.Vertices[i2].Position - mesh.Vertices[i0].Position);
+            var expected = ReflectY(source);
+            Assert.True(imported.LengthSquared() > 1e-8f, $"triangle {triangle / 3} degenerated");
+            Assert.True(Vector3.Distance(expected, imported) <= 1e-4f, $"triangle {triangle / 3}: expected {expected}, actual {imported}");
+
+            foreach (var index in new ushort[] { i0, i1, i2 })
+            {
+                Assert.True(
+                    Vector3.Dot(imported, mesh.Vertices[index].Normal) > 0f,
+                    $"triangle {triangle / 3} vertex {index}: geometric normal {imported} vs vertex normal {mesh.Vertices[index].Normal}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// A normal-mapped import with non-degenerate UVs generates tangents from
+    /// the converted mesh: per triangle the tangent follows dP/du and the
+    /// binormal dP/dv, and both equal the Y reflection of the frame that the
+    /// tangent generator produces for the unreflected mesh over the same
+    /// converted UVs.
+    /// </summary>
+    [Fact]
+    public void Tangents_FollowImportedGradients_AndReflectTheUnreflectedFrame()
+    {
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(ModelPath, TangentModelBytes());
+        fileSystem.AddFile(NormalPath, SyntheticRiseOfLegendsDds.UncompressedArgb32(1, 1, [(0, 0, 255, 255)]));
+        var textures = new RiseOfLegendsUnitTexture[] { new(RiseOfLegendsTextures.NormalMapRole, NormalPath) };
+        var model = new RiseOfLegendsModelImporter().ImportUnit(Binding(1f, textures), new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+
+        var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
+        var part = Assert.Single(mesh.MeshParts);
+        var uv = part.TextureCoordinates0!;
+        for (var triangle = 0; triangle < mesh.Indices.Count; triangle += 3)
+        {
+            var i0 = mesh.Indices[triangle];
+            var i1 = mesh.Indices[triangle + 1];
+            var i2 = mesh.Indices[triangle + 2];
+            var p0 = mesh.Vertices[i0].Position;
+            var e1 = mesh.Vertices[i1].Position - p0;
+            var e2 = mesh.Vertices[i2].Position - p0;
+            var duv1 = uv[i1] - uv[i0];
+            var duv2 = uv[i2] - uv[i0];
+            var determinant = (duv1.X * duv2.Y) - (duv1.Y * duv2.X);
+            Assert.True(MathF.Abs(determinant) > 1e-6f, $"triangle {triangle / 3} has degenerate UVs");
+            var dPdu = ((duv2.Y * e1) - (duv1.Y * e2)) / determinant;
+            var dPdv = ((duv1.X * e2) - (duv2.X * e1)) / determinant;
+
+            foreach (var index in new ushort[] { i0, i1, i2 })
+            {
+                var vertex = mesh.Vertices[index];
+                Assert.NotNull(vertex.Tangent);
+                Assert.NotNull(vertex.Binormal);
+                Assert.True(
+                    Vector3.Dot(vertex.Tangent!.Value, dPdu) > 0f,
+                    $"vertex {index}: tangent {vertex.Tangent} vs dP/du {dPdu}");
+                Assert.True(
+                    Vector3.Dot(vertex.Binormal!.Value, dPdv) > 0f,
+                    $"vertex {index}: binormal {vertex.Binormal} vs dP/dv {dPdv}");
+            }
+        }
+
+        // The unreflected reference mesh: stored positions and normals, stored
+        // winding, the same converted UVs. Its generated frame must be the
+        // Y reflection of the imported frame, including handedness.
+        var unreflectedUv = new Vector2[TangentUvs.Length];
+        for (var i = 0; i < unreflectedUv.Length; i++)
+        {
+            unreflectedUv[i] = new Vector2(TangentUvs[i].X, 1f - TangentUvs[i].Y);
+        }
+
+        var unreflectedVertices = new ImportedVertex[TangentPositions.Length];
+        for (var i = 0; i < unreflectedVertices.Length; i++)
+        {
+            unreflectedVertices[i] = new ImportedVertex(
+                TangentPositions[i],
+                TangentNormals[i],
+                boneIndex0: 0u,
+                boneWeight0: 1f);
+        }
+
+        var unreflectedIndices = new ushort[] { 0, 1, 2, 3, 4, 5 };
+        var unreflectedPoints = new Vector3[unreflectedVertices.Length];
+        for (var i = 0; i < unreflectedPoints.Length; i++)
+        {
+            unreflectedPoints[i] = unreflectedVertices[i].Position;
+        }
+
+        var box = AxisAlignedBoundingBox.CreateFromPoints(unreflectedPoints);
+        var center = (box.Min + box.Max) / 2f;
+        var normalBinding = new ImportedTextureBinding(
+            ImportedImageSource.CreateVirtualPath(NormalPath),
+            uvSet: 0,
+            new ImportedSampler(),
+            ImportedTextureRole.Normal);
+        var material = ImportedMaterial.CreatePbrMetallicRoughness(
+            new ImportedPbrMetallicRoughness(metallicFactor: 0f, roughnessFactor: 1f, normalTexture: normalBinding));
+        var unreflected = ImportedTangentGenerator.GenerateTangents(
+            new ImportedMesh(
+                unreflectedVertices,
+                unreflectedIndices,
+                box,
+                new BoundingSphere(center, Vector3.Distance(center, box.Max)),
+                hidden: false,
+                cameraOriented: false,
+                hasHouseColor: false,
+                isSkinned: true,
+                [material],
+                [new ImportedMeshPart(unreflectedUv, null, 0, (uint)unreflectedIndices.Length, false, 0)]),
+            tolerateDegenerateUv: true);
+
+        for (var i = 0; i < mesh.Vertices.Count; i++)
+        {
+            var expectedTangent = ReflectY(unreflected.Vertices[i].Tangent!.Value);
+            var expectedBinormal = ReflectY(unreflected.Vertices[i].Binormal!.Value);
+            Assert.True(Vector3.Distance(expectedTangent, mesh.Vertices[i].Tangent!.Value) <= 1e-4f,
+                $"vertex {i} tangent: expected {expectedTangent}, actual {mesh.Vertices[i].Tangent}");
+            Assert.True(Vector3.Distance(expectedBinormal, mesh.Vertices[i].Binormal!.Value) <= 1e-4f,
+                $"vertex {i} binormal: expected {expectedBinormal}, actual {mesh.Vertices[i].Binormal}");
+        }
+    }
+
+    private static Vector3 ReflectY(Vector3 value)
+    {
+        // Hand-rolled Y reflection for expected values; deliberately
+        // independent of the converter under test.
+        return new Vector3(value.X, -value.Y, value.Z);
+    }
+
+    private static int IndexOfBone(IReadOnlyList<ImportedBone> bones, string name)
+    {
+        for (var i = 0; i < bones.Count; i++)
+        {
+            if (bones[i].Name == name)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static void AssertEqual3(Vector3 expected, Vector3 actual)
+    {
+        Assert.True(Vector3.Distance(expected, actual) <= 1e-4f, $"expected {expected}, actual {actual}");
     }
 
     private static bool IsFiniteUnit(Vector3 value)
@@ -571,6 +876,16 @@ public sealed class RiseOfLegendsModelImporterTests
 
     // ---- fixture composition -----------------------------------------------------------
 
+    private static byte[] GoldenBoneNodes()
+    {
+        // Preorder: origin covers skin entries 0 to 1 (scale 2 stored), blade
+        // covers 2 to 5 (scale 1.5 stored).
+        return SyntheticBh3LegendsBuilder.BoneNode(
+            SyntheticBh3LegendsBuilder.BoneRecord("origin", 0, 2, OriginRotation, OriginTranslation, 2f, 0),
+            SyntheticBh3LegendsBuilder.BoneNode(
+                SyntheticBh3LegendsBuilder.BoneRecord("blade", 2, 4, IdentityRotation, BladeTranslation, 1.5f, 0)));
+    }
+
     private static byte[] GoldenMeshChunk()
     {
         return SyntheticBh3LegendsBuilder.MeshChunk(
@@ -580,16 +895,6 @@ public sealed class RiseOfLegendsModelImporterTests
             SyntheticBh3LegendsBuilder.IndexChunk(StoredIndices),
             SyntheticBh3LegendsBuilder.SkinReferenceChunk(SkinReferences),
             SyntheticBh3LegendsBuilder.SkinWeightChunk(SkinWeights));
-    }
-
-    private static byte[] GoldenBoneNodes()
-    {
-        // Preorder: origin covers skin entries 0 to 1 (scale 2 stored), blade
-        // covers 2 to 5 (scale 1.5 stored).
-        return SyntheticBh3LegendsBuilder.BoneNode(
-            SyntheticBh3LegendsBuilder.BoneRecord("origin", 0, 2, OriginRotation, OriginTranslation, 2f, 0),
-            SyntheticBh3LegendsBuilder.BoneNode(
-                SyntheticBh3LegendsBuilder.BoneRecord("blade", 2, 4, IdentityRotation, BladeTranslation, 1.5f, 0)));
     }
 
     private static byte[] GoldenModelBytes()
@@ -619,6 +924,183 @@ public sealed class RiseOfLegendsModelImporterTests
             SyntheticBh3LegendsBuilder.SkinReferenceChunk(SkinReferences),
             SyntheticBh3LegendsBuilder.SkinWeightChunk(SkinWeights));
         return SyntheticBh3LegendsBuilder.Model(mesh, GoldenBoneNodes());
+    }
+
+    // Asymmetric bind chain fixture: entry 0 belongs to the root bone, entries
+    // 1 and 2 to the child bone; each render vertex maps one to one to its
+    // entry.
+    private static byte[] ChainModelBytes()
+    {
+        var mesh = SyntheticBh3LegendsBuilder.MeshChunk(
+            SyntheticBh3LegendsBuilder.PositionsChunk(ChainPositions),
+            SyntheticBh3LegendsBuilder.NormalsChunk(ChainNormals),
+            SyntheticBh3LegendsBuilder.UvChunk([new Vector2(0f, 0f), new Vector2(0.5f, 0.25f), new Vector2(1f, 1f)]),
+            SyntheticBh3LegendsBuilder.IndexChunk(0, 1, 2),
+            SyntheticBh3LegendsBuilder.SkinReferenceChunk(0, 1, 2),
+            SyntheticBh3LegendsBuilder.SkinWeightChunk(1f, 1f, 1f));
+        var bones = SyntheticBh3LegendsBuilder.BoneNode(
+            SyntheticBh3LegendsBuilder.BoneRecord(
+                "chainRoot",
+                0,
+                1,
+                ChainParentRotationStored,
+                ChainParentTranslationStored,
+                1.75f,
+                0),
+            SyntheticBh3LegendsBuilder.BoneNode(SyntheticBh3LegendsBuilder.BoneRecord(
+                "chainTip",
+                1,
+                2,
+                ChainChildRotationStored,
+                ChainChildTranslationStored,
+                1.3f,
+                0)));
+        return SyntheticBh3LegendsBuilder.Model(mesh, bones);
+    }
+
+    /// <summary>
+    /// A stored rig facing +X with the hand named "R" at source +Y and the
+    /// hand named "L" at source -Y, both children of an identity root.
+    /// </summary>
+    private static byte[] ChiralityModelBytes()
+    {
+        var positions = new Vector3[] { new(2f, 0f, 0f), new(2f, 1f, -1f), new(2f, -1f, -1f) };
+        var normals = new Vector3[] { new(1f, 0f, 0f), new(1f, 0f, 0f), new(1f, 0f, 0f) };
+        var mesh = SyntheticBh3LegendsBuilder.MeshChunk(
+            SyntheticBh3LegendsBuilder.PositionsChunk(positions),
+            SyntheticBh3LegendsBuilder.NormalsChunk(normals),
+            SyntheticBh3LegendsBuilder.UvChunk([new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f)]),
+            SyntheticBh3LegendsBuilder.IndexChunk(0, 1, 2),
+            SyntheticBh3LegendsBuilder.SkinReferenceChunk(0, 1, 2),
+            SyntheticBh3LegendsBuilder.SkinWeightChunk(1f, 1f, 1f));
+        var bones = SyntheticBh3LegendsBuilder.BoneNode(
+            SyntheticBh3LegendsBuilder.BoneRecord(
+                "Bip01",
+                0,
+                3,
+                IdentityRotation,
+                Vector3.Zero,
+                1f,
+                0),
+            SyntheticBh3LegendsBuilder.BoneNode(SyntheticBh3LegendsBuilder.BoneRecord(
+                "Bip01 R Hand",
+                0,
+                0,
+                IdentityRotation,
+                new Vector3(0f, 5.5f, 0f),
+                1f,
+                0)),
+            SyntheticBh3LegendsBuilder.BoneNode(SyntheticBh3LegendsBuilder.BoneRecord(
+                "Bip01 L Hand",
+                0,
+                0,
+                IdentityRotation,
+                new Vector3(0f, -5.5f, 0f),
+                1f,
+                0)));
+        return SyntheticBh3LegendsBuilder.Model(mesh, bones);
+    }
+
+    // Stored outward fixture: two disjoint triangles whose vertex normals are
+    // the normalized stored geometric normals in stored index order.
+    private static readonly Vector3[] OutwardPositions =
+    {
+        new(0f, 0f, 0f),
+        new(1f, 0f, 0f),
+        new(0f, 1f, 0f),
+        new(2f, 0f, 1f),
+        new(2f, 1.5f, 0.5f),
+        new(1f, 0.5f, 2.5f),
+    };
+
+    private static readonly Vector3[] OutwardNormals =
+    {
+        new(0f, 0f, 1f),
+        new(0f, 0f, 1f),
+        new(0f, 0f, 1f),
+        new(0.845154f, 0.169031f, 0.507093f),
+        new(0.845154f, 0.169031f, 0.507093f),
+        new(0.845154f, 0.169031f, 0.507093f),
+    };
+
+    private static byte[] OutwardModelBytes()
+    {
+        return SyntheticBh3LegendsBuilder.Model(
+            SyntheticBh3LegendsBuilder.MeshChunk(
+                SyntheticBh3LegendsBuilder.PositionsChunk(OutwardPositions),
+                SyntheticBh3LegendsBuilder.NormalsChunk(OutwardNormals),
+                SyntheticBh3LegendsBuilder.UvChunk([
+                    new Vector2(0f, 0f),
+                    new Vector2(1f, 0f),
+                    new Vector2(0f, 1f),
+                    new Vector2(0.25f, 0.25f),
+                    new Vector2(0.75f, 0.25f),
+                    new Vector2(0.25f, 0.75f),
+                ]),
+                SyntheticBh3LegendsBuilder.IndexChunk(0, 1, 2, 3, 4, 5),
+                SyntheticBh3LegendsBuilder.SkinReferenceChunk(0, 1, 2, 3, 4, 5),
+                SyntheticBh3LegendsBuilder.SkinWeightChunk(1f, 1f, 1f, 1f, 1f, 1f)),
+            SyntheticBh3LegendsBuilder.BoneNode(SyntheticBh3LegendsBuilder.BoneRecord(
+                "origin",
+                0,
+                6,
+                IdentityRotation,
+                Vector3.Zero,
+                1f,
+                0)));
+    }
+
+    // Stored tangent fixture: two disjoint triangles with non-degenerate UVs
+    // and vertex normals agreeing with the stored geometric normals, so the
+    // generated frame is per triangle and unambiguous.
+    private static readonly Vector3[] TangentPositions =
+    {
+        new(0f, 0f, 0f),
+        new(1f, 0.25f, 0.5f),
+        new(0.25f, 1f, -0.5f),
+        new(3f, 0f, 1f),
+        new(3.5f, 1.25f, 0.75f),
+        new(3.25f, 0.5f, 2f),
+    };
+
+    private static readonly Vector3[] TangentNormals =
+    {
+        new(-0.485071f, 0.485071f, 0.727607f),
+        new(-0.485071f, 0.485071f, 0.727607f),
+        new(-0.485071f, 0.485071f, 0.727607f),
+        new(0.924736f, -0.378415f, -0.042046f),
+        new(0.924736f, -0.378415f, -0.042046f),
+        new(0.924736f, -0.378415f, -0.042046f),
+    };
+
+    private static readonly Vector2[] TangentUvs =
+    {
+        new(0f, 0f),
+        new(1f, 0f),
+        new(0f, 1f),
+        new(0.25f, 0.25f),
+        new(0.75f, 0.25f),
+        new(0.25f, 0.75f),
+    };
+
+    private static byte[] TangentModelBytes()
+    {
+        return SyntheticBh3LegendsBuilder.Model(
+            SyntheticBh3LegendsBuilder.MeshChunk(
+                SyntheticBh3LegendsBuilder.PositionsChunk(TangentPositions),
+                SyntheticBh3LegendsBuilder.NormalsChunk(TangentNormals),
+                SyntheticBh3LegendsBuilder.UvChunk(TangentUvs),
+                SyntheticBh3LegendsBuilder.IndexChunk(0, 1, 2, 3, 4, 5),
+                SyntheticBh3LegendsBuilder.SkinReferenceChunk(0, 1, 2, 3, 4, 5),
+                SyntheticBh3LegendsBuilder.SkinWeightChunk(1f, 1f, 1f, 1f, 1f, 1f)),
+            SyntheticBh3LegendsBuilder.BoneNode(SyntheticBh3LegendsBuilder.BoneRecord(
+                "origin",
+                0,
+                6,
+                IdentityRotation,
+                Vector3.Zero,
+                1f,
+                0)));
     }
 
     private static RiseOfLegendsUnitBinding Binding(float scale, IReadOnlyList<RiseOfLegendsUnitTexture> textures)

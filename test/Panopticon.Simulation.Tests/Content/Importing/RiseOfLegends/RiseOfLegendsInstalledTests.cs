@@ -23,7 +23,9 @@ namespace Panopticon.Tests.Content.Importing.RiseOfLegends;
 /// LoadFromInstall plus WarBuilderBigFileSystem with pinned measured counts
 /// and no GPU work; the corpus census classifies every archived and loose .bh3
 /// through the reader and every .tga by header signature, printing the counts
-/// for the record. Nothing is materialized and no game data is copied.
+/// for the record. Chirality and outward-facing checks pin the imported
+/// bind-pose behavior across the Y-reflection coordinate boundary. Nothing is
+/// materialized and no game data is copied.
 /// </summary>
 [Trait("Category", "Interactive")]
 [Collection("Rise of Legends install")]
@@ -157,7 +159,204 @@ public sealed class RiseOfLegendsInstalledTests
         return fileName.Replace("diffuse", "team", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static AxisAlignedBoundingBox BindPoseBounds(ImportedSkeleton skeleton, ImportedMesh mesh)
+    /// <summary>
+    /// Chirality of the imported bind pose: the units face +X (by the toe
+    /// bones, flattened), and the hand and foot bones named "R" sit on the
+    /// engine -Y side of their "L" partners, so units are anatomically
+    /// correct after the Y-reflection boundary instead of mirrored.
+    /// </summary>
+    [WarBuilderRiseOfLegendsFact]
+    public void ProofUnits_FacePositiveX_WithTheRightSideOnEngineNegativeY()
+    {
+        using var fileSystem = WarBuilderRiseOfLegendsInstall.CreateBigFileSystem();
+        foreach (var unit in new[] { "ASSASSIN", "JAGUARKNIGHT" })
+        {
+            var model = ImportProofUnit(unit, fileSystem);
+            var skeleton = model.Skeleton;
+            var worlds = BindPoseWorlds(skeleton);
+
+            var forward = BoneWorld(skeleton, worlds, "Bip01 L Toe0") - BoneWorld(skeleton, worlds, "Bip01 L Foot")
+                + BoneWorld(skeleton, worlds, "Bip01 R Toe0") - BoneWorld(skeleton, worlds, "Bip01 R Foot");
+            forward.Z = 0f;
+            forward = Vector3.Normalize(forward);
+            Assert.True(forward.X > 0.9f, $"{unit} faces {forward}, not +X.");
+
+            var right = Vector3.Cross(forward, Vector3.UnitZ);
+            foreach (var (rightBone, leftBone) in new[]
+                     {
+                         ("Bip01 R Hand", "Bip01 L Hand"),
+                         ("Bip01 R Foot", "Bip01 L Foot"),
+                     })
+            {
+                var spread = Vector3.Dot(BoneWorld(skeleton, worlds, rightBone) - BoneWorld(skeleton, worlds, leftBone), right);
+                Assert.True(spread > 0f, $"{unit}: {rightBone} is not on the engine -Y side of {leftBone} (dot {spread:0.###}).");
+                _output.WriteLine($"{unit}: {rightBone} minus {leftBone} along right: {spread:0.###}.");
+            }
+
+            var rightHand = BoneWorld(skeleton, worlds, "Bip01 R Hand");
+            var leftHand = BoneWorld(skeleton, worlds, "Bip01 L Hand");
+            _output.WriteLine(
+                $"{unit}: forward ({forward.X:0.###}, {forward.Y:0.###}, {forward.Z:0.###}), " +
+                $"R Hand world ({rightHand.X:0.###}, {rightHand.Y:0.###}, {rightHand.Z:0.###}), " +
+                $"L Hand world ({leftHand.X:0.###}, {leftHand.Y:0.###}, {leftHand.Z:0.###}).");
+        }
+    }
+
+    // Measured by this suite on the installed game: archived .bh3 files the
+    // importer loads whose skeleton carries both hand bones (names starting
+    // "bip" and ending "rhand"/"lhand" after removing spaces). The raw data
+    // has 277 such rigs; the importer measures 275 because exactly
+    // kahanwalker_lod_0 and kahan_peasant_lod_0 fail import on non-finite
+    // positions (verified independently). Every measured rig keeps the R hand
+    // below the L hand in engine Y.
+    private const int ExpectedRigsWithBothHands = 275;
+
+    /// <summary>
+    /// Corpus-wide chirality in the imported bind pose: every loaded rig with
+    /// both hand bones keeps the R hand below the L hand in engine Y.
+    /// </summary>
+    [WarBuilderRiseOfLegendsFact]
+    public void Corpus_RigsWithBothHands_KeepTheRightHandBelowTheLeftInEngineY()
+    {
+        using var fileSystem = WarBuilderRiseOfLegendsInstall.CreateBigFileSystem();
+        var rigs = 0;
+        var violations = new List<string>();
+        foreach (var entry in fileSystem.GetFilesInDirectory(string.Empty, "*.bh3", SearchOption.AllDirectories)
+            .OrderBy(file => file.FilePath, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(file => file.FilePath, StringComparer.Ordinal))
+        {
+            ImportedModel? model;
+            try
+            {
+                model = new RiseOfLegendsModelImporter().ImportModel(entry.FilePath, new AssetImportContext(fileSystem, null));
+            }
+            catch (Exception exception) when (
+                exception is BigHugeGamesChunkException or InvalidDataException)
+            {
+                // Unsupported or malformed meshes are not loaded by the importer.
+                continue;
+            }
+
+            if (model is null)
+            {
+                continue;
+            }
+
+            int? rightHandIndex = null;
+            int? leftHandIndex = null;
+            for (var b = 0; b < model.Skeleton.Bones.Count; b++)
+            {
+                var key = model.Skeleton.Bones[b].Name.Replace(" ", string.Empty).ToLowerInvariant();
+                if (!key.StartsWith("bip", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (key.EndsWith("rhand", StringComparison.Ordinal))
+                {
+                    rightHandIndex = b;
+                }
+
+                if (key.EndsWith("lhand", StringComparison.Ordinal))
+                {
+                    leftHandIndex = b;
+                }
+            }
+
+            if (rightHandIndex is null || leftHandIndex is null)
+            {
+                continue;
+            }
+
+            rigs++;
+            var worlds = BindPoseWorlds(model.Skeleton);
+            var rightY = worlds[rightHandIndex.Value].Translation.Y;
+            var leftY = worlds[leftHandIndex.Value].Translation.Y;
+            if (rightY >= leftY)
+            {
+                violations.Add($"{entry.FilePath}: R Hand y {rightY:0.###} >= L Hand y {leftY:0.###}");
+            }
+        }
+
+        _output.WriteLine($"rigs with both hand bones: {rigs} (pinned {ExpectedRigsWithBothHands}); violations {violations.Count}.");
+        foreach (var violation in violations)
+        {
+            _output.WriteLine("  " + violation);
+        }
+
+        Assert.Equal(ExpectedRigsWithBothHands, rigs);
+        Assert.Empty(violations);
+    }
+
+    /// <summary>
+    /// Outward-facing check in bind-pose world space: the geometric normal of
+    /// each triangle (cross in imported index order) must agree with the
+    /// summed vertex normals of its vertices. The corpus stores coherent
+    /// normals (source data measured 0.983 Assassin LOD0, 0.987 Jaguar), and
+    /// the Y reflection with flipped winding preserves that agreement.
+    /// </summary>
+    [WarBuilderRiseOfLegendsFact]
+    public void ProofUnit_TrianglesAgreeWithVertexNormals_InBindPoseWorldSpace()
+    {
+        using var fileSystem = WarBuilderRiseOfLegendsInstall.CreateBigFileSystem();
+        foreach (var unit in new[] { "ASSASSIN", "JAGUARKNIGHT" })
+        {
+            var model = ImportProofUnit(unit, fileSystem);
+            var mesh = Assert.IsType<ImportedMesh>(model.SubObjects[0].RenderObject);
+            var worlds = BindPoseWorlds(model.Skeleton);
+
+            var outward = 0;
+            var triangles = 0;
+            for (var index = 0; index + 2 < mesh.Indices.Count; index += 3)
+            {
+                var i0 = mesh.Indices[index];
+                var i1 = mesh.Indices[index + 1];
+                var i2 = mesh.Indices[index + 2];
+                var p0 = Vector3.Transform(mesh.Vertices[i0].Position, worlds[(int)mesh.Vertices[i0].BoneIndex0]);
+                var p1 = Vector3.Transform(mesh.Vertices[i1].Position, worlds[(int)mesh.Vertices[i1].BoneIndex0]);
+                var p2 = Vector3.Transform(mesh.Vertices[i2].Position, worlds[(int)mesh.Vertices[i2].BoneIndex0]);
+                var geometric = Vector3.Cross(p1 - p0, p2 - p0);
+                var length = geometric.Length();
+                if (length < 1e-9f)
+                {
+                    continue;
+                }
+
+                triangles++;
+                var summed = Vector3.TransformNormal(mesh.Vertices[i0].Normal, worlds[(int)mesh.Vertices[i0].BoneIndex0])
+                    + Vector3.TransformNormal(mesh.Vertices[i1].Normal, worlds[(int)mesh.Vertices[i1].BoneIndex0])
+                    + Vector3.TransformNormal(mesh.Vertices[i2].Normal, worlds[(int)mesh.Vertices[i2].BoneIndex0]);
+                var summedLength = summed.Length();
+                if (summedLength < 1e-9f)
+                {
+                    continue;
+                }
+
+                if (Vector3.Dot(geometric / length, summed / summedLength) > 0f)
+                {
+                    outward++;
+                }
+            }
+
+            var fraction = triangles == 0 ? 0f : (float)outward / triangles;
+            Assert.True(fraction >= 0.95f, $"{unit} outward fraction {outward}/{triangles} = {fraction:0.###} is below 0.95.");
+            _output.WriteLine($"{unit}: outward triangles {outward} of {triangles} = {fraction:0.###}.");
+        }
+    }
+
+    private static ImportedModel ImportProofUnit(string unit, WarBuilderBigFileSystem fileSystem)
+    {
+        var catalog = RiseOfLegendsUnitCatalog.LoadFromInstall(WarBuilderRiseOfLegendsInstall.GetRoot());
+        var resolveResult = catalog.ResolveUnit(unit);
+        Assert.Null(resolveResult.Diagnostics.Entries.FirstOrDefault());
+        var model = new RiseOfLegendsModelImporter().ImportUnit(
+            resolveResult.Binding!,
+            new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+        return model!;
+    }
+
+    private static Matrix4x4[] BindPoseWorlds(ImportedSkeleton skeleton)
     {
         var worlds = new Matrix4x4[skeleton.Bones.Count];
         for (var b = 0; b < skeleton.Bones.Count; b++)
@@ -168,6 +367,25 @@ public sealed class RiseOfLegendsInstalledTests
                 : bone.BindLocalMatrix * worlds[bone.ParentIndex];
         }
 
+        return worlds;
+    }
+
+    private static Vector3 BoneWorld(ImportedSkeleton skeleton, Matrix4x4[] worlds, string name)
+    {
+        for (var b = 0; b < skeleton.Bones.Count; b++)
+        {
+            if (skeleton.Bones[b].Name == name)
+            {
+                return worlds[b].Translation;
+            }
+        }
+
+        throw new InvalidOperationException($"Bone '{name}' not found in '{skeleton.Name}'.");
+    }
+
+    private static AxisAlignedBoundingBox BindPoseBounds(ImportedSkeleton skeleton, ImportedMesh mesh)
+    {
+        var worlds = BindPoseWorlds(skeleton);
         var points = new Vector3[mesh.Vertices.Count];
         for (var i = 0; i < mesh.Vertices.Count; i++)
         {

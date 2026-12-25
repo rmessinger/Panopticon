@@ -181,7 +181,20 @@ is the per-skin-entry render vertex reference and chunk 50 the weight (weights s
 influences per render vertex); unskinned meshes have P = U. A bone record (id 7, or the variant
 111, which adds a sized block) carries vertex start and count over skin entries, a name, a
 quaternion xyzw (the bind rotation applies its inverse), a translation, a scale, and u32 flags;
-flags bit 0x200 adds 8 bytes. UVs import as (u, 1 - v); winding is kept.
+flags bit 0x200 adds 8 bytes. UVs import as (u, 1 - v). Positions, normals, and bone translations
+cross the source-to-engine boundary as (x, y, z) to (x, -y, z), bind rotations as (x, y, z, w) to
+(-x, y, -z, w) after the inverse, and every triangle swaps its second and third index, because
+reflection flips winding; UVs and scales are untouched.
+
+Stored BH3 data is Z-up with units facing +X and joints named "R" at +Y; read as right-handed, as
+the engine does, that is the anatomical left: measured on the raw source data, the Assassin
+right-hand pivot sits at y = +55.2 and the Jaguar Knight's at +45.8, 277 of 277 archived rigs with
+both hand bones hold R at greater Y than L in the raw data (275 of them import; kahanwalker_lod_0
+and kahan_peasant_lod_0 fail on non-finite positions), and units face +X (toes; walk clips of the
+Assassin and Jaguar Knight). The Generals Ranger has its right hand and rifle at -Y, and the
+Ranger, used as the engine reference, is imported without reflection, so a pass-through import
+rendered every Legends model mirrored. The reflection establishes anatomical correctness in this
+engine; parity with the original game's renderer is unverified. Heights and scale are unchanged.
 
 Team colour is baked into base colour at import with the game's compiled `unitdot3teamcolor` pixel
 shader: out = lerp(diffuse, teamColorMap.r x teamColor, teamColorMap.a).
@@ -244,7 +257,10 @@ Limitations:
   within 0.06 source units (section 4.2). C11c still verifies blending under animation.
 - The `.bha` key time unit (first key at 0.0667 s suggests 15 fps) and key encoding need
   confirmation.
-- Coordinates are 3ds Max Z-up with a per-unit XML `scale`.
+- Coordinates are 3ds Max Z-up with a per-unit XML `scale`. Source rigs are mirrored relative to
+  the engine (joints named R at +Y); the model importer reflects Y once at the source-to-engine
+  boundary (section 4.2), and the animation and attachment importers must reuse the same
+  boundary for keys.
 
 ## 8. Architecture diagrams
 

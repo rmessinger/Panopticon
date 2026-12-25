@@ -21,8 +21,12 @@ namespace Panopticon.Content.Importing.RiseOfLegends;
 /// entry (highest weight, ties to the lowest entry index) with weight 1, the
 /// C11b rigid bind pose; influence blending is C11c. Normals are normalized,
 /// with a (0, 0, 1) fallback for degenerate ones under one summary diagnostic.
-/// Stored UVs import once as (u, 1 - v) and triangle winding keeps the stored
-/// order, which agrees with the stored normals. Bind rotations are the inverse
+/// Stored UVs import once as (u, 1 - v). Positions, normals, bone
+/// translations, and bind rotations cross the
+/// <see cref="RiseOfLegendsCoordinates"/> Y-reflection boundary, and triangle
+/// winding flips with it (second and third index swapped), because stored BH3
+/// data carries joints named "R" at +Y, the anatomical left, while the engine
+/// expects the right side at -Y. Bind rotations are the inverse
 /// of the stored quaternions: verified on the corpus, where multi-influence
 /// skin positions coincide to under 0.06 source units only under the inverse.
 /// Inverse bind matrices stay identity as in RoN and W3D. Per-bone scales pass
@@ -269,7 +273,9 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     /// Bones in preorder (parents before children). Duplicate names stay
     /// labels only: the preorder index binds everything, and repeated display
     /// names get an index suffix. Bind rotations are the inverse of the stored
-    /// quaternion, the only convention the corpus skin positions agree with.
+    /// quaternion, the only convention the corpus skin positions agree with,
+    /// and translations and rotations then cross the
+    /// <see cref="RiseOfLegendsCoordinates"/> Y-reflection boundary.
     /// Per-bone scales pass through; the root bone additionally carries the
     /// combined XML times calibration factor on both its bind scale and its
     /// bind translation, so the S*R*T composition scales vertices and child
@@ -282,8 +288,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         var usedNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var bone in file.Bones)
         {
-            var rotation = Quaternion.Inverse(bone.LocalRotation);
-            var translation = bone.LocalTranslation;
+            var rotation = RiseOfLegendsCoordinates.TransformRotation(Quaternion.Inverse(bone.LocalRotation));
+            var translation = RiseOfLegendsCoordinates.TransformPosition(bone.LocalTranslation);
             var scale = bone.Scale;
             if (bone.ParentIndex < 0)
             {
@@ -317,10 +323,13 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     /// One engine vertex per render vertex, from the dominant skin entry
     /// (highest weight, ties to the lowest entry index). The owning bone is
     /// the one whose vertex range contains that entry, with rigid weight 1.
-    /// Stored positions pass through; normals are normalized with a
-    /// (0, 0, 1) fallback counted once per mesh. Indices keep the stored
-    /// order, which agrees with the stored normals, and stored UVs import once
-    /// as (u, 1 - v).
+    /// Positions and normalized normals cross the
+    /// <see cref="RiseOfLegendsCoordinates"/> Y-reflection boundary; the
+    /// (0, 0, 1) fallback is unaffected by it. Bounds follow from the
+    /// converted positions. Triangle winding flips with the reflection: the
+    /// second and third index of every triangle swap, which keeps the
+    /// geometric normal agreeing with the stored normals, and stored UVs
+    /// import once as (u, 1 - v).
     /// </summary>
     private ImportedMesh BuildMesh(
         string modelPath,
@@ -364,7 +373,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         for (var renderVertex = 0; renderVertex < renderVertices; renderVertex++)
         {
             var entry = dominant[renderVertex];
-            var position = positions[entry];
+            var position = RiseOfLegendsCoordinates.TransformPosition(positions[entry]);
             var normal = normals[entry];
             if (!IsUsableNormal(normal))
             {
@@ -373,7 +382,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
             }
             else
             {
-                normal = Vector3.Normalize(normal);
+                normal = RiseOfLegendsCoordinates.TransformPosition(Vector3.Normalize(normal));
             }
 
             vertices[renderVertex] = new ImportedVertex(
@@ -395,6 +404,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         }
 
         var indices = source.Indices.ToArray();
+        RiseOfLegendsCoordinates.TransformIndices(indices);
         var box = AxisAlignedBoundingBox.CreateFromPoints(xyz);
         var center = (box.Min + box.Max) / 2.0f;
         var sphere = new BoundingSphere(center, Vector3.Distance(center, box.Max));
