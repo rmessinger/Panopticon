@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -364,16 +365,20 @@ public sealed class RiseOfLegendsModelImporterTests
             && MathF.Abs(value.Length() - 1f) < 1e-4f;
     }
 
-    [Fact]
-    public void TruncatedCompressedDiffuse_FailsAsTextureMalformed_AndImportsWithoutTheMap()
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(16384u)]
+    public void TruncatedCompressedDiffuse_FailsAsTextureMalformed_AndImportsWithoutTheMap(uint headerDepth)
     {
-        // A DXT5 header declaring a 512x512 surface with no block bytes: the
-        // decode must end in the classified malformed outcome (an
-        // InvalidDataException, never a bare index or end-of-stream error).
+        // A DXT5 header declaring a 512x512 surface whose mip data is missing two ways: depth 0
+        // leaves the block bytes absent, which DdsFile's own length check already rejects as
+        // InvalidDataException; depth 16384 wraps NumBytes * depth to zero in unchecked uint, so
+        // the length check passes and the empty mip reaches the block decoder, whose
+        // IndexOutOfRangeException escapes unless DecodeCompressed classifies it.
         var payload = SyntheticRiseOfLegendsDds.DxtFiveMagic(512, 512);
-        using (var stream = new MemoryStream(payload))
+        if (headerDepth != 0u)
         {
-            Assert.ThrowsAny<InvalidDataException>(() => RiseOfLegendsTextures.Decode(stream));
+            BinaryPrimitives.WriteUInt32LittleEndian(payload.AsSpan(24), headerDepth);
         }
 
         var fileSystem = new MemoryFileSystem();
@@ -394,6 +399,11 @@ public sealed class RiseOfLegendsModelImporterTests
 
         var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
         Assert.Null(Assert.Single(mesh.Materials).PbrMetallicRoughness!.BaseColorTexture);
+
+        using (var stream = new MemoryStream(payload))
+        {
+            Assert.ThrowsAny<InvalidDataException>(() => RiseOfLegendsTextures.Decode(stream));
+        }
     }
 
     [Fact]
