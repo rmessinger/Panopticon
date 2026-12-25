@@ -588,6 +588,12 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.RiseOfLegendsBh3Proof)
+        {
+            Environment.ExitCode = RiseOfLegendsBh3ProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
         var plan = ScenarioBuilder.BuildReplayRun(installation, config, reporter);
         if (plan == null)
         {

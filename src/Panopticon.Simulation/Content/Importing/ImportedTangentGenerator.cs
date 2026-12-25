@@ -12,14 +12,16 @@ namespace Panopticon.Content.Importing;
 /// Lengyel triangle contributions in stable index order, keeps provided source tangents
 /// (orthonormalized), and derives a handed binormal so mirrored UVs keep their handedness.
 /// Returns a new immutable mesh; caller-owned data is never mutated. Failures throw contextual
-/// <see cref="NotSupportedException"/> rather than disabling normal mapping.
+/// <see cref="NotSupportedException"/> rather than disabling normal mapping. With
+/// <c>tolerateDegenerateUv</c>, zero-UV-area triangles are skipped and vertices with no usable
+/// gradient get a deterministic fallback tangent, so every vertex carries a complete basis.
 /// </summary>
 internal static class ImportedTangentGenerator
 {
     private const float DeterminantEpsilon = 1e-12f;
     private const float ZeroLengthEpsilon = 1e-12f;
 
-    public static ImportedMesh GenerateTangents(ImportedMesh mesh)
+    public static ImportedMesh GenerateTangents(ImportedMesh mesh, bool tolerateDegenerateUv = false)
     {
         ArgumentNullException.ThrowIfNull(mesh);
 
@@ -84,7 +86,8 @@ internal static class ImportedTangentGenerator
                     bitangentSums,
                     contributed,
                     partIndex,
-                    (int)i);
+                    (int)i,
+                    tolerateDegenerateUv);
             }
         }
 
@@ -93,7 +96,7 @@ internal static class ImportedTangentGenerator
         for (var v = 0; v < vertexCount; v++)
         {
             var vertex = mesh.Vertices[v];
-            if (!contributed[v])
+            if (!contributed[v] && !tolerateDegenerateUv)
             {
                 vertices[v] = vertex;
                 continue;
@@ -112,11 +115,18 @@ internal static class ImportedTangentGenerator
             {
                 if (tangentSums[v].LengthSquared() < ZeroLengthEpsilon)
                 {
-                    throw new NotSupportedException(
-                        $"Vertex {v} accumulated a zero-length tangent; UV gradients cancel out or inputs are degenerate.");
-                }
+                    if (!tolerateDegenerateUv)
+                    {
+                        throw new NotSupportedException(
+                            $"Vertex {v} accumulated a zero-length tangent; UV gradients cancel out or inputs are degenerate.");
+                    }
 
-                rawTangent = tangentSums[v];
+                    rawTangent = FallbackTangent(normal);
+                }
+                else
+                {
+                    rawTangent = tangentSums[v];
+                }
             }
 
             // Gram-Schmidt orthonormalization against the source normal.
@@ -144,7 +154,7 @@ internal static class ImportedTangentGenerator
             generatedAny = true;
         }
 
-        if (!generatedAny)
+        if (!generatedAny && !tolerateDegenerateUv)
         {
             throw new NotSupportedException(
                 "No normal-mapped triangle references any vertex; there is nothing to generate tangents from.");
@@ -163,6 +173,17 @@ internal static class ImportedTangentGenerator
             mesh.MeshParts);
     }
 
+    /// <summary>
+    /// Deterministic unit tangent orthogonal to the normal, for vertices whose UV gradients are
+    /// absent or cancel under <c>tolerateDegenerateUv</c>: the world axis least aligned with the
+    /// normal keeps the cross product well conditioned.
+    /// </summary>
+    private static Vector3 FallbackTangent(Vector3 normal)
+    {
+        var axis = MathF.Abs(normal.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
+        return Vector3.Normalize(Vector3.Cross(normal, axis));
+    }
+
     private static void AccumulateTriangle(
         ImportedMesh mesh,
         ushort i0,
@@ -173,7 +194,8 @@ internal static class ImportedTangentGenerator
         Vector3[] bitangentSums,
         bool[] contributed,
         int partIndex,
-        int indexOffset)
+        int indexOffset,
+        bool tolerateDegenerateUv)
     {
         var p0 = mesh.Vertices[i0].Position;
         var p1 = mesh.Vertices[i1].Position;
@@ -197,8 +219,15 @@ internal static class ImportedTangentGenerator
         var determinant = duv1.X * duv2.Y - duv1.Y * duv2.X;
         if (MathF.Abs(determinant) < DeterminantEpsilon)
         {
-            throw new NotSupportedException(
-                $"Mesh part {partIndex} triangle at index offset {indexOffset} has a degenerate UV mapping (zero area in UV space).");
+            if (!tolerateDegenerateUv)
+            {
+                throw new NotSupportedException(
+                    $"Mesh part {partIndex} triangle at index offset {indexOffset} has a degenerate UV mapping (zero area in UV space).");
+            }
+
+            // Zero UV area carries no gradient information; the triangle is skipped and affected
+            // vertices fall back to a deterministic tangent below.
+            return;
         }
 
         var f = 1.0f / determinant;

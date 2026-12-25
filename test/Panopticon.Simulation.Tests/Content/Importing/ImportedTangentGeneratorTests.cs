@@ -204,6 +204,30 @@ public sealed class ImportedTangentGeneratorTests
     }
 
     [Fact]
+    public void DegenerateUvTriangle_Tolerated_FillsEveryVertexWithDeterministicBasis()
+    {
+        // All-UVs-equal quad: every triangle is degenerate, so nothing accumulates and every
+        // vertex takes the fallback tangent orthogonal to its (0, 0, 1) normal.
+        var mesh = WithUv0(
+            CreateQuadMesh(),
+            new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f));
+
+        var generated = ImportedTangentGenerator.GenerateTangents(mesh, tolerateDegenerateUv: true);
+
+        for (var i = 0; i < generated.Vertices.Count; i++)
+        {
+            var vertex = generated.Vertices[i];
+            Assert.NotNull(vertex.Tangent);
+            Assert.NotNull(vertex.Binormal);
+            Assert.Equal(Vector3.UnitY, vertex.Tangent!.Value);
+            Assert.Equal(-Vector3.UnitX, vertex.Binormal!.Value);
+        }
+    }
+
+    [Fact]
     public void MeshWithoutNormalMappedParts_Fails()
     {
         var mesh = CreateQuadMesh();

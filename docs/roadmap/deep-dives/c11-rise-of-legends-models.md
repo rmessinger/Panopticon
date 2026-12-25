@@ -29,10 +29,11 @@ C11b supports:
 
 - the chunk container (u32 size including the 8-byte header, u16 id, u16 child count);
 - `.bh3` static meshes: positions (2), normals (3), tangents (8), UVs (4) with their own count, u16
-  indices (5), bone tree (6, 7) with per-bone vertex ranges, bounds and attach points (13-18);
+  indices (5), bone tree (6, 7, 111) with per-bone vertex ranges, bounds and attach points (13-18);
 - rigid per-bone skinning from the bone vertex ranges;
 - DDS textures (stored with a `.tga` extension) and `data/unit_materials.xml` mapped onto C3
-  metallic-roughness: `diffusemap`, `normalmap`, and `teamcolormap`.
+  metallic-roughness: `diffusemap` and `normalmap`; team colour is baked into base colour at import
+  (section 4.2).
 
 C11c supports:
 
@@ -45,8 +46,7 @@ C11c supports:
 
 C11 rejects or defers:
 
-- unknown chunk ids (70, 90, 110-114 are seen but undecoded): skipped with a diagnostic listing the
-  id and file;
+- undecoded chunk ids (70, 90, 110, 113, 114): skipped with a diagnostic listing the id and file;
 - `.pfb` prefabs, SpeedTree `.spt`, `.fx` effect parity, and timed `<EVENT>` entries;
 - extraction from installer repacks (section 2).
 
@@ -171,6 +171,69 @@ Known gaps:
 - No `unitrules.xml` `<UNIT>` carries `<GRAPH>ASSASSIN</GRAPH>`; the ASSASSIN graphics unit has no
   unit rule. `ZEKE` and `JAGUARKNIGHT` exist.
 
+### 4.2 Installed verification (C11b)
+
+The committed importer was run against the same installed game on 2026-12-24 (section 4.1
+environment). Layout: the root holds [1000 exporter info (version 10 or 11), 1 mesh, 6 bone tree,
+optional 70, optional 90, 13 bounds]. Positions, normals, and tangents are float3 per skin entry
+(count P); UVs are per render vertex (count U <= P); u16 indices address render vertices. Chunk 51
+is the per-skin-entry render vertex reference and chunk 50 the weight (weights sum to 1, up to 11
+influences per render vertex); unskinned meshes have P = U. A bone record (id 7, or the variant
+111, which adds a sized block) carries vertex start and count over skin entries, a name, a
+quaternion xyzw (the bind rotation applies its inverse), a translation, a scale, and u32 flags;
+flags bit 0x200 adds 8 bytes. UVs import as (u, 1 - v). Positions, normals, and bone translations
+cross the source-to-engine boundary as (x, y, z) to (x, -y, z), bind rotations as (x, y, z, w) to
+(-x, y, -z, w) after the inverse, and every triangle swaps its second and third index, because
+reflection flips winding; UVs and scales are untouched.
+
+Stored BH3 data is Z-up with units facing +X and joints named "R" at +Y; read as right-handed, as
+the engine does, that is the anatomical left: measured on the raw source data, the Assassin
+right-hand pivot sits at y = +55.2 and the Jaguar Knight's at +45.8, 277 of 277 archived rigs with
+both hand bones hold R at greater Y than L in the raw data (275 of them import; kahanwalker_lod_0
+and kahan_peasant_lod_0 fail on non-finite positions), and units face +X (toes; walk clips of the
+Assassin and Jaguar Knight). The Generals Ranger has its right hand and rifle at -Y, and the
+Ranger, used as the engine reference, is imported without reflection, so a pass-through import
+rendered every Legends model mirrored. The reflection establishes anatomical correctness in this
+engine; parity with the original game's renderer is unverified. Heights and scale are unchanged.
+
+Team colour is baked into base colour at import with the game's compiled `unitdot3teamcolor` pixel
+shader: out = lerp(diffuse, teamColorMap.r x teamColor, teamColorMap.a).
+
+Import census:
+
+| Content | Total | Result |
+|---|---|---|
+| Archived `.bh3` | 783 | 413 imported, 366 imported with diagnostics, 2 unsupported, 2 failed |
+| Loose `art/` `.bh3` | 21 | all imported with diagnostics |
+| `.tga` | 3771 | 324 DXT1, 3073 DXT5, 374 uncompressed 32-bit |
+
+The unsupported meshes are `dirigible_cargo_01` and `dirigible_cargo_02` (two mesh pairs); the
+failures are `kahanwalker_lod_0` and `kahan_peasant_lod_0` with non-finite positions.
+
+Measured proof units; the section 4 vert figures are skin entries:
+
+| Unit | Skin entries | Render vertices | Triangles | Bones | XML scale | Height (engine units) |
+|---|---|---|---|---|---|---|
+| ASSASSIN | 1442 | 1253 | 1393 | 83 | 1.8 | 4.217 |
+| ZEKE | 463 | 457 | 248 | 33 | 1.9 | 8.181 |
+| JAGUARKNIGHT | 1267 | 1019 | 748 | 38 | 2.4 | 6.261 |
+
+The Generals Ranger measures 4.453 engine units tall; the height ratios are 0.95, 1.84, and 1.41.
+
+Limitations:
+
+- `LegendsToEngineScale` 0.012571 is a provisional calibration (Ranger ground-to-head over the
+  Assassin head pivot), not a metre conversion.
+- The Assassin team mask (`assassin_TC_512` alpha) is entirely zero, so it renders no team colour.
+- The 1024 textures are absent and base 512 assets are used; no unit rule references the ASSASSIN
+  graphics unit (section 4.1).
+- XML comes from the text copies in `multiplayer_data.big`, not the effective patched set
+  (OP #1282).
+- The bind pose is rigid under the dominant influence only.
+- The team map's specular channels and the normal-map green convention are not verified or mapped.
+- PBR renders markedly darker than the fixed-function Ranger; a diagnostic showed the normal map is
+  not the cause and the renderer lighting is unchanged.
+
 ## 5. References
 
 - github.com/ptasev/Rise-of-Nations: C# BH3/BHA reader for Rise of Nations (chunks 0-7, `float4`
@@ -190,11 +253,14 @@ Known gaps:
 
 ## 7. Risks
 
-- Chunk 51 and 50 semantics are inferred as a two-influence blend; C11c verifies against rigid
-  output before enabling it.
+- Chunk 51 and 50 semantics are confirmed for the bind pose: multi-influence positions coincide
+  within 0.06 source units (section 4.2). C11c still verifies blending under animation.
 - The `.bha` key time unit (first key at 0.0667 s suggests 15 fps) and key encoding need
   confirmation.
-- Coordinates are 3ds Max Z-up with a per-unit XML `scale`.
+- Coordinates are 3ds Max Z-up with a per-unit XML `scale`. Source rigs are mirrored relative to
+  the engine (joints named R at +Y); the model importer reflects Y once at the source-to-engine
+  boundary (section 4.2), and the animation and attachment importers must reuse the same
+  boundary for keys.
 
 ## 8. Architecture diagrams
 
