@@ -61,6 +61,10 @@ internal static class ExternalFormatFactory
         {
             importer = new RonAnimationImporter(options.Diagnostics);
         }
+        else if (formatId == RiseOfLegendsAnimationImporter.FormatId)
+        {
+            importer = new RiseOfLegendsAnimationImporter(options.Diagnostics);
+        }
         else
         {
             importer = null;

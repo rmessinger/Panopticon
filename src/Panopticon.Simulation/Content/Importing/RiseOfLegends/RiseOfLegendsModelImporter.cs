@@ -16,13 +16,17 @@ namespace Panopticon.Content.Importing.RiseOfLegends;
 /// <summary>
 /// Rise of Legends BH3 model importer (format <see cref="FormatId"/>). One BH3
 /// file maps to one skinned mesh over the file's bone hierarchy. The reader's
-/// skin entries are collapsed to one rigid engine vertex per render vertex:
-/// each render vertex takes position, normal, and bone from its dominant skin
-/// entry (highest weight, ties to the lowest entry index) with weight 1, the
-/// C11b rigid bind pose; influence blending is C11c. Normals are normalized,
-/// with a (0, 0, 1) fallback for degenerate ones under one summary diagnostic.
-/// Stored UVs import once as (u, 1 - v). Positions, normals, bone
-/// translations, and bind rotations cross the
+/// skin entries blend into one engine vertex per render vertex: position and
+/// normal come from the dominant skin entry (highest weight, ties to the
+/// lowest entry index) so calibrated bind geometry does not move, while the
+/// four skinning slots carry the normalized blend of all that render vertex's
+/// stored weights aggregated onto their owning bones. More than four distinct
+/// nonzero influences import the whole model static only through the rigid
+/// dominant-entry path, under the skin_influence_static_only diagnostic, and
+/// no clip can animate it. Normals are
+/// normalized, with a (0, 0, 1) fallback for degenerate ones under one
+/// summary diagnostic. Stored UVs import once as (u, 1 - v). Positions,
+/// normals, bone translations, and bind rotations cross the
 /// <see cref="RiseOfLegendsCoordinates"/> Y-reflection boundary, and triangle
 /// winding flips with it (second and third index swapped), because stored BH3
 /// data carries joints named "R" at +Y, the anatomical left, while the engine
@@ -76,6 +80,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
 
     public const string AssetMissingReason = "asset_missing";
     public const string TextureMissingReason = RiseOfLegendsTextures.TextureMissingReason;
+    public const string AttachmentModelMissingReason = "attachment_model_missing";
+    public const string AttachmentTextureMissingReason = "attachment_texture_missing";
     public const string TextureUnsupportedReason = RiseOfLegendsTextures.TextureUnsupportedReason;
     public const string TextureMalformedReason = RiseOfLegendsTextures.TextureMalformedReason;
     public const string TeamColorMaskEmptyReason = RiseOfLegendsTextures.TeamColorMaskEmptyReason;
@@ -83,8 +89,22 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     public const string NormalDegenerateReason = "normal_degenerate";
     public const string BoneRotationInvalidReason = "bone_rotation_invalid";
     public const string UnitScaleInvalidReason = "unit_scale_invalid";
+    public const string SkinInfluenceLimitReason = "skin_influence_limit";
+
+    /// <summary>
+    /// Diagnostic reason recorded when a model blends more than
+    /// <see cref="RiseOfLegendsSkinInfluences.MaximumBoneInfluences"/> bones on some render vertex: the model
+    /// imports as a static bind pose only (dominant influence, one rigid bone), and no clip can
+    /// animate it.
+    /// </summary>
+    public const string SkinInfluencesStaticOnlyReason = "skin_influence_static_only";
+    public const string SkinWeightSumInvalidReason = "skin_weight_sum_invalid";
 
     private const string EmbeddedImageMimeType = "image/png";
+
+    /// <summary>Skinning slots per vertex; the runtime constraint the import refuses to exceed.</summary>
+    /// <summary>Maximum distinct positive-weight bones that blend into one animated vertex; see <see cref="RiseOfLegendsSkinInfluences.MaximumBoneInfluences"/>.</summary>
+    private const int MaximumBoneInfluences = RiseOfLegendsSkinInfluences.MaximumBoneInfluences;
 
     private readonly ExternalImportDiagnostics? _diagnostics;
     private readonly Vector3 _teamColor;
@@ -121,7 +141,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
             return null;
         }
 
-        return ImportCore(modelPath, unitKey: null, DefaultUnitScale, textures: null, context);
+        return ImportCore(modelPath, unitKey: null, DefaultUnitScale * LegendsToEngineScale, textures: null, context);
     }
 
     /// <summary>
@@ -137,7 +157,32 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
 
         ArgumentNullException.ThrowIfNull(context);
 
-        return ImportCore(binding.ModelPath, binding.UnitKey, binding.Scale, binding.Textures, context);
+        return ImportCore(binding.ModelPath, binding.UnitKey, binding.Scale * LegendsToEngineScale, binding.Textures, context);
+    }
+
+    /// <summary>
+    /// Imports one resolved AMMO attachment at bind scale 1: no
+    /// <see cref="LegendsToEngineScale"/> calibration and no unit XML scale,
+    /// because the attachment composes under a unit bone whose absolute
+    /// transform already carries unitScale times the calibration exactly
+    /// once. A missing model adds <see cref="AttachmentModelMissingReason"/>
+    /// and returns null; a missing texture adds
+    /// <see cref="AttachmentTextureMissingReason"/> and drops only that map.
+    /// </summary>
+    public ImportedModel? ImportAttachment(RiseOfLegendsAmmoBinding attachment, AssetImportContext context)
+    {
+        ArgumentNullException.ThrowIfNull(attachment);
+
+        ArgumentNullException.ThrowIfNull(context);
+
+        return ImportCore(
+            attachment.ModelPath,
+            attachment.Name,
+            bindScale: 1f,
+            attachment.Textures,
+            context,
+            assetMissingReason: AttachmentModelMissingReason,
+            textureMissingReason: AttachmentTextureMissingReason);
     }
 
     /// <summary>
@@ -156,25 +201,23 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     private ImportedModel? ImportCore(
         string modelPath,
         string? unitKey,
-        float unitScale,
+        float bindScale,
         IReadOnlyList<RiseOfLegendsUnitTexture>? textures,
-        AssetImportContext context)
+        AssetImportContext context,
+        string assetMissingReason = AssetMissingReason,
+        string textureMissingReason = TextureMissingReason)
     {
-        if (!float.IsFinite(unitScale) || unitScale <= 0.0f)
+        if (!float.IsFinite(bindScale) || bindScale <= 0.0f)
         {
             Add(ExternalImportStatus.Failed, UnitScaleInvalidReason, modelPath, unitKey);
             throw new InvalidDataException(
-                $"Rise of Legends unit scale {unitScale} for '{unitKey ?? modelPath}' is not a finite positive number ({UnitScaleInvalidReason}).");
+                $"Rise of Legends unit scale {bindScale} for '{unitKey ?? modelPath}' is not a finite positive number ({UnitScaleInvalidReason}).");
         }
-
-        // One combined factor at the importer entry: the relative XML scale times the empirical
-        // Legends calibration. Every scaled quantity below uses this product exactly once.
-        var bindScale = unitScale * LegendsToEngineScale;
 
         var entry = context.FileSystem.GetFile(modelPath);
         if (entry is null)
         {
-            Add(ExternalImportStatus.Failed, AssetMissingReason, modelPath, unitKey);
+            Add(ExternalImportStatus.Failed, assetMissingReason, modelPath, unitKey);
             return null;
         }
 
@@ -190,11 +233,11 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
                 $"chunk {skipped.ChunkPath} id {skipped.ChunkId} size {skipped.ChunkSize}");
         }
 
-        var baseColorBinding = BuildBaseColorBinding(textures, context, unitKey);
-        var normalBinding = BuildNormalBinding(textures, context, unitKey);
+        var baseColorBinding = BuildBaseColorBinding(textures, context, unitKey, textureMissingReason);
+        var normalBinding = BuildNormalBinding(textures, context, unitKey, textureMissingReason);
         var skeletonName = unitKey ?? Path.GetFileNameWithoutExtension(modelPath);
         var skeleton = new ImportedSkeleton(skeletonName, BuildBones(file, bindScale));
-        var mesh = BuildMesh(modelPath, file, baseColorBinding, normalBinding, unitKey);
+        var mesh = BuildMesh(modelPath, file, baseColorBinding, normalBinding, unitKey, out var animationUnsupportedReason);
         if (normalBinding is not null)
         {
             // Pre-generate the tangent frame with the degenerate-UV tolerance the corpus needs,
@@ -213,7 +256,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
             skeleton,
             [subObject],
             ImportedSkeletonOrigin.Embedded,
-            context.EnabledFeatureGates);
+            context.EnabledFeatureGates,
+            animationUnsupportedReason);
     }
 
     private Bh3LegendsFile ReadBh3(FileSystemEntry entry, string modelPath, string? unitKey)
@@ -320,10 +364,19 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     }
 
     /// <summary>
-    /// One engine vertex per render vertex, from the dominant skin entry
-    /// (highest weight, ties to the lowest entry index). The owning bone is
-    /// the one whose vertex range contains that entry, with rigid weight 1.
-    /// Positions and normalized normals cross the
+    /// One engine vertex per render vertex. Position and normal come from the
+    /// dominant skin entry (highest weight, ties to the lowest entry index),
+    /// so calibrated bind geometry does not move. The skinning slots come from
+    /// chunks 51/50: each entry's stored weight accumulates onto the bone
+    /// whose range contains the entry, zero weights consume no slot, duplicate
+    /// influences of one bone sum into a single slot, and the retained weights
+    /// normalize to sum 1. Above four distinct retained influences the whole
+    /// model imports static only through the group 2 bind path: every vertex
+    /// is rigid on its dominant entry with weight 1 and no other slots, no
+    /// four-slot truncation and no partial blending anywhere, under the
+    /// <see cref="SkinInfluencesStaticOnlyReason"/> diagnostic; such a model
+    /// carries <see cref="ImportedModel.AnimationUnsupportedReason"/> and can
+    /// never be animated. Positions and normalized normals cross the
     /// <see cref="RiseOfLegendsCoordinates"/> Y-reflection boundary; the
     /// (0, 0, 1) fallback is unaffected by it. Bounds follow from the
     /// converted positions. Triangle winding flips with the reflection: the
@@ -336,25 +389,11 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         Bh3LegendsFile file,
         ImportedTextureBinding? baseColorBinding,
         ImportedTextureBinding? normalBinding,
-        string? unitKey)
+        string? unitKey,
+        out string? animationUnsupportedReason)
     {
         var source = file.Mesh;
         var renderVertices = source.RenderVertexCount;
-
-        var references = source.SkinVertexReferences.Span;
-        var weights = source.SkinWeights.Span;
-        var dominant = new int[renderVertices];
-        var dominantWeight = new float[renderVertices];
-        for (var entry = 0; entry < source.SkinEntryCount; entry++)
-        {
-            var renderVertex = (int)references[entry];
-            // The strict comparison keeps the lowest entry index on weight ties.
-            if (weights[entry] > dominantWeight[renderVertex])
-            {
-                dominantWeight[renderVertex] = weights[entry];
-                dominant[renderVertex] = entry;
-            }
-        }
 
         var boneOfEntry = new int[source.SkinEntryCount];
         foreach (var bone in file.Bones)
@@ -363,6 +402,71 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
             {
                 boneOfEntry[i] = bone.Index;
             }
+        }
+
+        var references = source.SkinVertexReferences.Span;
+        var weights = source.SkinWeights.Span;
+        var dominant = new int[renderVertices];
+        var dominantWeight = new float[renderVertices];
+        for (var entry = 0; entry < source.SkinEntryCount; entry++)
+        {
+            var renderVertex = (int)references[entry];
+            var weight = weights[entry];
+            // The strict comparison keeps the lowest entry index on weight ties.
+            if (weight > dominantWeight[renderVertex])
+            {
+                dominantWeight[renderVertex] = weight;
+                dominant[renderVertex] = entry;
+            }
+        }
+
+        var influences = RiseOfLegendsSkinInfluences.Compute(file);
+        for (var renderVertex = 0; renderVertex < renderVertices; renderVertex++)
+        {
+            if (influences[renderVertex] is null)
+            {
+                // Unreachable behind the reader's per-render-vertex sum and
+                // reference validation; guarded so no zero sum normalizes.
+                Add(ExternalImportStatus.Failed, SkinWeightSumInvalidReason, modelPath, unitKey, $"render vertex {renderVertex}");
+                throw new BigHugeGamesMalformedException(
+                    SkinWeightSumInvalidReason,
+                    $"Rise of Legends render vertex {renderVertex} of '{modelPath}' (unit '{unitKey ?? "<unbound>"}') has no positive skin weight.");
+            }
+        }
+
+        var maximumInfluences = 0;
+        var overLimitVertices = 0;
+        foreach (var aggregate in influences)
+        {
+            if (aggregate is null)
+            {
+                continue;
+            }
+
+            if (aggregate.Count > maximumInfluences)
+            {
+                maximumInfluences = aggregate.Count;
+            }
+
+            if (aggregate.Count > MaximumBoneInfluences)
+            {
+                overLimitVertices++;
+            }
+        }
+
+        // Above the blend limit the model is static only: no refusal, no
+        // truncation, no partial blending, the group 2 rigid path for every
+        // vertex, and one classified diagnostic beside the successful import.
+        var staticOnly = maximumInfluences > MaximumBoneInfluences;
+        animationUnsupportedReason = staticOnly ? SkinInfluencesStaticOnlyReason : null;
+        if (staticOnly)
+        {
+            Add(
+                ExternalImportStatus.ImportedWithDiagnostics,
+                SkinInfluencesStaticOnlyReason,
+                modelPath,
+                unitKey,
+                $"render vertices {overLimitVertices.ToString(CultureInfo.InvariantCulture)}, maximum bones {maximumInfluences.ToString(CultureInfo.InvariantCulture)}");
         }
 
         var positions = source.Positions.Span;
@@ -385,11 +489,47 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
                 normal = RiseOfLegendsCoordinates.TransformPosition(Vector3.Normalize(normal));
             }
 
-            vertices[renderVertex] = new ImportedVertex(
-                position,
-                normal,
-                boneIndex0: (uint)boneOfEntry[entry],
-                boneWeight0: 1.0f);
+            if (staticOnly)
+            {
+                // Group 2's rigid bind: the dominant entry's owning bone with
+                // weight 1 and no other slots.
+                vertices[renderVertex] = new ImportedVertex(
+                    position,
+                    normal,
+                    boneIndex0: (uint)boneOfEntry[entry],
+                    boneIndex1: 0u,
+                    boneIndex2: 0u,
+                    boneIndex3: 0u,
+                    boneWeight0: 1f,
+                    boneWeight1: 0f,
+                    boneWeight2: 0f,
+                    boneWeight3: 0f);
+            }
+            else
+            {
+                var pairs = influences[renderVertex]!.ToArray();
+                // Descending weight, ties to the lowest bone index: bone indices
+                // are unique per vertex, so the comparison is total and stable.
+                Array.Sort(pairs, (a, b) => a.Value != b.Value ? b.Value.CompareTo(a.Value) : a.Key.CompareTo(b.Key));
+                var total = 0f;
+                foreach (var pair in pairs)
+                {
+                    total += pair.Value;
+                }
+
+                vertices[renderVertex] = new ImportedVertex(
+                    position,
+                    normal,
+                    boneIndex0: pairs[0].Key,
+                    boneIndex1: pairs.Length > 1 ? pairs[1].Key : 0u,
+                    boneIndex2: pairs.Length > 2 ? pairs[2].Key : 0u,
+                    boneIndex3: pairs.Length > 3 ? pairs[3].Key : 0u,
+                    boneWeight0: pairs[0].Value / total,
+                    boneWeight1: pairs.Length > 1 ? pairs[1].Value / total : 0f,
+                    boneWeight2: pairs.Length > 2 ? pairs[2].Value / total : 0f,
+                    boneWeight3: pairs.Length > 3 ? pairs[3].Value / total : 0f);
+            }
+
             xyz[renderVertex] = position;
         }
 
@@ -488,7 +628,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     private ImportedTextureBinding? BuildBaseColorBinding(
         IReadOnlyList<RiseOfLegendsUnitTexture>? textures,
         AssetImportContext context,
-        string? unitKey)
+        string? unitKey,
+        string textureMissingReason)
     {
         var diffuse = FindTexture(textures, RiseOfLegendsTextures.DiffuseMapRole);
         if (diffuse is null)
@@ -496,7 +637,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
             return null;
         }
 
-        var diffuseTexture = DecodeTexture(diffuse.Path, context, unitKey);
+        var diffuseTexture = DecodeTexture(diffuse.Path, context, unitKey, textureMissingReason);
         if (diffuseTexture is null)
         {
             return null;
@@ -509,7 +650,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         var teamMap = FindTexture(textures, RiseOfLegendsTextures.TeamColorMapRole);
         if (teamMap is not null)
         {
-            var teamTexture = DecodeTexture(teamMap.Path, context, unitKey);
+            var teamTexture = DecodeTexture(teamMap.Path, context, unitKey, textureMissingReason);
             if (teamTexture is not null)
             {
                 if (RiseOfLegendsTextures.TeamColorMaskIsEmpty(teamTexture))
@@ -546,7 +687,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     private ImportedTextureBinding? BuildNormalBinding(
         IReadOnlyList<RiseOfLegendsUnitTexture>? textures,
         AssetImportContext context,
-        string? unitKey)
+        string? unitKey,
+        string textureMissingReason)
     {
         var normal = FindTexture(textures, RiseOfLegendsTextures.NormalMapRole);
         if (normal is null)
@@ -557,7 +699,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         var entry = context.FileSystem.GetFile(normal.Path);
         if (entry is null)
         {
-            Add(ExternalImportStatus.ImportedWithDiagnostics, TextureMissingReason, normal.Path, unitKey);
+            Add(ExternalImportStatus.ImportedWithDiagnostics, textureMissingReason, normal.Path, unitKey);
             return null;
         }
 
@@ -611,12 +753,12 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     }
 
     /// <summary>Decodes one texture payload; missing or undecodable files report and return null.</summary>
-    private LegendsDecodedTexture? DecodeTexture(string texturePath, AssetImportContext context, string? unitKey)
+    private LegendsDecodedTexture? DecodeTexture(string texturePath, AssetImportContext context, string? unitKey, string textureMissingReason)
     {
         var entry = context.FileSystem.GetFile(texturePath);
         if (entry is null)
         {
-            Add(ExternalImportStatus.ImportedWithDiagnostics, TextureMissingReason, texturePath, unitKey);
+            Add(ExternalImportStatus.ImportedWithDiagnostics, textureMissingReason, texturePath, unitKey);
             return null;
         }
 

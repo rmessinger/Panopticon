@@ -35,6 +35,13 @@ public sealed class ImportedModel
     /// <summary>Feature gates the importing context had enabled; morph sets only materialize under theirs.</summary>
     public IReadOnlySet<string> EnabledFeatureGates { get; }
 
+    /// <summary>
+    /// Classified reason the model cannot play animations (static-only import over the skin
+    /// blend limit), null when the model animates normally. The materializer carries it onto the
+    /// runtime model, whose animation binding refuses when set.
+    /// </summary>
+    public string? AnimationUnsupportedReason { get; }
+
     public bool IsFeatureGateEnabled(string name)
     {
         return EnabledFeatureGates.Contains(name);
@@ -45,7 +52,8 @@ public sealed class ImportedModel
         ImportedSkeleton skeleton,
         IReadOnlyList<ImportedSubObject> subObjects,
         ImportedSkeletonOrigin skeletonOrigin,
-        IReadOnlyCollection<string>? enabledFeatureGates = null)
+        IReadOnlyCollection<string>? enabledFeatureGates = null,
+        string? animationUnsupportedReason = null)
     {
         Ensure.NotNullOrEmpty(name, "Model name must not be null or empty.");
 
@@ -96,5 +104,6 @@ public sealed class ImportedModel
         SkeletonOrigin = skeletonOrigin;
         Skeleton = skeleton;
         SubObjects = copiedSubObjects;
+        AnimationUnsupportedReason = string.IsNullOrEmpty(animationUnsupportedReason) ? null : animationUnsupportedReason;
     }
 }

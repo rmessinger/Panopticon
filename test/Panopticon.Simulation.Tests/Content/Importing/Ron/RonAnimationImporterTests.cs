@@ -101,7 +101,7 @@ public sealed class RonAnimationImporterTests
         Assert.Equal(Slot, entry.Slot);
 
         Assert.False(ExternalFormatFactory.TryCreateAnimationImporter(
-            "ROL_BHA",
+            "NO_SUCH_FORMAT",
             new ExternalImporterOptions(GltfImportOptions.Default, null, null),
             out var unregistered));
         Assert.Null(unregistered);

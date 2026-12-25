@@ -594,6 +594,12 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.RiseOfLegendsBhaProof)
+        {
+            Environment.ExitCode = RiseOfLegendsBhaProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
         var plan = ScenarioBuilder.BuildReplayRun(installation, config, reporter);
         if (plan == null)
         {

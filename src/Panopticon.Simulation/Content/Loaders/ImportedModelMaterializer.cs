@@ -73,7 +73,10 @@ internal static class ImportedModelMaterializer
                 CreateRenderObject(importedSubObject, renderObject, context));
         }
 
-        return new Model(importedModel.Name, boneHierarchy, subObjects);
+        return new Model(importedModel.Name, boneHierarchy, subObjects)
+        {
+            AnimationUnsupportedReason = importedModel.AnimationUnsupportedReason,
+        };
     }
 
     private static bool NeedsTangentGeneration(ImportedMesh mesh)

@@ -49,6 +49,12 @@ public sealed class RiseOfLegendsInstalledTests
     private const int ExpectedArchivedUnsupported = 2;
     private const int ExpectedArchivedFailed = 2;
     private const int ExpectedArchivedTotal = 783;
+
+    // Importer census pins (measured through ImportModel over the same archived corpus): 779 of
+    // 783 files import (2 unsupported multipart and 2 non-finite failures unchanged), and the
+    // measured static-only set imports the rigid dominant bind path flagged un-animated.
+    private const int ExpectedImporterImportedTotal = 779;
+    private const int ExpectedImporterStaticOnly = 67;
     private const int ExpectedLooseImported = 0;
     private const int ExpectedLooseWithDiagnostics = 21;
     private const int ExpectedLooseUnsupported = 0;
@@ -205,10 +211,10 @@ public sealed class RiseOfLegendsInstalledTests
     // Measured by this suite on the installed game: archived .bh3 files the
     // importer loads whose skeleton carries both hand bones (names starting
     // "bip" and ending "rhand"/"lhand" after removing spaces). The raw data
-    // has 277 such rigs; the importer measures 275 because exactly
-    // kahanwalker_lod_0 and kahan_peasant_lod_0 fail import on non-finite
-    // positions (verified independently). Every measured rig keeps the R hand
-    // below the L hand in engine Y.
+    // has 277 such rigs; exactly kahanwalker_lod_0 and kahan_peasant_lod_0
+    // fail import on non-finite positions (verified independently), so 275
+    // rigs import, including the 60 static-only rigs C11c once refused. Every
+    // measured rig keeps the R hand below the L hand in engine Y.
     private const int ExpectedRigsWithBothHands = 275;
 
     /// <summary>
@@ -497,6 +503,85 @@ public sealed class RiseOfLegendsInstalledTests
         {
             mismatches.Add($"{label}: measured {actual}, pinned {expected}");
         }
+    }
+
+    [WarBuilderRiseOfLegendsFact]
+    public void ImporterCensus_ClassifiesEveryArchivedBh3ThroughTheImporter()
+    {
+        // The production model importer over every archived .bh3: 779 of 783 import (2
+        // unsupported multipart and 2 non-finite failures unchanged from the reader census), of
+        // which the measured static-only set imports the rigid dominant bind path under the
+        // skin_influence_static_only diagnostic and can never be animated. No truncation or
+        // fallback is used anywhere.
+        using var fileSystem = WarBuilderRiseOfLegendsInstall.CreateBigFileSystem();
+
+        int imported = 0;
+        int withDiagnostics = 0;
+        int unsupported = 0;
+        int failed = 0;
+        int staticOnly = 0;
+        var unsupportedFiles = new List<string>();
+        var failedFiles = new List<string>();
+        var staticOnlyFiles = new List<string>();
+        foreach (var entry in fileSystem.GetFilesInDirectory(string.Empty, "*.bh3", SearchOption.AllDirectories)
+            .OrderBy(file => file.FilePath, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(file => file.FilePath, StringComparer.Ordinal))
+        {
+            var diagnostics = new ExternalImportDiagnostics();
+            try
+            {
+                var model = new RiseOfLegendsModelImporter(diagnostics).ImportModel(entry.FilePath, new AssetImportContext(fileSystem, null));
+                if (model is null)
+                {
+                    failed++;
+                    failedFiles.Add($"{entry.FilePath} (returned null)");
+                    continue;
+                }
+
+                if (model.AnimationUnsupportedReason is not null)
+                {
+                    staticOnly++;
+                    staticOnlyFiles.Add($"{entry.FilePath} ({diagnostics.Entries.FirstOrDefault(candidate => candidate.Reason == RiseOfLegendsModelImporter.SkinInfluencesStaticOnlyReason)?.Slot})");
+                }
+
+                if (diagnostics.Entries.Count == 0)
+                {
+                    imported++;
+                }
+                else
+                {
+                    withDiagnostics++;
+                }
+            }
+            catch (BigHugeGamesUnsupportedException exception)
+            {
+                unsupported++;
+                unsupportedFiles.Add($"{entry.FilePath} ({exception.Reason})");
+            }
+            catch (BigHugeGamesMalformedException exception)
+            {
+                failed++;
+                failedFiles.Add($"{entry.FilePath} ({exception.Reason})");
+            }
+        }
+
+        _output.WriteLine(
+            "importer census: imported {0}, imported_with_diagnostics {1} (static_only {2}), unsupported {3}, failed {4}.",
+            imported, withDiagnostics, staticOnly, unsupported, failed);
+        foreach (var file in unsupportedFiles.Concat(failedFiles))
+        {
+            _output.WriteLine("  " + file);
+        }
+
+        foreach (var file in staticOnlyFiles)
+        {
+            _output.WriteLine("  static-only " + file);
+        }
+
+        Assert.Equal(ExpectedImporterImportedTotal, imported + withDiagnostics);
+        Assert.Equal(ExpectedImporterStaticOnly, staticOnly);
+        Assert.Equal(ExpectedArchivedUnsupported, unsupported);
+        Assert.Equal(ExpectedArchivedFailed, failed);
     }
 
     private static
