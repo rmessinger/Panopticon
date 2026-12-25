@@ -56,9 +56,9 @@ public class TracerFXNuggetTests
         var nugget = Assert.IsType<TracerFXNugget>(Assert.Single(fxList.Nuggets));
 
         Assert.Equal(0.5f, nugget.DecayAt);
-        Assert.Equal(20f, nugget.Length);
-        Assert.Equal(0.5f, nugget.Width);
-        Assert.Equal(600, nugget.Speed);
+        Assert.Equal(6.096f, nugget.Length);
+        Assert.Equal(0.1524f, nugget.Width);
+        Assert.Equal(182.88f, nugget.Speed);
         Assert.Equal(0.5f, nugget.Probability);
         Assert.Equal(230, nugget.Color.R);
         Assert.Equal(204, nugget.Color.G);
@@ -84,6 +84,6 @@ public class TracerFXNuggetTests
 
         Assert.Equal(1.0f, nugget.Probability);
         Assert.Equal(1.0f, nugget.DecayAt);
-        Assert.Equal(0, nugget.Speed);
+        Assert.Equal(0f, nugget.Speed);
     }
 }

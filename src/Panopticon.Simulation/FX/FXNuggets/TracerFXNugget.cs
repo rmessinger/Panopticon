@@ -12,10 +12,10 @@ public sealed class TracerFXNugget : FXNugget
     {
         { "Color", (parser, x) => x.Color = parser.ParseColorRgb() },
         { "DecayAt", (parser, x) => x.DecayAt = parser.ParseFloat() },
-        { "Length", (parser, x) => x.Length = parser.ParseFloat() },
+        { "Length", (parser, x) => x.Length = parser.ParseDistanceFloat() },
         { "Probability", (parser, x) => x.Probability = parser.ParseFloat() },
-        { "Speed", (parser, x) => x.Speed = parser.ParseInteger() },
-        { "Width", (parser, x) => x.Width = parser.ParseFloat() },
+        { "Speed", (parser, x) => x.Speed = parser.ParseDistanceFloat() },
+        { "Width", (parser, x) => x.Width = parser.ParseDistanceFloat() },
     });
 
     public ColorRgb Color { get; private set; }
@@ -28,7 +28,7 @@ public sealed class TracerFXNugget : FXNugget
     /// <summary>Chance that any given shot spawns a tracer. Absent in data means always.</summary>
     public float Probability { get; private set; } = 1.0f;
 
-    public int Speed { get; private set; }
+    public float Speed { get; private set; }
 
     public float Width { get; private set; }
 

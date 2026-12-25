@@ -14,8 +14,8 @@ public sealed class CursorParticleSystemFXNugget : FXNugget
         { "BurstCount", (parser, x) => x.BurstCount = parser.ParseInteger() },
         { "ParticleLife", (parser, x) => x.ParticleLife = parser.ParseRandomVariable() },
         { "SystemLife", (parser, x) => x.SystemLife = parser.ParseRandomVariable() },
-        { "DriftVelX", (parser, x) => x.DriftVelX = parser.ParseRandomVariable() },
-        { "DriftVelY", (parser, x) => x.DriftVelY = parser.ParseRandomVariable() },
+        { "DriftVelX", (parser, x) => x.DriftVelX = parser.ParseDistanceRandomVariable() },
+        { "DriftVelY", (parser, x) => x.DriftVelY = parser.ParseDistanceRandomVariable() },
     });
 
     public string Anim2DTemplateName { get; private set; }

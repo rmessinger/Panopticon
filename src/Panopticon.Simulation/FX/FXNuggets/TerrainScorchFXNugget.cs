@@ -10,8 +10,8 @@ public sealed class TerrainScorchFXNugget : FXNugget
     private static readonly IniParseTable<TerrainScorchFXNugget> FieldParseTable = FXNuggetFieldParseTable.Concat(new IniParseTable<TerrainScorchFXNugget>
     {
         { "Type", (parser, x) => x.Type = parser.ParseEnum<TerrainScorchType>() },
-        { "Radius", (parser, x) => x.Radius = parser.ParseFloat() },
-        { "RandomRange", (parser, x) => x.RandomRange = parser.ParseVector2() }
+        { "Radius", (parser, x) => x.Radius = parser.ParseDistanceFloat() },
+        { "RandomRange", (parser, x) => x.RandomRange = parser.ParseDistanceVector2() }
     });
 
     public TerrainScorchType Type { get; private set; }

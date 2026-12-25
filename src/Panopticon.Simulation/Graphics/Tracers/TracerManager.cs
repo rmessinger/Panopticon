@@ -81,7 +81,7 @@ internal sealed class TracerManager : RenderObject
         in ColorRgb color,
         float length,
         float width,
-        int speed,
+        float speed,
         float decayAt)
     {
         if (_tracers.Count >= MaxTracers)
