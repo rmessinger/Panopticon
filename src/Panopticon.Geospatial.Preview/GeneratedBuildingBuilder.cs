@@ -52,7 +52,7 @@ public static class GeneratedBuildingBuilder
     private const int TrianglesPerSegmentLimit = SegmentVertexLimit / 3;
     private const int RoofVariantOffset = 4;
 
-    internal static (BuildingLayerSet? Layer, IReadOnlyList<GeneratedMapPackageNotice> Diagnostics, IReadOnlyList<GeneratedMapPackageNotice> Conflicts, GeneratedBuildingKitPlacementSummary? Kit) Build(
+    internal static (BuildingLayerSet? Layer, IReadOnlyList<GeneratedMapPackageNotice> Diagnostics, IReadOnlyList<GeneratedMapPackageNotice> Conflicts, GeneratedBuildingKitPlacementSummary? Kit, IReadOnlyList<BuildingLatticeCell> OmittedClaims) Build(
         IReadOnlyList<GeneratedFeature> features,
         PayloadGridDefinition grid,
         IReadOnlyList<Chunk> chunks,
@@ -64,7 +64,7 @@ public static class GeneratedBuildingBuilder
 
         if (conflicts.Count > 0)
         {
-            return (null, [], conflicts, null);
+            return (null, [], conflicts, null, []);
         }
 
         // Omitted buildings leave before grouping so their heights never feed the height medians.
@@ -73,24 +73,35 @@ public static class GeneratedBuildingBuilder
         var retentions = new List<GeneratedMapPackageNotice>();
         var parts = WithoutEdgeCutBuildings(collectedParts, omissions, retentions);
         var omittedPartCount = collectedParts.Count - parts.Count;
+        var keptKeys = parts.Select(part => (part.SourceId, part.FeatureId)).ToHashSet();
+        var omittedClaims = collectedParts
+            .Where(part => !keptKeys.Contains((part.SourceId, part.FeatureId)))
+            .SelectMany(part => FootprintClaims(new BuildingSource(part.SourceId, part.FeatureId, part.Attributes)
+            {
+                Parts = { part },
+            }, grid.LatticeWidth, grid.LatticeHeight))
+            .Distinct()
+            .OrderBy(cell => cell.Y)
+            .ThenBy(cell => cell.X)
+            .ToArray();
 
         var buildings = GroupPartsIntoBuildings(parts, conflicts);
 
         if (conflicts.Count > 0)
         {
-            return (null, [], conflicts, null);
+            return (null, [], conflicts, null, []);
         }
 
         if (buildings.Count == 0 && omissions.Count == 0)
         {
-            return (null, [], conflicts, null);
+            return (null, [], conflicts, null, []);
         }
 
         ResolveHeights(buildings, conflicts, out var sourceHeights, out var usageFallbacks, out var globalFallbacks);
 
         if (conflicts.Count > 0)
         {
-            return (null, [], conflicts, null);
+            return (null, [], conflicts, null, []);
         }
 
         var transform = grid.Transform;
@@ -118,7 +129,7 @@ public static class GeneratedBuildingBuilder
 
             if (conflicts.Count > 0)
             {
-                return (null, [], conflicts, null);
+                return (null, [], conflicts, null, []);
             }
 
             var failureReasons = localParts.Select(RoofFailureReason).ToArray();
@@ -160,7 +171,7 @@ public static class GeneratedBuildingBuilder
 
                 if (conflicts.Count > 0)
                 {
-                    return (null, [], conflicts, null);
+                    return (null, [], conflicts, null, []);
                 }
             }
 
@@ -176,7 +187,7 @@ public static class GeneratedBuildingBuilder
                         GeneratedMapPackageDiagnosticCodes.BuildingConflict,
                         $"Building '{building.SourceId}/{building.FeatureId}' part '{localPart.StableId}' carries an unsupported footprint geometry.",
                         [localPart.StableId]));
-                    return (null, [], conflicts, null);
+                    return (null, [], conflicts, null, []);
                 }
 
                 var (centroidX, centroidY) = FirstPolygonCentroid(localPart.Polygons);
@@ -199,7 +210,7 @@ public static class GeneratedBuildingBuilder
                         GeneratedMapPackageDiagnosticCodes.BuildingConflict,
                         $"Building '{building.SourceId}/{building.FeatureId}' part '{localPart.StableId}' geometry generation failed: {ex.Message}",
                         [localPart.StableId]));
-                    return (null, [], conflicts, null);
+                    return (null, [], conflicts, null, []);
                 }
 
                 if (kit is not null)
@@ -269,7 +280,7 @@ public static class GeneratedBuildingBuilder
 
         var layer = layerBuildings.Length == 0 ? null : new BuildingLayerSet(layerBuildings, meshChunks);
 
-        return (layer, diagnostics, conflicts, kitTotals?.Summary());
+        return (layer, diagnostics, conflicts, kitTotals?.Summary(), omittedClaims);
     }
 
     private static PendingPart AppendPartRuns(

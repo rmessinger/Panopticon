@@ -104,7 +104,7 @@ internal static class PreviewPayloadFixture
         return indices;
     }
 
-    public static byte[] MaskFromLattice(int chunkX, int chunkY)
+    public static byte[] MaskFromLattice(int chunkX, int chunkY, Func<long, long, byte>? maskAt = null)
     {
         var flags = new byte[ChunkLayout.PointsPerChunkAxis * ChunkLayout.PointsPerChunkAxis];
 
@@ -113,7 +113,7 @@ internal static class PreviewPayloadFixture
             for (var x = 0; x < ChunkLayout.PointsPerChunkAxis; x++)
             {
                 flags[(y * ChunkLayout.PointsPerChunkAxis) + x] =
-                    GlobalMask((chunkX * ChunkLayout.IntervalsPerChunk) + x, (chunkY * ChunkLayout.IntervalsPerChunk) + y);
+                    (maskAt ?? GlobalMask)((chunkX * ChunkLayout.IntervalsPerChunk) + x, (chunkY * ChunkLayout.IntervalsPerChunk) + y);
             }
         }
 
@@ -295,7 +295,8 @@ internal static class PreviewPayloadFixture
         List<GeneratedFeature>? features = null,
         Func<long, long, float>? heightOverride = null,
         int? imageryPixelsPerSample = null,
-        Func<long, long, byte>? materialAt = null)
+        Func<long, long, byte>? materialAt = null,
+        Func<long, long, byte>? maskAt = null)
     {
         var diagnostics = new GeoDiagnosticBag();
         var writer = GeneratedMapPayloadWriter.Create(outputDirectory, [], diagnostics);
@@ -311,7 +312,7 @@ internal static class PreviewPayloadFixture
             {
                 var terrain = writer.WriteTerrain(new TerrainChunk(chunkX, chunkY, TerrainFromLattice(chunkX, chunkY, heightOverride)));
                 var materials = writer.WriteMaterial(new MaterialChunk(chunkX, chunkY, palette, MaterialFromLattice(chunkX, chunkY, materialAt)));
-                var masks = writer.WriteMask(new TerrainMaskChunk(chunkX, chunkY, MaskFromLattice(chunkX, chunkY)));
+                var masks = writer.WriteMask(new TerrainMaskChunk(chunkX, chunkY, MaskFromLattice(chunkX, chunkY, maskAt)));
                 var imagery = imageryPixelsPerSample is null
                     ? null
                     : writer.WriteImagery(new ImageryChunk(chunkX, chunkY, pixelsPerAxis, ImageryPng(chunkX, chunkY, pixelsPerAxis)));

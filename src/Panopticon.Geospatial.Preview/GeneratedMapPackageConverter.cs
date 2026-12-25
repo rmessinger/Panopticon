@@ -207,11 +207,16 @@ public static class GeneratedMapPackageConverter
         // Buildings consume the same original emissions as BuildVectorLayers, before
         // provenance dedupe, so one source part mapped into several mask features still
         // yields one building part.
-        var (buildings, buildingDiagnostics, buildingConflicts, kitSummary) = GeneratedBuildingBuilder.Build(sourceFeatures, grid, chunks, buildingKit, buildingStructures);
+        var (buildings, buildingDiagnostics, buildingConflicts, kitSummary, omittedBuildingClaims) = GeneratedBuildingBuilder.Build(sourceFeatures, grid, chunks, buildingKit, buildingStructures);
 
         if (buildingConflicts.Count > 0)
         {
             return Failed(buildingConflicts);
+        }
+
+        if (omittedBuildingClaims.Count > 0)
+        {
+            RestoreOmittedBuildingMasks(chunks, buildings, omittedBuildingClaims, latticeWidth, latticeHeight);
         }
 
         // The building-texture opt-in is absent by default: no texture set is built and the package stays byte-for-byte the one the pre-texture converter produced.
@@ -425,6 +430,58 @@ public static class GeneratedMapPackageConverter
             chunks.Count,
             limitations,
             notices);
+    }
+
+    private static void RestoreOmittedBuildingMasks(
+        List<Chunk> chunks,
+        BuildingLayerSet? buildings,
+        IReadOnlyList<BuildingLatticeCell> omittedClaims,
+        int latticeWidth,
+        int latticeHeight)
+    {
+        var drawnClaims = buildings?.Buildings
+            .SelectMany(building => building.ClaimedCells ?? [])
+            .Select(cell => ((long)cell.Y * latticeWidth) + cell.X)
+            .ToHashSet() ?? [];
+        var omitted = omittedClaims
+            .Where(cell => !drawnClaims.Contains(((long)cell.Y * latticeWidth) + cell.X))
+            .ToDictionary(cell => ((long)cell.Y * latticeWidth) + cell.X);
+        if (omitted.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var chunkIndex in Enumerable.Range(0, chunks.Count))
+        {
+            var chunk = chunks[chunkIndex];
+            var masks = chunk.Masks!.Flags.ToArray();
+            var baseline = chunk.BaselineMasks!.Flags;
+            var originX = chunk.Key.Cx * ChunkLayout.IntervalsPerChunk;
+            var originY = chunk.Key.Cy * ChunkLayout.IntervalsPerChunk;
+            var coreWidth = Math.Min(ChunkLayout.PointsPerChunkAxis, latticeWidth - originX);
+            var coreHeight = Math.Min(ChunkLayout.PointsPerChunkAxis, latticeHeight - originY);
+            var changed = false;
+            for (var y = 0; y < coreHeight; y++)
+            {
+                for (var x = 0; x < coreWidth; x++)
+                {
+                    var global = ((long)(originY + y) * latticeWidth) + originX + x;
+                    if (!omitted.ContainsKey(global))
+                    {
+                        continue;
+                    }
+
+                    var index = (y * coreWidth) + x;
+                    masks[index] = baseline[index];
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                chunks[chunkIndex] = chunk with { Masks = new MaskLayer(masks) };
+            }
+        }
     }
 
     private sealed class HeightQuantizer

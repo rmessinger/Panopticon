@@ -8,6 +8,8 @@ using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Features;
+using Panopticon.Geospatial.Generation;
+using Panopticon.Geospatial.Grid;
 using Panopticon.Geospatial.Interchange;
 using Panopticon.Geospatial.Manifest;
 using Xunit;
@@ -145,6 +147,108 @@ public sealed class GeneratedMapPackageEdgeCutTests
     }
 
     [Fact]
+    public void OmittedBuilding_RestoresBaselineMasksAndBlendTilePassability()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var features = new List<GeneratedFeature>
+        {
+            BuildingRegion(GeneratedFeatureKind.Annotation, "bat-cut", "bat-cut#0", GameSquare(0d, 100d, 60d, 160d), BuildingAttributes(), edgeCut: true),
+        };
+        static byte BaselineMask(long x, long y) => x == 3 && y == 13
+            ? (byte)TerrainMaskFlags.Unbuildable
+            : (byte)TerrainMaskFlags.None;
+        static byte PayloadMask(long x, long y)
+        {
+            var insideCutBuilding = x is >= 0 and <= 6 && y is >= 10 and <= 16;
+            var finalBits = insideCutBuilding ? (byte)3 : BaselineMask(x, y);
+            return (byte)(finalBits | (BaselineMask(x, y) << 2));
+        }
+        PreviewPayloadFixture.CreatePayload(
+            scratch.Root,
+            features: features,
+            maskAt: PayloadMask);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+        var payloadMask = reader.ReadMask(0, 0, new GeoDiagnosticBag())!;
+        var rawZeroBaselineIndex = 12 * ChunkLayout.PointsPerChunkAxis + 2;
+        var rawRetainedBaselineIndex = 13 * ChunkLayout.PointsPerChunkAxis + 3;
+        Assert.Equal((byte)3, (byte)(payloadMask.Flags.Span[rawZeroBaselineIndex] & 3));
+        Assert.Equal((byte)0, (byte)(payloadMask.Flags.Span[rawZeroBaselineIndex] >> 2));
+        Assert.Equal((byte)3, (byte)(payloadMask.Flags.Span[rawRetainedBaselineIndex] & 3));
+        Assert.Equal((byte)TerrainMaskFlags.Unbuildable, (byte)(payloadMask.Flags.Span[rawRetainedBaselineIndex] >> 2));
+        var target = Path.Combine(scratch.Root, "package");
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, target, PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var chunk = Assert.Single(result.Model!.Layout.Chunks, item => item.Key.Cx == 0 && item.Key.Cy == 0);
+        var zeroBaselineIndex = 12 * ChunkLayout.PointsPerChunkAxis + 2;
+        var retainedBaselineIndex = 13 * ChunkLayout.PointsPerChunkAxis + 3;
+        Assert.Equal((byte)TerrainMaskFlags.None, chunk.Masks!.Flags[zeroBaselineIndex]);
+        Assert.Equal((byte)TerrainMaskFlags.None, chunk.BaselineMasks!.Flags[zeroBaselineIndex]);
+        Assert.Equal((byte)TerrainMaskFlags.Unbuildable, chunk.BaselineMasks.Flags[retainedBaselineIndex]);
+        Assert.Equal((byte)TerrainMaskFlags.Unbuildable, chunk.Masks.Flags[retainedBaselineIndex]);
+
+        var blend = result.Model.BlendTileData!;
+        Assert.False(blend.Impassability[2, 12]);
+        Assert.False(blend.Impassability[3, 13]);
+    }
+
+    [Fact]
+    public void OmittedBuilding_OverlappingDrawnBuildingRemainsBlocked()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var footprint = GameSquare(120d, 120d, 180d, 180d);
+        var attributes = BuildingAttributes();
+        PreviewPayloadFixture.CreatePayload(scratch.Root, features:
+        [
+            BuildingRegion(GeneratedFeatureKind.Annotation, "cut-overlap", "cut-overlap#0", footprint, attributes, edgeCut: true),
+            BuildingRegion(GeneratedFeatureKind.Annotation, "drawn-overlap", "drawn-overlap#0", footprint, attributes),
+        ],
+        maskAt: (x, y) => x is >= 12 and <= 18 && y is >= 12 and <= 18 ? (byte)3 : (byte)0);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, Path.Combine(scratch.Root, "package"), PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        Assert.Single(result.Model!.Buildings!.Buildings);
+        var chunk = Assert.Single(result.Model.Layout.Chunks, item => item.Key.Cx == 0 && item.Key.Cy == 0);
+        var index = 15 * ChunkLayout.PointsPerChunkAxis + 15;
+        Assert.Equal((byte)3, chunk.Masks!.Flags[index]);
+    }
+
+    [Fact]
+    public void OmittedBuilding_CrossingChunkSeamRestoresEveryChunkCopy()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        static byte Baseline(long x, long y) => x == 128 && y == 13
+            ? (byte)TerrainMaskFlags.Unbuildable
+            : (byte)TerrainMaskFlags.None;
+        static byte Mask(long x, long y)
+        {
+            var baseline = Baseline(x, y);
+            var inFootprint = x is >= 124 and <= 132 && y is >= 10 and <= 16;
+            return (byte)((inFootprint ? 3 : baseline) | (baseline << 2));
+        }
+        PreviewPayloadFixture.CreatePayload(
+            scratch.Root,
+            features: [BuildingRegion(GeneratedFeatureKind.Annotation, "seam-cut", "seam-cut#0", GameSquare(1240d, 100d, 1320d, 160d), BuildingAttributes(), edgeCut: true)],
+            maskAt: Mask);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, Path.Combine(scratch.Root, "package"), PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        foreach (var chunkX in new[] { 0, 1 })
+        {
+            var chunk = Assert.Single(result.Model!.Layout.Chunks, item => item.Key.Cx == chunkX && item.Key.Cy == 0);
+            var localX = chunkX == 0 ? ChunkLayout.PointsPerChunkAxis - 1 : 0;
+            var index = 13 * ChunkLayout.PointsPerChunkAxis + localX;
+            Assert.Equal((byte)TerrainMaskFlags.Unbuildable, chunk.Masks!.Flags[index]);
+            Assert.Equal((byte)TerrainMaskFlags.Unbuildable, chunk.BaselineMasks!.Flags[index]);
+        }
+    }
+
+    [Fact]
     public void MultiPartBuildingWithOneCutPart_IsOmittedWhole()
     {
         using var scratch = new PreviewPayloadFixture.ScratchRoot();
@@ -172,6 +276,67 @@ public sealed class GeneratedMapPackageEdgeCutTests
         var summary = Assert.Single(DiagnosticsWithCode(result, GeneratedMapPackageDiagnosticCodes.BuildingGenerated));
         Assert.StartsWith("GEO-PKG-013: Generated 0 buildings from 0 source parts (", summary, StringComparison.Ordinal);
         Assert.EndsWith("; omitted: 1 edge-cut building(s) from 2 source parts).", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OmittedMultipartBuilding_RestoresEveryPartToItsBaseline()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        static byte Baseline(long x, long y) => (x, y) switch
+        {
+            (13, 13) => (byte)TerrainMaskFlags.Unbuildable,
+            (3, 33) => (byte)TerrainMaskFlags.Impassable,
+            _ => (byte)TerrainMaskFlags.None,
+        };
+        static byte Mask(long x, long y)
+        {
+            var inFirstPart = x is >= 10 and <= 16 && y is >= 10 and <= 16;
+            var inCutPart = x is >= 0 and <= 6 && y is >= 30 and <= 36;
+            var baseline = Baseline(x, y);
+            return (byte)((inFirstPart || inCutPart ? 3 : baseline) | (baseline << 2));
+        }
+        var attributes = BuildingAttributes();
+        PreviewPayloadFixture.CreatePayload(scratch.Root,
+            features:
+            [
+                BuildingRegion(GeneratedFeatureKind.Annotation, "multipart-cut", "multipart-cut#0", GameSquare(100d, 100d, 160d, 160d), attributes),
+                BuildingRegion(GeneratedFeatureKind.Annotation, "multipart-cut", "multipart-cut#1", GameSquare(0d, 300d, 60d, 360d), attributes, edgeCut: true),
+            ],
+            maskAt: Mask);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, Path.Combine(scratch.Root, "package"), PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        Assert.Null(result.Model!.Buildings);
+        var chunk = Assert.Single(result.Model.Layout.Chunks, item => item.Key.Cx == 0 && item.Key.Cy == 0);
+        Assert.Equal((byte)TerrainMaskFlags.Unbuildable, chunk.Masks!.Flags[(13 * ChunkLayout.PointsPerChunkAxis) + 13]);
+        Assert.Equal((byte)TerrainMaskFlags.Impassable, chunk.Masks.Flags[(33 * ChunkLayout.PointsPerChunkAxis) + 3]);
+        Assert.Equal(chunk.BaselineMasks!.Flags[(13 * ChunkLayout.PointsPerChunkAxis) + 13], chunk.Masks.Flags[(13 * ChunkLayout.PointsPerChunkAxis) + 13]);
+        Assert.Equal(chunk.BaselineMasks.Flags[(33 * ChunkLayout.PointsPerChunkAxis) + 3], chunk.Masks.Flags[(33 * ChunkLayout.PointsPerChunkAxis) + 3]);
+    }
+
+    [Fact]
+    public void RetainedClippedBuilding_OverlappingOmittedClaimRemainsBlocked()
+    {
+        using var scratch = new PreviewPayloadFixture.ScratchRoot();
+        var footprint = GameSquare(0d, 100d, 60d, 160d);
+        var attributes = BuildingAttributes();
+        PreviewPayloadFixture.CreatePayload(scratch.Root,
+            features:
+            [
+                BuildingRegion(GeneratedFeatureKind.Annotation, "retained-mask", "retained-mask#0", footprint, attributes, edgeCut: true, retainClipped: true),
+                BuildingRegion(GeneratedFeatureKind.Annotation, "omitted-mask", "omitted-mask#0", footprint, attributes, edgeCut: true),
+            ],
+            maskAt: (x, y) => x is >= 0 and <= 6 && y is >= 10 and <= 16 ? (byte)3 : (byte)0);
+        using var reader = PreviewPayloadFixture.OpenPayload(scratch.Root);
+
+        var result = GeneratedMapPackageConverter.Convert(reader, MapName, Path.Combine(scratch.Root, "package"), PreviewPayloadFixture.DefaultTextureMap());
+
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        Assert.Equal("retained-mask", Assert.Single(result.Model!.Buildings!.Buildings).FeatureId);
+        var chunk = Assert.Single(result.Model.Layout.Chunks, item => item.Key.Cx == 0 && item.Key.Cy == 0);
+        Assert.Equal((byte)3, chunk.Masks!.Flags[(13 * ChunkLayout.PointsPerChunkAxis) + 3]);
     }
 
     [Fact]
