@@ -768,7 +768,7 @@ MCP run `20261224T151400Z-8a410786` at `8a4107862` (the branch HEAD, which also 
 
 ## OP #1273 results
 
-Target: index repeated object-kind and object-definition queries without changing simulation outcomes. Status: implementation, equivalence checks and performance evidence recorded. No regression was detected at this noise level. Full OP acceptance is pending MCP validation. Base: `origin/main` at `d560d3652`. Object-kind buckets are lazy and ordered by object slot index; definition buckets are lazy and use the same ordering. Entries remain indexed while destroyed and are removed on world deletion. The index is not persisted.
+Target: index repeated object-kind and object-definition queries without changing simulation outcomes. Status: implementation, equivalence checks and performance evidence recorded. No regression was detected at this noise level. The MCP run for this branch is cited in the pull request. Base: `origin/main` at `d560d3652`. Object-kind buckets are lazy and ordered by object slot index; definition buckets are lazy and use the same ordering. Entries remain indexed while destroyed and are removed on world deletion. The index is not persisted.
 
 Player-owned buckets are updated by the owned-object add and remove methods. An O(1) count guard detects membership-count mismatch, but cannot detect direct replacement with an equal-count set. `GameObject.Definition` is a readonly reference (`GameObject.cs:153`), but the shared `ObjectDefinition` is mutable: `KindOf` has an internal setter and `CommandSetUpgrade` changes its `CommandSet`. No runtime `KindOf` write was found in production code; the production writes are in generated-definition construction and unit materialization.
 
@@ -853,7 +853,7 @@ Index maintenance is not covered by these query timings. `ObjectKindIndex.Add` a
 | `dotnet format --verify-no-changes` | Passed |
 | `check_brace_newline` | Passed |
 
-The road-package test fails because `GEO-PKG-046` is absent from package output; the same failure occurs on base. The projectile pool test expected 8 model constructions and observed 9 in the full-suite run. `ModelInstance.ConstructionCount` is a static process-wide counter updated with `Interlocked`. The isolated projectile test passes on both revisions; parallel-test interference is possible but not established. The simulation suite took 14 minutes 43 seconds. No full acceptance claim is made.
+The road-package test fails because `GEO-PKG-046` is absent from package output; the same failure occurs on base. The projectile pool test expected 8 model constructions and observed 9 in the full-suite run. `ModelInstance.ConstructionCount` is a static process-wide counter updated with `Interlocked`. The isolated projectile test passes on both revisions. The same one-over failure occurred without this change in MCP runs `20261225T071231Z-6bc993fc` (expected 8, actual 9) and `20261225T095221Z-485487e0` (expected 1000, actual 1001), so it is an existing intermittent failure; parallel-test interference is the likely cause but is not proven. The road-package test is not reported as a failure in recent completed MCP runs, so its failure on both local revisions appears specific to the local environment. The simulation suite took 14 minutes 43 seconds.
 
 ### Scan survey
 
