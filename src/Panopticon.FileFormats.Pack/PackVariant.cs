@@ -3,8 +3,8 @@ using System;
 namespace Panopticon.FileFormats.Pack;
 
 /// <summary>
-/// Pack header layouts keyed by their 4-byte magic. Only <see cref="Pfhs"/> is parsed;
-/// <see cref="Pfh0"/> and <see cref="Pfh5"/> are reserved slots for later layouts.
+/// Pack header layouts keyed by their 4-byte magic. <see cref="Pfhs"/> and <see cref="Pfh5"/> are parsed;
+/// <see cref="Pfh0"/> is reserved for a later layout.
 /// </summary>
 public enum PackVariant
 {
