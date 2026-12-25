@@ -39,7 +39,8 @@ namespace Panopticon.Tests.Tools.GeoImport;
 /// both packages into the real game through Game.LoadMap: without rules Scene3D.Bridges is
 /// empty; with rules it holds both bridges, the Concrete template's tower objects spawn
 /// next to the line endpoints, and same-camera OFF/ON captures differ measurably pixel by
-/// pixel.
+/// pixel. Captures remain in unique per-run temporary roots unless viewer publication is
+/// explicitly enabled.
 /// </summary>
 [Collection("SerialGameTests")]
 public sealed class GeneratedPackageBridgeLoadTests
@@ -137,10 +138,6 @@ public sealed class GeneratedPackageBridgeLoadTests
             var offPng = Path.Combine(scratchRoot, "r3-g7-bridges-off-frame.png");
             CapturedFrame offFrame;
 
-            // Portable per-run capture publication: always written here, external copy only
-            // when the operator capture root is mounted.
-            var portableCaptures = Path.Combine(Path.GetTempPath(), "r3-g7-bridges", Guid.NewGuid().ToString("N"));
-
             game.LoadMap(packageOff, [], GameType.SinglePlayer);
             {
                 Assert.NotNull(game.Scene3D.Terrain);
@@ -161,6 +158,7 @@ public sealed class GeneratedPackageBridgeLoadTests
 
                 offFrame = FrameCapturer.Capture(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target);
                 FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, offPng);
+                GeoImportCaptureEvidence.RequireTexturedFrame(offFrame.PixelData, "bridge OFF");
                 Assert.True(new FileInfo(offPng).Length > 0, "the OFF capture file is empty");
             }
 
@@ -198,6 +196,7 @@ public sealed class GeneratedPackageBridgeLoadTests
 
                 var onFrame = FrameCapturer.Capture(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target);
                 FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, onPng);
+                GeoImportCaptureEvidence.RequireTexturedFrame(onFrame.PixelData, "bridge ON");
                 Assert.True(new FileInfo(onPng).Length > 0, "the ON capture file is empty");
 
                 var diff = PixelDiffStats.Compute(offFrame.PixelData, onFrame.PixelData);
@@ -217,8 +216,9 @@ public sealed class GeneratedPackageBridgeLoadTests
                     + $"{diff.Differing}/{diff.Count} ({diff.Fraction:P2}, mean absolute channel delta {diff.MeanAbsoluteDelta:F2}); "
                     + $"bridges {bridges.Length}, towers {towers.Length}");
 
-                PublishCapture(offPng, portableCaptures, "r3-g7-bridges-off-v1.png");
-                PublishCapture(onPng, portableCaptures, "r3-g7-bridges-on-v1.png");
+                var publicationRun = Guid.NewGuid().ToString("N");
+                PublishCapture(offPng, $"r3-g7-bridges-off-v2-{publicationRun}.png");
+                PublishCapture(onPng, $"r3-g7-bridges-on-v2-{publicationRun}.png");
             }
         }
         finally
@@ -376,35 +376,23 @@ public sealed class GeneratedPackageBridgeLoadTests
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
     }
 
-    /// <summary>
-    /// Copies the capture to a portable per-run directory (always works, no external
-    /// dependency), and additionally to the external capture root when it is mounted
-    /// (host-local runs). The external copy never overwrites an existing published file;
-    /// without the mount the portable copy alone backs the evidence report.
-    /// </summary>
-    private static void PublishCapture(string pngPath, string portableRoot, string publishedName)
+    private static void PublishCapture(string pngPath, string publishedName)
     {
-        Directory.CreateDirectory(portableRoot);
-        var portablePath = Path.Combine(portableRoot, publishedName);
-        File.Copy(pngPath, portablePath);
-        Console.WriteLine($"portable capture: {portablePath} ({new FileInfo(portablePath).Length} bytes)");
-
-        if (!Directory.Exists(ExternalCaptureRoot))
+        var enabled = string.Equals(
+            Environment.GetEnvironmentVariable(GeoImportCaptureEvidence.PublishEnvironmentVariable),
+            "1",
+            StringComparison.Ordinal);
+        if (!enabled)
         {
-            Console.WriteLine($"external capture root not mounted, skipped: {ExternalCaptureRoot}");
             return;
         }
 
-        var publishedPath = Path.Combine(ExternalCaptureRoot, publishedName);
-        if (File.Exists(publishedPath))
-        {
-            // Never overwrite published evidence; the existing file is the historical copy.
-            Console.WriteLine($"published capture already exists, kept: {publishedPath}");
-            return;
-        }
-
-        File.Copy(pngPath, publishedPath);
-        Console.WriteLine($"published capture: {publishedPath} ({new FileInfo(publishedPath).Length} bytes)");
+        var published = GeoImportCaptureEvidence.PublishIfEnabled(
+            enabled,
+            pngPath,
+            "/mnt/pit2/Network Storage/temp",
+            publishedName);
+        Console.WriteLine(published ? $"published capture: {publishedName}" : $"published capture already exists, kept: {publishedName}");
     }
 
     private static float PlanarDistance(Vector3 left, Vector3 right)

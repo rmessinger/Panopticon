@@ -84,7 +84,7 @@ public sealed class GeneratedPackageRoadLoadTests
         Assert.True(File.Exists(manifestPath), $"The roads proof manifest is missing: {manifestPath}");
 
         // Kept after the run for evidence preservation; never deleted here.
-        var scratchRoot = Path.Combine(Path.GetTempPath(), "opencode", "r3-g6-road-load", Guid.NewGuid().ToString("N"));
+        var scratchRoot = GeoImportCaptureEvidence.CreateRunRoot("r3-g6-road-load");
         Directory.CreateDirectory(scratchRoot);
 
         var payloadDir = Path.Combine(scratchRoot, "payload");
@@ -150,6 +150,8 @@ public sealed class GeneratedPackageRoadLoadTests
                 }
 
                 var frame = FrameCapturer.Capture(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target);
+                FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, pngPath);
+                GeoImportCaptureEvidence.RequireTexturedFrame(frame.PixelData, "road overview");
                 var luminance = LuminanceStats.Compute(frame.PixelData);
                 Assert.True(
                     luminance.BrightFraction >= 0.005d,
@@ -159,7 +161,6 @@ public sealed class GeneratedPackageRoadLoadTests
                     luminance.StandardDeviation > 4.0d && luminance.Distinct > 32,
                     $"Render is uniform: stddev {luminance.StandardDeviation:F2}, distinct values {luminance.Distinct}.");
 
-                FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, pngPath);
                 Assert.True(new FileInfo(pngPath).Length > 0, "the capture file is empty");
 
                 // Close-up under the fog band over the densest corridor area so the
@@ -174,11 +175,14 @@ public sealed class GeneratedPackageRoadLoadTests
                 }
 
                 var closeUpPath = Path.Combine(scratchRoot, "r3-g6-road-corridors-closeup.png");
+                var closeUpFrame = FrameCapturer.Capture(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target);
                 FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, closeUpPath);
+                GeoImportCaptureEvidence.RequireTexturedFrame(closeUpFrame.PixelData, "road close-up");
                 Assert.True(new FileInfo(closeUpPath).Length > 0, "the close-up capture file is empty");
 
-                PublishCapture(pngPath, "r3-g6-road-corridors-overview-v1.png");
-                PublishCapture(closeUpPath, "r3-g6-road-corridors-closeup-v1.png");
+                var publicationRun = Guid.NewGuid().ToString("N");
+                PublishCapture(pngPath, $"r3-g6-road-corridors-overview-v2-{publicationRun}.png");
+                PublishCapture(closeUpPath, $"r3-g6-road-corridors-closeup-v2-{publicationRun}.png");
             }
 
             // The corridor census is the acceptance artifact; print it for the run report.
@@ -191,27 +195,24 @@ public sealed class GeneratedPackageRoadLoadTests
         }
         finally
         {
-            Directory.Delete(scratchRoot, recursive: true);
+            // Per-run captures remain available for evidence review.
         }
     }
 
-    /// <summary>Copies the capture to the proof root and publishes it top-level per docs/screenshots.md.</summary>
     private static void PublishCapture(string pngPath, string publishedName)
     {
-        var proofCopy = Path.Combine(RoadsProofFactAttribute.ProofRootPath, "provenance", publishedName);
-        Directory.CreateDirectory(Path.GetDirectoryName(proofCopy)!);
-        File.Copy(pngPath, proofCopy, overwrite: true);
-
-        var publishedPath = Path.Combine("/mnt/pit2/Network Storage/temp", publishedName);
-        if (File.Exists(publishedPath))
+        var enabled = string.Equals(
+            Environment.GetEnvironmentVariable(GeoImportCaptureEvidence.PublishEnvironmentVariable),
+            "1",
+            StringComparison.Ordinal);
+        if (!enabled)
         {
-            // Never overwrite published evidence; a rerun publishes the next version.
-            Console.WriteLine($"published capture already exists, kept: {publishedPath}");
             return;
         }
 
-        File.Copy(pngPath, publishedPath);
-        Console.WriteLine($"published capture: {publishedPath} ({new FileInfo(publishedPath).Length} bytes)");
+        var root = "/mnt/pit2/Network Storage/temp";
+        var published = GeoImportCaptureEvidence.PublishIfEnabled(enabled, pngPath, root, publishedName);
+        Console.WriteLine(published ? $"published capture: {publishedName}" : $"published capture already exists, kept: {publishedName}");
     }
 
     /// <summary>Counts every material index across all payload material chunks.</summary>
