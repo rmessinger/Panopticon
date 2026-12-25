@@ -34,6 +34,7 @@ public enum BuiltInScenario
     RonBhaProof,
     RiseOfLegendsBh3Proof,
     RiseOfLegendsBhaProof,
+    ThreeKingdomsStaticProof,
 }
 
 
