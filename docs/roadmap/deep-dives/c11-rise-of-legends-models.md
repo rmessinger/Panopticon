@@ -81,6 +81,9 @@ All 783 `.bh3` and 1927 `.bha` files parse cleanly as chunk trees.
    `<ANIM file="...bha">` entries.
 4. `data/unit_materials.xml`: material name, base material (for example `UnitDot3teamcolor.fx`),
    and texture roles.
+5. `data/ammo.xml` (text copy in `multiplayer_data.big`): AMMO rows keyed by name; an attachment
+   `EXISTREF` `ref_name` selects the row, which carries the attachment model and its `Simple0`
+   texture or material.
 
 ## 4. Proof units
 
@@ -257,6 +260,21 @@ own cumulative-end reading; it has not been checked against this evidence.
 Format key `ROL_BHA`: `<UNIT>#stance=<name>&seed=<n>&lod=<n>` (seed and lod optional, default 0).
 Skinning blends up to four influences per render vertex.
 
+Attachments: a stance Exist event carries a ref, which selects the LOD's `EXISTREF` entry by name;
+its `ref_name` selects an AMMO row in `data/ammo.xml` (section 3), and the row supplies the model
+and its `Simple0` texture or material. No offset, rotation, or scale is stored in the XML. The
+musket BH3 also carries undecoded chunk 70 (4 bytes), skipped with a diagnostic.
+
+Placement rule, inferred: the attachment world transform is the rotation of the node's stored BH3
+quaternion x the posed node transform, with zero offset; the attachment imports at bind scale 1,
+so the unit factor applies once (the musket long axis measures about 3.06 engine units). Exist
+windows are read as milliseconds (inferred); only a window from 0 to at least the clip length is
+drawn, and any other window is diagnosed `attachment_window_unresolved` and not drawn. Retarget
+re-derives a track whose source parent bone differs from the target parent bone, keeping the
+source hand-relative pose: Assassin `grip0 $$$` sits under `Bip01 R Hand` on the model, while in
+the clip source `imp_musk_lod_0` it sits under the root, so a direct copy would place the musket
+about 150 source units from the hand.
+
 Proof: the TestHarness built-in scenario `RiseOfLegendsBhaProof` (env `RISE_OF_LEGENDS_PATH` and
 `CNC_GENERALS_PATH`, seed 1, 12 fps):
 
@@ -267,12 +285,21 @@ Proof: the TestHarness built-in scenario `RiseOfLegendsBhaProof` (env `RISE_OF_L
 | JAGUARKNIGHT | 2 and 3 | Idle | `jaguarknight_idle1` | 50/50 | 2.700 s | 32 |
 | JAGUARKNIGHT | 2 and 3 | Walk | `jaguarknight_walk` | 50/50 | 1.100 s | 13 |
 
-No clip in the table reports a missing target; two runs produced identical hashes (158 entries).
-Independent visual review: the idles and the Assassin walk pass; the Jaguar walk keeps a brief
-forepaw roll at frames 11 to 00 on both LODs, with loop closure measured at 0 translation delta,
-so the roll is in the clip data. Evidence files:
-`c11c-rol-bha-v1-{assassin,jaguarknight-lod2,jaguarknight-lod3}-{idle,walk}.gif`,
-`c11c-rol-bha-v1-scale-{assassin,jaguarknight-lod2}.png`, `frames/c11c-rol-bha-v1/`.
+No clip in the table reports a missing target; two runs produced identical hashes (406 entries).
+Independent visual review: body motion verdicts are unchanged, the idles and the Assassin walk
+body motion pass, and the Jaguar walk keeps a brief forepaw roll at frames 11 to 00 on both LODs,
+with loop closure measured at 0 translation delta, so the roll is in the clip data. Musket
+placement fidelity is a concern, and natural grip fails: the butt sits beside the wrist, with no
+closed grip or clear shoulder support. The musket built into the source musketeer mesh is carried
+the same way on the same clips, and the rule differs from it by about 8 source units (0.18 engine
+units) at the butt and in tilt; the rule is not confirmed against the game. Handedness is open:
+the bone `Bip01 R Hand` sits at +Y while the model faces +X in the engine's right-handed Z-up
+space, so it renders as the character's anatomical left and the musket shows in the left hand;
+this suggests the C11b BH3 import mirrors Rise of Legends models, unverified against the game and
+unchanged. Evidence files: `c11c-rol-bha-v2-*.gif` (Assassin clips add close, side, farside, and
+back views), `c11c-rol-bha-v2-scale-*.png`, `frames/c11c-rol-bha-v2/`, and the reference
+`c11c-musket-authored-vs-rule-v1.png` (authored mesh musket green, rule placement red, on the
+source skeleton).
 
 Limitations:
 
@@ -280,8 +307,7 @@ Limitations:
 - The Jaguar LOD 1 model is unsupported: six influences on one render vertex.
 - `art/units/vinci/imp_musk_shot_1.bha` is absent from every archive (section 4.1); no substitute
   is imported.
-- `EXISTREF` attachments (the Assassin musket at `grip0 $$$`) are recorded on the stance choice but
-  not loaded or rendered.
+- Only Ammo attachments on the Exist events are drawn; projectile and effect attachments are not.
 - 60 Assassin bones carry no track and keep the bind pose.
 - The catalog needs the text XML from `multiplayer_data.big` injected, because the merged file
   system serves the binary XML copies (section 4.1; OP #1282).

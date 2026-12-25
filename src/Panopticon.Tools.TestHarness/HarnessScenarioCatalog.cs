@@ -74,7 +74,7 @@ internal static class HarnessScenarioCatalog
         if (scenario == BuiltInScenario.RonBh3Proof) codes[5] = "untextured import, absent capture, or overwrite guard failure";
         if (scenario == BuiltInScenario.RonBhaProof) codes[5] = "untextured import, absent capture, or coverage, motion, determinism, or GIF failure";
         if (scenario == BuiltInScenario.RiseOfLegendsBh3Proof) codes[5] = "untextured import, absent capture, or overwrite guard failure";
-        if (scenario == BuiltInScenario.RiseOfLegendsBhaProof) codes[5] = "untextured import, absent capture, or missing animation target, coverage, motion, determinism, GIF, or scale-still failure";
+        if (scenario == BuiltInScenario.RiseOfLegendsBhaProof) codes[5] = "untextured import, absent capture, or missing animation target, attachment resolution, coverage, motion, determinism, GIF, or scale-still failure";
         var summary = scenario switch
         {
             BuiltInScenario.AlpineAssaultUSAvGLA => "Replay a USA versus GLA assault on Alpine Assault.",

@@ -13,9 +13,14 @@ using Panopticon.Content.Loaders;
 using Panopticon.Data;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Animation;
+using Panopticon.Graphics.Cameras;
+using Panopticon.Graphics.Rendering;
+using Panopticon.Graphics.Shaders;
+using Panopticon.Input;
 using Panopticon.IO;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
+using Panopticon.Settings;
 using Veldrid;
 
 namespace Panopticon.Tools.TestHarness;
@@ -158,6 +163,7 @@ public static class RiseOfLegendsBhaProofScenario
         reporter.Info($"RoL BHA proof run directory: {runDirectory}");
 
         using var game = new Game(installation, config.Renderer, new Configuration { NoAudio = true }, null);
+        using var capturer = new PersistentCapturer(game);
         using var rolFileSystem = new WarBuilderBigFileSystem(rolRoot);
         RiseOfLegendsUnitCatalog catalog;
         try
@@ -167,6 +173,17 @@ public static class RiseOfLegendsBhaProofScenario
         catch (InvalidDataException exception)
         {
             reporter.Error($"Rise of Legends unit catalog failed to load: {exception.Message}");
+            return ExitSetupError;
+        }
+
+        RiseOfLegendsAmmoCatalog ammoCatalog;
+        try
+        {
+            ammoCatalog = RiseOfLegendsAmmoCatalog.LoadFromInstall(rolRoot);
+        }
+        catch (InvalidDataException exception)
+        {
+            reporter.Error($"Rise of Legends ammo catalog failed to load: {exception.Message}");
             return ExitSetupError;
         }
 
@@ -193,7 +210,7 @@ public static class RiseOfLegendsBhaProofScenario
         var passed = new List<ClipReport>();
         foreach (var clip in ClipPlan)
         {
-            var report = CaptureClip(game, rolFileSystem, catalog, loadContext, clip, models, framesDirectory, warmupDirectory, reporter, tally);
+            var report = CaptureClip(game, capturer, rolFileSystem, catalog, ammoCatalog, loadContext, clip, models, framesDirectory, warmupDirectory, reporter, tally);
             if (report is null)
             {
                 tally.FailedClips++;
@@ -212,15 +229,17 @@ public static class RiseOfLegendsBhaProofScenario
         // GIFs only for clips that passed validation and frame checks; a failed clip never produces one.
         foreach (var report in passed)
         {
-            var gifName = $"{report.FileName}.gif";
-            var gifPath = Path.Combine(runDirectory, gifName);
-            if (RenderGif(framesDirectory, $"{report.FileName}-*.png", FramesPerSecond, gifPath, reporter))
+            foreach (var (gifName, pattern) in report.Gifs)
             {
-                hashLines.Add($"{gifName}\t{Sha256Hex(gifPath)}");
-            }
-            else
-            {
-                tally.GifFailures++;
+                var gifPath = Path.Combine(runDirectory, gifName);
+                if (RenderGif(framesDirectory, pattern, FramesPerSecond, gifPath, reporter))
+                {
+                    hashLines.Add($"{gifName}\t{Sha256Hex(gifPath)}");
+                }
+                else
+                {
+                    tally.GifFailures++;
+                }
             }
         }
 
@@ -235,7 +254,7 @@ public static class RiseOfLegendsBhaProofScenario
             }
 
             var stillPath = GuardedCapturePath(runDirectory, stillFileName);
-            if (CaptureScaleStill(game, ranger, loadContext, reporter, unitKey, lod, idle.ClipModel, idle.Animation, stillPath))
+            if (CaptureScaleStill(game, capturer, ranger, loadContext, reporter, unitKey, lod, idle.ClipModel, idle.Animation, idle.Attachments, stillPath))
             {
                 hashLines.Add($"{stillFileName}\t{Sha256Hex(stillPath)}");
                 tally.ScaleStills++;
@@ -258,6 +277,7 @@ public static class RiseOfLegendsBhaProofScenario
         reporter.Info(
             $"Clips captured: {passed.Count} of {ClipPlan.Length}. " +
             $"Missing animation targets: {MissingTargetsSummary(tally)}. Untargeted bones (normal, logged only): {tally.UntargetedBones}. " +
+            $"Attachments drawn: {tally.AttachmentsDrawn.ToString(CultureInfo.InvariantCulture)} of {tally.AttachmentSlots.ToString(CultureInfo.InvariantCulture)}. " +
             $"Missing textures: {tally.MissingTextures}. Empty frames: {tally.EmptyFrames}. Static clips: {tally.StaticClips}. " +
             $"Repeat-render mismatches: {tally.DeterminismFailures}. GIF failures: {tally.GifFailures}. " +
             $"Scale stills captured: {tally.ScaleStills} of {ScaleStillPlan.Length} (failures: {tally.ScaleStillFailures}).");
@@ -275,8 +295,10 @@ public static class RiseOfLegendsBhaProofScenario
 
     private static ClipReport? CaptureClip(
         Game game,
+        PersistentCapturer capturer,
         FileSystem rolFileSystem,
         RiseOfLegendsUnitCatalog catalog,
+        RiseOfLegendsAmmoCatalog ammoCatalog,
         AssetLoadContext loadContext,
         (string UnitKey, int Lod, string Stance, string FileName, string Check) clip,
         Dictionary<(string UnitKey, int Lod), ClipModel> models,
@@ -361,7 +383,7 @@ public static class RiseOfLegendsBhaProofScenario
                         "; ",
                         choice.Attachments.Select(attachment =>
                             $"node '{attachment.Node}' ref '{attachment.Ref}' window [{attachment.Start.ToString(CultureInfo.InvariantCulture)}..{attachment.End.ToString(CultureInfo.InvariantCulture)}]")) +
-                        " (recorded, not rendered)"));
+                        " (drawn when the resolver classifies the window as full clip)"));
 
             var importedAnimation = new RiseOfLegendsAnimationImporter(new ExternalImportDiagnostics(), catalog)
                 .ImportStance(binding, clip.Stance, ClipSeed, new AssetImportContext(rolFileSystem, language: null));
@@ -424,18 +446,83 @@ public static class RiseOfLegendsBhaProofScenario
 
             var world = Yaw(CaptureYawDegrees);
 
+            subject = $"preparing Exist attachments of '{clip.Stance}'";
+            var attachments = new List<RiseOfLegendsBhaProofAttachment>();
+            if (choice.Attachments.Count > 0)
+            {
+                tally.AttachmentSlots += choice.Attachments.Count;
+                foreach (var existAttachment in choice.Attachments)
+                {
+                    var prepared = RiseOfLegendsBhaProofAttachment.Prepare(
+                        binding,
+                        existAttachment,
+                        ammoCatalog,
+                        duration,
+                        model,
+                        rolFileSystem,
+                        loadContext,
+                        reporter,
+                        label);
+                    if (prepared is null)
+                    {
+                        return null;
+                    }
+
+                    attachments.Add(prepared);
+                }
+            }
+
+            int[] interestBones = [];
+            int[] forearmSlots = [];
+            var rightHandIndex = -1;
+            var leftHandIndex = -1;
+            if (attachments.Count > 0)
+            {
+                subject = "locating hand bones for attachment checks";
+                var rightHand = FindBoneIndex(model, "Bip01 R Hand");
+                var leftHand = FindBoneIndex(model, "Bip01 L Hand");
+                var rightForearm = rightHand is null ? null : model.BoneHierarchy.Bones[rightHand.Value].Parent?.Index;
+                var leftForearm = leftHand is null ? null : model.BoneHierarchy.Bones[leftHand.Value].Parent?.Index;
+                if (rightHand is null || leftHand is null || rightForearm is null || leftForearm is null)
+                {
+                    reporter.Error(
+                        $"[{label}] hand and forearm bones ('Bip01 R Hand', 'Bip01 L Hand' and their parents) are required for the attachment " +
+                        "proximity log and close view; the clip fails rather than skipping the checks.");
+                    return null;
+                }
+
+                rightHandIndex = rightHand.Value;
+                leftHandIndex = leftHand.Value;
+                interestBones = [rightHandIndex, leftHandIndex, rightForearm.Value, leftForearm.Value];
+                forearmSlots = [2, 3];
+            }
+
             subject = $"framing '{clip.Stance}' over {frameCount.ToString(CultureInfo.InvariantCulture)} fixed poses";
             var posedBounds = new AxisAlignedBoundingBox[frameCount];
             var posedHeights = new float[frameCount];
             var translations = new Vector3[frameCount][];
+            var attachmentWorlds = attachments.Select(attachment => new Matrix4x4[frameCount]).ToArray();
+            var attachmentWorldBounds = attachments.Select(attachment => new AxisAlignedBoundingBox[frameCount]).ToArray();
+            var interestWorldBounds = new AxisAlignedBoundingBox?[frameCount][];
             AxisAlignedBoundingBox? fit = null;
             for (var i = 0; i < frameCount; i++)
             {
-                var sample = SamplePose(model, clipModel.Imported, animation, world, times[i], loadContext);
+                var sample = SamplePose(model, clipModel.Imported, animation, world, times[i], loadContext, interestBones);
                 posedBounds[i] = sample.Bounds;
                 posedHeights[i] = sample.Bounds.Max.Z - sample.Bounds.Min.Z;
-                translations[i] = sample.RelativeTranslations;
+                translations[i] = Array.ConvertAll(sample.RelativeTransforms, transform => transform.Translation);
+                interestWorldBounds[i] = sample.InterestBounds;
+                for (var a = 0; a < attachments.Count; a++)
+                {
+                    attachmentWorlds[a][i] = attachments[a].WorldFor(sample.RelativeTransforms[attachments[a].GripBoneIndex], world);
+                    attachmentWorldBounds[a][i] = AxisAlignedBoundingBox.Transform(attachments[a].LocalBounds, attachmentWorlds[a][i]);
+                }
+
                 fit = fit is { } current ? AxisAlignedBoundingBox.CreateMerged(current, sample.Bounds) : sample.Bounds;
+                for (var a = 0; a < attachments.Count; a++)
+                {
+                    fit = AxisAlignedBoundingBox.CreateMerged(fit.Value, attachmentWorldBounds[a][i]);
+                }
             }
 
             if (fit is not { } fitBounds)
@@ -459,7 +546,7 @@ public static class RiseOfLegendsBhaProofScenario
                 }
             }
 
-            var bindSample = SamplePose(model, clipModel.Imported, null, world, 0f, loadContext);
+            var bindSample = SamplePose(model, clipModel.Imported, null, world, 0f, loadContext, interestBones);
             var bindHeight = bindSample.Bounds.Max.Z - bindSample.Bounds.Min.Z;
             reporter.Info(
                 $"[{label}] posed bounds height per frame (engine units): min {posedHeights[minHeightIndex].ToString("0.###", CultureInfo.InvariantCulture)} " +
@@ -520,6 +607,77 @@ public static class RiseOfLegendsBhaProofScenario
                 $"max bone translation delta {finalKeyTranslationDelta.ToString("0.####", CultureInfo.InvariantCulture)}, " +
                 $"max bone rotation delta {finalKeyRotationDelta.ToString("0.####", CultureInfo.InvariantCulture)} deg.");
 
+            for (var a = 0; a < attachments.Count; a++)
+            {
+                // Scale check: the musket's world long-axis extent must equal the raw source
+                // extent x XML scale x LegendsToEngineScale, the unit factor arriving only through
+                // the posed grip bone transform.
+                var attachment = attachments[a];
+                subject = $"checking attachment scale of '{attachment.AmmoName}'";
+                var localExtent = Vector3.Distance(attachment.LongAxisLocalStart, attachment.LongAxisLocalEnd);
+                var expected = localExtent * binding.Scale * RiseOfLegendsModelImporter.LegendsToEngineScale;
+                var minExtent = float.PositiveInfinity;
+                var maxExtent = 0f;
+                for (var i = 0; i < frameCount; i++)
+                {
+                    var length = Vector3.Distance(
+                        attachment.LongAxisWorldStart(attachmentWorlds[a][i]),
+                        attachment.LongAxisWorldEnd(attachmentWorlds[a][i]));
+                    minExtent = MathF.Min(minExtent, length);
+                    maxExtent = MathF.Max(maxExtent, length);
+                }
+
+                reporter.Info(
+                    $"[{label}] attachment scale: '{attachment.AmmoName}' long-axis world extent min {minExtent.ToString("0.####", CultureInfo.InvariantCulture)} / " +
+                    $"max {maxExtent.ToString("0.####", CultureInfo.InvariantCulture)} engine units over {frameCount.ToString(CultureInfo.InvariantCulture)} frames, " +
+                    $"expected local extent {localExtent.ToString("0.###", CultureInfo.InvariantCulture)} x XML scale {binding.Scale.ToString("0.######", CultureInfo.InvariantCulture)} x " +
+                    $"calibration {RiseOfLegendsModelImporter.LegendsToEngineScale.ToString("0.######", CultureInfo.InvariantCulture)} = " +
+                    $"{expected.ToString("0.####", CultureInfo.InvariantCulture)} (asserted within 0.5 percent).");
+                if (MathF.Abs(minExtent - expected) > expected * 0.005f || MathF.Abs(maxExtent - expected) > expected * 0.005f)
+                {
+                    reporter.Error(
+                        $"[{label}] attachment '{attachment.AmmoName}' world extent {minExtent.ToString("0.####", CultureInfo.InvariantCulture)}.." +
+                        $"{maxExtent.ToString("0.####", CultureInfo.InvariantCulture)} deviates from the expected {expected.ToString("0.####", CultureInfo.InvariantCulture)} " +
+                        "by more than 0.5 percent; the clip fails.");
+                    return null;
+                }
+            }
+
+            if (attachments.Count > 0)
+            {
+                // Proximity log: hand-to-musket-long-axis and grip-to-right-hand distances over
+                // all frames, log only, no threshold.
+                subject = "logging attachment proximity";
+                var attachment = attachments[0];
+                var rightHandMin = float.PositiveInfinity;
+                var rightHandMax = 0f;
+                var leftHandMin = float.PositiveInfinity;
+                var leftHandMax = 0f;
+                var gripHandMin = float.PositiveInfinity;
+                var gripHandMax = 0f;
+                for (var i = 0; i < frameCount; i++)
+                {
+                    var segmentStart = attachment.LongAxisWorldStart(attachmentWorlds[0][i]);
+                    var segmentEnd = attachment.LongAxisWorldEnd(attachmentWorlds[0][i]);
+                    var rightHandWorld = Vector3.Transform(translations[i][rightHandIndex], world);
+                    var leftHandWorld = Vector3.Transform(translations[i][leftHandIndex], world);
+                    var gripWorld = Vector3.Transform(translations[i][attachment.GripBoneIndex], world);
+                    rightHandMin = MathF.Min(rightHandMin, RiseOfLegendsBhaProofAttachment.DistancePointSegment(rightHandWorld, segmentStart, segmentEnd));
+                    rightHandMax = MathF.Max(rightHandMax, RiseOfLegendsBhaProofAttachment.DistancePointSegment(rightHandWorld, segmentStart, segmentEnd));
+                    leftHandMin = MathF.Min(leftHandMin, RiseOfLegendsBhaProofAttachment.DistancePointSegment(leftHandWorld, segmentStart, segmentEnd));
+                    leftHandMax = MathF.Max(leftHandMax, RiseOfLegendsBhaProofAttachment.DistancePointSegment(leftHandWorld, segmentStart, segmentEnd));
+                    gripHandMin = MathF.Min(gripHandMin, Vector3.Distance(gripWorld, rightHandWorld));
+                    gripHandMax = MathF.Max(gripHandMax, Vector3.Distance(gripWorld, rightHandWorld));
+                }
+
+                reporter.Info(
+                    $"[{label}] attachment proximity: '{attachment.AmmoName}' long-axis segment to right hand min " +
+                    $"{rightHandMin.ToString("0.####", CultureInfo.InvariantCulture)} / max {rightHandMax.ToString("0.####", CultureInfo.InvariantCulture)}, " +
+                    $"to left hand min {leftHandMin.ToString("0.####", CultureInfo.InvariantCulture)} / max {leftHandMax.ToString("0.####", CultureInfo.InvariantCulture)}, " +
+                    $"grip node to right hand min {gripHandMin.ToString("0.####", CultureInfo.InvariantCulture)} / max {gripHandMax.ToString("0.####", CultureInfo.InvariantCulture)} " +
+                    $"engine units over {frameCount.ToString(CultureInfo.InvariantCulture)} frames (log only, no threshold).");
+            }
+
             var options = new StandaloneCaptureOptions(
                 Background: Background,
                 CameraFitBounds: fitBounds);
@@ -528,18 +686,19 @@ public static class RiseOfLegendsBhaProofScenario
             for (var w = 0; w < WarmUpRenders; w++)
             {
                 var warmPath = GuardedCapturePath(warmupDirectory, $"{clip.FileName}-warmup-{w}.png");
-                RenderFrame(game, model, animation, world, 0f, loadContext, warmPath, options);
+                RenderFrame(game, capturer, model, animation, attachments, attachmentWorlds, 0, world, 0f, loadContext, warmPath, options);
             }
 
             subject = $"capturing frames of '{clip.FileName}'";
             var hashLines = new List<string>(frameCount);
+            var gifs = new List<(string GifFileName, string Pattern)> { (clip.FileName + ".gif", $"{clip.FileName}-???.png") };
             var frameHashes = new List<string>(frameCount);
             var frameFiles = new List<string>(frameCount);
             for (var i = 0; i < frameCount; i++)
             {
                 var name = $"{clip.FileName}-{i:000}.png";
                 var path = Path.Combine(framesDirectory, name);
-                RenderFrame(game, model, animation, world, times[i], loadContext, path, options);
+                RenderFrame(game, capturer, model, animation, attachments, attachmentWorlds, i, world, times[i], loadContext, path, options);
                 if (!File.Exists(path) || new FileInfo(path).Length == 0)
                 {
                     reporter.Error($"[{label}] frame '{path}' was not written.");
@@ -550,6 +709,33 @@ public static class RiseOfLegendsBhaProofScenario
                 frameHashes.Add(sha);
                 frameFiles.Add(path);
                 hashLines.Add($"{FramesDirectoryName}/{name}\t{sha}");
+            }
+
+            if (attachments.Count > 0)
+            {
+                var viewErrors = CaptureAttachmentViews(
+                    game,
+                    capturer,
+                    model,
+                    animation,
+                    attachments,
+                    clipModel.Imported,
+                    clip,
+                    label,
+                    times,
+                    loadContext,
+                    interestBones,
+                    forearmSlots,
+                    framesDirectory,
+                    warmupDirectory,
+                    reporter,
+                    hashLines,
+                    gifs);
+                if (viewErrors > 0)
+                {
+                    reporter.Error($"[{label}] {viewErrors.ToString(CultureInfo.InvariantCulture)} attachment view captures failed; the clip fails.");
+                    return null;
+                }
             }
 
             subject = $"checking coverage and motion of '{clip.FileName}'";
@@ -580,7 +766,7 @@ public static class RiseOfLegendsBhaProofScenario
             // the hashes manifest used for deterministic comparisons.
             subject = $"repeat-rendering frame 0 of '{clip.FileName}'";
             var repeatPath = GuardedCapturePath(warmupDirectory, $"{clip.FileName}-repeat.png");
-            RenderFrame(game, model, animation, world, times[0], loadContext, repeatPath, options);
+            RenderFrame(game, capturer, model, animation, attachments, attachmentWorlds, 0, world, times[0], loadContext, repeatPath, options);
             var repeatSha = Sha256Hex(repeatPath);
             if (!string.Equals(repeatSha, frameHashes[0], StringComparison.Ordinal))
             {
@@ -589,17 +775,151 @@ public static class RiseOfLegendsBhaProofScenario
                 return null;
             }
 
+            tally.AttachmentsDrawn += attachments.Count;
             reporter.Info(
                 $"[{label}] captured {frameCount.ToString(CultureInfo.InvariantCulture)} frames at {FramesPerSecond.ToString(CultureInfo.InvariantCulture)} fps " +
                 $"({duration.ToString("0.####", CultureInfo.InvariantCulture)} s clip), min coverage {Pct(minCoverage)}, " +
                 $"{distinct.ToString(CultureInfo.InvariantCulture)} distinct frames, repeat render identical.");
-            return new ClipReport(clip.FileName, clip.Check, frameCount, hashLines, clipModel, animation, closure);
+            return new ClipReport(
+                clip.FileName,
+                clip.Check,
+                frameCount,
+                hashLines,
+                gifs,
+                clipModel,
+                animation,
+                closure,
+                attachments,
+                string.Join(
+                    "; ",
+                    attachments.Select(attachment => $"{attachment.AmmoName} on '{attachment.NodeName}' " +
+                        $"(window [{attachment.StartMilliseconds.ToString(CultureInfo.InvariantCulture)}..{attachment.EndMilliseconds.ToString(CultureInfo.InvariantCulture)}] ms)")));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            reporter.Error($"[{label}] failed while {subject}: {exception.GetType().Name}: {exception.Message}");
+            reporter.Error($"[{label}] failed while {subject}: {exception}");
             return null;
         }
+    }
+
+    /// <summary>
+    /// The four attachment views of one clip, at the same sampled times as the main frames:
+    /// close (musket plus both forearms in the fit, front three-quarter, which shares the main
+    /// view's yaw so its poses are reused), side (full body plus musket, yaw 0, one profile),
+    /// farside (full body plus musket, yaw 180, the opposite profile), and back (full body plus
+    /// musket, opposite three-quarter). Each view gets warm-up renders, its own camera fit, frame
+    /// hashes, and a GIF plan; a failed capture reports an error the caller turns into a clip
+    /// failure.
+    /// </summary>
+    private static int CaptureAttachmentViews(
+        Game game,
+        PersistentCapturer capturer,
+        Model model,
+        ModelAnimation animation,
+        List<RiseOfLegendsBhaProofAttachment> attachments,
+        ImportedModel imported,
+        (string UnitKey, int Lod, string Stance, string FileName, string Check) clip,
+        string label,
+        float[] times,
+        AssetLoadContext loadContext,
+        int[] interestBones,
+        int[] forearmSlots,
+        string framesDirectory,
+        string warmupDirectory,
+        ITestHarnessReporter reporter,
+        List<string> hashLines,
+        List<(string GifFileName, string Pattern)> gifs)
+    {
+        var failures = 0;
+        var frameCount = times.Length;
+        var views = new (string Suffix, float YawDegrees, bool CloseFit)[]
+        {
+            ("close", CaptureYawDegrees, true),
+            ("side", 0f, false),
+            ("farside", 180f, false),
+            ("back", CaptureYawDegrees + 180f, false),
+        };
+        foreach (var view in views)
+        {
+            var viewWorld = Yaw(view.YawDegrees);
+            var viewAttachmentWorlds = attachments.Select(attachment => new Matrix4x4[frameCount]).ToArray();
+            AxisAlignedBoundingBox? viewFit = null;
+            for (var i = 0; i < frameCount; i++)
+            {
+                var sample = SamplePose(model, imported, animation, viewWorld, times[i], loadContext, interestBones);
+                for (var a = 0; a < attachments.Count; a++)
+                {
+                    viewAttachmentWorlds[a][i] = attachments[a].WorldFor(sample.RelativeTransforms[attachments[a].GripBoneIndex], viewWorld);
+                    var attachmentBounds = AxisAlignedBoundingBox.Transform(attachments[a].LocalBounds, viewAttachmentWorlds[a][i]);
+                    viewFit = viewFit is { } current ? AxisAlignedBoundingBox.CreateMerged(current, attachmentBounds) : attachmentBounds;
+                    if (view.CloseFit)
+                    {
+                        foreach (var slot in forearmSlots)
+                        {
+                            if (sample.InterestBounds[slot] is { } box)
+                            {
+                                viewFit = AxisAlignedBoundingBox.CreateMerged(viewFit.Value, box);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        viewFit = AxisAlignedBoundingBox.CreateMerged(viewFit.Value, sample.Bounds);
+                    }
+                }
+            }
+
+            if (viewFit is not { } fitBounds)
+            {
+                reporter.Error($"[{label}] attachment view '{view.Suffix}' produced no fit bounds.");
+                failures++;
+                continue;
+            }
+
+            var viewLabel = $"{clip.FileName}-{view.Suffix}";
+            var viewOptions = new StandaloneCaptureOptions(Background: Background, CameraFitBounds: fitBounds);
+            for (var w = 0; w < WarmUpRenders; w++)
+            {
+                var warmPath = GuardedCapturePath(warmupDirectory, $"{viewLabel}-warmup-{w}.png");
+                RenderFrame(game, capturer, model, animation, attachments, viewAttachmentWorlds, 0, viewWorld, 0f, loadContext, warmPath, viewOptions);
+            }
+
+            var failed = false;
+            for (var i = 0; i < frameCount; i++)
+            {
+                var name = $"{viewLabel}-{i:000}.png";
+                var path = Path.Combine(framesDirectory, name);
+                RenderFrame(game, capturer, model, animation, attachments, viewAttachmentWorlds, i, viewWorld, times[i], loadContext, path, viewOptions);
+                if (!File.Exists(path) || new FileInfo(path).Length == 0)
+                {
+                    reporter.Error($"[{label}] frame '{path}' was not written.");
+                    failed = true;
+                    break;
+                }
+
+                hashLines.Add($"{FramesDirectoryName}/{name}\t{Sha256Hex(path)}");
+            }
+
+            if (failed)
+            {
+                failures++;
+                continue;
+            }
+
+            gifs.Add(($"{viewLabel}.gif", $"{viewLabel}-???.png"));
+            reporter.Info(
+                $"[{label}] attachment view '{view.Suffix}': {frameCount.ToString(CultureInfo.InvariantCulture)} frames at yaw " +
+                $"{view.YawDegrees.ToString("0", CultureInfo.InvariantCulture)} degrees, fit bounds " +
+                $"{Describe(fitBounds)}, GIF '{viewLabel}.gif'.");
+        }
+
+        return failures;
+    }
+
+    private static string Describe(in AxisAlignedBoundingBox bounds)
+    {
+        return $"min ({bounds.Min.X:0.###}, {bounds.Min.Y:0.###}, {bounds.Min.Z:0.###}), size " +
+            $"({bounds.Max.X - bounds.Min.X:0.###}, {bounds.Max.Y - bounds.Min.Y:0.###}, {bounds.Max.Z - bounds.Min.Z:0.###})";
     }
 
     /// <summary>
@@ -652,7 +972,7 @@ public static class RiseOfLegendsBhaProofScenario
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            reporter.Error($"[{label}] failed while {subject}: {exception.GetType().Name}: {exception.Message}");
+            reporter.Error($"[{label}] failed while {subject}: {exception}");
             return null;
         }
     }
@@ -715,8 +1035,10 @@ public static class RiseOfLegendsBhaProofScenario
 
     /// <summary>
     /// Bounding box of the model's posed vertices at one time, in world space, plus the pose's
-    /// relative bone translations for the loop-seam log. A null animation skips stepping: the
-    /// bounds are the rest (bind) pose and the translations the bind pose's.
+    /// model-space relative bone transforms for the seam, closure, and attachment placement logs,
+    /// plus per-interest-bone deformed world bounds for the attachment close view. A null
+    /// animation skips stepping: the bounds are the rest (bind) pose and the transforms the bind
+    /// pose's.
     /// </summary>
     private static PoseSample SamplePose(
         Model model,
@@ -724,11 +1046,15 @@ public static class RiseOfLegendsBhaProofScenario
         ModelAnimation? animation,
         Matrix4x4 world,
         float seconds,
-        AssetLoadContext loadContext)
+        AssetLoadContext loadContext,
+        int[] interestBones)
     {
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
         var bones = model.BoneHierarchy.Bones;
+        var interestBounds = new AxisAlignedBoundingBox?[interestBones.Length];
+        var interestMin = new Vector3[interestBones.Length];
+        var interestMax = new Vector3[interestBones.Length];
 
         using var instance = model.CreateInstance(loadContext);
         if (animation is not null)
@@ -739,10 +1065,10 @@ public static class RiseOfLegendsBhaProofScenario
         instance.Update(TimeInterval.Zero);
 
         var relative = instance.RelativeBoneTransforms;
-        var translations = new Vector3[bones.Length];
+        var transforms = new Matrix4x4[bones.Length];
         for (var i = 0; i < bones.Length; i++)
         {
-            translations[i] = relative[i].Translation;
+            transforms[i] = relative[i];
         }
 
         for (var i = 0; i < model.SubObjects.Length && i < imported.SubObjects.Count; i++)
@@ -765,6 +1091,21 @@ public static class RiseOfLegendsBhaProofScenario
                     var position = Vector3.Transform(deformed, world);
                     min = Vector3.Min(min, position);
                     max = Vector3.Max(max, position);
+                    if (interestBones.Length > 0)
+                    {
+                        var dominant = DominantBoneIndex(vertex);
+                        for (var b = 0; b < interestBones.Length; b++)
+                        {
+                            if (interestBones[b] != dominant)
+                            {
+                                continue;
+                            }
+
+                            interestMin[b] = interestBounds[b] is null ? deformed : Vector3.Min(interestMin[b], deformed);
+                            interestMax[b] = interestBounds[b] is null ? deformed : Vector3.Max(interestMax[b], deformed);
+                            interestBounds[b] = new AxisAlignedBoundingBox(interestMin[b], interestMax[b]);
+                        }
+                    }
                 }
             }
             else
@@ -779,7 +1120,54 @@ public static class RiseOfLegendsBhaProofScenario
             }
         }
 
-        return new PoseSample(new AxisAlignedBoundingBox(min, max), translations);
+        for (var b = 0; b < interestBones.Length; b++)
+        {
+            if (interestBounds[b] is { } box)
+            {
+                interestBounds[b] = AxisAlignedBoundingBox.Transform(box, world);
+            }
+        }
+
+        return new PoseSample(new AxisAlignedBoundingBox(min, max), transforms, interestBounds);
+    }
+
+    /// <summary>The skinning slot carrying the largest weight; buckets a vertex to its dominant bone.</summary>
+    private static int DominantBoneIndex(ImportedVertex vertex)
+    {
+        var index = vertex.BoneIndex0;
+        var best = vertex.BoneWeight0;
+        if (vertex.BoneWeight1 > best)
+        {
+            index = vertex.BoneIndex1;
+            best = vertex.BoneWeight1;
+        }
+
+        if (vertex.BoneWeight2 > best)
+        {
+            index = vertex.BoneIndex2;
+            best = vertex.BoneWeight2;
+        }
+
+        if (vertex.BoneWeight3 > best)
+        {
+            index = vertex.BoneIndex3;
+        }
+
+        return (int)index;
+    }
+
+    private static int? FindBoneIndex(Model model, string name)
+    {
+        var bones = model.BoneHierarchy.Bones;
+        for (var i = 0; i < bones.Length; i++)
+        {
+            if (string.Equals(bones[i].Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return null;
     }
 
     private static float MaxBoneTranslationDelta(Vector3[] left, Vector3[] right)
@@ -879,12 +1267,17 @@ public static class RiseOfLegendsBhaProofScenario
     /// <summary>
     /// Renders one frame at a fixed time. The pose is built from the rest pose by stepping a fresh
     /// animation instance to <paramref name="seconds"/> in equal steps, so each frame depends only on
-    /// its time, never on the frames before it.
+    /// its time, never on the frames before it. Each attachment is placed by its world matrix for
+    /// <paramref name="frameIndex"/>; the attachment model itself plays nothing.
     /// </summary>
     private static void RenderFrame(
         Game game,
+        PersistentCapturer? capturer,
         Model model,
         ModelAnimation animation,
+        IReadOnlyList<RiseOfLegendsBhaProofAttachment> attachments,
+        Matrix4x4[][] attachmentWorlds,
+        int frameIndex,
         Matrix4x4 world,
         float seconds,
         AssetLoadContext loadContext,
@@ -895,7 +1288,19 @@ public static class RiseOfLegendsBhaProofScenario
         {
             (model, world, instance => PlayToTime(instance, animation, seconds)),
         };
-        StandaloneModelCapture.Capture(game, subjects, loadContext, path, new Size(CaptureSize, CaptureSize), options);
+        for (var a = 0; a < attachments.Count; a++)
+        {
+            subjects.Add((attachments[a].Model, attachmentWorlds[a][frameIndex], null));
+        }
+
+        if (capturer is not null)
+        {
+            capturer.Capture(subjects, loadContext, path, new Size(CaptureSize, CaptureSize), options);
+        }
+        else
+        {
+            StandaloneModelCapture.Capture(game, subjects, loadContext, path, new Size(CaptureSize, CaptureSize), options);
+        }
     }
 
     private static void PlayToTime(ModelInstance instance, ModelAnimation animation, float seconds)
@@ -927,6 +1332,7 @@ public static class RiseOfLegendsBhaProofScenario
     /// </summary>
     private static bool CaptureScaleStill(
         Game game,
+        PersistentCapturer capturer,
         Model ranger,
         AssetLoadContext loadContext,
         ITestHarnessReporter reporter,
@@ -934,6 +1340,7 @@ public static class RiseOfLegendsBhaProofScenario
         int lod,
         ClipModel clipModel,
         ModelAnimation idleAnimation,
+        List<RiseOfLegendsBhaProofAttachment> attachments,
         string outputPath)
     {
         var label = $"{unitKey} LOD {lod.ToString(CultureInfo.InvariantCulture)} scale still";
@@ -941,7 +1348,7 @@ public static class RiseOfLegendsBhaProofScenario
         {
             // Model-space posed bounds (identity world): the row grounding and camera fit are
             // computed from the exact pose the configure callback renders, before any yaw.
-            var posedBounds = SamplePose(clipModel.Model, clipModel.Imported, idleAnimation, Matrix4x4.Identity, 0f, loadContext).Bounds;
+            var posedBounds = SamplePose(clipModel.Model, clipModel.Imported, idleAnimation, Matrix4x4.Identity, 0f, loadContext, Array.Empty<int>()).Bounds;
             var rangerBounds = StandaloneModelCapture.ComputeGeometryBounds(game, ranger, out _);
             var yaw = Yaw(ScaleRowYawDegrees);
 
@@ -974,6 +1381,25 @@ public static class RiseOfLegendsBhaProofScenario
                 cursor -= extent + gap;
             }
 
+            // The unit's drawn attachments follow the unit's row world through the same placement
+            // rule as the frames: K x posed grip model-space x row world.
+            if (attachments.Count > 0)
+            {
+                var unitWorld = captureSubjects[0].WorldMatrix;
+                var zeroTransforms = SampleBoneTransforms(clipModel.Model, idleAnimation, TimeSpan.Zero, loadContext);
+                foreach (var attachment in attachments)
+                {
+                    var attachmentWorld = attachment.WorldFor(zeroTransforms[attachment.GripBoneIndex], unitWorld);
+                    fit = AxisAlignedBoundingBox.CreateMerged(
+                        fit!.Value,
+                        AxisAlignedBoundingBox.Transform(attachment.LocalBounds, attachmentWorld));
+                    captureSubjects.Add((attachment.Model, attachmentWorld, null));
+                }
+
+                reporter.Info(
+                    $"{label}: drawn attachment {string.Join(", ", attachments.Select(attachment => attachment.AmmoName))} placed on the posed grip node.");
+            }
+
             var aspect = ScaleWidth / (float)ScaleHeight;
             var tanHalfFieldOfView = MathF.Tan(ScaleFieldOfViewRadians / 2f);
             var distance = ScaleFitMargin * MathF.Max(
@@ -997,8 +1423,19 @@ public static class RiseOfLegendsBhaProofScenario
             var warmPath = GuardedCapturePath(
                 Path.Combine(Path.GetDirectoryName(outputPath)!, WarmUpDirectoryName),
                 Path.GetFileNameWithoutExtension(outputPath) + "-warmup.png");
-            StandaloneModelCapture.Capture(game, captureSubjects, loadContext, warmPath, new Size(ScaleWidth, ScaleHeight), options: options);
-            StandaloneModelCapture.Capture(game, captureSubjects, loadContext, outputPath, new Size(ScaleWidth, ScaleHeight), options: options);
+            if (attachments.Count > 0)
+            {
+                // The still carries the attachment subjects, so it renders through the persistent
+                // capturer like the attachment frames.
+                capturer.Capture(captureSubjects, loadContext, warmPath, new Size(ScaleWidth, ScaleHeight), options: options);
+                capturer.Capture(captureSubjects, loadContext, outputPath, new Size(ScaleWidth, ScaleHeight), options: options);
+            }
+            else
+            {
+                StandaloneModelCapture.Capture(game, captureSubjects, loadContext, warmPath, new Size(ScaleWidth, ScaleHeight), options: options);
+                StandaloneModelCapture.Capture(game, captureSubjects, loadContext, outputPath, new Size(ScaleWidth, ScaleHeight), options: options);
+            }
+
             if (!File.Exists(outputPath) || new FileInfo(outputPath).Length == 0)
             {
                 reporter.Error($"Scale still '{outputPath}' was not written.");
@@ -1136,8 +1573,22 @@ public static class RiseOfLegendsBhaProofScenario
         writer.WriteLine("ModelAnimation.Bind omitted. Bones without channels are normal for this corpus (the Assassin animates 23");
         writer.WriteLine($"of its 83 bones); {tally.UntargetedBones} untargeted bones were logged across validated clips, never counted as failures.");
         writer.WriteLine();
-        writer.WriteLine("Exist attachments on the selected stance choices are recorded in the run log but are NOT rendered: no");
-        writer.WriteLine("attachment resource is loaded or drawn in any capture.");
+        writer.WriteLine("Exist attachments on the selected stance choices ARE drawn. The production resolver classifies the window");
+        writer.WriteLine("(an attachment is drawn only when its window covers the whole clip: start 0 and end at or past the clip");
+        writer.WriteLine("duration in milliseconds), RiseOfLegendsModelImporter.ImportAttachment imports the AMMO model at bind scale 1");
+        writer.WriteLine("textured, and placement follows the rule inferred from the corpus (not confirmed against the running game):");
+        writer.WriteLine("attachmentWorld = CreateFromQuaternion(K) x the posed grip node's model-space transform x the unit world, per");
+        writer.WriteLine("sampled pose, with K the node's stored BH3 bind quaternion from RiseOfLegendsAttachNodeResolver and the unit");
+        writer.WriteLine("factor (XML scale x LegendsToEngineScale) arriving only through that bone transform. The placement is inferred, not");
+        writer.WriteLine("confirmed against the game; judge it by visual review of the frames and stills. Nothing about the placement, K,");
+        writer.WriteLine("or offsets was tuned for appearance.");
+        writer.WriteLine();
+        writer.WriteLine("Clips with a drawn attachment also capture four attachment views at the same sampled times, each as frames");
+        writer.WriteLine("under frames/ plus a GIF and hashes entries: <clip>-close (hands and whole musket, camera fitted to the");
+        writer.WriteLine("musket plus both forearms over the clip, front three-quarter), <clip>-side (full body plus musket, yaw 0,");
+        writer.WriteLine("one profile), <clip>-farside (full body plus musket, yaw 180, the opposite profile), and <clip>-back (full");
+        writer.WriteLine("body plus musket, opposite three-quarter). The camera fit of the main frames includes the attachment at");
+        writer.WriteLine("every sampled pose.");
         writer.WriteLine();
         writer.WriteLine("## Clips");
         writer.WriteLine();
@@ -1145,6 +1596,14 @@ public static class RiseOfLegendsBhaProofScenario
         {
             writer.WriteLine(
                 $"- `{report.FileName}`: {report.FrameCount} frames under `{FramesDirectoryName}/{report.FileName}-NNN.png`, plus `{report.FileName}.gif`. {report.Check}");
+            if (report.Attachments.Count > 0)
+            {
+                writer.WriteLine(
+                    $"  Drawn attachment: {report.AttachmentSummary}, placed by the inferred rule above in every frame, the scale still, and the");
+                writer.WriteLine(
+                    $"  `{report.FileName}-close` / `{report.FileName}-side` / `{report.FileName}-farside` / `{report.FileName}-back` views (frames plus GIF and hashes entries each).");
+            }
+
             writer.WriteLine(
                 $"  Loop closure (log only, no threshold): pose at t=duration vs t=0 max bone translation delta " +
                 $"{report.Closure.EndToStartTranslation.ToString("0.####", CultureInfo.InvariantCulture)}, max bone rotation delta " +
@@ -1160,7 +1619,8 @@ public static class RiseOfLegendsBhaProofScenario
         writer.WriteLine();
         writer.WriteLine($"- `scale-assassin.png`: Assassin (LOD 0) at its idle frame 0 posed pose beside the Generals Ranger ({RangerModelName}),");
         writer.WriteLine("  one level camera (elevation 0, orbit +90 degrees, narrow field), common ground, no per-subject scaling; the");
-        writer.WriteLine("  posed instance is applied through the capture's configure instance callback.");
+        writer.WriteLine("  posed instance is applied through the capture's configure instance callback, and the drawn musket follows");
+        writer.WriteLine("  the posed grip node.");
         writer.WriteLine($"- `scale-jaguarknight-lod2.png`: Jaguar Knight (LOD 2) at its idle frame 0 posed pose beside the Ranger, laid out the same way.");
         writer.WriteLine();
         writer.WriteLine("Automated checks establish target validity, texture binding, non-empty coverage, frame motion, and");
@@ -1168,6 +1628,187 @@ public static class RiseOfLegendsBhaProofScenario
         writer.WriteLine($"Clips that failed any check produce no frames entry above (failed clips: {tally.FailedClips}).");
         writer.WriteLine($"Warm-up and repeat renders are kept under `{WarmUpDirectoryName}/` as run-local evidence and are excluded");
         writer.WriteLine($"from {HashesFileName}.");
+    }
+
+    /// <summary>
+    /// Persistent capture pipeline for the attachment clips: one Scene3D and one RenderPipeline
+    /// reused across captures. Each RenderPipeline construction allocates one shader-set id on the
+    /// engine's byte-counted ShaderSetStore, and a full attachment run renders more captures than
+    /// the byte id can count, so StandaloneModelCapture (a fresh pipeline per capture) stays on
+    /// the short clips while every attachment capture goes through here. Everything else mirrors
+    /// StandaloneModelCapture.CaptureCore: same fit, lighting, clear colour, camera, output pass,
+    /// and PNG writer, with GameTime pinned to zero so reused passes stay deterministic.
+    /// </summary>
+    private sealed class PersistentCapturer : IDisposable
+    {
+        private readonly Game _game;
+        private readonly Scene3D _scene;
+        private readonly RenderPipeline _pipeline;
+        private readonly RenderTarget _renderTarget;
+        private int _viewportWidth = CaptureSize;
+        private int _viewportHeight = CaptureSize;
+
+        public PersistentCapturer(Game game)
+        {
+            _game = game;
+            _scene = new Scene3D(
+                game,
+                new InputMessageBuffer(),
+                () => new Viewport(0, 0, _viewportWidth, _viewportHeight, 0, 1),
+                new ArcballCameraController(Vector3.Zero, 10f),
+                WorldLighting.CreateDefault(),
+                isDiagnosticScene: true);
+            _pipeline = new RenderPipeline(game);
+            _renderTarget = new RenderTarget(game.GraphicsDevice);
+        }
+
+        public void Capture(
+            IReadOnlyList<(Model Model, Matrix4x4 WorldMatrix, Action<ModelInstance>? ConfigureInstance)> subjects,
+            AssetLoadContext loadContext,
+            string outputPath,
+            in Size viewportSize,
+            StandaloneCaptureOptions? options = null)
+        {
+            _viewportWidth = viewportSize.Width;
+            _viewportHeight = viewportSize.Height;
+            AxisAlignedBoundingBox enclosingBounds;
+            if (options?.CameraFitBounds is { } fitBounds)
+            {
+                enclosingBounds = fitBounds;
+            }
+            else
+            {
+                var points = new List<Vector3>();
+                foreach (var subject in subjects)
+                {
+                    AddTransformedCorners(points, StandaloneModelCapture.ComputeEnclosingBoundingBox(subject.Model), subject.WorldMatrix);
+                }
+
+                enclosingBounds = AxisAlignedBoundingBox.CreateFromPoints(points);
+            }
+
+            var (cameraTarget, cameraDistance) = StandaloneModelCapture.FitCamera(enclosingBounds);
+            var cameraController = new ArcballCameraController(cameraTarget, cameraDistance);
+            _renderTarget.EnsureSize(viewportSize);
+            var instances = new List<ModelInstance>();
+            try
+            {
+                foreach (var subject in subjects)
+                {
+                    var instance = subject.Model.CreateInstance(loadContext);
+                    instances.Add(instance);
+                    MuzzleFlashBones.HideForStandaloneRender(instance, _game.AssetStore.ObjectDefinitions);
+                    subject.ConfigureInstance?.Invoke(instance);
+                    instance.Update(TimeInterval.Zero);
+                }
+            }
+            catch
+            {
+                foreach (var instance in instances)
+                {
+                    instance.Dispose();
+                }
+
+                throw;
+            }
+
+            void OnBuildingRenderList(object? sender, BuildingRenderListEventArgs e)
+            {
+                for (var i = 0; i < subjects.Count; i++)
+                {
+                    instances[i].SetWorldMatrix(subjects[i].WorldMatrix);
+                    instances[i].BuildRenderList(
+                        e.RenderList,
+                        e.Camera,
+                        true,
+                        new MeshShaderResources.RenderItemConstantsPS
+                        {
+                            HouseColor = Vector3.One,
+                            Opacity = 1.0f,
+                            TintColor = Vector3.One,
+                        });
+                    StandaloneModelCapture.FlushMeshWorldConstants(_game, instances[i]);
+                }
+            }
+
+            _pipeline.BuildingRenderList += OnBuildingRenderList;
+            try
+            {
+                ((IEditorCameraController)cameraController).UpdateCamera(_scene.Camera, default, TimeInterval.Zero);
+                if (options?.Camera is { } explicitCamera)
+                {
+                    var offset = new Vector3(
+                        MathF.Cos(explicitCamera.ElevationRadians) * MathF.Cos(explicitCamera.OrbitRadians),
+                        MathF.Cos(explicitCamera.ElevationRadians) * MathF.Sin(explicitCamera.OrbitRadians),
+                        MathF.Sin(explicitCamera.ElevationRadians)) * explicitCamera.Distance;
+                    _scene.Camera.SetLookAt(cameraTarget + offset, cameraTarget, Vector3.UnitZ);
+                    _scene.Camera.FieldOfView = explicitCamera.FieldOfViewRadians;
+                }
+                else
+                {
+                    // A fresh capture camera defaults to 50 degrees; the reused one must too.
+                    _scene.Camera.FieldOfView = 50f * MathF.PI / 180f;
+                }
+
+                _scene.Camera.NearPlaneDistance = MathF.Max((enclosingBounds.Max - enclosingBounds.Min).Length() / 100f, 0.05f);
+                if (options?.Background is { } background)
+                {
+                    _pipeline.ClearColor = new RgbaFloat(background.R, background.G, background.B, background.A);
+                }
+
+                _pipeline.Execute(new RenderContext
+                {
+                    ContentManager = _game.ContentManager,
+                    GameTime = TimeInterval.Zero,
+                    GraphicsDevice = _game.GraphicsDevice,
+                    RenderTarget = _renderTarget.Framebuffer,
+                    Scene2D = null,
+                    Scene3D = _scene,
+                });
+
+                FrameCapturer.CaptureToPng(_game.GraphicsDevice, _renderTarget.ColorTarget, outputPath);
+                if (options?.GroundComparison == true)
+                {
+                    var ground = _scene.Camera.WorldToScreenPoint(Vector3.Zero);
+                    using var image = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(outputPath);
+                    var y = Math.Clamp((int)MathF.Round(ground.Y), 0, image.Height - 1);
+                    for (var x = 0; x < image.Width; x++)
+                    {
+                        image[x, y] = new SixLabors.ImageSharp.PixelFormats.Rgba32(230, 230, 230, 255);
+                    }
+
+                    using var output = File.Create(outputPath);
+                    image.Save(output, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
+                }
+            }
+            finally
+            {
+                _pipeline.BuildingRenderList -= OnBuildingRenderList;
+                foreach (var instance in instances)
+                {
+                    instance.Dispose();
+                }
+            }
+        }
+
+        private static void AddTransformedCorners(List<Vector3> points, in AxisAlignedBoundingBox bounds, in Matrix4x4 matrix)
+        {
+            points.Add(Vector3.Transform(new Vector3(bounds.Min.X, bounds.Min.Y, bounds.Min.Z), matrix));
+            points.Add(Vector3.Transform(new Vector3(bounds.Max.X, bounds.Min.Y, bounds.Min.Z), matrix));
+            points.Add(Vector3.Transform(new Vector3(bounds.Min.X, bounds.Max.Y, bounds.Min.Z), matrix));
+            points.Add(Vector3.Transform(new Vector3(bounds.Max.X, bounds.Max.Y, bounds.Min.Z), matrix));
+            points.Add(Vector3.Transform(new Vector3(bounds.Min.X, bounds.Min.Y, bounds.Max.Z), matrix));
+            points.Add(Vector3.Transform(new Vector3(bounds.Max.X, bounds.Min.Y, bounds.Max.Z), matrix));
+            points.Add(Vector3.Transform(new Vector3(bounds.Min.X, bounds.Max.Y, bounds.Max.Z), matrix));
+            points.Add(Vector3.Transform(new Vector3(bounds.Max.X, bounds.Max.Y, bounds.Max.Z), matrix));
+        }
+
+        public void Dispose()
+        {
+            _renderTarget.Dispose();
+            _pipeline.Dispose();
+            _scene.Dispose();
+        }
     }
 
     private sealed record TargetValidation(
@@ -1179,7 +1820,10 @@ public static class RiseOfLegendsBhaProofScenario
         int UntargetedBones,
         string? BindError);
 
-    private sealed record PoseSample(AxisAlignedBoundingBox Bounds, Vector3[] RelativeTranslations);
+    private sealed record PoseSample(
+        AxisAlignedBoundingBox Bounds,
+        Matrix4x4[] RelativeTransforms,
+        AxisAlignedBoundingBox?[] InterestBounds);
 
     /// <summary>One materialized (unit, LOD) model shared by that unit's idle and walk clips.</summary>
     private sealed record ClipModel(
@@ -1192,9 +1836,12 @@ public static class RiseOfLegendsBhaProofScenario
         string Check,
         int FrameCount,
         List<string> HashLines,
+        List<(string GifFileName, string Pattern)> Gifs,
         ClipModel ClipModel,
         ModelAnimation Animation,
-        LoopClosure Closure);
+        LoopClosure Closure,
+        List<RiseOfLegendsBhaProofAttachment> Attachments,
+        string AttachmentSummary);
 
     /// <summary>Loop-closure deltas between exact-tick poses: duration vs zero, and the last sampled pose vs duration.</summary>
     private sealed record LoopClosure(
@@ -1209,6 +1856,8 @@ public static class RiseOfLegendsBhaProofScenario
         public int ValidatedClips;
         public int MissingTargets;
         public int UntargetedBones;
+        public int AttachmentsDrawn;
+        public int AttachmentSlots;
         public int MissingTextures;
         public int EmptyFrames;
         public int StaticClips;

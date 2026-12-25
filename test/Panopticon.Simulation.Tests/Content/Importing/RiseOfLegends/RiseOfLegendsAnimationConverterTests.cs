@@ -33,9 +33,11 @@ public sealed class RiseOfLegendsAnimationConverterTests
 
     private static readonly Quaternion StoredIdentity = new(0f, 0f, 0f, 1f);
 
-    // Golden three-track chain clip. The root carries two keys whose durations 0.5 and 0.25 sum to
-    // 0.75, and each single-key child carries one 0.75 key, so every track sum is 0.75 and the BHA
-    // root timeline check passes. The root rotation (1, 1, 1, 1) is deliberately non-unit.
+    // Golden three-track branching clip. The root carries two keys whose durations 0.5 and 0.25
+    // sum to 0.75, and each single-key child carries one 0.75 key, so every track sum is 0.75
+    // and the BHA root timeline check passes. The root rotation (1, 1, 1, 1) is deliberately
+    // non-unit. The tree branches so every source parent name equals its target parent name:
+    // only re-parented attachment tracks are re-derived, and this fixture pins plain mapping.
     private static readonly KeySpec[] GoldenRootKeys =
     {
         new(0.5f, new Quaternion(1f, 1f, 1f, 1f), new Vector3(0.5f, -1f, 2f), 1.5f),
@@ -485,13 +487,19 @@ public sealed class RiseOfLegendsAnimationConverterTests
 
     private static ImportedAnimation ConvertGolden(float unitScale)
     {
-        var clip = BhaLegendsFile.Read(Clip(Track(GoldenRootKeys, GoldenRootFlags, Track(GoldenArmKeys, GoldenZeroFlags, Track(GoldenLegKeys, null)))), ClipPath);
-        var source = Bh3LegendsFile.Read(SourceChainThreeModel(), ModelPath);
+        // The clip branches like both skeletons: the arm and leg tracks are siblings of the root,
+        // so the reorder mapping is exercised without re-parenting any track.
+        var clip = BhaLegendsFile.Read(Clip(Track(GoldenRootKeys, GoldenRootFlags, Track(GoldenArmKeys, GoldenZeroFlags), Track(GoldenLegKeys, null))), ClipPath);
+        var source = Bh3LegendsFile.Read(SourceBranchThreeModel(), ModelPath);
         var target = Bh3LegendsFile.Read(TargetBranchThreeModel(), ModelPath);
         return RiseOfLegendsAnimationConverter.Convert(clip, source, target, "synthetic", unitScale);
     }
 
-    /// <summary>Source chain root$$$ -> arm -> leg over three bones.</summary>
+    /// <summary>Branching source root with arm at bone 1 and leg at bone 2, parents like the target.</summary>
+    private static byte[] SourceBranchThreeModel()
+        => ModelBytes(BranchThreeCounts, new[] { "root$$$", "arm", "leg" }, ThreeBoneRanges());
+
+    /// <summary>Source chain root$$$ -&gt; arm -&gt; leg over three bones, for tests that convert chain clips.</summary>
     private static byte[] SourceChainThreeModel()
         => ModelBytes(ChainThreeCounts, new[] { "root$$$", "arm", "leg" }, ThreeBoneRanges());
 

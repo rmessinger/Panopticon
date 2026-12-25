@@ -168,10 +168,13 @@ public sealed class RiseOfLegendsAnimationImporterTests
         Assert.Equal(15, animation.Channels.Count);
         Assert.All(animation.Channels, channel => Assert.Equal(ImportedAnimationTargetKind.DirectIndex, channel.Target.Kind));
 
-        // Root by position 0; arm (11) lands on target bone 2, leg (12) on target bone 1.
+        // Root by position 0; arm (11) lands on target bone 2 unchanged, and leg (12) re-parents
+        // from the source's arm chain onto the target root, so its key is re-derived as the
+        // root-relative pose: offset = (W_leg * W_root^-1) * bind^-1 with the identity stored
+        // quats and the fixture binds T(0,0,1), giving translation (23, 4, 7).
         Assert.Equal(10f, Channel(animation, 0, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue);
         Assert.Equal(11f, Channel(animation, 2, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue);
-        Assert.Equal(12f, Channel(animation, 1, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue);
+        Assert.Equal(23f, Channel(animation, 1, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue);
     }
 
     [Fact]
@@ -213,14 +216,16 @@ public sealed class RiseOfLegendsAnimationImporterTests
         var importer = new RiseOfLegendsAnimationImporter(diagnostics);
 
         // The LOD 1 target branches in the other order (arm 1, leg 2), so the channel target
-        // indices prove SelectLod ran before the import.
+        // indices prove SelectLod ran before the import. Leg re-parents onto the target root
+        // here too (its source parent is arm), so its key is the re-derived root-relative
+        // translation (23, 4, 7) instead of the raw 12.
         var animation = importer.ImportAnimation(UnitKey + "#stance=Idle&lod=1", new AssetImportContext(fileSystem, null));
 
         Assert.NotNull(animation);
         Assert.Empty(diagnostics.Entries);
         Assert.Equal("SYNTH#Idle", animation!.Name);
         Assert.Equal(11f, Channel(animation, 1, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue);
-        Assert.Equal(12f, Channel(animation, 2, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue);
+        Assert.Equal(23f, Channel(animation, 2, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue);
     }
 
     [Fact]

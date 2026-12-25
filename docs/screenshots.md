@@ -112,6 +112,11 @@ Health panels are not proof of target-impact rendering.
 `ScenarioCapture` currently ignores actor `MaxHealth` overrides. Health proofs must use the
 manifest's observed `Health` and `MaxHealth` values.
 
+`ShaderSetStore` ids are a checked byte, so one process can create at most 256 shader sets; each
+`StandaloneModelCapture` call creates a render pipeline that allocates one. A scenario with
+hundreds of captures has to reuse one scene and pipeline (example:
+`RiseOfLegendsBhaProofScenario`).
+
 The TestHarness renders offscreen with Vulkan and captures PNGs; no display is needed.
 
 `MassBattleDeploymentScreenshotPath` captures the armies after deployment in either mode.

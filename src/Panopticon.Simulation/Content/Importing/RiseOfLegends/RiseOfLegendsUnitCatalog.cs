@@ -50,7 +50,7 @@ internal sealed class RiseOfLegendsUnitCatalog
 
     private readonly List<string> _unitKeys = [];
     private readonly Dictionary<string, XElement> _unitsByKey = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, LegendsMaterialDefinition> _materialsByName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, LegendsMaterialDefinition> _materialsByName;
     private readonly Dictionary<string, XElement> _skeletonsByName = new(StringComparer.OrdinalIgnoreCase);
     private bool _skeletonsLoaded;
 
@@ -61,7 +61,7 @@ internal sealed class RiseOfLegendsUnitCatalog
         ArgumentNullException.ThrowIfNull(unitMaterials);
 
         LoadUnitGraphics(unitGraphics);
-        LoadUnitMaterials(unitMaterials);
+        _materialsByName = LegendsMaterialTable.Load(unitMaterials, UnitMaterialsPath);
         if (unitSkeletons is not null)
         {
             LoadUnitSkeletons(unitSkeletons);
@@ -358,13 +358,17 @@ internal sealed class RiseOfLegendsUnitCatalog
     /// <c>./</c>; a name with a directory component is prefixed with
     /// <c>art/units/</c>, a bare file name with the model's directory.
     /// </summary>
-    private static string ResolveTexturePath(string rawName, string modelDirectory)
+    internal static string ResolveTexturePath(string rawName, string modelDirectory)
     {
         var name = NormalizePath(rawName);
         return name.Contains('/') ? "art/units/" + name : modelDirectory + "/" + name;
     }
 
-    private static string GetModelDirectory(string modelPath)
+    /// <summary>
+    /// Directory of a normalized model path, or <c>art/units</c> for a bare
+    /// leaf; shared by the unit and ammo texture path rules.
+    /// </summary>
+    internal static string GetModelDirectory(string modelPath)
     {
         var directory = Path.GetDirectoryName(modelPath)?.Replace('\\', '/') ?? string.Empty;
         return directory.Length == 0 ? "art/units" : directory;
@@ -387,7 +391,7 @@ internal sealed class RiseOfLegendsUnitCatalog
         return scale;
     }
 
-    private static string RequiredAttribute(XElement? element, string attributeName, string ownerDescription)
+    internal static string RequiredAttribute(XElement? element, string attributeName, string ownerDescription)
     {
         var value = (string?)element?.Attribute(attributeName);
         if (string.IsNullOrEmpty(value))
@@ -423,43 +427,6 @@ internal sealed class RiseOfLegendsUnitCatalog
         }
     }
 
-    private void LoadUnitMaterials(XDocument document)
-    {
-        foreach (var material in document.Descendants("MATERIAL"))
-        {
-            var materialName = (string?)material.Attribute("material_name");
-            if (string.IsNullOrEmpty(materialName))
-            {
-                throw new InvalidDataException($"A MATERIAL row in '{UnitMaterialsPath}' has no material_name attribute.");
-            }
-
-            // Duplicate material names keep the first row, as with UNIT keys.
-            if (_materialsByName.ContainsKey(materialName))
-            {
-                continue;
-            }
-
-            var textures = new List<RiseOfLegendsUnitTexture>();
-            foreach (var texture in material.Elements("TEXTURE"))
-            {
-                var role = (string?)texture.Attribute("role");
-                var name = (string?)texture.Attribute("name");
-                if (string.IsNullOrEmpty(role) || string.IsNullOrEmpty(name))
-                {
-                    continue;
-                }
-
-                var normalizedRole = role.ToLowerInvariant();
-                if (normalizedRole is RiseOfLegendsTextures.DiffuseMapRole or RiseOfLegendsTextures.NormalMapRole or RiseOfLegendsTextures.TeamColorMapRole)
-                {
-                    textures.Add(new RiseOfLegendsUnitTexture(normalizedRole, name));
-                }
-            }
-
-            _materialsByName.Add(materialName, new LegendsMaterialDefinition(materialName, textures));
-        }
-    }
-
     private void LoadUnitSkeletons(XDocument document)
     {
         _skeletonsLoaded = true;
@@ -481,7 +448,7 @@ internal sealed class RiseOfLegendsUnitCatalog
         }
     }
 
-    private static XDocument LoadTextCopy(WarBuilderArchive archive, string entryPath)
+    internal static XDocument LoadTextCopy(WarBuilderArchive archive, string entryPath)
     {
         var entry = archive.Entries.FirstOrDefault(candidate => candidate.FullName.Equals(entryPath, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidDataException($"Rise of Legends text XML '{entryPath}' is missing from '{archive.Result.ArchivePath}'.");
@@ -489,7 +456,7 @@ internal sealed class RiseOfLegendsUnitCatalog
         return ParseTextXml(stream, entryPath);
     }
 
-    private static XDocument LoadTextCopy(FileSystem fileSystem, string entryPath)
+    internal static XDocument LoadTextCopy(FileSystem fileSystem, string entryPath)
     {
         var entry = fileSystem.GetFile(entryPath)
             ?? throw new InvalidDataException($"Rise of Legends text XML '{entryPath}' is missing from the file system.");
@@ -497,7 +464,7 @@ internal sealed class RiseOfLegendsUnitCatalog
         return ParseTextXml(stream, entryPath);
     }
 
-    private static XDocument ParseTextXml(Stream stream, string path)
+    internal static XDocument ParseTextXml(Stream stream, string path)
     {
         byte[] bytes;
         using (var buffered = new MemoryStream())
@@ -527,9 +494,4 @@ internal sealed class RiseOfLegendsUnitCatalog
             throw new InvalidDataException($"Rise of Legends XML '{path}' is malformed: {exception.Message}", exception);
         }
     }
-
-    /// <summary>One parsed MATERIAL row: its name and the kept texture roles in XML order.</summary>
-    /// <param name="Name">The material_name attribute; identity, matched case-insensitively.</param>
-    /// <param name="Textures">TEXTURE rows with a kept role, raw names unresolved.</param>
-    private sealed record LegendsMaterialDefinition(string Name, IReadOnlyList<RiseOfLegendsUnitTexture> Textures);
 }

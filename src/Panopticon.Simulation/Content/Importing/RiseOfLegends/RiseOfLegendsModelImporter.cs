@@ -78,6 +78,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
 
     public const string AssetMissingReason = "asset_missing";
     public const string TextureMissingReason = RiseOfLegendsTextures.TextureMissingReason;
+    public const string AttachmentModelMissingReason = "attachment_model_missing";
+    public const string AttachmentTextureMissingReason = "attachment_texture_missing";
     public const string TextureUnsupportedReason = RiseOfLegendsTextures.TextureUnsupportedReason;
     public const string TextureMalformedReason = RiseOfLegendsTextures.TextureMalformedReason;
     public const string TeamColorMaskEmptyReason = RiseOfLegendsTextures.TeamColorMaskEmptyReason;
@@ -128,7 +130,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
             return null;
         }
 
-        return ImportCore(modelPath, unitKey: null, DefaultUnitScale, textures: null, context);
+        return ImportCore(modelPath, unitKey: null, DefaultUnitScale * LegendsToEngineScale, textures: null, context);
     }
 
     /// <summary>
@@ -144,7 +146,32 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
 
         ArgumentNullException.ThrowIfNull(context);
 
-        return ImportCore(binding.ModelPath, binding.UnitKey, binding.Scale, binding.Textures, context);
+        return ImportCore(binding.ModelPath, binding.UnitKey, binding.Scale * LegendsToEngineScale, binding.Textures, context);
+    }
+
+    /// <summary>
+    /// Imports one resolved AMMO attachment at bind scale 1: no
+    /// <see cref="LegendsToEngineScale"/> calibration and no unit XML scale,
+    /// because the attachment composes under a unit bone whose absolute
+    /// transform already carries unitScale times the calibration exactly
+    /// once. A missing model adds <see cref="AttachmentModelMissingReason"/>
+    /// and returns null; a missing texture adds
+    /// <see cref="AttachmentTextureMissingReason"/> and drops only that map.
+    /// </summary>
+    public ImportedModel? ImportAttachment(RiseOfLegendsAmmoBinding attachment, AssetImportContext context)
+    {
+        ArgumentNullException.ThrowIfNull(attachment);
+
+        ArgumentNullException.ThrowIfNull(context);
+
+        return ImportCore(
+            attachment.ModelPath,
+            attachment.Name,
+            bindScale: 1f,
+            attachment.Textures,
+            context,
+            assetMissingReason: AttachmentModelMissingReason,
+            textureMissingReason: AttachmentTextureMissingReason);
     }
 
     /// <summary>
@@ -163,25 +190,23 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     private ImportedModel? ImportCore(
         string modelPath,
         string? unitKey,
-        float unitScale,
+        float bindScale,
         IReadOnlyList<RiseOfLegendsUnitTexture>? textures,
-        AssetImportContext context)
+        AssetImportContext context,
+        string assetMissingReason = AssetMissingReason,
+        string textureMissingReason = TextureMissingReason)
     {
-        if (!float.IsFinite(unitScale) || unitScale <= 0.0f)
+        if (!float.IsFinite(bindScale) || bindScale <= 0.0f)
         {
             Add(ExternalImportStatus.Failed, UnitScaleInvalidReason, modelPath, unitKey);
             throw new InvalidDataException(
-                $"Rise of Legends unit scale {unitScale} for '{unitKey ?? modelPath}' is not a finite positive number ({UnitScaleInvalidReason}).");
+                $"Rise of Legends unit scale {bindScale} for '{unitKey ?? modelPath}' is not a finite positive number ({UnitScaleInvalidReason}).");
         }
-
-        // One combined factor at the importer entry: the relative XML scale times the empirical
-        // Legends calibration. Every scaled quantity below uses this product exactly once.
-        var bindScale = unitScale * LegendsToEngineScale;
 
         var entry = context.FileSystem.GetFile(modelPath);
         if (entry is null)
         {
-            Add(ExternalImportStatus.Failed, AssetMissingReason, modelPath, unitKey);
+            Add(ExternalImportStatus.Failed, assetMissingReason, modelPath, unitKey);
             return null;
         }
 
@@ -197,8 +222,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
                 $"chunk {skipped.ChunkPath} id {skipped.ChunkId} size {skipped.ChunkSize}");
         }
 
-        var baseColorBinding = BuildBaseColorBinding(textures, context, unitKey);
-        var normalBinding = BuildNormalBinding(textures, context, unitKey);
+        var baseColorBinding = BuildBaseColorBinding(textures, context, unitKey, textureMissingReason);
+        var normalBinding = BuildNormalBinding(textures, context, unitKey, textureMissingReason);
         var skeletonName = unitKey ?? Path.GetFileNameWithoutExtension(modelPath);
         var skeleton = new ImportedSkeleton(skeletonName, BuildBones(file, bindScale));
         var mesh = BuildMesh(modelPath, file, baseColorBinding, normalBinding, unitKey);
@@ -561,7 +586,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     private ImportedTextureBinding? BuildBaseColorBinding(
         IReadOnlyList<RiseOfLegendsUnitTexture>? textures,
         AssetImportContext context,
-        string? unitKey)
+        string? unitKey,
+        string textureMissingReason)
     {
         var diffuse = FindTexture(textures, RiseOfLegendsTextures.DiffuseMapRole);
         if (diffuse is null)
@@ -569,7 +595,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
             return null;
         }
 
-        var diffuseTexture = DecodeTexture(diffuse.Path, context, unitKey);
+        var diffuseTexture = DecodeTexture(diffuse.Path, context, unitKey, textureMissingReason);
         if (diffuseTexture is null)
         {
             return null;
@@ -582,7 +608,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         var teamMap = FindTexture(textures, RiseOfLegendsTextures.TeamColorMapRole);
         if (teamMap is not null)
         {
-            var teamTexture = DecodeTexture(teamMap.Path, context, unitKey);
+            var teamTexture = DecodeTexture(teamMap.Path, context, unitKey, textureMissingReason);
             if (teamTexture is not null)
             {
                 if (RiseOfLegendsTextures.TeamColorMaskIsEmpty(teamTexture))
@@ -619,7 +645,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     private ImportedTextureBinding? BuildNormalBinding(
         IReadOnlyList<RiseOfLegendsUnitTexture>? textures,
         AssetImportContext context,
-        string? unitKey)
+        string? unitKey,
+        string textureMissingReason)
     {
         var normal = FindTexture(textures, RiseOfLegendsTextures.NormalMapRole);
         if (normal is null)
@@ -630,7 +657,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         var entry = context.FileSystem.GetFile(normal.Path);
         if (entry is null)
         {
-            Add(ExternalImportStatus.ImportedWithDiagnostics, TextureMissingReason, normal.Path, unitKey);
+            Add(ExternalImportStatus.ImportedWithDiagnostics, textureMissingReason, normal.Path, unitKey);
             return null;
         }
 
@@ -684,12 +711,12 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     }
 
     /// <summary>Decodes one texture payload; missing or undecodable files report and return null.</summary>
-    private LegendsDecodedTexture? DecodeTexture(string texturePath, AssetImportContext context, string? unitKey)
+    private LegendsDecodedTexture? DecodeTexture(string texturePath, AssetImportContext context, string? unitKey, string textureMissingReason)
     {
         var entry = context.FileSystem.GetFile(texturePath);
         if (entry is null)
         {
-            Add(ExternalImportStatus.ImportedWithDiagnostics, TextureMissingReason, texturePath, unitKey);
+            Add(ExternalImportStatus.ImportedWithDiagnostics, textureMissingReason, texturePath, unitKey);
             return null;
         }
 

@@ -2,9 +2,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing;
 using Panopticon.FileFormats.BigHugeGames;
+using Panopticon.Mathematics;
 
 namespace Panopticon.Content.Importing.RiseOfLegends;
 
@@ -22,6 +24,27 @@ namespace Panopticon.Content.Importing.RiseOfLegends;
 /// <see cref="TargetAmbiguousReason"/>. Every mapping and every track is
 /// prepared before any channel is constructed, so a failure never returns
 /// partial channels.
+/// <para>
+/// A track whose source parent bone and target parent bone names differ
+/// (case-insensitive, ignoring spaces, so the root spelling difference stays
+/// "same") is a re-parented attachment node such as the Assassin target's
+/// "grip0 $$$" under "Bip01 R Hand": applying the root-space stored offset to
+/// the hand child would put it about 150 source units from the body. Such a
+/// track is re-derived instead of copied: at the sorted union of key times of
+/// the node's and the target parent's source chains, the desired target local
+/// transform is <c>R(qt)^-1 * R(qs) * srcAbs(node, t) * srcAbs(X, t)^-1</c>,
+/// with X the source bone named like the target parent, qs/qt the stored bind
+/// quaternions of the node on source/target, and srcAbs the source skeleton
+/// posed by the clip the way the runtime composes and samples it (local =
+/// AnimatedOffset * bind, offset rotation = conjugated stored key, non-step
+/// channels interpolated between keys and last keys held, no calibration
+/// scale). This is the physical hand-relative musket pose times
+/// the two attach factors K (see <see cref="RiseOfLegendsAttachNodeResolver"/>),
+/// so the offset keys are emitted to satisfy AnimatedOffset * targetBind =
+/// desired local. Same-parent tracks are never touched, the source==target
+/// conversion is exempt, and a missing X is a classified failure with no
+/// fallback.
+/// </para>
 /// </summary>
 /// <remarks>
 /// <para>
@@ -62,6 +85,10 @@ internal static class RiseOfLegendsAnimationConverter
     public const string TimeUnrepresentableReason = "time_unrepresentable";
     public const string TargetMissingReason = "target_missing";
     public const string TargetAmbiguousReason = "target_ambiguous";
+    public const string SourceParentMissingReason = "source_parent_missing";
+    public const string SourceParentAmbiguousReason = "source_parent_ambiguous";
+    public const string RetargetOffsetInvalidReason = "retarget_offset_invalid";
+    public const string BindRotationInvalidReason = RiseOfLegendsModelImporter.BoneRotationInvalidReason;
     public const string UnitScaleInvalidReason = RiseOfLegendsModelImporter.UnitScaleInvalidReason;
 
     private const double TicksExclusiveLimit = 9223372036854775808.0;
@@ -90,6 +117,7 @@ internal static class RiseOfLegendsAnimationConverter
         RiseOfLegendsTopologyValidator.Validate(animation, sourceModel);
 
         var targets = MapTracks(animation, sourceModel, targetModel, name);
+        var retargets = PlanReparentedTracks(animation, sourceModel, targetModel, targets, name);
 
         if (!TryToTicks(animation.Duration, out var duration))
         {
@@ -103,6 +131,16 @@ internal static class RiseOfLegendsAnimationConverter
         for (var i = 0; i < animation.Tracks.Count; i++)
         {
             prepared.Add(PrepareTrack(animation.Tracks[i], targets[i], animation.FilePath));
+        }
+
+        // Every re-derivation poses the raw prepared source keys, so the replacements land only
+        // after all of them are computed.
+        var replaced = retargets
+            .Select(retarget => (retarget.SourceTrackIndex, PrepareReparentedTrack(retarget, prepared, sourceModel, targetModel, unitScale, name)))
+            .ToArray();
+        foreach (var (sourceTrackIndex, track) in replaced)
+        {
+            prepared[sourceTrackIndex] = track;
         }
 
         var channels = new List<ImportedAnimationChannel>(prepared.Count * 5);
@@ -205,6 +243,318 @@ internal static class RiseOfLegendsAnimationConverter
         return targets;
     }
 
+    /// <summary>
+    /// Plans the re-parented track re-derivations: every track whose source
+    /// parent bone name differs from its target parent bone name, compared
+    /// case-insensitively ignoring spaces so the corpus root spelling
+    /// difference ("root$$$" versus "root $$$") stays the same parent. The
+    /// same file object as source and target is exempt, and the root track
+    /// keeps its preorder mapping. Computed before any channel exists so a
+    /// bad plan fails the conversion without partial output.
+    /// </summary>
+    private static List<ReparentedRetarget> PlanReparentedTracks(
+        BhaLegendsFile animation,
+        Bh3LegendsFile sourceModel,
+        Bh3LegendsFile targetModel,
+        int[] targets,
+        string name)
+    {
+        var plans = new List<ReparentedRetarget>();
+        if (ReferenceEquals(sourceModel, targetModel))
+        {
+            // The same file object as source and target is never affected: every
+            // track keeps its own preorder parent.
+            return plans;
+        }
+
+        for (var i = 0; i < animation.Tracks.Count; i++)
+        {
+            var sourceParent = sourceModel.Bones[i].ParentIndex;
+            var targetParent = targetModel.Bones[targets[i]].ParentIndex;
+            if (SameParentName(sourceModel, sourceParent, targetModel, targetParent))
+            {
+                continue;
+            }
+
+            // A target parent below the root always has a name; a source
+            // bone that suddenly parents to the world has no X to derive from.
+            var targetParentName = targetParent >= 0
+                ? targetModel.Bones[targetParent].Name
+                : throw new BigHugeGamesMalformedException(
+                    SourceParentMissingReason,
+                    $"BHA track {i} bone '{sourceModel.Bones[i].Name}' of animation '{name}' re-parents onto the target root, which names no parent bone to derive from; the clip is not converted.",
+                    animation.FilePath);
+            var x = FindSourceBone(sourceModel, targetParentName, animation, name);
+            plans.Add(new ReparentedRetarget(i, targets[i], x, targetParentName));
+        }
+
+        return plans;
+    }
+
+    /// <summary>
+    /// Re-derives one re-parented track: at the sorted union of key times of
+    /// the node's and X's source chains, the desired target local transform
+    /// <c>R(qt)^-1 * R(qs) * srcAbs(node, t) * srcAbs(X, t)^-1</c> becomes the
+    /// offset keys so that <c>AnimatedOffset * targetBind</c> composes to it.
+    /// A union time is a key of at least one chain track, not of all of them,
+    /// so the source pose samples every track the way the runtime samples its
+    /// non-step channels (see <see cref="SamplePreparedTrack"/>).
+    /// Translations stay in source units exactly once; the unit factor arrives
+    /// through the target root bind like every other track.
+    /// </summary>
+    private static PreparedTrack PrepareReparentedTrack(
+        ReparentedRetarget plan,
+        List<PreparedTrack> prepared,
+        Bh3LegendsFile sourceModel,
+        Bh3LegendsFile targetModel,
+        float unitScale,
+        string name)
+    {
+        var node = plan.SourceTrackIndex;
+        var x = plan.SourceParentBoneIndex;
+
+        ValidateStoredRotation(sourceModel.Bones[node].LocalRotation, $"source node '{sourceModel.Bones[node].Name}'", name);
+        ValidateStoredRotation(targetModel.Bones[plan.TargetBoneIndex].LocalRotation, $"target node '{targetModel.Bones[plan.TargetBoneIndex].Name}'", name);
+
+        var chainTracks = CollectChain(node, sourceModel);
+        chainTracks.UnionWith(CollectChain(x, sourceModel));
+        foreach (var trackIndex in chainTracks)
+        {
+            ValidateStoredRotation(sourceModel.Bones[trackIndex].LocalRotation, $"source chain bone '{sourceModel.Bones[trackIndex].Name}'", name);
+        }
+
+        var times = SampleTimes(chainTracks, prepared);
+
+        // The attach factors: K on the source side is the stored node rotation
+        // itself, and R(qt)^-1 on the target side, both as rotation matrices.
+        var kSource = Matrix4x4.CreateFromQuaternion(NormalizeStored(sourceModel.Bones[node].LocalRotation));
+        var kTargetInverse = Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(NormalizeStored(targetModel.Bones[plan.TargetBoneIndex].LocalRotation)));
+        var targetBind = TargetBindMatrix(targetModel.Bones[plan.TargetBoneIndex], unitScale);
+        var targetBindInverse = Matrix4x4Utility.Invert(targetBind);
+
+        var rotations = new Quaternion[times.Length];
+        var translations = new Vector3[times.Length];
+        var scales = new float[times.Length];
+        for (var k = 0; k < times.Length; k++)
+        {
+            var world = PoseSourceChains(chainTracks, prepared, sourceModel, times[k]);
+            var relative = world[node] * Matrix4x4Utility.Invert(world[x]);
+            var desired = kTargetInverse * kSource * relative;
+            var offset = desired * targetBindInverse;
+            if (!Matrix4x4.Decompose(offset, out var scale, out var rotation, out var translation))
+            {
+                throw new BigHugeGamesMalformedException(
+                    RetargetOffsetInvalidReason,
+                    $"BHA track {node} of animation '{name}' decomposes no offset key at {times[k].Ticks} ticks for target bone {plan.TargetBoneIndex} '{targetModel.Bones[plan.TargetBoneIndex].Name}'; the re-parented track is not converted.");
+            }
+
+            rotations[k] = rotation;
+            translations[k] = translation;
+            scales[k] = scale.Z;
+        }
+
+        return new PreparedTrack(plan.TargetBoneIndex, times, rotations, translations, scales);
+    }
+
+    /// <summary>
+    /// Poses the source skeleton for the named chain bones at one sample time,
+    /// composing exactly what the runtime composes and samples: local =
+    /// AnimatedOffset * bind with the offset rotation conjugated (already
+    /// stored that way in the prepared channels), raw translations, and the
+    /// key scale, each sampled by <see cref="SamplePreparedTrack"/>, with no
+    /// calibration scale anywhere.
+    /// </summary>
+    private static Dictionary<int, Matrix4x4> PoseSourceChains(
+        HashSet<int> chainTracks,
+        List<PreparedTrack> prepared,
+        Bh3LegendsFile sourceModel,
+        TimeSpan time)
+    {
+        var world = new Dictionary<int, Matrix4x4>(chainTracks.Count);
+        for (var i = 0; i < sourceModel.Bones.Count; i++)
+        {
+            if (!chainTracks.Contains(i))
+            {
+                continue;
+            }
+
+            var (rotation, translation, scale) = SamplePreparedTrack(prepared[i], time);
+            var local =
+                Matrix4x4.CreateScale(scale)
+                * Matrix4x4.CreateFromQuaternion(rotation)
+                * Matrix4x4.CreateTranslation(translation);
+            var bind = SourceBindMatrix(sourceModel.Bones[i]);
+            var absolute = i == 0 || sourceModel.Bones[i].ParentIndex < 0 ? local * bind : local * bind * world[sourceModel.Bones[i].ParentIndex];
+            world.Add(i, absolute);
+        }
+
+        return world;
+    }
+
+    /// <summary>Source bind matrix as the model importer builds it, without any calibration scale.</summary>
+    private static Matrix4x4 SourceBindMatrix(Bh3LegendsBone bone)
+    {
+        return Matrix4x4.CreateScale(bone.Scale)
+            * Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(bone.LocalRotation))
+            * Matrix4x4.CreateTranslation(bone.LocalTranslation);
+    }
+
+    /// <summary>
+    /// Target bind matrix as <see cref="RiseOfLegendsModelImporter"/> builds
+    /// bones: the unitScale times calibration factor rides the root bone's
+    /// scale and translation only.
+    /// </summary>
+    private static Matrix4x4 TargetBindMatrix(Bh3LegendsBone bone, float unitScale)
+    {
+        var factor = bone.ParentIndex < 0 ? unitScale * RiseOfLegendsModelImporter.LegendsToEngineScale : 1f;
+        return Matrix4x4.CreateScale(bone.Scale * factor)
+            * Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(bone.LocalRotation))
+            * Matrix4x4.CreateTranslation(bone.LocalTranslation * factor);
+    }
+
+    /// <summary>Preorder chain from the bone to its root, bone first, root last.</summary>
+    private static HashSet<int> CollectChain(int boneIndex, Bh3LegendsFile model)
+    {
+        var chain = new HashSet<int>();
+        var current = boneIndex;
+        while (current >= 0)
+        {
+            chain.Add(current);
+            current = model.Bones[current].ParentIndex;
+        }
+
+        return chain;
+    }
+
+    /// <summary>
+    /// Sorted distinct union of the prepared key times over the chain tracks:
+    /// each union time is a key time of at least one chain track, while the
+    /// other chain tracks sample between their keys.
+    /// </summary>
+    private static TimeSpan[] SampleTimes(HashSet<int> chainTracks, List<PreparedTrack> prepared)
+    {
+        var union = new SortedSet<TimeSpan>();
+        foreach (var trackIndex in chainTracks)
+        {
+            foreach (var time in prepared[trackIndex].Times)
+            {
+                union.Add(time);
+            }
+        }
+
+        return union.ToArray();
+    }
+
+    /// <summary>
+    /// Samples one prepared track the way the runtime samples its channels
+    /// (<c>AnimationInstance.Evaluate</c>): the channels are non-step (the
+    /// converter always emits <c>ImportedAnimationInterpolation.Linear</c>),
+    /// so a time between keys interpolates with a float-millisecond amount,
+    /// Quaternion.Slerp for rotations and x + amount * (y - x) for
+    /// translations and scale (the runtime's <c>MathUtility.Lerp</c>), and a
+    /// time past the track's own end holds the last key. A time before the
+    /// first key cannot arise (every key 0 sits at t=0) and holds it anyway,
+    /// and exact key times sample to amount 0, the key itself.
+    /// </summary>
+    private static (Quaternion Rotation, Vector3 Translation, float Scale) SamplePreparedTrack(PreparedTrack track, TimeSpan time)
+    {
+        var last = track.Times.Length - 1;
+        if (time <= track.Times[0])
+        {
+            return (track.Rotations[0], track.Translations[0], track.Scales[0]);
+        }
+
+        if (time >= track.Times[last])
+        {
+            return (track.Rotations[last], track.Translations[last], track.Scales[last]);
+        }
+
+        var previous = 0;
+        while (track.Times[previous + 1] <= time)
+        {
+            previous++;
+        }
+
+        var next = previous + 1;
+        var progress = (float)(time - track.Times[previous]).TotalMilliseconds;
+        var duration = (float)(track.Times[next] - track.Times[previous]).TotalMilliseconds;
+        var amount = duration != 0 ? progress / duration : 0f;
+        return (
+            Quaternion.Slerp(track.Rotations[previous], track.Rotations[next], amount),
+            Vector3.Lerp(track.Translations[previous], track.Translations[next], amount),
+            track.Scales[previous] + (amount * (track.Scales[next] - track.Scales[previous])));
+    }
+
+    /// <summary>
+    /// Parent-name equality, case-insensitive and ignoring spaces so the
+    /// corpus root spelling difference ("root$$$" versus "root $$$") stays the
+    /// same parent. Both parents below the world must match by name; two
+    /// world-rooted parents are the same.
+    /// </summary>
+    private static bool SameParentName(Bh3LegendsFile sourceModel, int sourceParent, Bh3LegendsFile targetModel, int targetParent)
+    {
+        if (sourceParent < 0 || targetParent < 0)
+        {
+            return sourceParent == targetParent;
+        }
+
+        return SameName(sourceModel.Bones[sourceParent].Name, targetModel.Bones[targetParent].Name);
+    }
+
+    private static bool SameName(string left, string right)
+    {
+        return string.Equals(
+            left.Replace(" ", string.Empty),
+            right.Replace(" ", string.Empty),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Finds the source bone named like the target parent under the same
+    /// space-ignoring case-insensitive comparison; zero or several matches are
+    /// classified failures, never a silent pick.
+    /// </summary>
+    private static int FindSourceBone(Bh3LegendsFile sourceModel, string targetParentName, BhaLegendsFile animation, string name)
+    {
+        var matches = new List<int>();
+        for (var i = 0; i < sourceModel.Bones.Count; i++)
+        {
+            if (SameName(sourceModel.Bones[i].Name, targetParentName))
+            {
+                matches.Add(i);
+            }
+        }
+
+        if (matches.Count == 0)
+        {
+            throw new BigHugeGamesMalformedException(
+                SourceParentMissingReason,
+                $"The target parent '{targetParentName}' of animation '{name}' names no source bone, so its re-parented tracks have no source-relative pose to derive from; the clip is not converted.",
+                animation.FilePath);
+        }
+
+        if (matches.Count > 1)
+        {
+            throw new BigHugeGamesMalformedException(
+                SourceParentAmbiguousReason,
+                $"The target parent '{targetParentName}' of animation '{name}' matches {matches.Count} source bones ({DescribeIndices(matches)}); the clip is not converted.",
+                animation.FilePath);
+        }
+
+        return matches[0];
+    }
+
+    private static void ValidateStoredRotation(Quaternion stored, string description, string name)
+    {
+        if (!float.IsFinite(stored.X) || !float.IsFinite(stored.Y) || !float.IsFinite(stored.Z) || !float.IsFinite(stored.W)
+            || stored.LengthSquared() < RiseOfLegendsModelImporter.MinimumQuaternionLengthSquared)
+        {
+            throw new BigHugeGamesMalformedException(
+                BindRotationInvalidReason,
+                $"The {description} bind rotation of animation '{name}' is degenerate or non-finite, so its re-parented pose cannot be composed ({BindRotationInvalidReason}).");
+        }
+    }
+
     private static PreparedTrack PrepareTrack(BhaLegendsTrack track, int targetBoneIndex, string? filePath)
     {
         var keys = track.Keys;
@@ -286,6 +636,14 @@ internal static class RiseOfLegendsAnimationConverter
         }
 
         return new PreparedTrack(targetBoneIndex, times, rotations, translations, scales);
+    }
+
+    /// <summary>Stored quaternion normalized in double precision, the converter's convention without conjugation.</summary>
+    private static Quaternion NormalizeStored(Quaternion stored)
+    {
+        double x = stored.X, y = stored.Y, z = stored.Z, w = stored.W;
+        var norm = Math.Sqrt((x * x) + (y * y) + (z * z) + (w * w));
+        return new Quaternion((float)(x / norm), (float)(y / norm), (float)(z / norm), (float)(w / norm));
     }
 
     /// <summary>
@@ -379,5 +737,18 @@ internal static class RiseOfLegendsAnimationConverter
         return true;
     }
 
+    /// <summary>
+    /// One planned re-parented track: the source track (its preorder index is
+    /// the source bone), the mapped target bone, and the source bone X named
+    /// like the target parent whose posed transform the node is re-expressed
+    /// against.
+    /// </summary>
+    private sealed record ReparentedRetarget(
+        int SourceTrackIndex,
+        int TargetBoneIndex,
+        int SourceParentBoneIndex,
+        string TargetParentName);
+
+    /// <summary>A stored Legends BHA key sequence prepared against one target bone.</summary>
     private sealed record PreparedTrack(int TargetBoneIndex, TimeSpan[] Times, Quaternion[] Rotations, Vector3[] Translations, float[] Scales);
 }
