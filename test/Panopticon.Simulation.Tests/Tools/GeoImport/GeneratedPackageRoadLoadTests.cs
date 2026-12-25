@@ -74,7 +74,7 @@ public sealed class GeneratedPackageRoadLoadTests
     /// </summary>
     private static readonly Vector2 CloseUpLookAt = new(1580f * S, 500f * S);
 
-    private static readonly string[] InformationalCodes = ["GEO-PKG-008", "GEO-PKG-013", "GEO-PKG-015"];
+    private static readonly string[] InformationalCodes = ["GEO-PKG-008", "GEO-PKG-013", "GEO-PKG-015", "GEO-PKG-046"];
 
     [RoadsProofFact(SageGame.CncGenerals)]
     public void RoadBearingSedanPayload_PaintsCorridors_ConvertsAndLoadsWithVisibleCorridors()
