@@ -166,6 +166,24 @@ internal sealed class RiseOfLegendsAnimationImporter : IAnimationImporter
             return null;
         }
 
+        // Right after reading the target, before any clip topology or source work: a
+        // static-only target can never play the result, so the stance is refused classified with
+        // no fallback LOD and no approximation. The measured blend limit comes from the same
+        // shared computation the model importer uses.
+        var maximumTargetInfluences = RiseOfLegendsSkinInfluences.MaximumDistinctBones(target);
+        if (maximumTargetInfluences > RiseOfLegendsSkinInfluences.MaximumBoneInfluences)
+        {
+            Add(
+                ExternalImportStatus.Unsupported,
+                RiseOfLegendsModelImporter.SkinInfluenceLimitReason,
+                binding.ModelPath,
+                binding.UnitKey,
+                stanceName);
+            throw new BigHugeGamesUnsupportedException(
+                RiseOfLegendsModelImporter.SkinInfluenceLimitReason,
+                $"The target skeleton '{binding.ModelPath}' of stance '{stanceName}' (unit '{binding.UnitKey}') imports static only ({maximumTargetInfluences} distinct bones on one render vertex exceed the {RiseOfLegendsSkinInfluences.MaximumBoneInfluences}-bone blend limit); the clip is not converted ({RiseOfLegendsModelImporter.SkinInfluenceLimitReason}).");
+        }
+
         var clip = ReadBha(clipPath, binding.UnitKey, stanceName, context);
         if (clip is null)
         {

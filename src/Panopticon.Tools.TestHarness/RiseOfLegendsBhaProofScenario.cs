@@ -94,7 +94,8 @@ public static class RiseOfLegendsBhaProofScenario
     /// <summary>
     /// The six proof clips, seed 1 for every stance draw. The Assassin imports at LOD 0 where its
     /// clips retarget from the candidate-family source; the Jaguar Knight imports at LOD 2 and
-    /// LOD 3 where its clips are target-exact (LOD 1 is refused upstream by skin_influence_limit).
+    /// LOD 3 where its clips are target-exact (LOD 1 blends six bones on a render vertex and
+    /// imports static only upstream, so no clip can animate it).
     /// </summary>
     public static readonly (string UnitKey, int Lod, string Stance, string FileName, string Check)[] ClipPlan =
     [
@@ -678,6 +679,28 @@ public static class RiseOfLegendsBhaProofScenario
                     $"engine units over {frameCount.ToString(CultureInfo.InvariantCulture)} frames (log only, no threshold).");
             }
 
+            float? handGapMin = null;
+            float? handGapMax = null;
+            var handGapVertices = 0;
+            if (attachments.Count > 0)
+            {
+                // Hand-to-musket-surface gap over all frames, log only, no threshold: per frame
+                // the closest distance over the right-hand vertices (the hand and its named
+                // finger bones only) to the musket's index-buffer triangle surface; the log
+                // carries the min and max of that per-frame value. Zero vertices fail the clip.
+                subject = "measuring hand-to-musket surface gap";
+                var gap = MeasureHandSurfaceGap(model, clipModel.Imported, animation, attachments[0], attachmentWorlds[0], world, times, loadContext);
+                handGapMin = gap.Min;
+                handGapMax = gap.Max;
+                handGapVertices = gap.VertexCount;
+                reporter.Info(
+                    $"[{label}] musket hand gap: closest distance per frame from the posed vertices dominated by 'Bip01 R Hand' and its 'Bip01 R Finger' bones " +
+                    $"({gap.VertexCount.ToString(CultureInfo.InvariantCulture)} vertices) to the musket triangle surface built from the mesh index buffer, " +
+                    $"min {gap.Min.ToString("0.####", CultureInfo.InvariantCulture)} / max {gap.Max.ToString("0.####", CultureInfo.InvariantCulture)} " +
+                    $"engine units over {frameCount.ToString(CultureInfo.InvariantCulture)} frames (per-frame closest vertex-to-surface distance; no intersection test, " +
+                    "zero would mean the closest vertex lies on the surface; log only, no threshold).");
+            }
+
             var options = new StandaloneCaptureOptions(
                 Background: Background,
                 CameraFitBounds: fitBounds);
@@ -793,7 +816,10 @@ public static class RiseOfLegendsBhaProofScenario
                 string.Join(
                     "; ",
                     attachments.Select(attachment => $"{attachment.AmmoName} on '{attachment.NodeName}' " +
-                        $"(window [{attachment.StartMilliseconds.ToString(CultureInfo.InvariantCulture)}..{attachment.EndMilliseconds.ToString(CultureInfo.InvariantCulture)}] ms)")));
+                        $"(window [{attachment.StartMilliseconds.ToString(CultureInfo.InvariantCulture)}..{attachment.EndMilliseconds.ToString(CultureInfo.InvariantCulture)}] ms)")),
+                handGapMin,
+                handGapMax,
+                handGapVertices);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -1154,6 +1180,200 @@ public static class RiseOfLegendsBhaProofScenario
         }
 
         return (int)index;
+    }
+
+    /// <summary>
+    /// Hand-to-musket surface gap over the sampled frames (log only): per frame, the closest
+    /// distance from any posed vertex whose dominant skinning bone is 'Bip01 R Hand' or one of
+    /// its 'Bip01 R Finger' bones to the attachment's triangle surface in world space; the
+    /// reported min and max are the extremes of that per-frame closest distance over the frames.
+    /// The musket triangles come from the attachment mesh's index buffer. Vertex-to-surface
+    /// distance only; intersection is not detected, and zero would mean the closest vertex lies
+    /// on the surface.
+    /// </summary>
+    private static (float Min, float Max, int VertexCount) MeasureHandSurfaceGap(
+        Model model,
+        ImportedModel imported,
+        ModelAnimation animation,
+        RiseOfLegendsBhaProofAttachment attachment,
+        Matrix4x4[] attachmentWorlds,
+        Matrix4x4 world,
+        float[] times,
+        AssetLoadContext loadContext)
+    {
+        var bones = model.BoneHierarchy.Bones;
+        var handIndex = FindBoneIndex(model, "Bip01 R Hand")
+            ?? throw new InvalidOperationException("The model carries no 'Bip01 R Hand' bone; the hand gap is undefined.");
+
+        // The vertex set is the hand bone plus its named finger bones only, never the whole
+        // subtree: the grip0 attachment node is a hand child and its vertices are not hand skin.
+        var handBones = new HashSet<int> { handIndex };
+        for (var i = 0; i < bones.Length; i++)
+        {
+            if (bones[i].Name.StartsWith("Bip01 R Finger", StringComparison.OrdinalIgnoreCase))
+            {
+                handBones.Add(i);
+            }
+        }
+
+        // The musket's triangles come from the attachment mesh's index buffer: each triple of
+        // indices addresses one triangle of the local geometry, transformed per frame by the
+        // attachment world matrix.
+        var triangles = new List<(Vector3 A, Vector3 B, Vector3 C)>();
+        foreach (var subObject in attachment.Imported.SubObjects)
+        {
+            if (subObject.RenderObject is ImportedMesh mesh)
+            {
+                for (var triangle = 0; triangle + 2 < mesh.Indices.Count; triangle += 3)
+                {
+                    triangles.Add((
+                        mesh.Vertices[mesh.Indices[triangle]].Position,
+                        mesh.Vertices[mesh.Indices[triangle + 1]].Position,
+                        mesh.Vertices[mesh.Indices[triangle + 2]].Position));
+                }
+            }
+        }
+
+        // The right-hand vertex set is fixed across frames: skinning weights are import data and
+        // do not move between bones during playback.
+        var handVertices = new List<ImportedVertex>();
+        for (var i = 0; i < model.SubObjects.Length && i < imported.SubObjects.Count; i++)
+        {
+            if (imported.SubObjects[i].RenderObject is not ImportedMesh mesh || !mesh.IsSkinned)
+            {
+                continue;
+            }
+
+            foreach (var vertex in mesh.Vertices)
+            {
+                if (handBones.Contains(DominantBoneIndex(vertex)))
+                {
+                    handVertices.Add(vertex);
+                }
+            }
+        }
+
+        if (handVertices.Count == 0)
+        {
+            throw new InvalidOperationException(
+                "No posed vertices are dominated by 'Bip01 R Hand' or its 'Bip01 R Finger' bones; the hand gap has no measurement.");
+        }
+
+        var min = float.PositiveInfinity;
+        var max = 0f;
+        using var instance = model.CreateInstance(loadContext);
+        for (var frame = 0; frame < times.Length; frame++)
+        {
+            PlayToTime(instance, animation, times[frame]);
+            instance.Update(TimeInterval.Zero);
+            var relative = instance.RelativeBoneTransforms;
+            var attachmentWorld = attachmentWorlds[frame];
+
+            // Per frame: the closest vertex-to-surface distance over the right-hand vertices;
+            // the reported min and max are the extremes of this value across the frames.
+            var frameClosest = float.PositiveInfinity;
+            foreach (var vertex in handVertices)
+            {
+                var deformed =
+                    Vector3.Transform(vertex.Position, bones[vertex.BoneIndex0].InverseBindMatrix * relative[vertex.BoneIndex0]) * vertex.BoneWeight0
+                    + Vector3.Transform(vertex.Position, bones[vertex.BoneIndex1].InverseBindMatrix * relative[vertex.BoneIndex1]) * vertex.BoneWeight1
+                    + Vector3.Transform(vertex.Position, bones[vertex.BoneIndex2].InverseBindMatrix * relative[vertex.BoneIndex2]) * vertex.BoneWeight2
+                    + Vector3.Transform(vertex.Position, bones[vertex.BoneIndex3].InverseBindMatrix * relative[vertex.BoneIndex3]) * vertex.BoneWeight3;
+                var point = Vector3.Transform(deformed, world);
+                frameClosest = MathF.Min(frameClosest, MusketSurfaceDistance(point, triangles, attachmentWorld));
+            }
+
+            min = MathF.Min(min, frameClosest);
+            max = MathF.Max(max, frameClosest);
+        }
+
+        return (min, max, handVertices.Count);
+    }
+
+    /// <summary>
+    /// Shortest distance from the point to the attachment triangles transformed by the attachment
+    /// world: the minimum over triangles of the exact point-to-triangle distance, so the result is
+    /// a vertex-to-surface distance and never detects or requires intersection.
+    /// </summary>
+    private static float MusketSurfaceDistance(Vector3 point, List<(Vector3 A, Vector3 B, Vector3 C)> triangles, Matrix4x4 attachmentWorld)
+    {
+        var best = float.PositiveInfinity;
+        foreach (var (a, b, c) in triangles)
+        {
+            best = MathF.Min(best, PointTriangleDistance(
+                point,
+                Vector3.Transform(a, attachmentWorld),
+                Vector3.Transform(b, attachmentWorld),
+                Vector3.Transform(c, attachmentWorld)));
+        }
+
+        return best;
+    }
+
+    /// <summary>Exact point-to-triangle distance by the closest-point region test (Ericson 5.1.5).</summary>
+    private static float PointTriangleDistance(Vector3 point, Vector3 a, Vector3 b, Vector3 c)
+    {
+        var ab = b - a;
+        var ac = c - a;
+        var ap = point - a;
+        var normal = Vector3.Cross(ab, ac);
+        var normalLengthSquared = normal.LengthSquared();
+
+        var d1 = Vector3.Dot(ab, ap);
+        var d2 = Vector3.Dot(ac, ap);
+        if (d1 <= 0f && d2 <= 0f)
+        {
+            return Vector3.Distance(point, a);
+        }
+
+        var bp = point - b;
+        var d3 = Vector3.Dot(ab, bp);
+        var d4 = Vector3.Dot(ac, bp);
+        if (d3 >= 0f && d4 <= d3)
+        {
+            return Vector3.Distance(point, b);
+        }
+
+        var vc = (d1 * d4) - (d3 * d2);
+        if (vc <= 0f && d1 >= 0f && d3 <= 0f)
+        {
+            var v = d1 / (d1 - d3);
+            return Vector3.Distance(point, a + (v * ab));
+        }
+
+        var cp = point - c;
+        var d5 = Vector3.Dot(ab, cp);
+        var d6 = Vector3.Dot(ac, cp);
+        if (d6 >= 0f && d5 <= d6)
+        {
+            return Vector3.Distance(point, c);
+        }
+
+        var vb = (d5 * d2) - (d1 * d6);
+        if (vb <= 0f && d2 >= 0f && d6 <= 0f)
+        {
+            var w = d2 / (d2 - d6);
+            return Vector3.Distance(point, a + (w * ac));
+        }
+
+        var va = (d3 * d6) - (d5 * d4);
+        if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f)
+        {
+            var w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+            return Vector3.Distance(point, b + (w * (c - b)));
+        }
+
+        if (normalLengthSquared < 1e-12f)
+        {
+            // Degenerate triangle: the distance to its longest edge is the closest surface
+            // analogue.
+            return MathF.Min(
+                RiseOfLegendsBhaProofAttachment.DistancePointSegment(point, a, b),
+                MathF.Min(RiseOfLegendsBhaProofAttachment.DistancePointSegment(point, b, c), RiseOfLegendsBhaProofAttachment.DistancePointSegment(point, c, a)));
+        }
+
+        var closest = point - ((Vector3.Dot(point - a, normal) / normalLengthSquared) * normal);
+        return Vector3.Distance(point, closest);
     }
 
     private static int? FindBoneIndex(Model model, string name)
@@ -1578,7 +1798,8 @@ public static class RiseOfLegendsBhaProofScenario
         writer.WriteLine("duration in milliseconds), RiseOfLegendsModelImporter.ImportAttachment imports the AMMO model at bind scale 1");
         writer.WriteLine("textured, and placement follows the rule inferred from the corpus (not confirmed against the running game):");
         writer.WriteLine("attachmentWorld = CreateFromQuaternion(K) x the posed grip node's model-space transform x the unit world, per");
-        writer.WriteLine("sampled pose, with K the node's stored BH3 bind quaternion from RiseOfLegendsAttachNodeResolver and the unit");
+        writer.WriteLine("sampled pose, with K the node's stored BH3 bind quaternion reflected once through the");
+        writer.WriteLine("RiseOfLegendsCoordinates boundary by RiseOfLegendsAttachNodeResolver, and the unit");
         writer.WriteLine("factor (XML scale x LegendsToEngineScale) arriving only through that bone transform. The placement is inferred, not");
         writer.WriteLine("confirmed against the game; judge it by visual review of the frames and stills. Nothing about the placement, K,");
         writer.WriteLine("or offsets was tuned for appearance.");
@@ -1612,6 +1833,16 @@ public static class RiseOfLegendsBhaProofScenario
                 $"max bone rotation delta {report.Closure.LastToEndRotationDegrees.ToString("0.##", CultureInfo.InvariantCulture)} deg. Closure poses step the " +
                 "full TimeSpan once, so the final key at duration is evaluated exactly; a non-zero duration-vs-zero delta is the clip's own " +
                 "start-end wrap gap, not a sampling artifact.");
+            if (report.HandGapMin is { } gapMin)
+            {
+                writer.WriteLine(
+                    $"  Musket hand gap (log only, no threshold): closest distance per frame from the posed vertices dominated by " +
+                    $"'Bip01 R Hand' and its 'Bip01 R Finger' bones ({report.HandGapVertexCount.ToString(CultureInfo.InvariantCulture)} vertices) to the musket triangle surface built from " +
+                    $"the mesh index buffer, min {gapMin.ToString("0.####", CultureInfo.InvariantCulture)} / " +
+                    $"max {report.HandGapMax!.Value.ToString("0.####", CultureInfo.InvariantCulture)} engine units over " +
+                    $"{report.FrameCount.ToString(CultureInfo.InvariantCulture)} frames. Per-frame closest vertex-to-surface distance only: no intersection test, so a " +
+                    "value of zero would mean the closest vertex lies on the surface.");
+            }
         }
 
         writer.WriteLine();
@@ -1841,7 +2072,10 @@ public static class RiseOfLegendsBhaProofScenario
         ModelAnimation Animation,
         LoopClosure Closure,
         List<RiseOfLegendsBhaProofAttachment> Attachments,
-        string AttachmentSummary);
+        string AttachmentSummary,
+        float? HandGapMin = null,
+        float? HandGapMax = null,
+        int HandGapVertexCount = 0);
 
     /// <summary>Loop-closure deltas between exact-tick poses: duration vs zero, and the last sampled pose vs duration.</summary>
     private sealed record LoopClosure(

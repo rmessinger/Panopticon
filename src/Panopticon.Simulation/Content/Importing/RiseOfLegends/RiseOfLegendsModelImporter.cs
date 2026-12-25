@@ -21,7 +21,9 @@ namespace Panopticon.Content.Importing.RiseOfLegends;
 /// lowest entry index) so calibrated bind geometry does not move, while the
 /// four skinning slots carry the normalized blend of all that render vertex's
 /// stored weights aggregated onto their owning bones. More than four distinct
-/// nonzero influences refuse the import instead of truncating. Normals are
+/// nonzero influences import the whole model static only through the rigid
+/// dominant-entry path, under the skin_influence_static_only diagnostic, and
+/// no clip can animate it. Normals are
 /// normalized, with a (0, 0, 1) fallback for degenerate ones under one
 /// summary diagnostic. Stored UVs import once as (u, 1 - v). Positions,
 /// normals, bone translations, and bind rotations cross the
@@ -88,12 +90,21 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     public const string BoneRotationInvalidReason = "bone_rotation_invalid";
     public const string UnitScaleInvalidReason = "unit_scale_invalid";
     public const string SkinInfluenceLimitReason = "skin_influence_limit";
+
+    /// <summary>
+    /// Diagnostic reason recorded when a model blends more than
+    /// <see cref="RiseOfLegendsSkinInfluences.MaximumBoneInfluences"/> bones on some render vertex: the model
+    /// imports as a static bind pose only (dominant influence, one rigid bone), and no clip can
+    /// animate it.
+    /// </summary>
+    public const string SkinInfluencesStaticOnlyReason = "skin_influence_static_only";
     public const string SkinWeightSumInvalidReason = "skin_weight_sum_invalid";
 
     private const string EmbeddedImageMimeType = "image/png";
 
     /// <summary>Skinning slots per vertex; the runtime constraint the import refuses to exceed.</summary>
-    private const int MaximumBoneInfluences = 4;
+    /// <summary>Maximum distinct positive-weight bones that blend into one animated vertex; see <see cref="RiseOfLegendsSkinInfluences.MaximumBoneInfluences"/>.</summary>
+    private const int MaximumBoneInfluences = RiseOfLegendsSkinInfluences.MaximumBoneInfluences;
 
     private readonly ExternalImportDiagnostics? _diagnostics;
     private readonly Vector3 _teamColor;
@@ -226,7 +237,7 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         var normalBinding = BuildNormalBinding(textures, context, unitKey, textureMissingReason);
         var skeletonName = unitKey ?? Path.GetFileNameWithoutExtension(modelPath);
         var skeleton = new ImportedSkeleton(skeletonName, BuildBones(file, bindScale));
-        var mesh = BuildMesh(modelPath, file, baseColorBinding, normalBinding, unitKey);
+        var mesh = BuildMesh(modelPath, file, baseColorBinding, normalBinding, unitKey, out var animationUnsupportedReason);
         if (normalBinding is not null)
         {
             // Pre-generate the tangent frame with the degenerate-UV tolerance the corpus needs,
@@ -245,7 +256,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
             skeleton,
             [subObject],
             ImportedSkeletonOrigin.Embedded,
-            context.EnabledFeatureGates);
+            context.EnabledFeatureGates,
+            animationUnsupportedReason);
     }
 
     private Bh3LegendsFile ReadBh3(FileSystemEntry entry, string modelPath, string? unitKey)
@@ -358,10 +370,13 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
     /// chunks 51/50: each entry's stored weight accumulates onto the bone
     /// whose range contains the entry, zero weights consume no slot, duplicate
     /// influences of one bone sum into a single slot, and the retained weights
-    /// normalize to sum 1. Slots order by descending weight, ties to the
-    /// lowest bone index. More than four distinct retained influences refuse
-    /// the import under <see cref="SkinInfluenceLimitReason"/> rather than
-    /// truncating. Positions and normalized normals cross the
+    /// normalize to sum 1. Above four distinct retained influences the whole
+    /// model imports static only through the group 2 bind path: every vertex
+    /// is rigid on its dominant entry with weight 1 and no other slots, no
+    /// four-slot truncation and no partial blending anywhere, under the
+    /// <see cref="SkinInfluencesStaticOnlyReason"/> diagnostic; such a model
+    /// carries <see cref="ImportedModel.AnimationUnsupportedReason"/> and can
+    /// never be animated. Positions and normalized normals cross the
     /// <see cref="RiseOfLegendsCoordinates"/> Y-reflection boundary; the
     /// (0, 0, 1) fallback is unaffected by it. Bounds follow from the
     /// converted positions. Triangle winding flips with the reflection: the
@@ -374,7 +389,8 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         Bh3LegendsFile file,
         ImportedTextureBinding? baseColorBinding,
         ImportedTextureBinding? normalBinding,
-        string? unitKey)
+        string? unitKey,
+        out string? animationUnsupportedReason)
     {
         var source = file.Mesh;
         var renderVertices = source.RenderVertexCount;
@@ -392,7 +408,6 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
         var weights = source.SkinWeights.Span;
         var dominant = new int[renderVertices];
         var dominantWeight = new float[renderVertices];
-        var influences = new Dictionary<uint, float>?[renderVertices];
         for (var entry = 0; entry < source.SkinEntryCount; entry++)
         {
             var renderVertex = (int)references[entry];
@@ -403,27 +418,12 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
                 dominantWeight[renderVertex] = weight;
                 dominant[renderVertex] = entry;
             }
-
-            if (weight <= 0f)
-            {
-                continue;
-            }
-
-            var bone = (uint)boneOfEntry[entry];
-            if (influences[renderVertex] is { } aggregate)
-            {
-                aggregate[bone] = aggregate.GetValueOrDefault(bone) + weight;
-            }
-            else
-            {
-                influences[renderVertex] = new Dictionary<uint, float> { [bone] = weight };
-            }
         }
 
+        var influences = RiseOfLegendsSkinInfluences.Compute(file);
         for (var renderVertex = 0; renderVertex < renderVertices; renderVertex++)
         {
-            var aggregate = influences[renderVertex];
-            if (aggregate is null)
+            if (influences[renderVertex] is null)
             {
                 // Unreachable behind the reader's per-render-vertex sum and
                 // reference validation; guarded so no zero sum normalizes.
@@ -432,19 +432,41 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
                     SkinWeightSumInvalidReason,
                     $"Rise of Legends render vertex {renderVertex} of '{modelPath}' (unit '{unitKey ?? "<unbound>"}') has no positive skin weight.");
             }
+        }
+
+        var maximumInfluences = 0;
+        var overLimitVertices = 0;
+        foreach (var aggregate in influences)
+        {
+            if (aggregate is null)
+            {
+                continue;
+            }
+
+            if (aggregate.Count > maximumInfluences)
+            {
+                maximumInfluences = aggregate.Count;
+            }
 
             if (aggregate.Count > MaximumBoneInfluences)
             {
-                Add(
-                    ExternalImportStatus.Unsupported,
-                    SkinInfluenceLimitReason,
-                    modelPath,
-                    unitKey,
-                    $"render vertex {renderVertex} bones {aggregate.Count}");
-                throw new BigHugeGamesUnsupportedException(
-                    SkinInfluenceLimitReason,
-                    $"Rise of Legends render vertex {renderVertex} of '{modelPath}' (unit '{unitKey ?? "<unbound>"}') blends {aggregate.Count} distinct bones; at most {MaximumBoneInfluences} influences are supported.");
+                overLimitVertices++;
             }
+        }
+
+        // Above the blend limit the model is static only: no refusal, no
+        // truncation, no partial blending, the group 2 rigid path for every
+        // vertex, and one classified diagnostic beside the successful import.
+        var staticOnly = maximumInfluences > MaximumBoneInfluences;
+        animationUnsupportedReason = staticOnly ? SkinInfluencesStaticOnlyReason : null;
+        if (staticOnly)
+        {
+            Add(
+                ExternalImportStatus.ImportedWithDiagnostics,
+                SkinInfluencesStaticOnlyReason,
+                modelPath,
+                unitKey,
+                $"render vertices {overLimitVertices.ToString(CultureInfo.InvariantCulture)}, maximum bones {maximumInfluences.ToString(CultureInfo.InvariantCulture)}");
         }
 
         var positions = source.Positions.Span;
@@ -467,27 +489,47 @@ internal sealed class RiseOfLegendsModelImporter : IModelImporter
                 normal = RiseOfLegendsCoordinates.TransformPosition(Vector3.Normalize(normal));
             }
 
-            var pairs = influences[renderVertex]!.ToArray();
-            // Descending weight, ties to the lowest bone index: bone indices
-            // are unique per vertex, so the comparison is total and stable.
-            Array.Sort(pairs, (a, b) => a.Value != b.Value ? b.Value.CompareTo(a.Value) : a.Key.CompareTo(b.Key));
-            var total = 0f;
-            foreach (var pair in pairs)
+            if (staticOnly)
             {
-                total += pair.Value;
+                // Group 2's rigid bind: the dominant entry's owning bone with
+                // weight 1 and no other slots.
+                vertices[renderVertex] = new ImportedVertex(
+                    position,
+                    normal,
+                    boneIndex0: (uint)boneOfEntry[entry],
+                    boneIndex1: 0u,
+                    boneIndex2: 0u,
+                    boneIndex3: 0u,
+                    boneWeight0: 1f,
+                    boneWeight1: 0f,
+                    boneWeight2: 0f,
+                    boneWeight3: 0f);
+            }
+            else
+            {
+                var pairs = influences[renderVertex]!.ToArray();
+                // Descending weight, ties to the lowest bone index: bone indices
+                // are unique per vertex, so the comparison is total and stable.
+                Array.Sort(pairs, (a, b) => a.Value != b.Value ? b.Value.CompareTo(a.Value) : a.Key.CompareTo(b.Key));
+                var total = 0f;
+                foreach (var pair in pairs)
+                {
+                    total += pair.Value;
+                }
+
+                vertices[renderVertex] = new ImportedVertex(
+                    position,
+                    normal,
+                    boneIndex0: pairs[0].Key,
+                    boneIndex1: pairs.Length > 1 ? pairs[1].Key : 0u,
+                    boneIndex2: pairs.Length > 2 ? pairs[2].Key : 0u,
+                    boneIndex3: pairs.Length > 3 ? pairs[3].Key : 0u,
+                    boneWeight0: pairs[0].Value / total,
+                    boneWeight1: pairs.Length > 1 ? pairs[1].Value / total : 0f,
+                    boneWeight2: pairs.Length > 2 ? pairs[2].Value / total : 0f,
+                    boneWeight3: pairs.Length > 3 ? pairs[3].Value / total : 0f);
             }
 
-            vertices[renderVertex] = new ImportedVertex(
-                position,
-                normal,
-                boneIndex0: pairs[0].Key,
-                boneIndex1: pairs.Length > 1 ? pairs[1].Key : 0u,
-                boneIndex2: pairs.Length > 2 ? pairs[2].Key : 0u,
-                boneIndex3: pairs.Length > 3 ? pairs[3].Key : 0u,
-                boneWeight0: pairs[0].Value / total,
-                boneWeight1: pairs.Length > 1 ? pairs[1].Value / total : 0f,
-                boneWeight2: pairs.Length > 2 ? pairs[2].Value / total : 0f,
-                boneWeight3: pairs.Length > 3 ? pairs[3].Value / total : 0f);
             xyz[renderVertex] = position;
         }
 

@@ -54,11 +54,21 @@ public sealed class ModelAnimation : BaseAsset
     /// Binds this animation against a model, cached by model identity. Bone channels resolve as in
     /// <see cref="Bind(ModelBoneHierarchy)"/>; sub-object and material-slot channels resolve against
     /// the model's sub-objects, so all target validation happens before playback. Named-target
-    /// failures always throw.
+    /// failures always throw. A model imported static only over the skin blend limit
+    /// (<see cref="Model.AnimationUnsupportedReason"/>) refuses with
+    /// <see cref="NotSupportedException"/> before the cache is consulted: such a model has no
+    /// animated path at all, and this guard covers clip playback, not direct bone manipulation by
+    /// game code.
     /// </summary>
     public BoundModelAnimation Bind(Model model)
     {
         ArgumentNullException.ThrowIfNull(model);
+
+        if (model.AnimationUnsupportedReason is { } reason)
+        {
+            throw new NotSupportedException(
+                $"The model '{model.Name}' cannot play animations ({reason}); it imports as a static bind pose only.");
+        }
 
         return _modelBoundCache.GetValue(model, _ => ComputeModelBinding(model));
     }

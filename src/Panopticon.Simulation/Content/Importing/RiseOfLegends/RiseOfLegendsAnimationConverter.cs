@@ -36,7 +36,8 @@ namespace Panopticon.Content.Importing.RiseOfLegends;
 /// with X the source bone named like the target parent, qs/qt the stored bind
 /// quaternions of the node on source/target, and srcAbs the source skeleton
 /// posed by the clip the way the runtime composes and samples it (local =
-/// AnimatedOffset * bind, offset rotation = conjugated stored key, non-step
+/// AnimatedOffset * bind, offset rotation = conjugated stored key through the
+/// <see cref="RiseOfLegendsCoordinates"/> boundary, non-step
 /// channels interpolated between keys and last keys held, no calibration
 /// scale). This is the physical hand-relative musket pose times
 /// the two attach factors K (see <see cref="RiseOfLegendsAttachNodeResolver"/>),
@@ -61,9 +62,12 @@ namespace Panopticon.Content.Importing.RiseOfLegends;
 /// <para>
 /// Each stored key is an offset on the bind pose composed by the runtime as
 /// <c>AnimatedOffset.Matrix * bind</c>, never a resample of an assumed fps;
-/// rotations are normalized in double precision and conjugated, the same
-/// inverse-bind convention the model importer applies to binds. Translation
-/// stays raw, because the target root bind carries unitScale times
+/// rotations are normalized in double precision, conjugated, and reflected
+/// once through the <see cref="RiseOfLegendsCoordinates"/> Y-reflection
+/// boundary at this entry, and key translations cross the same boundary, so
+/// every prepared channel and the whole retarget math run in engine space.
+/// Neither carries a calibration scale, because the target root bind carries
+/// unitScale times
 /// <see cref="RiseOfLegendsModelImporter.LegendsToEngineScale"/> exactly once
 /// and composition scales the root offset through it; scaling here would
 /// apply the calibration twice. The trailing key field is a uniform scale:
@@ -89,6 +93,7 @@ internal static class RiseOfLegendsAnimationConverter
     public const string SourceParentAmbiguousReason = "source_parent_ambiguous";
     public const string RetargetOffsetInvalidReason = "retarget_offset_invalid";
     public const string BindRotationInvalidReason = RiseOfLegendsModelImporter.BoneRotationInvalidReason;
+    public const string SkinInfluenceLimitReason = RiseOfLegendsModelImporter.SkinInfluenceLimitReason;
     public const string UnitScaleInvalidReason = RiseOfLegendsModelImporter.UnitScaleInvalidReason;
 
     private const double TicksExclusiveLimit = 9223372036854775808.0;
@@ -112,6 +117,16 @@ internal static class RiseOfLegendsAnimationConverter
                 UnitScaleInvalidReason,
                 $"Unit scale {unitScale} for animation '{name}' is not a finite positive number; the clip is not converted.",
                 animation.FilePath);
+        }
+
+        // A static-only target can never play the result, so the conversion refuses before any
+        // clip work; the source model is exempt, because only its bones are read.
+        var maximumTargetInfluences = RiseOfLegendsSkinInfluences.MaximumDistinctBones(targetModel);
+        if (maximumTargetInfluences > RiseOfLegendsSkinInfluences.MaximumBoneInfluences)
+        {
+            throw new BigHugeGamesUnsupportedException(
+                SkinInfluenceLimitReason,
+                $"The target skeleton '{targetModel.FilePath}' of animation '{name}' imports static only ({maximumTargetInfluences} distinct bones on one render vertex exceed the {RiseOfLegendsSkinInfluences.MaximumBoneInfluences}-bone blend limit); the clip is not converted ({SkinInfluenceLimitReason}).");
         }
 
         RiseOfLegendsTopologyValidator.Validate(animation, sourceModel);
@@ -299,8 +314,10 @@ internal static class RiseOfLegendsAnimationConverter
     /// A union time is a key of at least one chain track, not of all of them,
     /// so the source pose samples every track the way the runtime samples its
     /// non-step channels (see <see cref="SamplePreparedTrack"/>).
-    /// Translations stay in source units exactly once; the unit factor arrives
-    /// through the target root bind like every other track.
+    /// Translations stay in source units exactly once (reflected through the
+    /// <see cref="RiseOfLegendsCoordinates"/> boundary like every key); the
+    /// unit factor arrives through the target root bind like every other
+    /// track.
     /// </summary>
     private static PreparedTrack PrepareReparentedTrack(
         ReparentedRetarget plan,
@@ -326,9 +343,10 @@ internal static class RiseOfLegendsAnimationConverter
         var times = SampleTimes(chainTracks, prepared);
 
         // The attach factors: K on the source side is the stored node rotation
-        // itself, and R(qt)^-1 on the target side, both as rotation matrices.
-        var kSource = Matrix4x4.CreateFromQuaternion(NormalizeStored(sourceModel.Bones[node].LocalRotation));
-        var kTargetInverse = Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(NormalizeStored(targetModel.Bones[plan.TargetBoneIndex].LocalRotation)));
+        // through the RiseOfLegendsCoordinates boundary, and R(qt)^-1 on the
+        // target side likewise conjugated, both as rotation matrices.
+        var kSource = Matrix4x4.CreateFromQuaternion(RiseOfLegendsCoordinates.TransformRotation(NormalizeStored(sourceModel.Bones[node].LocalRotation)));
+        var kTargetInverse = Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(RiseOfLegendsCoordinates.TransformRotation(NormalizeStored(targetModel.Bones[plan.TargetBoneIndex].LocalRotation))));
         var targetBind = TargetBindMatrix(targetModel.Bones[plan.TargetBoneIndex], unitScale);
         var targetBindInverse = Matrix4x4Utility.Invert(targetBind);
 
@@ -358,9 +376,11 @@ internal static class RiseOfLegendsAnimationConverter
 
     /// <summary>
     /// Poses the source skeleton for the named chain bones at one sample time,
-    /// composing exactly what the runtime composes and samples: local =
-    /// AnimatedOffset * bind with the offset rotation conjugated (already
-    /// stored that way in the prepared channels), raw translations, and the
+    /// composing exactly what the runtime composes and samples, entirely in
+    /// engine space: local =
+    /// AnimatedOffset * bind with the offset rotation conjugated and
+    /// Y-reflected (as stored in the prepared channels), converted binds, raw
+    /// translations, and the
     /// key scale, each sampled by <see cref="SamplePreparedTrack"/>, with no
     /// calibration scale anywhere.
     /// </summary>
@@ -391,12 +411,16 @@ internal static class RiseOfLegendsAnimationConverter
         return world;
     }
 
-    /// <summary>Source bind matrix as the model importer builds it, without any calibration scale.</summary>
+    /// <summary>
+    /// Source bind matrix as <see cref="RiseOfLegendsModelImporter"/> builds
+    /// it, without any calibration scale: the stored bind rotation and
+    /// translation cross the <see cref="RiseOfLegendsCoordinates"/> boundary.
+    /// </summary>
     private static Matrix4x4 SourceBindMatrix(Bh3LegendsBone bone)
     {
         return Matrix4x4.CreateScale(bone.Scale)
-            * Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(bone.LocalRotation))
-            * Matrix4x4.CreateTranslation(bone.LocalTranslation);
+            * Matrix4x4.CreateFromQuaternion(RiseOfLegendsCoordinates.TransformRotation(Quaternion.Inverse(bone.LocalRotation)))
+            * Matrix4x4.CreateTranslation(RiseOfLegendsCoordinates.TransformPosition(bone.LocalTranslation));
     }
 
     /// <summary>
@@ -408,8 +432,8 @@ internal static class RiseOfLegendsAnimationConverter
     {
         var factor = bone.ParentIndex < 0 ? unitScale * RiseOfLegendsModelImporter.LegendsToEngineScale : 1f;
         return Matrix4x4.CreateScale(bone.Scale * factor)
-            * Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(bone.LocalRotation))
-            * Matrix4x4.CreateTranslation(bone.LocalTranslation * factor);
+            * Matrix4x4.CreateFromQuaternion(RiseOfLegendsCoordinates.TransformRotation(Quaternion.Inverse(bone.LocalRotation)))
+            * Matrix4x4.CreateTranslation(RiseOfLegendsCoordinates.TransformPosition(bone.LocalTranslation) * factor);
     }
 
     /// <summary>Preorder chain from the bone to its root, bone first, root last.</summary>
@@ -631,7 +655,7 @@ internal static class RiseOfLegendsAnimationConverter
             }
 
             times[k] = time;
-            translations[k] = translation;
+            translations[k] = RiseOfLegendsCoordinates.TransformPosition(translation);
             scales[k] = key.Scale;
         }
 
@@ -648,8 +672,10 @@ internal static class RiseOfLegendsAnimationConverter
 
     /// <summary>
     /// Normalizes a stored rotation in double precision and conjugates it, the same inverse-bind
-    /// convention the model importer applies to bind rotations. Non-finite components and squared
-    /// lengths below <see cref="RiseOfLegendsModelImporter.MinimumQuaternionLengthSquared"/>
+    /// convention the model importer applies to bind rotations, then crosses the
+    /// <see cref="RiseOfLegendsCoordinates"/> Y-reflection boundary once at this entry (the
+    /// reflection conjugation commutes with the quaternion conjugate). Non-finite components and
+    /// squared lengths below <see cref="RiseOfLegendsModelImporter.MinimumQuaternionLengthSquared"/>
     /// (the importer's existing degeneracy convention) throw
     /// <see cref="KeyRotationInvalidReason"/>. Any other finite magnitude is accepted: the squares
     /// and the norm are computed in double, where finite float components cannot overflow, and the
@@ -678,7 +704,7 @@ internal static class RiseOfLegendsAnimationConverter
         double norm = Math.Sqrt(lengthSquared);
         var normalized = new Quaternion(
             (float)(x / norm), (float)(y / norm), (float)(z / norm), (float)(w / norm));
-        return Quaternion.Conjugate(normalized);
+        return RiseOfLegendsCoordinates.TransformRotation(Quaternion.Conjugate(normalized));
     }
 
     private static void AddTrackChannels(PreparedTrack track, List<ImportedAnimationChannel> channels)

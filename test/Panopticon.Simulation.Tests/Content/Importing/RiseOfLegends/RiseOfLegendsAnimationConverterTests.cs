@@ -22,6 +22,7 @@ public sealed class RiseOfLegendsAnimationConverterTests
 {
     private const string ClipPath = "synthetic/clip.bha-legends";
     private const string ModelPath = "synthetic/model.bh3-legends";
+    private const string OverLimitModelPath = "synthetic/static_only.bh3-legends";
 
     // Hand-written literal of RiseOfLegendsModelImporter.LegendsToEngineScale. Kept here so that a
     // changed constant fails these tests instead of silently passing.
@@ -105,16 +106,18 @@ public sealed class RiseOfLegendsAnimationConverterTests
         Assert.Equal(new[] { TimeSpan.Zero, TimeSpan.FromTicks(5_000_000) }, times);
         Assert.Equal(TimeSpan.FromTicks(7_500_000), animation.Duration);
 
-        // Normalized in double precision, then conjugated: (1, 1, 1, 1) becomes (-0.5, -0.5, -0.5, 0.5).
-        Assert.Equal(new Quaternion(-0.5f, -0.5f, -0.5f, 0.5f), Channel(animation, 0, ImportedAnimationChannelType.Quaternion).Keyframes[0].QuaternionValue);
+        // Normalized in double precision, conjugated, and Y-reflected: (1, 1, 1, 1) becomes
+        // (0.5, -0.5, 0.5, 0.5); the 0.6/0.8 key conjugates to (0, -0.6, 0, 0.8) and reflects
+        // to itself.
+        Assert.Equal(new Quaternion(0.5f, -0.5f, 0.5f, 0.5f), Channel(animation, 0, ImportedAnimationChannelType.Quaternion).Keyframes[0].QuaternionValue);
         Assert.Equal(new Quaternion(0f, -0.6f, 0f, 0.8f), Channel(animation, 0, ImportedAnimationChannelType.Quaternion).Keyframes[1].QuaternionValue);
 
-        // Raw translation, untouched by unitScale 1.15.
+        // Y-reflected translation, untouched by unitScale 1.15.
         Assert.Equal(0.5f, Channel(animation, 0, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue);
-        Assert.Equal(-1f, Channel(animation, 0, ImportedAnimationChannelType.TranslationY).Keyframes[0].FloatValue);
+        Assert.Equal(1f, Channel(animation, 0, ImportedAnimationChannelType.TranslationY).Keyframes[0].FloatValue);
         Assert.Equal(2f, Channel(animation, 0, ImportedAnimationChannelType.TranslationZ).Keyframes[0].FloatValue);
         Assert.Equal(-1.5f, Channel(animation, 0, ImportedAnimationChannelType.TranslationX).Keyframes[1].FloatValue);
-        Assert.Equal(0.25f, Channel(animation, 0, ImportedAnimationChannelType.TranslationY).Keyframes[1].FloatValue);
+        Assert.Equal(-0.25f, Channel(animation, 0, ImportedAnimationChannelType.TranslationY).Keyframes[1].FloatValue);
         Assert.Equal(4f, Channel(animation, 0, ImportedAnimationChannelType.TranslationZ).Keyframes[1].FloatValue);
 
         // Non-1 trailing scales survive as a Scale channel beside the quaternion and translations.
@@ -440,9 +443,12 @@ public sealed class RiseOfLegendsAnimationConverterTests
     [Fact]
     public void RootOffsetTranslation_ScaledExactlyOnce_ByBindComposition()
     {
-        // Raw offset (2, -1, 0.5) on the root, identity rotation. The target root's scale carries
-        // unitScale times the LegendsToEngineScale calibration once through composition; the
-        // channel itself must keep the raw value, so a converter-side scaling would square it.
+        // Stored offset (2, -1, 0.5) on the root, identity rotation. The stored value crosses the
+        // Y-reflection boundary once into the channel (2, 1, 0.5), and the root bind imports as
+        // the reflected stored bind (rotation TransformRotation(Conjugate(RootBindStored)),
+        // translation (3, 2, 5)). The root's scale carries unitScale times the
+        // LegendsToEngineScale calibration once through composition; the channel itself must keep
+        // the reflected raw magnitude, so a converter-side scaling would square it.
         var rootKeys = new[] { new KeySpec(1f, StoredIdentity, new Vector3(2f, -1f, 0.5f), 1f) };
         var clip = BhaLegendsFile.Read(Clip(Track(rootKeys, null, Track(SingleIdentityKeys(), null))), ClipPath);
         var source = Bh3LegendsFile.Read(ModelBytes(ChainTwoCounts, new[] { "root$$$", "arm" }, TwoBoneRanges()), ModelPath);
@@ -459,15 +465,35 @@ public sealed class RiseOfLegendsAnimationConverterTests
             Channel(animation, 0, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue,
             Channel(animation, 0, ImportedAnimationChannelType.TranslationY).Keyframes[0].FloatValue,
             Channel(animation, 0, ImportedAnimationChannelType.TranslationZ).Keyframes[0].FloatValue);
-        Assert.Equal(new Vector3(2f, -1f, 0.5f), channelTranslation);
+        Assert.Equal(new Vector3(2f, 1f, 0.5f), channelTranslation);
 
-        // Expected root translation: rootScale * (raw offset rotated by the bind) + rootScale * stored bind translation.
+        // Expected root translation: rootScale * (reflected offset rotated by the reflected bind)
+        // + rootScale * reflected bind translation; the reflected values are the independent
+        // literals of the stored fixture inputs.
         var rootScale = 1.15f * CalibrationScale;
+        var engineBindRotation = RiseOfLegendsCoordinates.TransformRotation(Quaternion.Conjugate(RootBindStored));
+        var engineBindTranslation = RiseOfLegendsCoordinates.TransformPosition(RootBindTranslation);
         var expectedTranslation = rootScale
-            * (Vector3.Transform(new Vector3(2f, -1f, 0.5f), Quaternion.Conjugate(RootBindStored)) + RootBindTranslation);
+            * (Vector3.Transform(new Vector3(2f, 1f, 0.5f), engineBindRotation) + engineBindTranslation);
         var composed = ComposeChannels(
-            animation, 0, 0, RootBindTranslation * rootScale, Quaternion.Conjugate(RootBindStored), rootScale);
+            animation, 0, 0, engineBindTranslation * rootScale, engineBindRotation, rootScale);
         AssertVectorClose(expectedTranslation, new Vector3(composed.M41, composed.M42, composed.M43));
+    }
+
+    [Fact]
+    public void StaticOnlyTarget_IsRefusedUnsupported_ByConvert()
+    {
+        // A target over the four-bone blend limit imports static only and can never play the
+        // result, so Convert refuses classified before any topology or channel work; no
+        // ImportedAnimation exists afterwards. The source model is exempt.
+        var clip = BhaLegendsFile.Read(Clip(Track(SingleIdentityKeys(), null, Track(SingleIdentityKeys(), null))), ClipPath);
+        var source = Bh3LegendsFile.Read(SourceChainThreeModel(), ModelPath);
+        var target = Bh3LegendsFile.Read(OverLimitTargetModel(), OverLimitModelPath);
+
+        var exception = Assert.Throws<BigHugeGamesUnsupportedException>(
+            () => RiseOfLegendsAnimationConverter.Convert(clip, source, target, "synthetic", 1f));
+        Assert.Equal(RiseOfLegendsAnimationConverter.SkinInfluenceLimitReason, exception.Reason);
+        Assert.Contains(OverLimitModelPath, exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -510,6 +536,28 @@ public sealed class RiseOfLegendsAnimationConverterTests
     /// <summary>Two-bone source chain for two-track clips.</summary>
     private static byte[] TwoBoneSourceModel()
         => ModelBytes(ChainTwoCounts, new[] { "root$$$", "arm" }, TwoBoneRanges());
+
+    /// <summary>
+    /// A five-bone chain whose five skin entries all reference render vertex 0 with positive
+    /// weights: over the four-bone blend limit, so the file imports static only.
+    /// </summary>
+    private static byte[] OverLimitTargetModel()
+    {
+        var mesh = SyntheticBh3LegendsBuilder.MeshChunk(
+            SyntheticBh3LegendsBuilder.PositionsChunk([new Vector3(0.5f, 0f, 0f), new Vector3(1.5f, 0f, 0f), new Vector3(2.5f, 0f, 0f), new Vector3(3.5f, 0f, 0f), new Vector3(4.5f, 0f, 0f)]),
+            SyntheticBh3LegendsBuilder.NormalsChunk([new Vector3(0f, 0f, 1f), new Vector3(0f, 0f, 1f), new Vector3(0f, 0f, 1f), new Vector3(0f, 0f, 1f), new Vector3(0f, 0f, 1f)]),
+            SyntheticBh3LegendsBuilder.UvChunk([new Vector2(0f, 0f)]),
+            SyntheticBh3LegendsBuilder.IndexChunk(0, 0, 0),
+            SyntheticBh3LegendsBuilder.SkinReferenceChunk([0, 0, 0, 0, 0]),
+            SyntheticBh3LegendsBuilder.SkinWeightChunk([0.2f, 0.2f, 0.2f, 0.2f, 0.2f]));
+        var tree = SyntheticBh3LegendsBuilder.BoneNode(SyntheticBh3LegendsBuilder.BoneRecord("b4", 4, 1, StoredIdentity, new Vector3(0f, 0f, 1f), 1f, 0));
+        for (var i = 3; i >= 0; i--)
+        {
+            tree = SyntheticBh3LegendsBuilder.BoneNode(SyntheticBh3LegendsBuilder.BoneRecord($"b{i}", i, 1, StoredIdentity, new Vector3(0f, 0f, 1f), 1f, 0), tree);
+        }
+
+        return SyntheticBh3LegendsBuilder.Model(mesh, tree);
+    }
 
     /// <summary>Two-bone target chain with the model root spelling.</summary>
     private static byte[] TwoBoneTargetModel()

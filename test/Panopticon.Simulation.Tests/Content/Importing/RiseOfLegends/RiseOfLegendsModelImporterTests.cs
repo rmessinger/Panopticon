@@ -25,7 +25,8 @@ namespace Panopticon.Tests.Content.Importing.RiseOfLegends;
 /// builder and the reader. Coverage: factory id and diagnostics wiring; the dominant-entry
 /// geometry selection (highest weight, tie to the lowest entry index) with normalized four-slot
 /// blended weights aggregated per bone from chunks 51/50 (duplicates sum into one slot, zero
-/// weights consume no slot, more than four distinct bones refuse the import), normalized normals
+/// weights consume no slot, more than four distinct bones import the whole model static only
+/// through the rigid dominant path with no truncation), normalized normals
 /// with the zero-normal fallback, the UV flip (u, 1 - v), the Y-reflection coordinate boundary
 /// (positions and normals mirrored, winding flipped, bind translations mirrored, bind rotations
 /// conjugated), inverted bind quaternions, per-bone scale passthrough with the XML-scale root
@@ -282,7 +283,7 @@ public sealed class RiseOfLegendsModelImporterTests
 
         var single = mesh.Vertices[1];
         AssertClose3(new Vector3(20f, 0f, 0f), single.Position);
-        AssertClose3(new Vector3(0.6f, 0.8f, 0f), single.Normal);
+        AssertClose3(new Vector3(0.6f, -0.8f, 0f), single.Normal);
         AssertSlot(single, 0, 0u, 1f);
         AssertSlot(single, 1, 0u, 0f);
         AssertSlot(single, 2, 0u, 0f);
@@ -312,8 +313,8 @@ public sealed class RiseOfLegendsModelImporterTests
         Assert.NotNull(model);
         var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
         var vertex = Assert.Single(mesh.Vertices);
-        AssertClose3(new Vector3(1f, 2f, 3f), vertex.Position);
-        AssertClose3(new Vector3(0f, 0.6f, 0.8f), vertex.Normal);
+        AssertClose3(new Vector3(1f, -2f, 3f), vertex.Position);
+        AssertClose3(new Vector3(0f, -0.6f, 0.8f), vertex.Normal);
         AssertSlot(vertex, 0, 0u, 0.5f);
         AssertSlot(vertex, 1, 1u, 0.5f);
         AssertSlot(vertex, 2, 0u, 0f);
@@ -344,7 +345,7 @@ public sealed class RiseOfLegendsModelImporterTests
         var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
         var vertex = Assert.Single(mesh.Vertices);
         AssertClose3(new Vector3(6f, 0f, 0f), vertex.Position);
-        AssertClose3(new Vector3(0f, 1f, 0f), vertex.Normal);
+        AssertClose3(new Vector3(0f, -1f, 0f), vertex.Normal);
         AssertSlot(vertex, 0, 0u, 1f);
         AssertSlot(vertex, 1, 0u, 0f);
         AssertSlot(vertex, 2, 0u, 0f);
@@ -371,9 +372,10 @@ public sealed class RiseOfLegendsModelImporterTests
 
         var model = importer.ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
         Assert.NotNull(model);
+        Assert.Null(model!.AnimationUnsupportedReason);
         var mesh = Assert.IsType<ImportedMesh>(model!.SubObjects[0].RenderObject);
         var vertex = Assert.Single(mesh.Vertices);
-        AssertClose3(new Vector3(0f, 7f, 0f), vertex.Position);
+        AssertClose3(new Vector3(0f, -7f, 0f), vertex.Position);
         AssertClose3(new Vector3(1f, 0f, 0f), vertex.Normal);
         AssertSlot(vertex, 0, 0u, 0.4f);
         AssertSlot(vertex, 1, 1u, 0.3f);
@@ -383,8 +385,12 @@ public sealed class RiseOfLegendsModelImporterTests
     }
 
     [Fact]
-    public void FiveDistinctBones_RefuseUnsupported_WithNoPartialModel()
+    public void FiveDistinctBones_ImportStaticOnly_WithRigidDominantSlotsAndFlag()
     {
+        // Five distinct bones aggregate onto render vertex 0: the whole model imports static
+        // only through the group 2 rigid path (dominant entry, one bone, weight 1) under one
+        // classified diagnostic, with no refusal, no truncation, and no partial blending, and
+        // the model is flagged as unable to play animations.
         var bytes = WeightedModel(
             [new Vector3(0f, 7f, 0f), new Vector3(1f, 7f, 0f), new Vector3(2f, 7f, 0f), new Vector3(3f, 7f, 0f), new Vector3(4f, 7f, 0f)],
             [new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 0f)],
@@ -398,19 +404,27 @@ public sealed class RiseOfLegendsModelImporterTests
         var diagnostics = new ExternalImportDiagnostics();
         var importer = new RiseOfLegendsModelImporter(diagnostics);
 
-        var exception = Assert.Throws<BigHugeGamesUnsupportedException>(
-            () => importer.ImportUnit(Binding(1f, []), new AssetImportContext(fileSystem, null)));
-        Assert.Equal(RiseOfLegendsModelImporter.SkinInfluenceLimitReason, exception.Reason);
-        Assert.Contains(ModelPath, exception.Message, StringComparison.Ordinal);
-        Assert.Contains(UnitKey, exception.Message, StringComparison.Ordinal);
+        var model = importer.ImportModel(ModelPath, new AssetImportContext(fileSystem, null));
+        Assert.NotNull(model);
+        Assert.Equal(RiseOfLegendsModelImporter.SkinInfluencesStaticOnlyReason, model!.AnimationUnsupportedReason);
 
         var entry = Assert.Single(diagnostics.Entries);
-        Assert.Equal(ExternalImportStatus.Unsupported, entry.Status);
-        Assert.Equal(RiseOfLegendsModelImporter.SkinInfluenceLimitReason, entry.Reason);
+        Assert.Equal(ExternalImportStatus.ImportedWithDiagnostics, entry.Status);
+        Assert.Equal(RiseOfLegendsModelImporter.SkinInfluencesStaticOnlyReason, entry.Reason);
         Assert.Equal(ModelPath, entry.Path);
-        Assert.Equal(UnitKey, entry.UnitKey);
-        Assert.Contains("render vertex 0", entry.Slot, StringComparison.Ordinal);
-        Assert.Contains("bones 5", entry.Slot, StringComparison.Ordinal);
+        Assert.Equal("render vertices 1, maximum bones 5", entry.Slot);
+
+        // The single render vertex is rigid on its dominant entry (weight tie keeps the lowest
+        // entry index) with group 2 geometry and no other slots.
+        var mesh = Assert.IsType<ImportedMesh>(model.SubObjects[0].RenderObject);
+        var vertex = Assert.Single(mesh.Vertices);
+        AssertClose3(new Vector3(0f, -7f, 0f), vertex.Position);
+        AssertClose3(new Vector3(0f, -1f, 0f), vertex.Normal);
+        AssertSlot(vertex, 0, 0u, 1f);
+        AssertSlot(vertex, 1, 0u, 0f);
+        AssertSlot(vertex, 2, 0u, 0f);
+        AssertSlot(vertex, 3, 0u, 0f);
+        AssertNormalized(vertex);
     }
 
     [Fact]

@@ -20,11 +20,13 @@ namespace Panopticon.Tests.Content.Importing.RiseOfLegends;
 /// installed game file participates. The converted grip0 track, composed
 /// through the runtime product AnimatedOffset * bind and the parent chain of
 /// the converted channels, must equal the independent hand-written
-/// expectation K^-1 * K_src * (source grip relative to the source hand) *
-/// target hand world at every union key time; the same-parent hand and spine
-/// tracks must stay byte-identical to the raw stored keys the converter has
-/// always emitted; and a target parent that names no source bone fails
-/// classified with no fallback.
+/// expectation K^-1 * K_src * (the Y reflection of the source grip relative
+/// to the source hand) * target hand world at every union key time, with the
+/// K factors and every bind crossing the
+/// <see cref="RiseOfLegendsCoordinates"/> boundary exactly once; the
+/// same-parent hand and spine tracks must stay byte-identical to the
+/// converted stored keys the converter has always emitted; and a target
+/// parent that names no source bone fails classified with no fallback.
 /// </summary>
 public sealed class RiseOfLegendsAnimationConverterRetargetTests
 {
@@ -78,6 +80,31 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
     private const float MidpointRotationTolerance = 0.0002f;
 
     [Fact]
+    public void AsymmetricKeys_EveryEngineBoneWorld_IsTheYReflectionOfTheRawComposition()
+    {
+        // Non-axis-aligned stored binds and key rotations, key translations on all axes, a
+        // two-bone chain, identical source and target skeletons under the two root spellings: at
+        // every key time of every track, each engine bone world (converted offsets x converted
+        // binds up the target chain) must equal the Y reflection of the raw source composition
+        // (raw offsets with inverted stored quaternions x raw binds up the source chain).
+        var source = AsymmetricSourceModel();
+        var target = AsymmetricTargetModel();
+        var animation = RiseOfLegendsAnimationConverter.Convert(AsymmetricClip(), source, target, "synthetic", UnitScale);
+
+        foreach (var bone in new[] { 0, 1 })
+        {
+            foreach (var time in Times(animation, bone, ImportedAnimationChannelType.Quaternion))
+            {
+                // The engine side samples by the runtime's interpolation (a track's own key time
+                // is exact; ancestors between their keys interpolate), mirroring the raw sampler.
+                var engineWorld = SampleChainWorld(animation, target, bone, time);
+                var rawWorld = RawChainWorld(source, AsymmetricClip(), bone, time);
+                AssertCloseMatrix(RiseOfLegendsTestReflection.Reflect(rawWorld), engineWorld);
+            }
+        }
+    }
+
+    [Fact]
     public void ReparentedGrip_ComposesToKInverseTimesKSourceTimesSourceRelativeTimesHand()
     {
         var animation = ConvertFixture();
@@ -93,17 +120,42 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
         };
 
         // Independent expectation from the fixture literals: K^-1 * K_src * (srcGrip rel srcHand)
-        // * target hand world, posed at each union key time.
+        // * target hand world, posed at each union key time; every stored value crosses the
+        // RiseOfLegendsCoordinates boundary exactly once.
         var source = SourceModel();
         var clip = Clip();
-        var kSource = Matrix4x4.CreateFromQuaternion(NormalizeStored(StoredGripPermutation));
-        var kTargetInverse = Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(NormalizeStored(StoredGripTarget)));
+        var kSource = Matrix4x4.CreateFromQuaternion(RiseOfLegendsCoordinates.TransformRotation(NormalizeStored(StoredGripPermutation)));
+        var kTargetInverse = Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(RiseOfLegendsCoordinates.TransformRotation(NormalizeStored(StoredGripTarget))));
         foreach (var time in new[] { TimeSpan.Zero, HalfSecond })
         {
             var posed = PoseSource(source, clip, time);
             var relative = posed[3] * Invert(posed[2]);
             var expected = kTargetInverse * kSource * relative * TargetChainWorld(animation, target, 2, time);
             AssertCloseMatrix(expected, gripWorlds[time == TimeSpan.Zero ? 0 : 1]);
+        }
+    }
+
+    [Fact]
+    public void ReparentedGrip_EmittedPose_EqualsTheYReflectionOfTheRawHandRelativeRelation()
+    {
+        var animation = ConvertFixture();
+
+        // The raw hand-relative relation with raw stored factors and raw binds (no boundary
+        // anywhere), then one reflection: the emitted engine grip pose must equal it at the union
+        // key times.
+        var source = SourceModel();
+        var target = TargetModel();
+        var gripBind = Bind(target.Bones[3], rootFactor: 1f);
+        var kSourceRaw = Matrix4x4.CreateFromQuaternion(NormalizeStored(StoredGripPermutation));
+        var kTargetInverseRaw = Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(NormalizeStored(StoredGripTarget)));
+        foreach (var time in new[] { TimeSpan.Zero, HalfSecond })
+        {
+            var posed = PoseSource(source, Clip(), time, convert: false);
+            var relative = posed[3] * Invert(posed[2]);
+            var handChain = RawChainWorld(target, Clip(), 2, time);
+            var rawComposed = kTargetInverseRaw * kSourceRaw * relative * handChain;
+            var engineGrip = OffsetAt(animation, 3, time) * gripBind * TargetChainWorld(animation, target, 2, time);
+            AssertCloseMatrix(RiseOfLegendsTestReflection.Reflect(rawComposed), engineGrip);
         }
     }
 
@@ -117,15 +169,16 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
     }
 
     [Fact]
-    public void SameParentTracks_StayByteIdenticalToTheRawStoredKeys()
+    public void SameParentTracks_StayByteIdenticalToTheConvertedKeys()
     {
         var animation = ConvertFixture();
 
         // The root, spine, and hand tracks keep their source parent names on the target, so they
-        // must carry the raw stored keys exactly as the converter always emitted them.
+        // must carry the converted stored keys exactly as the converter always emitted them:
+        // rotations conjugated and Y-reflected, translations Y-reflected.
         Assert.Equal(new[] { TimeSpan.Zero }, Times(animation, 0, ImportedAnimationChannelType.TranslationX));
         Assert.Equal(1f, Channel(animation, 0, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue);
-        Assert.Equal(-2f, Channel(animation, 0, ImportedAnimationChannelType.TranslationY).Keyframes[0].FloatValue);
+        Assert.Equal(2f, Channel(animation, 0, ImportedAnimationChannelType.TranslationY).Keyframes[0].FloatValue);
         Assert.Equal(0.5f, Channel(animation, 0, ImportedAnimationChannelType.TranslationZ).Keyframes[0].FloatValue);
         Assert.Equal(1f, Channel(animation, 0, ImportedAnimationChannelType.Scale).Keyframes[0].FloatValue);
 
@@ -135,13 +188,14 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
         Assert.Equal(new[] { TimeSpan.Zero, HalfSecond }, Times(animation, 2, ImportedAnimationChannelType.TranslationX));
         Assert.Equal(0f, Channel(animation, 2, ImportedAnimationChannelType.TranslationX).Keyframes[0].FloatValue);
         Assert.Equal(3f, Channel(animation, 2, ImportedAnimationChannelType.TranslationX).Keyframes[1].FloatValue);
-        Assert.Equal(-1f, Channel(animation, 2, ImportedAnimationChannelType.TranslationY).Keyframes[1].FloatValue);
+        Assert.Equal(1f, Channel(animation, 2, ImportedAnimationChannelType.TranslationY).Keyframes[1].FloatValue);
         Assert.Equal(2f, Channel(animation, 2, ImportedAnimationChannelType.TranslationZ).Keyframes[1].FloatValue);
         Assert.Equal(1f, Channel(animation, 2, ImportedAnimationChannelType.Scale).Keyframes[0].FloatValue);
 
-        // The stored 0.6/0.8 key rotation normalizes to itself, so the conjugate is exact.
-        Assert.Equal(Quaternion.Conjugate(StoredHandKey), Channel(animation, 2, ImportedAnimationChannelType.Quaternion).Keyframes[0].QuaternionValue);
-        Assert.Equal(Quaternion.Conjugate(StoredHandKey), Channel(animation, 2, ImportedAnimationChannelType.Quaternion).Keyframes[1].QuaternionValue);
+        // The stored 0.6/0.8 key rotation normalizes to itself, so the conjugated reflection is
+        // exact.
+        Assert.Equal(RiseOfLegendsCoordinates.TransformRotation(Quaternion.Conjugate(StoredHandKey)), Channel(animation, 2, ImportedAnimationChannelType.Quaternion).Keyframes[0].QuaternionValue);
+        Assert.Equal(RiseOfLegendsCoordinates.TransformRotation(Quaternion.Conjugate(StoredHandKey)), Channel(animation, 2, ImportedAnimationChannelType.Quaternion).Keyframes[1].QuaternionValue);
     }
 
     [Fact]
@@ -155,8 +209,8 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
         var animation = RiseOfLegendsAnimationConverter.Convert(StaggeredClip(), source, target, "synthetic", UnitScale);
 
         var gripBind = Bind(target.Bones[3], rootFactor: 1f);
-        var kSource = Matrix4x4.CreateFromQuaternion(NormalizeStored(StoredGripPermutation));
-        var kTargetInverse = Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(NormalizeStored(StoredGripTarget)));
+        var kSource = Matrix4x4.CreateFromQuaternion(RiseOfLegendsCoordinates.TransformRotation(NormalizeStored(StoredGripPermutation)));
+        var kTargetInverse = Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(RiseOfLegendsCoordinates.TransformRotation(NormalizeStored(StoredGripTarget))));
         var exact = new[]
         {
             TimeSpan.Zero,
@@ -272,6 +326,45 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
             SourceTranslations,
             new[] { StoredIdentity, StoredSpine, StoredIdentity, StoredGripPermutation }), ModelPath);
 
+    // Non-axis-aligned stored rotations and all-axis translations for the reflection test:
+    // the raw quaternions are deliberately non-unit, like measured corpus data.
+    private static readonly Quaternion AsymmetricRootStored = new(1f, 2f, -0.5f, 3f);
+    private static readonly Quaternion AsymmetricBladeStored = new(-2f, 1f, 0.75f, -1.5f);
+    private static readonly Vector3[] AsymmetricTranslations = { new(-1.5f, 2.25f, 0.75f), new(3.5f, -0.5f, 2.25f) };
+
+    private static readonly KeySpec[] AsymmetricRootKeys =
+    {
+        new(0.4f, new Quaternion(1f, 2f, -0.5f, 3f), new Vector3(2.5f, -1.25f, 0.75f), 1f),
+        new(0f, new Quaternion(-0.5f, 1.25f, 2f, 0.75f), new Vector3(-3f, 0.5f, 4.25f), 1f),
+    };
+
+    private static readonly KeySpec[] AsymmetricBladeKeys =
+    {
+        new(0.2f, new Quaternion(2f, -1f, 0.5f, 1.5f), new Vector3(1.5f, 2.5f, -0.5f), 1f),
+        new(0.2f, new Quaternion(0.5f, 0.5f, -2f, 1f), new Vector3(-2.25f, -1.75f, 3.5f), 1f),
+        new(0f, StoredIdentity, new Vector3(0.5f, 1f, 2f), 1f),
+    };
+
+    private static Bh3LegendsFile AsymmetricSourceModel()
+        => Bh3LegendsFile.Read(BoneModel(
+            new[] { "root$$$", "blade" },
+            new[] { -1, 0 },
+            AsymmetricTranslations,
+            new[] { AsymmetricRootStored, AsymmetricBladeStored }), ModelPath);
+
+    private static Bh3LegendsFile AsymmetricTargetModel()
+        => Bh3LegendsFile.Read(BoneModel(
+            new[] { "root $$$", "blade" },
+            new[] { -1, 0 },
+            AsymmetricTranslations,
+            new[] { AsymmetricRootStored, AsymmetricBladeStored }), ModelPath);
+
+    private static BhaLegendsFile AsymmetricClip()
+        => BhaLegendsFile.Read(SyntheticBhaLegendsBuilder.Clip(
+            SyntheticBhaLegendsBuilder.Track(
+                SyntheticBhaLegendsBuilder.Keys(AsymmetricRootKeys.Select(Key).ToArray()),
+                SyntheticBhaLegendsBuilder.Track(SyntheticBhaLegendsBuilder.Keys(AsymmetricBladeKeys.Select(Key).ToArray())))), ClipPath);
+
     private static Bh3LegendsFile TargetModel()
         => Bh3LegendsFile.Read(BoneModel(
             new[] { "root $$$", "spine", "hand", "grip0 $$$" },
@@ -309,24 +402,63 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
 
     /// <summary>
     /// Source pose by the runtime reading at one union key time: local =
-    /// AnimatedOffset * bind, offset rotation the conjugated stored key, no
+    /// AnimatedOffset * bind, offset rotation the conjugated, Y-reflected
+    /// stored key, Y-reflected translation, no
     /// calibration scale. Every chain track sits exactly on one of its own
     /// keys at a union time; a track with fewer keys holds its last one.
     /// </summary>
-    private static Dictionary<int, Matrix4x4> PoseSource(Bh3LegendsFile model, BhaLegendsFile clip, TimeSpan time)
+    private static Dictionary<int, Matrix4x4> PoseSource(Bh3LegendsFile model, BhaLegendsFile clip, TimeSpan time, bool convert = true)
     {
         var world = new Dictionary<int, Matrix4x4>();
         for (var i = 0; i < model.Bones.Count; i++)
         {
             var key = KeyAtTime(clip.Tracks[i], time);
+            var offsetRotation = RiseOfLegendsCoordinates.TransformRotation(Quaternion.Conjugate(NormalizeStored(key.Rotation)));
+            var offsetTranslation = RiseOfLegendsCoordinates.TransformPosition(key.Translation);
             var offset = Matrix4x4.CreateScale(key.Scale)
-                * Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(NormalizeStored(key.Rotation)))
-                * Matrix4x4.CreateTranslation(key.Translation);
-            var local = offset * Bind(model.Bones[i], rootFactor: 1f);
+                * Matrix4x4.CreateFromQuaternion(convert ? offsetRotation : Quaternion.Conjugate(NormalizeStored(key.Rotation)))
+                * Matrix4x4.CreateTranslation(convert ? offsetTranslation : key.Translation);
+            var local = offset * Bind(model.Bones[i], rootFactor: 1f, convert);
             world[i] = model.Bones[i].ParentIndex < 0 ? local : local * world[model.Bones[i].ParentIndex];
         }
 
         return world;
+    }
+
+    /// <summary>
+    /// One bone's world composed from raw stored keys and raw binds (no boundary conversion) up
+    /// the parent chain, by the runtime sampling reading: the expectation side of the reflection
+    /// tests before the single reflection is applied.
+    /// </summary>
+    private static Matrix4x4 RawChainWorld(Bh3LegendsFile model, BhaLegendsFile clip, int bone, TimeSpan time)
+    {
+        var chain = new List<int>();
+        for (var current = bone; current >= 0; current = model.Bones[current].ParentIndex)
+        {
+            chain.Add(current);
+        }
+
+        var world = Matrix4x4.Identity;
+        for (var i = chain.Count - 1; i >= 0; i--)
+        {
+            var index = chain[i];
+            var (rotation, translation, scale) = SampleTrack(clip.Tracks[index], time, convert: false);
+            var offset = Matrix4x4.CreateScale(scale)
+                * Matrix4x4.CreateFromQuaternion(rotation)
+                * Matrix4x4.CreateTranslation(translation);
+            var local = offset * RawBind(model.Bones[index], index == 0 ? UnitScale * Calibration : 1f);
+            world = local * world;
+        }
+
+        return world;
+    }
+
+    /// <summary>The raw bind: inverse stored quaternion and stored translation, no conversion.</summary>
+    private static Matrix4x4 RawBind(Bh3LegendsBone bone, float rootFactor)
+    {
+        return Matrix4x4.CreateScale(bone.Scale * rootFactor)
+            * Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(bone.LocalRotation))
+            * Matrix4x4.CreateTranslation(bone.LocalTranslation * rootFactor);
     }
 
     /// <summary>The key whose interval contains the time under the interval-to-next reading.</summary>
@@ -407,9 +539,11 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
     /// <summary>
     /// Samples one raw clip track the way the runtime samples its non-step channels: linear
     /// between keys with float-millisecond amounts, Quaternion.Slerp for rotations, the last key
-    /// held past its own end. Union times of staggered tracks land between keys here.
+    /// held past its own end, every sampled value crossing the
+    /// <see cref="RiseOfLegendsCoordinates"/> boundary once. Union times of staggered tracks land
+    /// between keys here.
     /// </summary>
-    private static (Quaternion Rotation, Vector3 Translation, float Scale) SampleTrack(BhaLegendsTrack track, TimeSpan time)
+    private static (Quaternion Rotation, Vector3 Translation, float Scale) SampleTrack(BhaLegendsTrack track, TimeSpan time, bool convert = true)
     {
         var keys = track.Keys;
         var starts = new TimeSpan[keys.Count];
@@ -422,7 +556,7 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
 
         if (time >= starts[^1])
         {
-            return (Conjugated(keys[^1]), keys[^1].Translation, keys[^1].Scale);
+            return (Conjugated(keys[^1], convert), convert ? RiseOfLegendsCoordinates.TransformPosition(keys[^1].Translation) : keys[^1].Translation, keys[^1].Scale);
         }
 
         var previous = 0;
@@ -439,18 +573,22 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
         var progress = (float)(time - starts[previous]).TotalMilliseconds;
         var duration = (float)(starts[next] - starts[previous]).TotalMilliseconds;
         var amount = duration != 0 ? progress / duration : 0f;
+        var lerp = Vector3.Lerp(keys[previous].Translation, keys[next].Translation, amount);
         return (
-            Quaternion.Slerp(Conjugated(keys[previous]), Conjugated(keys[next]), amount),
-            Vector3.Lerp(keys[previous].Translation, keys[next].Translation, amount),
+            Quaternion.Slerp(Conjugated(keys[previous], convert), Conjugated(keys[next], convert), amount),
+            convert ? RiseOfLegendsCoordinates.TransformPosition(lerp) : lerp,
             keys[previous].Scale + (amount * (keys[next].Scale - keys[previous].Scale)));
     }
 
-    private static Quaternion Conjugated(BhaLegendsKey key)
-        => Quaternion.Conjugate(NormalizeStored(key.Rotation));
+    private static Quaternion Conjugated(BhaLegendsKey key, bool convert = true)
+        => convert
+            ? RiseOfLegendsCoordinates.TransformRotation(Quaternion.Conjugate(NormalizeStored(key.Rotation)))
+            : Quaternion.Conjugate(NormalizeStored(key.Rotation));
 
     /// <summary>
     /// Source pose by the runtime reading at any time: local = AnimatedOffset * bind with each
-    /// track sampled by interpolation, no calibration scale.
+    /// track sampled by interpolation, no calibration scale. Samples arrive already converted by
+    /// <see cref="SampleTrack"/>.
     /// </summary>
     private static Dictionary<int, Matrix4x4> PoseSourceInterpolated(Bh3LegendsFile model, BhaLegendsFile clip, TimeSpan time)
     {
@@ -522,11 +660,17 @@ public sealed class RiseOfLegendsAnimationConverterRetargetTests
         return world;
     }
 
-    private static Matrix4x4 Bind(Bh3LegendsBone bone, float rootFactor)
+    private static Matrix4x4 Bind(Bh3LegendsBone bone, float rootFactor, bool convert = true)
     {
+        var rotation = convert
+            ? RiseOfLegendsCoordinates.TransformRotation(Quaternion.Inverse(bone.LocalRotation))
+            : Quaternion.Inverse(bone.LocalRotation);
+        var translation = convert
+            ? RiseOfLegendsCoordinates.TransformPosition(bone.LocalTranslation)
+            : bone.LocalTranslation;
         return Matrix4x4.CreateScale(bone.Scale * rootFactor)
-            * Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(bone.LocalRotation))
-            * Matrix4x4.CreateTranslation(bone.LocalTranslation * rootFactor);
+            * Matrix4x4.CreateFromQuaternion(rotation)
+            * Matrix4x4.CreateTranslation(translation * rootFactor);
     }
 
     private static Quaternion NormalizeStored(Quaternion stored)

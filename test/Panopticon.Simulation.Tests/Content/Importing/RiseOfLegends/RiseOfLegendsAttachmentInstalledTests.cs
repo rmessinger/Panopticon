@@ -124,24 +124,38 @@ public sealed class RiseOfLegendsAttachmentInstalledTests
             Assert.Equal(1f, musketRoot.BindScale);
 
             // The production conversion retargets the root-parented source grip0 onto the hand
-            // child; its t=0 hand-relative pose must match the pinned reference.
+            // child; its t=0 hand-relative pose must match the pinned reference. The converted
+            // composition equals the Y reflection of the raw desired local: the pinned raw rows
+            // permute (2, 0, 1) under R(qs) and the expectation reflects the result once.
             var animation = new RiseOfLegendsAnimationImporter().ImportStance(
                 binding, reference.Stance, seed: 1, new AssetImportContext(fileSystem, null))!;
             var gripBind = BindMatrix(target.Bones[gripIndex], rootFactor: 1f);
             var gripLocal = OffsetAt(animation, gripIndex, TimeSpan.Zero) * gripBind;
 
-            // Desired target local = R(qs) * reference: the rotation rows permute (2, 0, 1),
+            // Raw desired target local = R(qs) * reference: the rotation rows permute (2, 0, 1),
             // while the product's translation stays the reference translation (R(qs) carries
             // no translation of its own).
             var expectedRows = new[] { reference.R2, reference.R0, reference.R1 };
-            var expectedTranslation = reference.T0;
+            var rawDesired = new Matrix4x4(
+                expectedRows[0].X, expectedRows[0].Y, expectedRows[0].Z, 0f,
+                expectedRows[1].X, expectedRows[1].Y, expectedRows[1].Z, 0f,
+                expectedRows[2].X, expectedRows[2].Y, expectedRows[2].Z, 0f,
+                reference.T0.X, reference.T0.Y, reference.T0.Z, 1f);
+            var expected = RiseOfLegendsTestReflection.Reflect(rawDesired);
+            var expectedRotationRows = new[]
+            {
+                new Vector3(expected.M11, expected.M12, expected.M13),
+                new Vector3(expected.M21, expected.M22, expected.M23),
+                new Vector3(expected.M31, expected.M32, expected.M33),
+            };
+            var expectedTranslation = new Vector3(expected.M41, expected.M42, expected.M43);
             for (var row = 0; row < 3; row++)
             {
                 for (var column = 0; column < 3; column++)
                 {
                     Assert.True(
-                        MathF.Abs(gripLocal[row, column] - expectedRows[row][column]) <= RotationTolerance,
-                        $"{reference.Stance} grip rotation [{row},{column}] expected {expectedRows[row][column]} but was {gripLocal[row, column]}.");
+                        MathF.Abs(gripLocal[row, column] - expectedRotationRows[row][column]) <= RotationTolerance,
+                        $"{reference.Stance} grip rotation [{row},{column}] expected {expectedRotationRows[row][column]} but was {gripLocal[row, column]}.");
                 }
             }
 
@@ -177,14 +191,16 @@ public sealed class RiseOfLegendsAttachmentInstalledTests
         var attach = RiseOfLegendsAttachNodeResolver.Resolve(source.Bones, GripNode);
         Assert.NotNull(attach);
 
-        // Pose the source skeleton at t=0 the way the runtime composes it.
+        // Pose the source skeleton at t=0 the way the runtime composes it, entirely in engine
+        // space: offset rotations conjugate and Y-reflect, translations Y-reflect, and the binds
+        // cross the boundary (BindMatrix).
         var world = new Dictionary<int, Matrix4x4>();
         for (var i = 0; i < source.Bones.Count; i++)
         {
             var key = clip.Tracks[i].Keys[0];
             var offset = Matrix4x4.CreateScale(key.Scale)
-                * Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(NormalizeStored(key.Rotation)))
-                * Matrix4x4.CreateTranslation(key.Translation);
+                * Matrix4x4.CreateFromQuaternion(RiseOfLegendsCoordinates.TransformRotation(Quaternion.Conjugate(NormalizeStored(key.Rotation))))
+                * Matrix4x4.CreateTranslation(RiseOfLegendsCoordinates.TransformPosition(key.Translation));
             var local = offset * BindMatrix(source.Bones[i], rootFactor: 1f);
             world[i] = source.Bones[i].ParentIndex < 0 ? local : local * world[source.Bones[i].ParentIndex];
         }
@@ -267,11 +283,15 @@ public sealed class RiseOfLegendsAttachmentInstalledTests
         throw new InvalidOperationException($"Model '{model.FilePath}' names no bone '{name}'.");
     }
 
+    /// <summary>
+    /// The bind as the importer builds it: the stored rotation and translation cross the
+    /// RiseOfLegendsCoordinates boundary.
+    /// </summary>
     private static Matrix4x4 BindMatrix(Bh3LegendsBone bone, float rootFactor)
     {
         return Matrix4x4.CreateScale(bone.Scale * rootFactor)
-            * Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(bone.LocalRotation))
-            * Matrix4x4.CreateTranslation(bone.LocalTranslation * rootFactor);
+            * Matrix4x4.CreateFromQuaternion(RiseOfLegendsCoordinates.TransformRotation(Quaternion.Inverse(bone.LocalRotation)))
+            * Matrix4x4.CreateTranslation(RiseOfLegendsCoordinates.TransformPosition(bone.LocalTranslation) * rootFactor);
     }
 
     /// <summary>The runtime offset composed from the converted channels at the key at or before the time.</summary>

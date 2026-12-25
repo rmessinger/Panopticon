@@ -266,7 +266,8 @@ and its `Simple0` texture or material. No offset, rotation, or scale is stored i
 musket BH3 also carries undecoded chunk 70 (4 bytes), skipped with a diagnostic.
 
 Placement rule, inferred: the attachment world transform is the rotation of the node's stored BH3
-quaternion x the posed node transform, with zero offset; the attachment imports at bind scale 1,
+quaternion through the Y-reflection boundary (section 4.2) x the posed node transform, with zero
+offset; the attachment imports at bind scale 1,
 so the unit factor applies once (the musket long axis measures about 3.06 engine units). Exist
 windows are read as milliseconds (inferred); only a window from 0 to at least the clip length is
 drawn, and any other window is diagnosed `attachment_window_unresolved` and not drawn. Retarget
@@ -286,25 +287,38 @@ Proof: the TestHarness built-in scenario `RiseOfLegendsBhaProof` (env `RISE_OF_L
 | JAGUARKNIGHT | 2 and 3 | Walk | `jaguarknight_walk` | 50/50 | 1.100 s | 13 |
 
 No clip in the table reports a missing target; two runs produced identical hashes (406 entries).
-Independent visual review: body motion verdicts are unchanged, the idles and the Assassin walk
-body motion pass, and the Jaguar walk keeps a brief forepaw roll at frames 11 to 00 on both LODs,
-with loop closure measured at 0 translation delta, so the roll is in the clip data. Musket
-placement fidelity is a concern, and natural grip fails: the butt sits beside the wrist, with no
-closed grip or clear shoulder support. The musket built into the source musketeer mesh is carried
-the same way on the same clips, and the rule differs from it by about 8 source units (0.18 engine
-units) at the butt and in tilt; the rule is not confirmed against the game. Handedness is open:
-the bone `Bip01 R Hand` sits at +Y while the model faces +X in the engine's right-handed Z-up
-space, so it renders as the character's anatomical left and the musket shows in the left hand;
-this suggests the C11b BH3 import mirrors Rise of Legends models, unverified against the game and
-unchanged. Evidence files: `c11c-rol-bha-v2-*.gif` (Assassin clips add close, side, farside, and
-back views), `c11c-rol-bha-v2-scale-*.png`, `frames/c11c-rol-bha-v2/`, and the reference
+Independent visual review of v3: the idles and the Assassin walk body motion pass. The Jaguar walk
+on both LODs is a concern: a brief forepaw pitch at frames 04 to 05 and 11 to 00; loop closure was
+measured at 0 translation delta, so it is in the clip data. No new skinning defect after the
+reflection. The musket follows the right arm through both loops. Placement is a concern: a small
+gap between butt and hand, and in the walk it overlaps the face in close and side views,
+penetration unconfirmed. Natural grip fails: open fingers, no closed grip or clear shoulder
+support. Measured, log only: per frame the closest distance from the 53 right hand and finger
+vertices to the musket surface is 0.069 to 0.073 engine units in idle and 0.072 to 0.082 in walk.
+This does not show whether the musket looks held. The Assassin scale still does not establish
+grounding: its soles and the reference figure's soles both sit above the ground line. The musket
+built into the source musketeer mesh is carried the same way on the same clips; measured against
+it, the rule differs by a rotation of 11.18 degrees and by a vertex distance of mean 0.27 and max
+0.49 engine units, with 64 of 68 musket vertices coinciding exactly under one rigid transform
+(registration). The difference is not applied: the grip rule stays inferred pending evidence.
+Handedness: the Y reflection (section 4.2) covers the bind pose, animation keys, retargeting, and
+attachments, and establishes anatomical correctness in this engine; renderer parity is unverified.
+Evidence files: `c11c-rol-bha-v3-*.gif` (Assassin clips add close, side, farside, and
+back views), `c11c-rol-bha-v3-scale-*.png`, `frames/c11c-rol-bha-v3/`, and the reference
 `c11c-musket-authored-vs-rule-v1.png` (authored mesh musket green, rule placement red, on the
-source skeleton).
+source skeleton), which predates the reflection and shows source-space data.
 
 Limitations:
 
 - Assassin Walk seed 3 (`imp_musk_walk_2`) fails `target_missing` (`BONE05`).
-- The Jaguar LOD 1 model is unsupported: six influences on one render vertex.
+- Models blending more than four distinct bones on a render vertex (67 of the 781 parsed archived
+  models; 779 of 783 import in total) import as a static bind pose only: the whole model goes
+  through the dominant-influence rigid path, one bone per vertex with weight 1, under the
+  `skin_influence_static_only` diagnostic, with no four-slot truncation, no partial blending, and
+  no fallback. The Jaguar LOD 1 model is one of them (12 over-limit render vertices, maximum 6
+  bones). Clip import and animation binding for such a model are refused unsupported
+  (`skin_influence_limit`); the guard covers clip playback, not direct bone manipulation by game
+  code.
 - `art/units/vinci/imp_musk_shot_1.bha` is absent from every archive (section 4.1); no substitute
   is imported.
 - Only Ammo attachments on the Exist events are drawn; projectile and effect attachments are not.
@@ -339,7 +353,7 @@ Limitations:
   proven as a unit rule.
 - Coordinates are 3ds Max Z-up with a per-unit XML `scale`. Source rigs are mirrored relative to
   the engine (joints named R at +Y); the model importer reflects Y once at the source-to-engine
-  boundary (section 4.2), and the animation and attachment importers must reuse the same
+  boundary (section 4.2), and the animation and attachment importers reuse the same
   boundary for keys.
 
 ## 8. Architecture diagrams

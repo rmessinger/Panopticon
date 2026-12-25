@@ -9,7 +9,8 @@ namespace Panopticon.Content.Importing.RiseOfLegends;
 
 /// <summary>
 /// Locates one attachment node bone on a target BH3 skeleton and returns its
-/// attach factor K: the rotation R of the node's stored BH3 quaternion, the
+/// attach factor K: the rotation R of the node's stored BH3 quaternion through
+/// the <see cref="RiseOfLegendsCoordinates"/> Y-reflection boundary, the
 /// inverse of the node's imported bind rotation. Attach rule (inferred from
 /// the data, verified by hand contact on installed clips in two authoring
 /// conventions): <c>attachmentWorld = K * nodeAbsolute</c> with zero
@@ -27,7 +28,9 @@ internal static class RiseOfLegendsAttachNodeResolver
 
     /// <summary>
     /// Resolves the named node: the first case-insensitive preorder match and
-    /// its K rotation (stored quaternion normalized in double precision).
+    /// its K rotation (stored quaternion normalized in double precision and
+    /// reflected once through the <see cref="RiseOfLegendsCoordinates"/>
+    /// boundary, so the placement composes entirely in engine space).
     /// </summary>
     public static RiseOfLegendsAttachNode? Resolve(
         IReadOnlyList<Bh3LegendsBone> bones,
@@ -44,7 +47,7 @@ internal static class RiseOfLegendsAttachNodeResolver
         {
             if (string.Equals(bones[i].Name, nodeName, StringComparison.OrdinalIgnoreCase))
             {
-                return new RiseOfLegendsAttachNode(i, NormalizeStored(bones[i].LocalRotation));
+                return new RiseOfLegendsAttachNode(i, RiseOfLegendsCoordinates.TransformRotation(NormalizeStored(bones[i].LocalRotation)));
             }
         }
 
@@ -72,5 +75,6 @@ internal static class RiseOfLegendsAttachNodeResolver
 /// in use.
 /// </summary>
 /// <param name="BoneIndex">Preorder bone index; the binding key of the skeleton.</param>
-/// <param name="Rotation">K = R(stored bind quaternion); pure rotation, no translation offset.</param>
+/// <param name="Rotation">K = R(stored bind quaternion) through the
+/// RiseOfLegendsCoordinates boundary; pure rotation, no translation offset.</param>
 internal sealed record RiseOfLegendsAttachNode(int BoneIndex, Quaternion Rotation);

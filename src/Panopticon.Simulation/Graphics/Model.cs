@@ -11,6 +11,13 @@ public sealed class Model : BaseAsset
 
     public readonly bool HasSkinnedMeshes;
 
+    /// <summary>
+    /// Classified reason the model cannot play animations (static-only import over the skin
+    /// blend limit), null when the model animates normally; set by the materializer from the
+    /// imported model. <see cref="Animation.ModelAnimation.Bind(Model)"/> refuses when set.
+    /// </summary>
+    internal string? AnimationUnsupportedReason { get; set; }
+
     internal Model(
         string name,
         ModelBoneHierarchy boneHierarchy,

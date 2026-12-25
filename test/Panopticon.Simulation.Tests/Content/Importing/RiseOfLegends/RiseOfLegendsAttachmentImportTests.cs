@@ -1,5 +1,6 @@
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -20,9 +21,9 @@ namespace Panopticon.Tests.Content.Importing.RiseOfLegends;
 /// raw geometry through both root binds; the classified
 /// attachment_model_missing and attachment_texture_missing outcomes without
 /// substitution; and the attach-node resolver returning the preorder bone
-/// index with K = R(stored quaternion), identity for identity stored q and
-/// the cyclic axis permutation for (-0.5, -0.5, -0.5, 0.5), with the missing
-/// node diagnosed and never substituted.
+/// index with K = the Y-reflected R(stored quaternion), identity for identity
+/// stored q and the reflected axis permutation for (-0.5, -0.5, -0.5, 0.5),
+/// with the missing node diagnosed and never substituted.
 /// </summary>
 public sealed class RiseOfLegendsAttachmentImportTests
 {
@@ -46,13 +47,14 @@ public sealed class RiseOfLegendsAttachmentImportTests
     private static readonly Quaternion StoredIdentity = new(0f, 0f, 0f, 1f);
     private static readonly Quaternion StoredPermutation = new(-0.5f, -0.5f, -0.5f, 0.5f);
 
-    // Hand-written expected axis permutation of the (-0.5, -0.5, -0.5, 0.5) rotation:
-    // rows [0,0,1],[1,0,0],[0,1,0], so (x, y, z) maps to (y, z, x).
+    // Hand-written expected axis mapping of the (-0.5, -0.5, -0.5, 0.5) rotation converted
+    // through RiseOfLegendsCoordinates: rows [0,0,1],[-1,0,0],[0,-1,0], so (x, y, z) maps to
+    // (-y, -z, x).
     private static readonly Vector3[] PermutedAxes =
     {
         new(0f, 0f, 1f),
-        new(1f, 0f, 0f),
-        new(0f, 1f, 0f),
+        new(-1f, 0f, 0f),
+        new(0f, -1f, 0f),
     };
 
     [Fact]
@@ -71,7 +73,8 @@ public sealed class RiseOfLegendsAttachmentImportTests
         var attachmentRoot = Assert.Single(attachment.Skeleton.Bones);
         Assert.Equal("Dummy01", attachmentRoot.Name);
         Assert.Equal(1f, attachmentRoot.BindScale);
-        Assert.Equal(RootTranslation, attachmentRoot.BindTranslation);
+        // The stored root translation (2, -1, 3) crosses the Y-reflection boundary at import.
+        Assert.Equal(ExpectedRootBindTranslation, attachmentRoot.BindTranslation);
         Assert.Equal(Quaternion.Inverse(StoredIdentity), attachmentRoot.BindRotation);
 
         var unit = importer.ImportUnit(UnitBinding(1.15f, []), new AssetImportContext(fileSystem, null));
@@ -160,12 +163,37 @@ public sealed class RiseOfLegendsAttachmentImportTests
 
         Assert.NotNull(node);
         Assert.Equal(1, node!.BoneIndex);
-        Assert.Equal(StoredPermutation, node.Rotation);
+        // The stored permutation crosses the Y-reflection boundary: (0.5, -0.5, 0.5, 0.5).
+        Assert.Equal(new Quaternion(0.5f, -0.5f, 0.5f, 0.5f), node.Rotation);
         for (var axis = 0; axis < 3; axis++)
         {
             var basis = new Vector3(axis == 0 ? 1f : 0f, axis == 1 ? 1f : 0f, axis == 2 ? 1f : 0f);
             Assert.Equal(PermutedAxes[axis], Vector3.Transform(basis, Matrix4x4.CreateFromQuaternion(node.Rotation)));
         }
+    }
+
+    [Fact]
+    public void AttachNode_ComposedPlacement_EqualsTheYReflectionOfTheRawComposition()
+    {
+        // The placement rule composes K x posed node x unit world with zero offset. With the
+        // unit world identity and the posed node at bind, the engine-space composition of the
+        // converted K (the Y-reflected stored quaternion) and the converted node bind must equal
+        // the Y reflection of the raw composition of the raw stored K and the raw node bind, so
+        // the boundary is crossed exactly once per factor and nowhere downstream.
+        var bones = ReadBones(GripModelBytes());
+        var node = RiseOfLegendsAttachNodeResolver.Resolve(bones, "GRIP0 $$$");
+        Assert.NotNull(node);
+
+        var kEngine = Matrix4x4.CreateFromQuaternion(node!.Rotation);
+        var nodeBindEngine = Matrix4x4.CreateScale(1f)
+            * Matrix4x4.CreateFromQuaternion(RiseOfLegendsCoordinates.TransformRotation(Quaternion.Inverse(StoredPermutation)))
+            * Matrix4x4.CreateTranslation(RiseOfLegendsCoordinates.TransformPosition(GripNodeTranslation));
+        var composedEngine = kEngine * nodeBindEngine;
+
+        var kRaw = Matrix4x4.CreateFromQuaternion(StoredPermutation);
+        var nodeBindRaw = Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(StoredPermutation))
+            * Matrix4x4.CreateTranslation(GripNodeTranslation);
+        AssertCloseMatrix(RiseOfLegendsTestReflection.Reflect(kRaw * nodeBindRaw), composedEngine);
     }
 
     [Fact]
@@ -197,6 +225,10 @@ public sealed class RiseOfLegendsAttachmentImportTests
 
     private static readonly Vector3 RootTranslation = new(2f, -1f, 3f);
 
+    // Independent expected bind translation: the stored root translation (2, -1, 3) reflected
+    // across Y by the import boundary.
+    private static readonly Vector3 ExpectedRootBindTranslation = new(2f, 1f, 3f);
+
     /// <summary>Unskinned four-vertex mesh under one identity bone; the raw geometry the tests compose.</summary>
     private static byte[] MusketModelBytes()
     {
@@ -222,8 +254,28 @@ public sealed class RiseOfLegendsAttachmentImportTests
         return SyntheticBh3LegendsBuilder.Model(mesh, SyntheticBh3LegendsBuilder.BoneNode(
             SyntheticBh3LegendsBuilder.BoneRecord("root $$$", 0, 2, StoredIdentity, Vector3.Zero, 1f, 0),
             SyntheticBh3LegendsBuilder.BoneNode(SyntheticBh3LegendsBuilder.BoneRecord(
-                "grip0 $$$", 2, 2, StoredPermutation, new Vector3(0f, 0f, 1f), 1f, 0))));
+                "grip0 $$$", 2, 2, StoredPermutation, GripNodeTranslation, 1f, 0))));
     }
+
+    private static readonly Vector3 GripNodeTranslation = new(0f, 0f, 1f);
+
+    /// <summary>Translation and rotation-entry closeness for composed matrices.</summary>
+    private static void AssertCloseMatrix(Matrix4x4 expected, Matrix4x4 actual)
+    {
+        Assert.True(Vector3.Distance(Translation(expected), Translation(actual)) <= 1e-4f, $"translation expected {Translation(expected)} but was {Translation(actual)}");
+        for (var row = 0; row < 3; row++)
+        {
+            for (var column = 0; column < 3; column++)
+            {
+                Assert.True(
+                    MathF.Abs(expected[row, column] - actual[row, column]) <= 1e-4f,
+                    $"rotation [{row},{column}] expected {expected[row, column]} but was {actual[row, column]}");
+            }
+        }
+    }
+
+    private static Vector3 Translation(Matrix4x4 matrix)
+        => new(matrix.M41, matrix.M42, matrix.M43);
 
     /// <summary>X span of the raw geometry composed through the bone's bind pose (identity rotation).</summary>
     private static float WorldSpan(ImportedBone bone, IReadOnlyList<Vector3> positions)

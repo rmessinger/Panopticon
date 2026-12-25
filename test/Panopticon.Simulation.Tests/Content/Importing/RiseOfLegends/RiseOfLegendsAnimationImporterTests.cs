@@ -50,6 +50,8 @@ public sealed class RiseOfLegendsAnimationImporterTests
     private const string DecoyMusketLodPath = ModelDirectory + "/imp_musk_musket_lod_0.bh3";
     private const string DecoyExactNoLodPath = ModelDirectory + "/imp_aaa_notlod.bh3";
     private const string ClipIdlePath = ModelDirectory + "/imp_musk_idle_1.bha";
+    private const string StaticOnlyModelPath = ModelDirectory + "/static_only_lod_0.bh3";
+    private const string StaticOnlyClipPath = ModelDirectory + "/static_only_idle.bha";
     private const string ClipWalkPath = ModelDirectory + "/imp_musk_walk_1.bha";
 
     private const float KeyDuration = 0.5f;
@@ -308,6 +310,40 @@ public sealed class RiseOfLegendsAnimationImporterTests
         Assert.Equal(RiseOfLegendsAnimationImporter.TopologyMismatchReason, entry.Reason);
         Assert.Equal(ClipIdlePath, entry.Path);
         Assert.Equal(UnitKey, entry.UnitKey);
+        Assert.Equal("Idle", entry.Slot);
+    }
+
+    [Fact]
+    public void ImportStance_StaticOnlyTarget_IsRefusedUnsupported_BeforeAnyClipWork()
+    {
+        var fileSystem = new MemoryFileSystem();
+        var diagnostics = new ExternalImportDiagnostics();
+        var importer = new RiseOfLegendsAnimationImporter(diagnostics);
+        var binding = new RiseOfLegendsUnitBinding("LONE", StaticOnlyModelPath, null, 1f, [])
+        {
+            Stances =
+            [
+                new RiseOfLegendsStance("Idle",
+                [
+                    new RiseOfLegendsStanceChoice(StaticOnlyClipPath, 1.0, 1, []),
+                ]),
+            ],
+        };
+        fileSystem.AddFile(StaticOnlyModelPath, OverLimitChainModel("b0", "b1", "b2", "b3", "b4"));
+        fileSystem.AddFile(StaticOnlyClipPath, ChainClip([1f, 2f]));
+
+        // The target over the blend limit imports static only and can never play the stance, so
+        // the import refuses classified right after reading the target, before clip topology or
+        // any source search, with no fallback and no ImportedAnimation.
+        var exception = Assert.Throws<BigHugeGamesUnsupportedException>(
+            () => importer.ImportStance(binding, "Idle", seed: 1, new AssetImportContext(fileSystem, null)));
+
+        Assert.Equal(RiseOfLegendsModelImporter.SkinInfluenceLimitReason, exception.Reason);
+        var entry = Assert.Single(diagnostics.Entries);
+        Assert.Equal(ExternalImportStatus.Unsupported, entry.Status);
+        Assert.Equal(RiseOfLegendsModelImporter.SkinInfluenceLimitReason, entry.Reason);
+        Assert.Equal(StaticOnlyModelPath, entry.Path);
+        Assert.Equal("LONE", entry.UnitKey);
         Assert.Equal("Idle", entry.Slot);
     }
 
@@ -743,6 +779,29 @@ public sealed class RiseOfLegendsAnimationImporterTests
 
     private static byte[] BoneLeaf(string name, int index)
         => SyntheticBh3LegendsBuilder.BoneNode(BoneRecord(name, index));
+
+    /// <summary>
+    /// A chain whose five skin entries are each owned by one bone and all reference render
+    /// vertex 0 with positive weights: over the four-bone blend limit, so the file imports
+    /// static only.
+    /// </summary>
+    private static byte[] OverLimitChainModel(params string[] names)
+    {
+        var node = SyntheticBh3LegendsBuilder.BoneNode(SyntheticBh3LegendsBuilder.BoneRecord(names[^1], names.Length - 1, 1, StoredIdentity, new Vector3(0f, 0f, 1f), 1f, 0));
+        for (var i = names.Length - 2; i >= 0; i--)
+        {
+            node = SyntheticBh3LegendsBuilder.BoneNode(SyntheticBh3LegendsBuilder.BoneRecord(names[i], i, 1, StoredIdentity, new Vector3(0f, 0f, 1f), 1f, 0), node);
+        }
+
+        var mesh = SyntheticBh3LegendsBuilder.MeshChunk(
+            SyntheticBh3LegendsBuilder.PositionsChunk([new Vector3(0.5f, 0f, 0f), new Vector3(1.5f, 0f, 0f), new Vector3(2.5f, 0f, 0f), new Vector3(3.5f, 0f, 0f), new Vector3(4.5f, 0f, 0f)]),
+            SyntheticBh3LegendsBuilder.NormalsChunk([new Vector3(0f, 0f, 1f), new Vector3(0f, 0f, 1f), new Vector3(0f, 0f, 1f), new Vector3(0f, 0f, 1f), new Vector3(0f, 0f, 1f)]),
+            SyntheticBh3LegendsBuilder.UvChunk([new Vector2(0f, 0f)]),
+            SyntheticBh3LegendsBuilder.IndexChunk(0, 0, 0),
+            SyntheticBh3LegendsBuilder.SkinReferenceChunk([0, 0, 0, 0, 0]),
+            SyntheticBh3LegendsBuilder.SkinWeightChunk([0.2f, 0.2f, 0.2f, 0.2f, 0.2f]));
+        return SyntheticBh3LegendsBuilder.Model(mesh, node);
+    }
 
     private static byte[] BoneRecord(string name, int index)
         => SyntheticBh3LegendsBuilder.BoneRecord(name, 2 * index, 2, StoredIdentity, new Vector3(0f, 0f, 1f), 1f, 0);

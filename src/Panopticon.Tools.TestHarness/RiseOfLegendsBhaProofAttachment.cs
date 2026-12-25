@@ -37,6 +37,7 @@ internal sealed record RiseOfLegendsBhaProofAttachment(
     Quaternion AttachRotation,
     int GripBoneIndex,
     Model Model,
+    ImportedModel Imported,
     AxisAlignedBoundingBox LocalBounds,
     Vector3 LongAxisLocalStart,
     Vector3 LongAxisLocalEnd)
@@ -204,6 +205,7 @@ internal sealed record RiseOfLegendsBhaProofAttachment(
             node.Rotation,
             gripIndex,
             model,
+            imported,
             localBounds,
             start,
             end);
