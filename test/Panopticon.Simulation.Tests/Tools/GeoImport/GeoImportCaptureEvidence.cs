@@ -7,6 +7,7 @@ namespace Panopticon.Tests.Tools.GeoImport;
 internal static class GeoImportCaptureEvidence
 {
     internal const string PublishEnvironmentVariable = "PANOPTICON_PUBLISH_GEOIMPORT_CAPTURES";
+    internal const string ViewerRoot = "/mnt/pit2/Network Storage/temp";
 
     internal static void RequireTexturedFrame(byte[] bgra, string captureName)
     {
@@ -33,7 +34,31 @@ internal static class GeoImportCaptureEvidence
     internal static string CreateRunRoot(string topic) =>
         Path.Combine(Path.GetTempPath(), "opencode", topic, Guid.NewGuid().ToString("N"));
 
-    internal static bool IsPublicationEnabled(bool enabled) => enabled;
+    internal static bool IsPublicationEnabled() =>
+        string.Equals(Environment.GetEnvironmentVariable(PublishEnvironmentVariable), "1", StringComparison.Ordinal);
+
+    internal static void DeleteDirectoryPreservingFailure(string path, Exception? priorFailure)
+    {
+        CleanupPreservingFailure(() =>
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }, priorFailure);
+    }
+
+    internal static void CleanupPreservingFailure(Action cleanup, Exception? priorFailure)
+    {
+        try
+        {
+            cleanup();
+        }
+        catch (Exception cleanupFailure) when (priorFailure is not null)
+        {
+            Console.WriteLine($"temporary cleanup failed while preserving test failure: {cleanupFailure.Message}");
+        }
+    }
 
     internal static bool PublishFile(string source, string directory, string fileName)
     {
@@ -55,5 +80,5 @@ internal static class GeoImportCaptureEvidence
     }
 
     internal static bool PublishIfEnabled(bool enabled, string source, string directory, string fileName) =>
-        IsPublicationEnabled(enabled) && PublishFile(source, directory, fileName);
+        enabled && PublishFile(source, directory, fileName);
 }

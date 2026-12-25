@@ -83,17 +83,21 @@ public sealed class GeneratedPackageRoadLoadTests
         var manifestPath = Path.Combine(proofRoot, "manifest.json");
         Assert.True(File.Exists(manifestPath), $"The roads proof manifest is missing: {manifestPath}");
 
-        // Kept after the run for evidence preservation; never deleted here.
-        var scratchRoot = GeoImportCaptureEvidence.CreateRunRoot("r3-g6-road-load");
-        Directory.CreateDirectory(scratchRoot);
+        var workRoot = GeoImportCaptureEvidence.CreateRunRoot("r3-g6-road-load-work");
+        var evidenceRoot = GeoImportCaptureEvidence.CreateRunRoot("r3-g6-road-load-evidence");
+        Console.WriteLine($"r3-g6 work root: {workRoot}");
+        Console.WriteLine($"r3-g6 retained captures: {evidenceRoot}");
 
-        var payloadDir = Path.Combine(scratchRoot, "payload");
-        var packageDir = Path.Combine(scratchRoot, "package");
-        var userRoot = Path.Combine(scratchRoot, "user");
-        var pngPath = Path.Combine(scratchRoot, "r3-g6-road-corridors-frame.png");
+        var payloadDir = Path.Combine(workRoot, "payload");
+        var packageDir = Path.Combine(workRoot, "package");
+        var userRoot = Path.Combine(workRoot, "user");
+        var pngPath = Path.Combine(evidenceRoot, "r3-g6-road-corridors-frame.png");
+        Exception? testFailure = null;
 
         try
         {
+            Directory.CreateDirectory(workRoot);
+            Directory.CreateDirectory(evidenceRoot);
             RunCli(["import", "--manifest", manifestPath, "--out", payloadDir]);
 
             var (chunksX, chunksY, paletteNames, perIndexCounts) = MaterialIndexCensus(payloadDir);
@@ -106,7 +110,7 @@ public sealed class GeneratedPackageRoadLoadTests
                 "the road-bearing payload must carry non-default corridor material cells; "
                 + $"census: {string.Join(", ", perIndexCounts.Select(pair => $"{pair.Index}:{pair.Cells}"))}");
 
-            var texturesPath = Path.Combine(scratchRoot, "textures.json");
+            var texturesPath = Path.Combine(workRoot, "textures.json");
             File.WriteAllText(
                 texturesPath,
                 "{\"grass\":\"GrassType1\",\"dirt\":\"DirtMediumType1\",\"rock\":\"RockType1\",\"sand\":\"SandType1\"}");
@@ -151,6 +155,7 @@ public sealed class GeneratedPackageRoadLoadTests
 
                 var frame = FrameCapturer.Capture(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target);
                 FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, pngPath);
+                Console.WriteLine($"r3-g6 retained overview: {pngPath}");
                 GeoImportCaptureEvidence.RequireTexturedFrame(frame.PixelData, "road overview");
                 var luminance = LuminanceStats.Compute(frame.PixelData);
                 Assert.True(
@@ -174,15 +179,17 @@ public sealed class GeneratedPackageRoadLoadTests
                     game.Render();
                 }
 
-                var closeUpPath = Path.Combine(scratchRoot, "r3-g6-road-corridors-closeup.png");
+                var closeUpPath = Path.Combine(evidenceRoot, "r3-g6-road-corridors-closeup.png");
                 var closeUpFrame = FrameCapturer.Capture(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target);
                 FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, closeUpPath);
+                Console.WriteLine($"r3-g6 retained close-up: {closeUpPath}");
                 GeoImportCaptureEvidence.RequireTexturedFrame(closeUpFrame.PixelData, "road close-up");
                 Assert.True(new FileInfo(closeUpPath).Length > 0, "the close-up capture file is empty");
 
+                var publicationEnabled = GeoImportCaptureEvidence.IsPublicationEnabled();
                 var publicationRun = Guid.NewGuid().ToString("N");
-                PublishCapture(pngPath, $"r3-g6-road-corridors-overview-v2-{publicationRun}.png");
-                PublishCapture(closeUpPath, $"r3-g6-road-corridors-closeup-v2-{publicationRun}.png");
+                PublishCapture(publicationEnabled, pngPath, $"r3-g6-road-corridors-overview-v2-{publicationRun}.png");
+                PublishCapture(publicationEnabled, closeUpPath, $"r3-g6-road-corridors-closeup-v2-{publicationRun}.png");
             }
 
             // The corridor census is the acceptance artifact; print it for the run report.
@@ -193,25 +200,25 @@ public sealed class GeneratedPackageRoadLoadTests
                 + string.Join(", ", perIndexCounts.Select(pair => $"material {pair.Index}: {pair.Cells} cells"))
                 + $", palette [{string.Join(", ", paletteNames)}]");
         }
+        catch (Exception exception)
+        {
+            testFailure = exception;
+            throw;
+        }
         finally
         {
-            // Per-run captures remain available for evidence review.
+            GeoImportCaptureEvidence.DeleteDirectoryPreservingFailure(workRoot, testFailure);
         }
     }
 
-    private static void PublishCapture(string pngPath, string publishedName)
+    private static void PublishCapture(bool enabled, string pngPath, string publishedName)
     {
-        var enabled = string.Equals(
-            Environment.GetEnvironmentVariable(GeoImportCaptureEvidence.PublishEnvironmentVariable),
-            "1",
-            StringComparison.Ordinal);
         if (!enabled)
         {
             return;
         }
 
-        var root = "/mnt/pit2/Network Storage/temp";
-        var published = GeoImportCaptureEvidence.PublishIfEnabled(enabled, pngPath, root, publishedName);
+        var published = GeoImportCaptureEvidence.PublishIfEnabled(enabled, pngPath, GeoImportCaptureEvidence.ViewerRoot, publishedName);
         Console.WriteLine(published ? $"published capture: {publishedName}" : $"published capture already exists, kept: {publishedName}");
     }
 

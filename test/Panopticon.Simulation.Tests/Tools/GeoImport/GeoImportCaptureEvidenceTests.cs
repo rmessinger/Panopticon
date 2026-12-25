@@ -54,6 +54,25 @@ public sealed class GeoImportCaptureEvidenceTests
             () => GeoImportCaptureEvidence.PublishFile(missingSource, destination, "capture-v1-run-a.png"));
     }
 
+    [Fact]
+    public void CleanupDeletesWorkRootAndDoesNotMaskAnEarlierFailure()
+    {
+        var root = GeoImportCaptureEvidence.CreateRunRoot("geoimport-cleanup-tests");
+        Directory.CreateDirectory(root);
+        GeoImportCaptureEvidence.DeleteDirectoryPreservingFailure(root, null);
+        Assert.False(Directory.Exists(root));
+
+        var originalFailure = new InvalidOperationException("test failure");
+        GeoImportCaptureEvidence.CleanupPreservingFailure(
+            () => throw new IOException("cleanup failure"),
+            originalFailure);
+        Assert.Equal("test failure", originalFailure.Message);
+        Assert.Throws<IOException>(
+            () => GeoImportCaptureEvidence.CleanupPreservingFailure(
+                () => throw new IOException("cleanup failure"),
+                null));
+    }
+
     private static byte[] Pixels(int count, Func<int, (byte Red, byte Green, byte Blue)> colorAt)
     {
         var pixels = new byte[count * 4];

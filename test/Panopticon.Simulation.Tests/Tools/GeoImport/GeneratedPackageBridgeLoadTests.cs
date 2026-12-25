@@ -51,12 +51,6 @@ public sealed class GeneratedPackageBridgeLoadTests
     /// <summary>Above the 900-1500 terrain-void camera band framing needs; the bridge close-up sits below it (docs/screenshots.md). Legacy 700 units in meters.</summary>
     private const float CameraHeight = 700f * S;
 
-    /// <summary>
-    /// Operator capture root, mounted on the agent host only; absent in the MCP container.
-    /// Publication there is an opt-in extra copy, never a test dependency.
-    /// </summary>
-    private const string ExternalCaptureRoot = "/mnt/pit2/Network Storage/temp";
-
     /// <summary>The staged bridge-a midpoint (legacy 550, 650 units), in meters.</summary>
     private static readonly Vector2 BridgeALookAt = new(550f * S, 650f * S);
 
@@ -114,19 +108,24 @@ public sealed class GeneratedPackageBridgeLoadTests
     [GameFact(SageGame.CncGenerals)]
     public void BridgePackage_BridgesRenderAtEndpoints_AreAbsentWithoutRules()
     {
-        // Kept after the run for evidence preservation (the capture PNGs); never deleted here.
-        var scratchRoot = NewScratchRoot();
+        var workRoot = GeoImportCaptureEvidence.CreateRunRoot("r3-g7-bridges-work");
+        var evidenceRoot = GeoImportCaptureEvidence.CreateRunRoot("r3-g7-bridges-evidence");
+        Console.WriteLine($"r3-g7 work root: {workRoot}");
+        Console.WriteLine($"r3-g7 retained captures: {evidenceRoot}");
+        Exception? testFailure = null;
 
         try
         {
-            var payloadDir = StagePayload(Path.Combine(scratchRoot, "payload"));
-            var packageOn = Path.Combine(scratchRoot, "package-on");
-            var packageOff = Path.Combine(scratchRoot, "package-off");
+            Directory.CreateDirectory(workRoot);
+            Directory.CreateDirectory(evidenceRoot);
+            var payloadDir = StagePayload(Path.Combine(workRoot, "payload"));
+            var packageOn = Path.Combine(workRoot, "package-on");
+            var packageOff = Path.Combine(workRoot, "package-off");
 
             Convert(payloadDir, packageOn, withRules: true);
             Convert(payloadDir, packageOff, withRules: false);
 
-            var userRoot = Path.Combine(scratchRoot, "user");
+            var userRoot = Path.Combine(workRoot, "user");
             Directory.CreateDirectory(userRoot);
 
             using var game = new Game(
@@ -135,7 +134,7 @@ public sealed class GeneratedPackageBridgeLoadTests
                 new Configuration { NoAudio = true, SkipStartingBuildings = true, UserDataRootPath = userRoot },
                 window: null);
 
-            var offPng = Path.Combine(scratchRoot, "r3-g7-bridges-off-frame.png");
+            var offPng = Path.Combine(evidenceRoot, "r3-g7-bridges-off-frame.png");
             CapturedFrame offFrame;
 
             game.LoadMap(packageOff, [], GameType.SinglePlayer);
@@ -158,11 +157,12 @@ public sealed class GeneratedPackageBridgeLoadTests
 
                 offFrame = FrameCapturer.Capture(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target);
                 FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, offPng);
+                Console.WriteLine($"r3-g7 retained OFF capture: {offPng}");
                 GeoImportCaptureEvidence.RequireTexturedFrame(offFrame.PixelData, "bridge OFF");
                 Assert.True(new FileInfo(offPng).Length > 0, "the OFF capture file is empty");
             }
 
-            var onPng = Path.Combine(scratchRoot, "r3-g7-bridges-on-frame.png");
+            var onPng = Path.Combine(evidenceRoot, "r3-g7-bridges-on-frame.png");
 
             game.LoadMap(packageOn, [], GameType.SinglePlayer);
             {
@@ -196,6 +196,7 @@ public sealed class GeneratedPackageBridgeLoadTests
 
                 var onFrame = FrameCapturer.Capture(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target);
                 FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, onPng);
+                Console.WriteLine($"r3-g7 retained ON capture: {onPng}");
                 GeoImportCaptureEvidence.RequireTexturedFrame(onFrame.PixelData, "bridge ON");
                 Assert.True(new FileInfo(onPng).Length > 0, "the ON capture file is empty");
 
@@ -216,14 +217,20 @@ public sealed class GeneratedPackageBridgeLoadTests
                     + $"{diff.Differing}/{diff.Count} ({diff.Fraction:P2}, mean absolute channel delta {diff.MeanAbsoluteDelta:F2}); "
                     + $"bridges {bridges.Length}, towers {towers.Length}");
 
+                var publicationEnabled = GeoImportCaptureEvidence.IsPublicationEnabled();
                 var publicationRun = Guid.NewGuid().ToString("N");
-                PublishCapture(offPng, $"r3-g7-bridges-off-v2-{publicationRun}.png");
-                PublishCapture(onPng, $"r3-g7-bridges-on-v2-{publicationRun}.png");
+                PublishCapture(publicationEnabled, offPng, $"r3-g7-bridges-off-v2-{publicationRun}.png");
+                PublishCapture(publicationEnabled, onPng, $"r3-g7-bridges-on-v2-{publicationRun}.png");
             }
+        }
+        catch (Exception exception)
+        {
+            testFailure = exception;
+            throw;
         }
         finally
         {
-            // Scratch root intentionally preserved for capture evidence.
+            GeoImportCaptureEvidence.DeleteDirectoryPreservingFailure(workRoot, testFailure);
         }
     }
 
@@ -376,12 +383,8 @@ public sealed class GeneratedPackageBridgeLoadTests
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
     }
 
-    private static void PublishCapture(string pngPath, string publishedName)
+    private static void PublishCapture(bool enabled, string pngPath, string publishedName)
     {
-        var enabled = string.Equals(
-            Environment.GetEnvironmentVariable(GeoImportCaptureEvidence.PublishEnvironmentVariable),
-            "1",
-            StringComparison.Ordinal);
         if (!enabled)
         {
             return;
@@ -390,7 +393,7 @@ public sealed class GeneratedPackageBridgeLoadTests
         var published = GeoImportCaptureEvidence.PublishIfEnabled(
             enabled,
             pngPath,
-            "/mnt/pit2/Network Storage/temp",
+            GeoImportCaptureEvidence.ViewerRoot,
             publishedName);
         Console.WriteLine(published ? $"published capture: {publishedName}" : $"published capture already exists, kept: {publishedName}");
     }

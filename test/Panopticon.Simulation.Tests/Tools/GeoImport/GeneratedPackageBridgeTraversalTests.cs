@@ -56,11 +56,6 @@ namespace Panopticon.Tests.Tools.GeoImport;
 [Collection("SerialGameTests")]
 public sealed class GeneratedPackageBridgeTraversalTests
 {
-    /// <summary>
-    /// Operator capture root, mounted on the agent host only; absent in the MCP container.
-    /// </summary>
-    private const string ExternalCaptureRoot = "/mnt/pit2/Network Storage/temp";
-
     /// <summary>Gorge band of the fixture terrain, in game units (lattice rows 61..67).</summary>
     private const float GorgeMinY = 610f * S;
 
@@ -2253,11 +2248,15 @@ public sealed class GeneratedPackageBridgeTraversalTests
     [GameFact(SageGame.CncGenerals)]
     public void DozerCrossing_CaptureTwoAngles_TraceAndGifFrames()
     {
-        // Kept after the run for evidence preservation (the capture PNGs); never deleted here.
-        var scratchRoot = NewScratchRoot();
+        var scratchRoot = GeoImportCaptureEvidence.CreateRunRoot("r3-g8-traversal-work");
+        var portableRoot = GeoImportCaptureEvidence.CreateRunRoot("r3-g8-traversal-evidence");
+        Console.WriteLine($"r3-g8 work root: {scratchRoot}");
+        Console.WriteLine($"r3-g8 retained traversal evidence: {portableRoot}");
+        Exception? testFailure = null;
 
         try
         {
+            Directory.CreateDirectory(scratchRoot);
             var payloadDir = StagePayload(Path.Combine(scratchRoot, "payload"));
             var packageOn = Path.Combine(scratchRoot, "package-on");
 
@@ -2268,7 +2267,6 @@ public sealed class GeneratedPackageBridgeTraversalTests
 
             // Captures always land in a portable per-run directory. Viewer publication
             // requires PANOPTICON_PUBLISH_GEOIMPORT_CAPTURES=1.
-            var portableRoot = Path.Combine(Path.GetTempPath(), "r3-g8-traversal", Guid.NewGuid().ToString("N"));
             var publicationRun = Guid.NewGuid().ToString("N");
             var frameVersion = $"r3-g8-bridge-traversal-v3-{publicationRun}";
             var framesRoot = Path.Combine(portableRoot, "frames", frameVersion);
@@ -2394,17 +2392,20 @@ public sealed class GeneratedPackageBridgeTraversalTests
                 gifPaths.Add(gifPath);
             }
 
-            if (string.Equals(
-                    System.Environment.GetEnvironmentVariable(GeoImportCaptureEvidence.PublishEnvironmentVariable),
-                    "1",
-                    StringComparison.Ordinal))
+            var publicationEnabled = GeoImportCaptureEvidence.IsPublicationEnabled();
+            if (publicationEnabled)
             {
                 PublishCaptureRoot(portableRoot, gifPaths, frameVersion);
             }
         }
+        catch (Exception exception)
+        {
+            testFailure = exception;
+            throw;
+        }
         finally
         {
-            // Scratch and portable roots intentionally preserved for capture evidence.
+            GeoImportCaptureEvidence.DeleteDirectoryPreservingFailure(scratchRoot, testFailure);
         }
     }
 
@@ -2450,19 +2451,19 @@ public sealed class GeneratedPackageBridgeTraversalTests
     /// </summary>
     private static void PublishCaptureRoot(string portableRoot, IReadOnlyList<string> gifPaths, string frameVersion)
     {
-        if (!Directory.Exists(ExternalCaptureRoot))
+        if (!Directory.Exists(GeoImportCaptureEvidence.ViewerRoot))
         {
-            Console.WriteLine($"external capture root not mounted, skipped: {ExternalCaptureRoot}");
+            Console.WriteLine($"external capture root not mounted, skipped: {GeoImportCaptureEvidence.ViewerRoot}");
             return;
         }
 
         foreach (var gifPath in gifPaths)
         {
-            PublishFile(gifPath, ExternalCaptureRoot, Path.GetFileName(gifPath));
+            PublishFile(gifPath, GeoImportCaptureEvidence.ViewerRoot, Path.GetFileName(gifPath));
         }
 
         var portableFrames = Path.Combine(portableRoot, "frames", frameVersion);
-        var externalFrames = Path.Combine(ExternalCaptureRoot, "frames", frameVersion);
+        var externalFrames = Path.Combine(GeoImportCaptureEvidence.ViewerRoot, "frames", frameVersion);
         Directory.CreateDirectory(externalFrames);
 
         foreach (var file in Directory.GetFiles(portableFrames))
