@@ -36,9 +36,6 @@ internal static partial class SedanPavedAreasProofFlow
     private const int ExpectedOverlayCount = 24;
     private const int ExpectedParkingCount = 16;
     private const int ExpectedPedestrianCount = 8;
-    private const int BaselineFileCount = 52;
-    private const int PlainPackageVersion = 3;
-    private const int OverlayPackageVersion = 4;
     private const double OverlayAreaRelativeTolerance = 0.01;
 
     private static readonly string[] Variants = ["baseline", "paved-off", "paved-on"];
@@ -69,8 +66,9 @@ internal static partial class SedanPavedAreasProofFlow
         var offMembers = members["paved-off"];
         var onMembers = members["paved-on"];
 
-        // Gate 1: the baseline package is byte identical to the frozen 52-member package.
-        AssertBaselineIdentity(Members(SedanPavedAreasProofFactAttribute.BaselinePackage), baselineMembers, BaselineFileCount, "baseline");
+        // The frozen baseline predates building structures. Compare only explicitly scoped terrain and vector data.
+        var frozenScopedMembers = SelectFrozenScopedMembers(Members(SedanPavedAreasProofFactAttribute.BaselinePackage));
+        AssertScopedBaselineIdentity(frozenScopedMembers, SelectFrozenScopedMembers(baselineMembers), "baseline");
 
         // Gate 2: the paved rule changes only the manifest and the road vectors.
         var offToOn = AssertPavedDelta(offMembers, onMembers);
@@ -95,8 +93,9 @@ internal static partial class SedanPavedAreasProofFlow
             inputs = verification.FileHashes.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => new { path = pair.Key, sha256 = pair.Value }),
             commandSeconds,
-            baselineIdentical = true,
-            baselineFileCount = baselineMembers.Count,
+            frozenScopedBaselineIdentical = true,
+            frozenScopedBaselineMemberCount = frozenScopedMembers.Count,
+            frozenScopedBaselineScope = FrozenBaselineScopeDescription,
             buildingMaterials = BuildingMaterialsReceipt(buildingMaterials),
             packageVersions = new
             {
@@ -135,6 +134,9 @@ internal static partial class SedanPavedAreasProofFlow
                 roadGate.CheckedRoadFeatures,
                 buildingOverlap,
                 nearbyStreets));
+        var fillResults = CaptureOverlayFill(Path.Combine(run, "overlay-fill"), packages, overlays.OnOverlays, geo, BuildFillShots());
+        var fillFailures = fillResults.SelectMany(result => result.Failures).ToArray();
+        WriteOverlayFillReceipt(Path.Combine(receipts, "overlay-fill.json"), packages, fillResults);
         WriteJson(Path.Combine(receipts, "overlays.json"), new
         {
             overlays = overlays.Records,
@@ -158,8 +160,8 @@ internal static partial class SedanPavedAreasProofFlow
         });
 
         WriteJson(Path.Combine(receipts, "renders.json"), capture.Receipt);
-        Assert.True(capture.Failures.Count == 0,
-            "Pixel or runtime gates failed:" + Environment.NewLine + string.Join(Environment.NewLine, capture.Failures));
+        Assert.True(capture.Failures.Count == 0 && fillFailures.Length == 0,
+            "Pixel, runtime, or local-fill gates failed:" + Environment.NewLine + string.Join(Environment.NewLine, capture.Failures.Concat(fillFailures)));
     }
 
     private static InputsVerification VerifyInputs(string root)
@@ -317,22 +319,45 @@ internal static partial class SedanPavedAreasProofFlow
     private static string Timestamp() =>
         DateTimeOffset.Now.ToString("yyyy-MM-dd'T'HH:mm:ss.fffzzz", CultureInfo.InvariantCulture);
 
-    private static void AssertBaselineIdentity(SortedDictionary<string, string> baseline, SortedDictionary<string, string> members, int expectedCount, string name)
+    internal const string FrozenBaselineScopeDescription = "layers/heights_*, layers/imagery_*, layers/masks_*, layers/materials_*, retained/BlendTileData.bin, vectors/**";
+
+    internal static SortedDictionary<string, string> SelectFrozenScopedMembers(SortedDictionary<string, string> members)
     {
+        var selected = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (path, hash) in members)
+        {
+            if (path.StartsWith("layers/heights_", StringComparison.Ordinal)
+                || path.StartsWith("layers/imagery_", StringComparison.Ordinal)
+                || path.StartsWith("layers/masks_", StringComparison.Ordinal)
+                || path.StartsWith("layers/materials_", StringComparison.Ordinal)
+                || path == "retained/BlendTileData.bin"
+                || path.StartsWith("vectors/", StringComparison.Ordinal))
+            {
+                selected.Add(path, hash);
+            }
+        }
+
+        Assert.NotEmpty(selected);
+        return selected;
+    }
+
+    internal static void AssertScopedBaselineIdentity(SortedDictionary<string, string> baseline, SortedDictionary<string, string> members, string name)
+    {
+        Assert.NotEmpty(baseline);
+        Assert.NotEmpty(members);
         var differences = baseline.Keys.Union(members.Keys, StringComparer.Ordinal)
             .Where(path => !baseline.TryGetValue(path, out var a) || !members.TryGetValue(path, out var b) || a != b)
             .Order(StringComparer.Ordinal)
             .Take(10)
             .ToArray();
-        Assert.True(differences.Length == 0, $"{name} package differs from frozen baseline: {string.Join(", ", differences)}");
-        Assert.Equal(expectedCount, baseline.Count);
+        Assert.True(differences.Length == 0, $"{name} scoped package members differ from frozen baseline: {string.Join(", ", differences)}");
     }
 
     /// <summary>
     /// Gate 2. Nothing is added or removed, and the only changed members are the manifest and the road
     /// vectors. The material chunks and BlendTileData are therefore identical: no per-cell painting.
     /// </summary>
-    private static string[] AssertPavedDelta(SortedDictionary<string, string> off, SortedDictionary<string, string> on)
+    internal static string[] AssertPavedDelta(SortedDictionary<string, string> off, SortedDictionary<string, string> on)
     {
         var added = on.Keys.Except(off.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         var removed = off.Keys.Except(on.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
@@ -370,16 +395,23 @@ internal static partial class SedanPavedAreasProofFlow
         return document.RootElement.GetProperty("packageVersion").GetInt32();
     }
 
+    internal static void AssertCurrentPackageVersion(int version, string packageName)
+    {
+        Assert.True(version == MapPackageFormat.BaselineMaskPackageVersion,
+            $"{packageName} package version {version}; baseline masks require version {MapPackageFormat.BaselineMaskPackageVersion}.");
+    }
+
     /// <summary>Gate 3: overlay presence, versions, ids, materials, and areas against the inventory.</summary>
     private static OverlayFacts AssertOverlayPackages(IReadOnlyDictionary<string, string> packages, InputsVerification verification, Geo geo, IReadOnlyDictionary<string, double> buildingOverlap)
     {
+        AssertCurrentPackageVersion(ReadPackageVersion(packages["baseline"]), "baseline");
         Assert.Null(new PackageReader(packages["baseline"]).Read().TerrainOverlays);
         Assert.Null(new PackageReader(packages["paved-off"]).Read().TerrainOverlays);
-        Assert.Equal(PlainPackageVersion, ReadPackageVersion(packages["paved-off"]));
+        AssertCurrentPackageVersion(ReadPackageVersion(packages["paved-off"]), "paved-off");
 
         var on = new PackageReader(packages["paved-on"]).Read().TerrainOverlays?.Overlays
             ?? throw new InvalidDataException("paved-on package carries no terrain overlays.");
-        Assert.Equal(OverlayPackageVersion, ReadPackageVersion(packages["paved-on"]));
+        AssertCurrentPackageVersion(ReadPackageVersion(packages["paved-on"]), "paved-on");
         Assert.Equal(ExpectedOverlayCount, on.Count);
 
         var inventory = verification.Overlays.ToDictionary(overlay => overlay.Id, StringComparer.Ordinal);

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Geospatial.Interchange;
 using Xunit;
 
@@ -152,6 +154,70 @@ public sealed class SedanPavedAreasProofGeometryTests
     }
 
     [Fact]
+    public void PavedDelta_RejectsChangedBuildingMember()
+    {
+        var off = PackageMembers(("buildings/buildings.json", "old"), ("manifest.json", "a"), ("vectors/vector-features.json", "a"));
+        var on = PackageMembers(("buildings/buildings.json", "new"), ("manifest.json", "b"), ("vectors/vector-features.json", "b"));
+
+        Assert.ThrowsAny<Exception>(() => SedanPavedAreasProofFlow.AssertPavedDelta(off, on));
+    }
+
+    [Fact]
+    public void PavedDelta_RejectsOmittedScopedMember()
+    {
+        var off = PackageMembers(("layers/masks_0_0.bin", "a"), ("manifest.json", "a"), ("vectors/vector-features.json", "a"));
+        var on = PackageMembers(("manifest.json", "b"), ("vectors/vector-features.json", "b"));
+
+        Assert.ThrowsAny<Exception>(() => SedanPavedAreasProofFlow.AssertPavedDelta(off, on));
+    }
+
+    [Fact]
+    public void FrozenBaseline_RejectsDriftInScopedTerrainMember()
+    {
+        var baseline = PackageMembers(("layers/masks_0_0.bin", "frozen"), ("vectors/vector-features.json", "same"));
+        var current = PackageMembers(("layers/masks_0_0.bin", "changed"), ("vectors/vector-features.json", "same"));
+
+        Assert.ThrowsAny<Exception>(() => SedanPavedAreasProofFlow.AssertScopedBaselineIdentity(baseline, current, "synthetic"));
+    }
+
+    [Fact]
+    public void FrozenBaseline_ScopeExcludesNewBaselineMasksButIncludesTerrainMasks()
+    {
+        var selected = SedanPavedAreasProofFlow.SelectFrozenScopedMembers(PackageMembers(
+            ("layers/baseline-masks_0_0.bin", "new"),
+            ("layers/masks_0_0.bin", "frozen"),
+            ("buildings/buildings.json", "unscoped")));
+
+        Assert.Equal(new[] { "layers/masks_0_0.bin" }, selected.Keys);
+    }
+
+    [Fact]
+    public void FrozenBaseline_AcceptsEqualScopedMembers()
+    {
+        var baseline = PackageMembers(("layers/heights_0_0.bin", "height"), ("layers/masks_0_0.bin", "mask"), ("vectors/vector-features.json", "vectors"));
+        var current = PackageMembers(("layers/heights_0_0.bin", "height"), ("layers/masks_0_0.bin", "mask"), ("vectors/vector-features.json", "vectors"));
+
+        SedanPavedAreasProofFlow.AssertScopedBaselineIdentity(baseline, current, "synthetic");
+    }
+
+    [Fact]
+    public void PavedDelta_AcceptsManifestAndVectorChangesOnly()
+    {
+        var off = PackageMembers(("layers/masks_0_0.bin", "same"), ("manifest.json", "off"), ("vectors/vector-features.json", "off"));
+        var on = PackageMembers(("layers/masks_0_0.bin", "same"), ("manifest.json", "on"), ("vectors/vector-features.json", "on"));
+
+        Assert.Equal(new[] { "manifest.json", "vectors/vector-features.json" }, SedanPavedAreasProofFlow.AssertPavedDelta(off, on));
+    }
+
+    [Fact]
+    public void PackageVersion_RequiresBaselineMaskSchemaVersion()
+    {
+        SedanPavedAreasProofFlow.AssertCurrentPackageVersion(MapPackageFormat.BaselineMaskPackageVersion, "synthetic");
+
+        Assert.ThrowsAny<Exception>(() => SedanPavedAreasProofFlow.AssertCurrentPackageVersion(MapPackageFormat.TerrainOverlayPackageVersion, "synthetic"));
+    }
+
+    [Fact]
     public void DiffMaskAtLeast_CountsOnlyDifferencesAtOrAboveTheThreshold()
     {
         byte[] a = [0, 0, 0, 255, 0, 0, 0, 255, 10, 10, 10, 255];
@@ -173,6 +239,9 @@ public sealed class SedanPavedAreasProofGeometryTests
 
         return mask;
     }
+
+    private static SortedDictionary<string, string> PackageMembers(params (string Path, string Hash)[] members) =>
+        new(members.ToDictionary(member => member.Path, member => member.Hash, StringComparer.Ordinal), StringComparer.Ordinal);
 
     private static SedanPavedAreasProofFlow.PlanarPolygon Square(double x0, double y0, double x1, double y1, SedanPavedAreasProofFlow.PlanarPolygon? hole = null)
     {
