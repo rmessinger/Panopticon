@@ -140,7 +140,7 @@ public sealed class WarBuilderArchiveInstalledTests
         Assert.Equal(3385, uniqueXmlPairs.Length);
         Assert.Equal(1483, uniqueBxmlPairs);
         Assert.Equal(1902, uniqueXmlPairs.Length - uniqueBxmlPairs);
-        _output.WriteLine("DEVIATION historical unique .xml=3359, observed unique XML path/tag pairs=3385; bxml remains 1483. Engineer physical .xml count reported 11657, current extension scan measures 11270.");
+        _output.WriteLine("DEVIATION historical unique .xml=3359, observed unique XML path/tag pairs=3385; bxml remains 1483.");
     }
 
     [WarBuilderRiseOfLegendsFact]
@@ -182,8 +182,6 @@ public sealed class WarBuilderArchiveInstalledTests
                 Assert.Equal(files.Length, disk.GetFilesInDirectory("art", "*", SearchOption.AllDirectories).Count());
             }
         }
-
-        _output.WriteLine("DEVIATION current top-level BIGS=46 vs earlier 48; loose art BH3/BHA/TGA=21/0/9 vs earlier 21/0/11. Prior census context reported 1 BH3; recursive current disk scan measures 21.");
     }
 
     private static string[] EnumerateArchives(string root)

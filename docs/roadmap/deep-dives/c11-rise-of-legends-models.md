@@ -54,7 +54,8 @@ C11 rejects or defers:
 
 Game data ships as 92 `BIGS/*.big` archives (616 MB). Each entry is a UTF-16 path, u64 zero, u32
 offset, u32 size, u32 zero, u32 time, and a UTF-16 extension; each payload is a u32 compressed
-length plus a zlib stream. 83 of 92 archives parse with this layout.
+length plus a zlib stream. 83 of 92 archives parse with this layout. Installed verification with
+the committed reader measured 77 readable, 15 unsupported, and 0 failed (section 4.1).
 
 The operator's copy is an installer repack (Inno Setup 5.5.0 over AES-encrypted FreeArc archives
 with SREP preprocessing). It extracts on Linux with patched third-party tools, but that pipeline
@@ -90,6 +91,85 @@ All 783 `.bh3` and 1927 `.bha` files parse cleanly as chunk trees.
 | `JAGUARKNIGHT` (Cuotl) | `art/units/cuotl/jaguarknight_lod_0.bh3` (`cuotl_units.big`) | 1267 verts, 748 tris, 38 bones, weighted | stance clips from `unit_skeletons.xml` |
 
 Backup: `AIR_DESTROYER` (`air_destroyer_lod_0.bh3`) with a propeller-spin clip.
+
+### 4.1 Installed verification (C11a)
+
+The committed WAR-BUILDER reader was run against the installed game on 2026-12-24
+(`WarBuilderArchiveInstalledTests`, `WarBuilderRiseOfLegendsProofUnitTests`; set
+`RISE_OF_LEGENDS_PATH`). Measured census and deviations from the sections above:
+
+| Measure | Deep dive | Installed |
+|---|---|---|
+| Archives readable / unsupported / failed | 83 / 9 / - | 77 / 15 / 0 |
+| Physical entries | - | 20199 |
+| Unique paths | - | 10077 |
+| Unique `.bh3` / `.bha` / `.tga` / `.pfb` / `.xml` | 783 / 1927 / 3771 / 1321 / 3359 | 783 / 1927 / 3771 / 1321 / 1903 |
+| Unique XML path/tag pairs (`bxml`) | - | 3385 (1483) |
+| Loose `art/` files (`.bh3` / `.bha` / `.tga`) | - | 114 (21 / 0 / 9) |
+
+The installed tree has 1903 unique `.xml` paths and 3385 unique XML path/tag pairs, of which 1483
+are `bxml`; the counting basis of the deep dive's 3359 is unknown.
+
+Unsupported archives:
+
+| Archives | Size (bytes) | Reason |
+|---|---|---|
+| `BIGS/gametextablemgr.big`, `BIGS/ui_render_manager.big`, `BIGS/game_constants.big` | 57589, 1248, 1630 | header flags 1 |
+| `BIGS/patch8/gametextablemgr.big`, `BIGS/patch8/ui_render_manager.big`, `BIGS/patch8/game_constants.big` | 61756, 1248, 1628 | header flags 1 |
+| `BIGS/patches/patch1/game_constants.big`, `BIGS/patches/patch7/game_constants.big` | 1626, 1628 | header flags 1 |
+| `BIGS/soundinfo.big` | 111505 | header flags 2 |
+| `BIGS/game_eye_candy_dish.big` | 4421917 | header flags 21 |
+| `BIGS/patches/patch4/strings.big` | 5422896 | magic `PLAYTEST-10` |
+| `BIGS/patches/patch5/multiplayer_data.big`, `patch5/strings.big`, `patch6/multiplayer_data.big`, `patch6/strings.big` | 1383861, 6377636, 1383862, 6357162 | magic `DESKTOP-MATT` |
+
+The install root has no executable, so `bigmanifest.xml` (23141 bytes) is the only version source.
+`bigmanifest.bxml` (29532 bytes) additionally carries `.\PATCHES\PATCH7\`, `PATCH8\`, and `PATCH9\`
+strings; the XML lacks them, and no patch9 directory exists on disk.
+
+| Patch | Version | Build | Rules | Assets | Milestone |
+|---|---|---|---|---|---|
+| RC7 | 0.6.4.20 | 1 | 0 | 0 | 13 |
+| PATCH1 | 0.6.4.20 | 1 | 1 | 0 | 13 |
+| PATCH2 | 0.6.5.17 | 1 | 0 | 0 | 13 |
+| PATCH3 | 0.6.5.17 | 1 | 0 | 0 | 13 |
+| PATCH4 | 0.6.6.14 | 1 | 0 | 0 | 13 |
+| PATCH5 | 0.6.6.14 | 1 | 0 | 1 | 13 |
+| PATCH6 | 0.6.6.14 | 1 | 0 | 2 | 13 |
+
+Proof assets resolve from the real install; each payload's first u32 equals its length. Sizes in
+bytes; `vinci_units.big` is 45994066 bytes, `cuotl_units.big` is 20176326, `data.big` 905279,
+`multiplayer_data.big` 1444461, `mod_data.big` 688196; `BIGS/` totals 615952801.
+
+| Relative path | Archive | Size |
+|---|---|---|
+| `art/units/vinci/assassin_lod_0..3.bh3` | vinci_units.big | 88644, 125252, 160576, 195715 |
+| `art/units/vinci/zeke_lod_0..1.bh3` (LOD 2 and 3 reuse lod_1) | vinci_units.big | 28221, 51465 |
+| `art/units/cuotl/jaguarknight_lod_0..3.bh3` | cuotl_units.big | 71606, 137037, 165432, 213110 |
+| `art/units/vinci/assassin_{diffuse,dot3,TC}_512.tga` | vinci_units.big | 262272 each, 512x512 DXT5 |
+| `art/units/vinci/zeke_{diffuse,dot3,team}_256.tga` | vinci_units.big | 65664 each, 256x256 DXT5 |
+| `art/units/cuotl/jaguar_{diffuse,dot3,team}_256.tga` | cuotl_units.big | 65664 each, 256x256 DXT5 |
+
+Stance clips from `unit_skeletons.xml`; each resolved clip's first u32 equals its length:
+
+| Skeleton | Stances | ANIM refs | Distinct | Resolved | Total bytes | Idle/Walk refs |
+|---|---|---|---|---|---|---|
+| Assassin | 23 | 41 | 29 | 28 | 1569131 | 3 / 2 |
+| Zeke | 16 | 27 | 25 | 25 | 1620866 | 4 / 1 |
+| JaguarKnight | 16 | 34 | 20 | 20 | 1664695 | 3 / 1 |
+
+Known gaps:
+
+- XML precedence: `data/unit_graphics.xml`, `data/unit_skeletons.xml`, and `data/unit_materials.xml`
+  resolve to the binary `bxml` copies in `data.big` (504516 / 1676348 / 155072 bytes). The tests
+  parse the text copies from `multiplayer_data.big` (715943 / 2666775 / 169268 bytes), which are
+  byte-identical across base and patches.
+- Patch precedence: the reader's earlier-sorted-wins order returns the base `mod_data.big`
+  `unitrules.xml` (589284 bytes), not the patch8 copy (589283); base and patch copies differ.
+  Proof meshes, textures, and clips are single-copy, so they are unaffected.
+- `art/units/vinci/imp_musk_shot_1.bha` (Assassin stance Shot) is missing from every archive.
+- `assassin_{diffuse,dot3,TC}_1024.tga` (Assassin_hi.fx, LOD 3) are absent from every archive.
+- No `unitrules.xml` `<UNIT>` carries `<GRAPH>ASSASSIN</GRAPH>`; the ASSASSIN graphics unit has no
+  unit rule. `ZEKE` and `JAGUARKNIGHT` exist.
 
 ## 5. References
 
