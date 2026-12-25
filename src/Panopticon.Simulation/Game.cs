@@ -949,12 +949,6 @@ public sealed class Game : DisposableBase, IGame
 
         RemoveAndDispose(ref _generatedBuildingRenderer);
 
-        if (model.Buildings is { } buildingLayer && buildingLayer.Buildings.Count > 0)
-        {
-            _generatedBuildingRenderer = AddDisposable(new GeneratedBuildingRenderer(GraphicsLoadContext, buildingLayer));
-            _generatedBuildingRenderer.Attach(Graphics.RenderPipeline);
-        }
-
         try
         {
             SidesListUtility.SetupGameSides(
@@ -983,6 +977,9 @@ public sealed class Game : DisposableBase, IGame
             _generatedBuildingFootprints = null;
             if (model.Buildings is { } objectLayer && objectLayer.Buildings.Count > 0)
             {
+                // Scene3D resets GameLogic and destroys prior objects, so attach after those stale events.
+                _generatedBuildingRenderer = AddDisposable(new GeneratedBuildingRenderer(GraphicsLoadContext, objectLayer));
+                _generatedBuildingRenderer.Attach(Graphics.RenderPipeline);
                 GeneratedBuildingObjects.Materialize(this, objectLayer);
                 _generatedBuildingFootprints = GeneratedBuildingFootprints.TryCreate(model, objectLayer.Buildings);
             }

@@ -21,9 +21,9 @@ namespace Panopticon.Tests.Tools.GeoImport;
 /// <summary>
 /// Real Game.LoadMap lifecycle for GeneratedBuildingRenderer on a synthetic generated
 /// package (GeoImport CLI, no test hooks in the load path): A(buildings) -> B(same payload,
-/// different map directory) -> none(cleabs stripped) -> A again, then Game.Dispose. Frame
+/// different map directory) -> none(cleabs stripped) -> A -> A again -> retail -> A, then Game.Dispose. Frame
 /// items and Veldrid buffer disposal are observed through the real RenderPipeline delegate;
-/// the only reflection use is reading Game's current renderer field.
+/// reflection reads the current renderer and its hidden index ranges.
 /// </summary>
 [Collection("SerialGameTests")]
 public sealed class GeneratedBuildingRendererGameCycleTests
@@ -54,6 +54,11 @@ public sealed class GeneratedBuildingRendererGameCycleTests
             var expectedSegments = SegmentCount(packageA);
             Assert.Equal(2, new PackageReader(packageA).Read().Buildings!.Buildings.Count);
             Assert.Equal(expectedSegments, SegmentCount(packageB));
+            Assert.Equal(
+                new PackageReader(packageA).Read().Buildings!.Buildings
+                    .Select(building => $"{building.SourceId}/{building.FeatureId}"),
+                new PackageReader(packageB).Read().Buildings!.Buildings
+                    .Select(building => $"{building.SourceId}/{building.FeatureId}"));
             Assert.Null(new PackageReader(packageNone).Read().Buildings);
 
             var userRoot = Path.Combine(scratchRoot, "user");
@@ -75,6 +80,7 @@ public sealed class GeneratedBuildingRendererGameCycleTests
             Assert.NotSame(rendererA, rendererB);
             var frameB = RenderFrame(game);
             Assert.Equal(expectedSegments, frameB.Opaque.Count);
+            Assert.Equal(0, HiddenRangeCount(rendererB));
             var buffersB = IndexBuffers(frameB);
 
             // Exactly the new renderer publishes: none of the disposed A buffers reappear,
@@ -84,24 +90,66 @@ public sealed class GeneratedBuildingRendererGameCycleTests
                 buffer.IsDisposed,
                 "Old renderer buffers must be disposed after the next LoadMap."));
 
+            game.LoadMap(packageA2, [], GameType.SinglePlayer);
+            var rendererC = CurrentRenderer(game);
+            Assert.NotNull(rendererC);
+            Assert.NotSame(rendererB, rendererC);
+            Assert.Equal(0, HiddenRangeCount(rendererC));
+            var frameC = RenderFrame(game);
+            Assert.Equal(expectedSegments, frameC.Opaque.Count);
+            var buffersC = IndexBuffers(frameC);
+            Assert.Empty(buffersB.Intersect(buffersC));
+            Assert.All(buffersB, buffer => Assert.True(
+                buffer.IsDisposed,
+                "The third consecutive generated map must dispose the B renderer buffers."));
+
             game.LoadMap(packageNone, [], GameType.SinglePlayer);
             Assert.Null(CurrentRenderer(game));
             var frameNone = RenderFrame(game);
             Assert.Empty(frameNone.Opaque);
             Assert.Empty(frameNone.Shadow);
-            Assert.All(buffersB, buffer => Assert.True(
+            Assert.All(buffersC, buffer => Assert.True(
                 buffer.IsDisposed,
-                "B renderer buffers must be disposed after the buildings-free LoadMap."));
+                "C renderer buffers must be disposed after the buildings-free LoadMap."));
 
             game.LoadMap(packageA2, [], GameType.SinglePlayer);
-            Assert.NotNull(CurrentRenderer(game));
+            var rendererA2 = CurrentRenderer(game);
+            Assert.NotNull(rendererA2);
+            Assert.Equal(0, HiddenRangeCount(rendererA2));
             var frameA2 = RenderFrame(game);
             Assert.Equal(expectedSegments, frameA2.Opaque.Count);
             var buffersA2 = IndexBuffers(frameA2);
             Assert.NotEmpty(buffersA2);
 
-            game.Dispose();
+            game.LoadMap(packageA2, [], GameType.SinglePlayer);
+            var rendererA3 = CurrentRenderer(game);
+            Assert.NotNull(rendererA3);
+            Assert.NotSame(rendererA2, rendererA3);
+            Assert.Equal(0, HiddenRangeCount(rendererA3));
+            var frameA3 = RenderFrame(game);
+            Assert.Equal(expectedSegments, frameA3.Opaque.Count);
+            var buffersA3 = IndexBuffers(frameA3);
+            Assert.Empty(buffersA2.Intersect(buffersA3));
             Assert.All(buffersA2, buffer => Assert.True(
+                buffer.IsDisposed,
+                "Same-package reload must dispose the prior renderer buffers."));
+
+            game.LoadMap("maps/Tournament Desert/Tournament Desert.map", [], GameType.SinglePlayer);
+            Assert.Null(CurrentRenderer(game));
+            Assert.All(buffersA3, buffer => Assert.True(
+                buffer.IsDisposed,
+                "Loading the retail map must dispose generated-building buffers."));
+
+            game.LoadMap(packageA2, [], GameType.SinglePlayer);
+            var rendererA4 = CurrentRenderer(game);
+            Assert.NotNull(rendererA4);
+            Assert.Equal(0, HiddenRangeCount(rendererA4));
+            var frameA4 = RenderFrame(game);
+            Assert.Equal(expectedSegments, frameA4.Opaque.Count);
+            var buffersA4 = IndexBuffers(frameA4);
+
+            game.Dispose();
+            Assert.All(buffersA4, buffer => Assert.True(
                 buffer.IsDisposed,
                 "Game.Dispose must free the current renderer's buffers."));
         }
@@ -115,6 +163,11 @@ public sealed class GeneratedBuildingRendererGameCycleTests
         (GeneratedBuildingRenderer?)typeof(Game).GetField(
             "_generatedBuildingRenderer",
             BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(game);
+
+    private static int HiddenRangeCount(GeneratedBuildingRenderer renderer) =>
+        ((System.Collections.ICollection)typeof(GeneratedBuildingRenderer).GetField(
+            "_hiddenRanges",
+            BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(renderer)!).Count;
 
     private static List<Veldrid.DeviceBuffer> IndexBuffers((List<RenderItem> Opaque, List<RenderItem> Shadow) frame) =>
         frame.Opaque.Select(item => item.IndexBuffer).ToList();
