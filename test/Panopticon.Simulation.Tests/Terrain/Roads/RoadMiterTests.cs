@@ -17,6 +17,86 @@ public class RoadMiterTests
     private const float RoadWidth = 35f * S;
     private const float RoadWidthInTexture = 0.9f;
 
+    [Fact]
+    public void OverlappingSegmentsAtSameAngle_DoNotCreateCurve()
+    {
+        var template = new RoadTemplate("TwoLaneDarkDotted", RoadWidth, RoadWidthInTexture);
+        var topology = new RoadTopology();
+        var sharedNode = Road(Vector3.Zero, RoadType.Start);
+        topology.AddSegment(template, sharedNode, Road(new Vector3(200f * S, 0, 0), RoadType.End));
+        topology.AddSegment(template, sharedNode, Road(new Vector3(100f * S, 0, 0), RoadType.End));
+
+        var heightMap = new HeightMap(HeightMapData.Create(0, new ushort[64, 64]));
+        var networks = RoadNetwork.BuildNetworks(topology, new RoadTemplateList([template]));
+
+        var segments = Assert.Single(networks).Segments.OfType<StraightRoadSegment>().ToArray();
+        Assert.Equal(2, segments.Length);
+        foreach (var segment in segments)
+        {
+            Assert.True(float.IsFinite(segment.StartPosition.X));
+            Assert.True(float.IsFinite(segment.StartPosition.Y));
+            Assert.True(float.IsFinite(segment.EndPosition.X));
+            Assert.True(float.IsFinite(segment.EndPosition.Y));
+            Assert.True(float.IsFinite(segment.Start.Position.X));
+            Assert.True(float.IsFinite(segment.Start.Position.Y));
+            Assert.True(float.IsFinite(segment.End.Position.X));
+            Assert.True(float.IsFinite(segment.End.Position.Y));
+
+            var vertices = new List<RoadShaderResources.RoadVertex>();
+            segment.CreateMesher(template).GenerateMesh(heightMap, vertices, new List<ushort>());
+            Assert.NotEmpty(vertices);
+            Assert.All(vertices, vertex =>
+            {
+                Assert.True(float.IsFinite(vertex.Position.X));
+                Assert.True(float.IsFinite(vertex.Position.Y));
+                Assert.True(float.IsFinite(vertex.Position.Z));
+            });
+        }
+    }
+
+    [Fact]
+    public void DuplicateDegenerateSegmentsSharingBothEndpoints_DoNotCreateCurve()
+    {
+        var template = new RoadTemplate("TwoLaneDarkDotted", RoadWidth, RoadWidthInTexture);
+        var topology = new RoadTopology();
+        var start = new RoadTopologyNode(Vector3.Zero);
+        var end = new RoadTopologyNode(new Vector3(0.001f, 0, 0));
+        topology.Nodes.Add(start);
+        topology.Nodes.Add(end);
+        for (var i = 0; i < 2; ++i)
+        {
+            var edge = new RoadTopologyEdge(template, start, RoadType.Start, end, RoadType.End, i);
+            topology.Edges.Add(edge);
+            start.Edges.Add(edge);
+            end.Edges.Add(edge);
+        }
+
+        var heightMap = new HeightMap(HeightMapData.Create(0, new ushort[64, 64]));
+        var networks = RoadNetwork.BuildNetworks(topology, new RoadTemplateList([template]));
+
+        var segments = Assert.Single(networks).Segments.OfType<StraightRoadSegment>().ToArray();
+        Assert.Equal(2, segments.Length);
+        foreach (var segment in segments)
+        {
+            Assert.Contains(segment.StartPosition, new[] { start.Position, end.Position });
+            Assert.Contains(segment.EndPosition, new[] { start.Position, end.Position });
+            Assert.Equal(0.001f, Vector3.Distance(segment.StartPosition, segment.EndPosition), 0.000001f);
+            Assert.True(float.IsFinite(segment.Start.Position.X));
+            Assert.True(float.IsFinite(segment.Start.Position.Y));
+            Assert.True(float.IsFinite(segment.End.Position.X));
+            Assert.True(float.IsFinite(segment.End.Position.Y));
+
+            var vertices = new List<RoadShaderResources.RoadVertex>();
+            segment.CreateMesher(template).GenerateMesh(heightMap, vertices, new List<ushort>());
+            Assert.All(vertices, vertex =>
+            {
+                Assert.True(float.IsFinite(vertex.Position.X));
+                Assert.True(float.IsFinite(vertex.Position.Y));
+                Assert.True(float.IsFinite(vertex.Position.Z));
+            });
+        }
+    }
+
     [Theory]
     [InlineData(10f, 30f)]
     [InlineData(150f, 5f)]
