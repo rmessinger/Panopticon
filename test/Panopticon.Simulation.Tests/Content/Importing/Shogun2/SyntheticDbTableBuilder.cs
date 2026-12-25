@@ -124,12 +124,12 @@ internal static class SyntheticDbTableBuilder
     private static void AppendStringU8(List<byte> bytes, string value)
     {
         var encoded = Encoding.UTF8.GetBytes(value);
-        if (encoded.Length > byte.MaxValue)
+        if (encoded.Length > ushort.MaxValue)
         {
-            throw new ArgumentException($"String '{value}' is {encoded.Length} UTF-8 bytes; StringU8 holds at most {byte.MaxValue}.");
+            throw new ArgumentException($"String '{value}' is {encoded.Length} UTF-8 bytes; StringU8 holds at most {ushort.MaxValue}.");
         }
 
-        bytes.Add((byte)encoded.Length);
+        AppendUInt16(bytes, encoded.Length);
         bytes.AddRange(encoded);
     }
 

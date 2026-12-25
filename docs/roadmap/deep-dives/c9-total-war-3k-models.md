@@ -121,17 +121,46 @@ weighted clips with blend times. Compiled `.bin` forms duplicate the JSON and ar
 
 ## 6. Unit binding
 
-`main_units.land_unit` leads to `land_units` (stats). `unit_variants` maps a unit and faction to
-`man_variant`, `mount_variant`, and `composed_entity`. `variants` maps a variant name to its
-`.variantmeshdefinition`, low-poly imposter, scale, and scale variation. `composed_entities` gives
-`num_men` and `num_mounts`. `mens` maps to the animation table (for example `cavalry_2h250`), and
-`battle_skeletons` names hip, hand, and weapon nodes. DB tables start `FD FE FC FF` plus GUID and
-`FC FD FE FF` plus version.
+The installed `database.pack` tables decoded completely with these schema versions and row counts:
 
-Heroes are empty shells whose look comes from equipped items through
-`ceos_to_equipment_variants`; C9d defers them.
+| Table path | Version | Rows |
+|---|---:|---:|
+| `db\main_units_tables\data__` | 42 | 489 |
+| `db\unit_variants_tables\data__` | 11 | 789 |
+| `db\variants_tables\data__` | 6 | 2,050 |
+| `db\mens_tables\data__` | 1 | 752 |
+| `db\composed_entities_tables\data__` | 5 | 771 |
+
+The schema subset is adapted from RPFM `schema_3k.ron`, pinned at commit
+`342e5aba0b09c0175b0c7c54ae302df97d7a86bf`; the full MIT notice is in
+[`RPFM-NOTICE.md`](../../../src/Panopticon.FileFormats.Pack/RPFM-NOTICE.md).
+
+The unit-name join `main_units.unit == unit_variants.name` is empirical and is not a declared
+foreign key. The observed proof chain continues through
+`unit_variants.composed_entity -> composed_entities.key`,
+`composed_entities.man -> mens.key`, and `mens.animation` to an animation-table name.
+`unit_variants.man_variant` and a non-null `mount_variant` resolve through
+`variants.variant_name`; `variants.variant_filename` supplies the variant-mesh definition name.
+
+The `main_units.land_unit` reference is present, but `land_units` stats are not implemented.
+`battle_skeletons` joins are not implemented. Hero equipment joins remain deferred.
 
 ## 7. Proof units
+
+The installed `3k_main_unit_wood_spear_warriors` proof resolves `unit_variants.man_variant`
+`3k_main_unit_wood_spear_warriors` to variant filename `unit_wood_spear_warriors`, found at
+`variantmeshes\variantmeshdefinitions\unit_wood_spear_warriors.variantmeshdefinition`.
+`composed_entities.man` resolves to the same-named `mens.key`; `mens.animation` is
+`cavalry_2h250`.
+
+The file `animations\database\battle\tables\cavalry_2h250.txt` exists and parses as UTF-8 JSON
+without a byte-order mark, format version 2. Its `Properties` contain `SkeletonName` `male01`,
+`MountTableName` `horse_2h250`, `UnMountTableName` `infantry_2h250`, and `TableName`
+`cavalry_2h250`. The installed proof test checks these values and both asset paths. This verifies
+the data binding only, not runtime animation playback or rendering.
+
+The following proof-unit table retains future track requirements. Skeleton and clip references do
+not indicate that those assets currently load, bind, play, or render.
 
 | Unit | Mesh | Skeleton | Clips |
 |---|---|---|---|

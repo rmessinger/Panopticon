@@ -14,7 +14,7 @@ public enum DbColumnType
     /// <summary>Four bytes, IEEE 754 single-precision float.</summary>
     Single,
 
-    /// <summary>One length byte (byte count), then that many UTF-8 bytes.</summary>
+    /// <summary>Two-byte little-endian byte count, then that many UTF-8 bytes.</summary>
     StringU8,
 
     /// <summary>Two-byte length (character count), then that many UTF-16 code units.</summary>
@@ -25,4 +25,7 @@ public enum DbColumnType
 
     /// <summary>One flag byte (0 is null, 1 is present), then a <see cref="StringU16"/> when present. Any other flag is invalid.</summary>
     OptionalStringU16,
+
+    /// <summary>Eight bytes, signed 64-bit integer.</summary>
+    Int64,
 }

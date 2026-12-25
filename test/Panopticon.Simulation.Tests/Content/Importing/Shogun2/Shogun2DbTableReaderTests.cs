@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
 using Panopticon.FileFormats.Pack;
@@ -13,6 +14,86 @@ namespace Panopticon.Tests.Content.Importing.Shogun2;
 public sealed class Shogun2DbTableReaderTests
 {
     private const string SyntheticPath = @"db\synthetic_tables\synthetic";
+
+    [Fact]
+    public void Int64ReadsSignedLittleEndianValues()
+    {
+        var schema = new DbSchema("synthetic_tables", 0, new[] { new DbColumn("value", DbColumnType.Int64) });
+        var data = SyntheticDbTableBuilder.Build(schema, Array.Empty<object?[]>(), SyntheticDbTableBuilder.DefaultGuid, null, 2)
+            .Concat(EncodeInt64(long.MinValue))
+            .Concat(EncodeInt64(1234567890123456789))
+            .ToArray();
+
+        var table = DbTable.Read(new MemoryStream(data), SyntheticPath, schema);
+
+        Assert.Equal(long.MinValue, table.Rows[0].Get<long>("value"));
+        Assert.Equal(1234567890123456789, table.Rows[1].Get<long>("value"));
+    }
+
+    [Fact]
+    public void TruncatedInt64ThrowsWithRowAndColumn()
+    {
+        var schema = new DbSchema("synthetic_tables", 0, new[] { new DbColumn("value", DbColumnType.Int64) });
+        var data = SyntheticDbTableBuilder.Build(schema, Array.Empty<object?[]>(), SyntheticDbTableBuilder.DefaultGuid, null, 1)
+            .Concat(EncodeInt64(long.MaxValue)[..7])
+            .ToArray();
+
+        var exception = Assert.Throws<InvalidDataException>(() => DbTable.Read(new MemoryStream(data), SyntheticPath, schema));
+
+        Assert.Contains(SyntheticPath, exception.Message);
+        Assert.Contains("row 0 column 'value'", exception.Message);
+        Assert.Contains("table ends inside the value", exception.Message);
+    }
+
+    private static byte[] EncodeInt64(long value)
+    {
+        var bytes = new byte[sizeof(long)];
+        BinaryPrimitives.WriteInt64LittleEndian(bytes, value);
+        return bytes;
+    }
+
+    [Fact]
+    public void StringU8UsesU16ByteLengthAndSupportsLongUtf8Strings()
+    {
+        var schema = new DbSchema("synthetic_tables", 0, new[] { new DbColumn("value", DbColumnType.StringU8) });
+        var value = new string('x', 300) + "界";
+        var data = SyntheticDbTableBuilder.Build(schema, new[] { new object?[] { value } }, null, null);
+
+        var table = DbTable.Read(new MemoryStream(data), SyntheticPath, schema);
+
+        Assert.Equal(value, table.Rows[0].Get<string>("value"));
+        Assert.Equal(303, BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(5, 2)));
+    }
+
+    [Fact]
+    public void OptionalStringU8UsesU16ByteLengthAndSupportsNullAndLongValues()
+    {
+        var schema = new DbSchema("synthetic_tables", 0, new[] { new DbColumn("value", DbColumnType.OptionalStringU8) });
+        var value = new string('y', 300);
+        var data = SyntheticDbTableBuilder.Build(schema, new[] { new object?[] { value }, new object?[] { null } }, null, null);
+
+        var table = DbTable.Read(new MemoryStream(data), SyntheticPath, schema);
+
+        Assert.Equal(value, table.Rows[0].Get<string>("value"));
+        Assert.Null(table.Rows[1].Get<string?>("value"));
+    }
+
+    [Fact]
+    public void StringU8RejectsTruncatedPayloadAndInvalidUtf8()
+    {
+        var schema = new DbSchema("synthetic_tables", 0, new[] { new DbColumn("value", DbColumnType.StringU8) });
+        var data = SyntheticDbTableBuilder.Build(schema, new[] { new object?[] { "abc" } }, null, null);
+        var truncated = (byte[])data.Clone();
+        BinaryPrimitives.WriteUInt16LittleEndian(truncated.AsSpan(5, 2), 20);
+        var truncatedException = Assert.Throws<InvalidDataException>(() => DbTable.Read(new MemoryStream(truncated), SyntheticPath, schema));
+        Assert.Contains("row 0 column 'value'", truncatedException.Message);
+        Assert.Contains("table ends inside the value", truncatedException.Message);
+
+        var invalidUtf8 = (byte[])data.Clone();
+        invalidUtf8[7] = 0xFF;
+        var invalidException = Assert.Throws<InvalidDataException>(() => DbTable.Read(new MemoryStream(invalidUtf8), SyntheticPath, schema));
+        Assert.Contains("invalid UTF-8 sequence", invalidException.Message);
+    }
 
     [Fact]
     public void EveryColumnTypeRoundTrips()
