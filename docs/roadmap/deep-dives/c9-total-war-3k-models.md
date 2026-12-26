@@ -76,19 +76,23 @@ has compression flag 0.
 
 - Header: `RMV2`, version, LOD count (0-6, usually 4), and a 128-byte skeleton name (empty for
   static props).
-- LOD header (28 bytes): mesh count, vertex and index data sizes, offset, visibility distance,
-  authored LOD index, quality level.
+- LOD header (28 bytes in versions 7 and 8): mesh count, vertex and index data sizes, offset,
+  visibility distance, authored LOD index, quality level. A nonzero high half of the LOD count
+  field occurs in 314 vegetation files and is rejected.
 - Mesh header: material type 65 (`weighted`) or 68 (`default`), counts, bounds, shader name,
-  vertex format at `+0x50`, texture directory, attachment points, bone count.
+  vertex format at `+0x50`, texture directory, attachment points, bone count, and pivot as f32x3
+  at mesh header `+0x274` (byte 628).
 
-| Vertex format | Stride | Influences | Use |
-|---|---|---|---|
-| 0 | 32 B | 0 | static |
-| 3 | 32 B | 2 | weighted |
-| 4 | 36 B | 4 | most character parts |
+| Vertex format | Version 7 stride | Version 8 stride | Influences | Use |
+|---|---:|---:|---:|---|
+| 0 | 32 B | 32 B | 0 | static |
+| 3 | 28 B | 32 B | 2 | weighted |
+| 4 | 32 B | 36 B | 4 | most character parts |
 
-Positions are half floats; normals and tangents are packed 8-bit. Four influences fit the C4d
-runtime limit.
+Positions are half4 xyz, scaled by w when w is nonzero, then offset by the mesh pivot. Normal,
+tangent, and bitangent bytes are ordered z,y,x in format 0 and x,y,z in formats 3 and 4. Weighted
+formats store bitangent before tangent. Source space is left-handed, +Y up, +Z forward, in metres.
+Four influences fit the C4d runtime limit.
 
 ## 4. Materials and textures
 
@@ -99,11 +103,13 @@ dirt, and dither. `dirt_metalness` and `dirt_roughness` parameters confirm a met
 | Map | Encoding |
 |---|---|
 | base colour | DX10 BC1 sRGB (DXGI 72) |
-| normal | DXT5, likely swizzled |
-| material map | BC3 (77) or BC7 (98) |
+| normal | DXT5, X in alpha, Y in green, R = 255 |
+| material map | BC3 (77) or BC7 (98); R = metalness, G = roughness, B = 0, A unidentified and not bound |
 | mask | BC3 sRGB (78) |
 
-Open: the material-map channel layout and the normal-map swizzle are confirmed empirically in C9b.
+The mask is recorded but not applied. Alpha-test cutoff 0.5 for shaders whose file name contains
+`_alpha` is an assumption. `.xml.matgroup` materials (including horse hair) are not read; DXGI 75
+(BC2 sRGB) base-colour textures are not decoded.
 
 ## 5. Skeletons and animation
 
