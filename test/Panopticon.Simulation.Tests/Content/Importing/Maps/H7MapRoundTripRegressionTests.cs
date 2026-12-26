@@ -230,7 +230,7 @@ public sealed class H7MapRoundTripRegressionTests
     public void InstalledGeneralsMap_RoundTrip_ValidatesNonVacuously()
     {
         var installation = InstalledAssetsEnvironment.RequireInstallation(SageGame.CncGenerals);
-        var mapsRoot = Path.Combine(installation.Path, "maps");
+        var mapsRoot = Path.Combine(installation.Path!, "maps");
         Assert.True(Directory.Exists(mapsRoot), $"Maps directory was not found at '{mapsRoot}'.");
 
         var candidates = Directory.EnumerateFiles(mapsRoot, "*.map", SearchOption.AllDirectories)

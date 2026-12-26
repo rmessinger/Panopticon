@@ -24,81 +24,123 @@ public class SteamInstallationLocator : IInstallationLocator
 {
     private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
+    private readonly string? _libraryFoldersPath;
+
+    public SteamInstallationLocator()
+        : this(null)
+    {
+    }
+
+    // A null path selects the platform's Steam library manifest.
+    public SteamInstallationLocator(string? libraryFoldersPath)
+    {
+        _libraryFoldersPath = libraryFoldersPath;
+    }
+
+    public IEnumerable<GameInstallation> FindInstallations(IGameDefinition game)
+    {
+        foreach (var path in FindInstallationPaths(game))
+        {
+            if (!game.Probe(path))
+            {
+                continue;
+            }
+
+            GameInstallation? baseGame = null;
+            if (game.BaseGame != null)
+            {
+                baseGame = FindInstallations(game.BaseGame).FirstOrDefault();
+                if (baseGame == null)
+                {
+                    continue;
+                }
+            }
+
+            yield return new GameInstallation(game, path, baseGame);
+        }
+    }
+
     // Not that it matters in the grand scheme of things, but this API is not very efficient for Steam.
     // We have to repeat registry fetch + file loading + parsing for each game.
     // Maybe we should have a different method which receives a list of game definitions and returns a list of installations?
-    public IEnumerable<GameInstallation> FindInstallations(IGameDefinition game)
+    public IEnumerable<string> FindInstallationPaths(IGameDefinition game)
     {
         if (game.Steam == null)
         {
-            yield break;
+            return [];
         }
 
-        var libraryFoldersPath = GetSteamLibraryManifestPath();
+        var libraryManifest = LoadLibraryManifest();
+        if (libraryManifest == null)
+        {
+            return [];
+        }
+
+        return GetGameInstallationPaths(libraryManifest, game.Steam);
+    }
+
+    private VdfDictionary? LoadLibraryManifest()
+    {
+        var libraryFoldersPath = _libraryFoldersPath ?? GetSteamLibraryManifestPath();
         if (libraryFoldersPath == null)
         {
-            yield break;
+            return null;
         }
 
         if (!File.Exists(libraryFoldersPath))
         {
             Logger.Warn($"Steam libraryfolders.vdf file not found at {libraryFoldersPath}.");
-            yield break;
+            return null;
         }
 
-        using var libraryFoldersReader = new StreamReader(libraryFoldersPath, Encoding.UTF8);
-        VdfDictionary libraryManifest;
         try
         {
-            libraryManifest = new VdfParser(libraryFoldersReader).Parse();
+            using var libraryFoldersReader = new StreamReader(libraryFoldersPath, Encoding.UTF8);
+            return new VdfParser(libraryFoldersReader).Parse();
         }
         catch (Exception e)
         {
             Logger.Warn($"Failed to parse libraryfolders.vdf file at {libraryFoldersPath}: {e.Message}");
-            yield break;
+            return null;
         }
-
-        var gameInstallationPath = GetGameInstallationPath(libraryManifest, game.Steam);
-        if (gameInstallationPath == null)
-        {
-            yield break;
-        }
-
-        yield return new GameInstallation(game, gameInstallationPath);
     }
 
-    private static string? GetGameInstallationPath(VdfDictionary libraryManifest, SteamInstallationDefinition steamDefinition)
+    // Every library is considered, in file order. The app id is not required to be listed because
+    // libraryfolders.vdf can be stale; the directory on disk is the authority.
+    private static IEnumerable<string> GetGameInstallationPaths(VdfDictionary libraryManifest, SteamInstallationDefinition steamDefinition)
     {
         if (!libraryManifest.TryGetValue("libraryfolders", out var libraryFoldersValue))
         {
             Logger.Warn("libraryfolders key not found in libraryfolders.vdf.");
-            return null;
+            return [];
         }
 
         var libraryFolders = libraryFoldersValue.ExpectDictionary("libraryfolders");
+        var result = new List<string>();
 
         foreach (var library in libraryFolders.Select(kv => kv.Value.ExpectDictionary(kv.Key)))
         {
-            var libraryPath = library["path"].ExpectString("path");
-            var apps = library["apps"].ExpectDictionary("apps");
-            // TODO libraryfolders isn't updating
-            var containsAppId = true; // apps.ContainsKey(steamDefinition.AppId.ToString());
-
-            if (containsAppId)
+            if (!library.TryGetValue("path", out var pathValue) || pathValue.StringValue is not { } libraryPath)
             {
-                var gamePath = Path.Combine(libraryPath, "steamapps", "common", steamDefinition.FolderName);
+                continue;
+            }
 
-                if (!Directory.Exists(gamePath))
-                {
-                    Logger.Warn($"Game was found in libraryfolders.vdf, but directory does not exist at {gamePath}.");
-                    return null;
-                }
+            var gamePath = Path.Combine(libraryPath, "steamapps", "common", steamDefinition.FolderName);
+            if (Directory.Exists(gamePath))
+            {
+                result.Add(gamePath);
+                continue;
+            }
 
-                return gamePath;
+            if (library.TryGetValue("apps", out var appsValue) &&
+                appsValue.DictionaryValue is { } apps &&
+                apps.ContainsKey(steamDefinition.AppId.ToString()))
+            {
+                Logger.Warn($"Game is listed in libraryfolders.vdf for library '{libraryPath}', but directory does not exist at {gamePath}.");
             }
         }
 
-        return null;
+        return result;
     }
 
     private static string? GetSteamLibraryManifestPath()

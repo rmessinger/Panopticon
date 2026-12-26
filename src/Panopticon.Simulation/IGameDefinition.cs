@@ -1,7 +1,6 @@
 #nullable enable
 
 using System.Collections.Generic;
-using System.IO;
 using Panopticon.Content;
 using Panopticon.Data;
 using Panopticon.Gui;
@@ -39,7 +38,8 @@ public interface IGameDefinition
 
     Scene25D CreateScene25D(IScene3D scene3D, AssetStore assetStore);
 
-    bool Probe(string directory) => File.Exists(Path.Combine(directory, LauncherExecutable));
+    // Case-insensitive because installs ship the executable in different casing on case-sensitive file systems.
+    bool Probe(string directory) => InstallationFileProbe.GetMissingFiles(directory, [LauncherExecutable]).Count == 0;
 }
 
 public class SteamInstallationDefinition(uint steamAppId, string folderName)
