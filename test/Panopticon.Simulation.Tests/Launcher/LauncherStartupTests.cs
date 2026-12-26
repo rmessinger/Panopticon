@@ -600,6 +600,33 @@ public sealed class LauncherStartupTests : IDisposable
         }
     }
 
+    // The route is decided from the plan, not a MapCache entry: a Generals-style name and a package path both
+    // take the independent route, so Game.LoadMap's strict load (and its MapImportException) is what reports a miss.
+    [Fact]
+    public void Plan_EngineHostGeneralsStyleMapName_RoutesToIndependentSinglePlayerWithoutCacheLookup()
+    {
+        var map = MapRoot("engine-generals-name");
+
+        var plan = Plan(new Program.Options { MapSource = "pack=" + map, Map = "Maps/Flat/Flat.map" }, EmptyDirectory(), Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal("panopticon", plan.Resolution!.RulesHostProvider!.Source.Id);
+        Assert.Equal(MapStartRoute.SinglePlayer, plan.MapRoute);
+        Assert.Empty(plan.MapPlayers);
+    }
+
+    [Fact]
+    public void Plan_EngineHostPackagePath_RoutesToIndependentMapAddressedByItsDirectory()
+    {
+        var map = MapRoot("engine-package-path");
+
+        var plan = Plan(new Program.Options { MapSource = "pack=" + map, Map = map }, EmptyDirectory(), Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(map, plan.Resolution!.MapProvider!.Path);
+        Assert.Equal(MapStartRoute.SinglePlayer, plan.MapRoute);
+    }
+
     [Fact]
     public void Plan_EngineHostWithoutMap_StopsBeforeStartNamingMapOption()
     {
