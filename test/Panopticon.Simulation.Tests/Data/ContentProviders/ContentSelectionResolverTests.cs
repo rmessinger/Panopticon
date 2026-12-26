@@ -5,6 +5,7 @@ using System.Linq;
 using Panopticon.Content.Importing.Units;
 using Panopticon.Content.Importing.Units.Packages;
 using Panopticon.Data;
+using Panopticon.Mods.Bfme;
 using Panopticon.Mods.Generals;
 using Xunit;
 
@@ -15,6 +16,7 @@ public sealed class ContentSelectionResolverTests : IDisposable
     private const ContentProviderCapabilities AllCapabilities = ContentProviderCapabilities.Models | ContentProviderCapabilities.Maps | ContentProviderCapabilities.Rules;
 
     private static readonly ContentSource ZeroHour = new("generals_zh", caseSensitiveNames: false);
+    private static readonly ContentSource Bfme = new("bfme", caseSensitiveNames: false);
     private static readonly SelectionOptionNames LauncherNames = new("--gamepath", "--basegamepath", "--map-source", "--model-source", "--list-sources");
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "ContentSelectionResolverTests_" + Guid.NewGuid());
@@ -76,21 +78,149 @@ public sealed class ContentSelectionResolverTests : IDisposable
     }
 
     [Fact]
-    public void Resolve_MixedRosterWithNoMap_UsesEngineHostAsRulesHostAndKeepsModelOrder()
+    public void Resolve_SingleSelfHostingModelWithoutMapOrRulesHost_BecomesTheRulesHost()
+    {
+        var generals = GeneralsRoot("host-generals");
+        var resolver = CreateResolver(Catalog());
+
+        var result = resolver.Resolve(new ContentSelection(modelProviders: [ContentSource.Generals], explicitPaths: Paths(("generals", generals))));
+
+        Assert.True(result.Succeeded);
+        Assert.Empty(result.Failures);
+        Assert.Equal("generals", result.RulesHostProvider!.Source.Id);
+        Assert.Equal(generals, result.RulesHostInstallation!.Path);
+        Assert.Single(result.ModelProviders);
+    }
+
+    [Fact]
+    public void Resolve_BaseAndExpansionModels_ExpansionHostsInBothSelectionOrders()
+    {
+        var generals = GeneralsRoot("reduce-generals");
+        var zeroHour = ZeroHourRoot("reduce-zh");
+        var paths = Paths(("generals", generals), ("generals_zh", zeroHour));
+        var resolver = CreateResolver(Catalog());
+
+        var zeroHourFirst = resolver.Resolve(new ContentSelection(modelProviders: [ZeroHour, ContentSource.Generals], explicitPaths: paths));
+        var generalsFirst = resolver.Resolve(new ContentSelection(modelProviders: [ContentSource.Generals, ZeroHour], explicitPaths: paths));
+
+        foreach (var result in new[] { zeroHourFirst, generalsFirst })
+        {
+            Assert.True(result.Succeeded);
+            Assert.Empty(result.Failures);
+            Assert.Equal("generals_zh", result.RulesHostProvider!.Source.Id);
+            Assert.Equal(zeroHour, result.RulesHostInstallation!.Path);
+        }
+    }
+
+    [Fact]
+    public void Resolve_TwoUnrelatedTitlesWithoutRulesHost_FailsEachRequirementTheSameInBothOrders()
+    {
+        var generals = GeneralsRoot("unrelated-generals");
+        var bfme = BfmeRoot("unrelated-bfme");
+        var paths = Paths(("generals", generals), ("bfme", bfme));
+        var resolver = CreateResolver(CatalogWithBfme(), names: LauncherNames);
+
+        var generalsFirst = resolver.Resolve(new ContentSelection(modelProviders: [ContentSource.Generals, Bfme], explicitPaths: paths));
+        var bfmeFirst = resolver.Resolve(new ContentSelection(modelProviders: [Bfme, ContentSource.Generals], explicitPaths: paths));
+
+        foreach (var result in new[] { generalsFirst, bfmeFirst })
+        {
+            Assert.False(result.Succeeded);
+            Assert.Empty(result.ModelProviders);
+            Assert.Equal(2, result.Failures.Count);
+            Assert.All(result.Failures, failure => Assert.Equal(ContentResolutionFailureReason.RulesHostMismatch, failure.Reason));
+            Assert.Contains(result.Failures, failure => failure.Provider!.Source.Id == "generals");
+            Assert.Contains(result.Failures, failure => failure.Provider!.Source.Id == "bfme");
+            Assert.All(result.Failures, failure => Assert.Contains("--map-source", failure.CorrectiveAction));
+            Assert.All(result.Failures, failure => Assert.Contains("--model-source", failure.CorrectiveAction));
+        }
+
+        Assert.Equal(FailureText(generalsFirst), FailureText(bfmeFirst));
+    }
+
+    [Fact]
+    public void Resolve_ExplicitRulesHostNotHostingTheModel_FailsAndBaseHostSucceeds()
+    {
+        var generals = GeneralsRoot("conflict-generals");
+        var zeroHour = ZeroHourRoot("conflict-zh");
+        var bfme = BfmeRoot("conflict-bfme");
+        var paths = Paths(("generals", generals), ("generals_zh", zeroHour), ("bfme", bfme));
+        var resolver = CreateResolver(CatalogWithBfme());
+
+        var bfmeHost = resolver.Resolve(new ContentSelection(modelProviders: [ContentSource.Generals], rulesHost: Bfme, explicitPaths: paths));
+        var engineHost = resolver.Resolve(new ContentSelection(modelProviders: [ContentSource.Generals], rulesHost: ContentSource.Panopticon, explicitPaths: Paths(("generals", generals))));
+        var baseHost = resolver.Resolve(new ContentSelection(modelProviders: [ContentSource.Generals], rulesHost: ZeroHour, explicitPaths: paths));
+
+        var bfmeFailure = Assert.Single(bfmeHost.Failures);
+        Assert.Equal(ContentResolutionFailureReason.RulesHostMismatch, bfmeFailure.Reason);
+        Assert.Equal("generals", bfmeFailure.Provider!.Source.Id);
+        Assert.Contains("bfme", bfmeFailure.Message);
+        Assert.Contains("generals", bfmeFailure.Message);
+
+        var engineFailure = Assert.Single(engineHost.Failures);
+        Assert.Equal(ContentResolutionFailureReason.RulesHostMismatch, engineFailure.Reason);
+        Assert.Contains("panopticon", engineFailure.Message);
+
+        Assert.True(baseHost.Succeeded);
+        Assert.Equal("generals_zh", baseHost.RulesHostProvider!.Source.Id);
+    }
+
+    [Fact]
+    public void Resolve_MapProviderWithRules_StaysHostAndForeignTitleModelFails()
+    {
+        var generals = GeneralsRoot("map-host-generals");
+        var zeroHour = ZeroHourRoot("map-host-zh");
+        var bfme = BfmeRoot("map-host-bfme");
+        var resolver = CreateResolver(CatalogWithBfme(), names: LauncherNames);
+
+        var failure = Assert.Single(resolver.Resolve(new ContentSelection(
+            ContentSource.Generals,
+            [Bfme],
+            explicitPaths: Paths(("generals", generals), ("bfme", bfme)))).Failures);
+
+        Assert.Equal(ContentResolutionFailureReason.RulesHostMismatch, failure.Reason);
+        Assert.Equal("bfme", failure.Provider!.Source.Id);
+        Assert.Contains("bfme", failure.Message);
+        Assert.Contains("generals", failure.Message);
+        Assert.Contains("--map-source", failure.CorrectiveAction);
+        Assert.Contains("--model-source", failure.CorrectiveAction);
+
+        var mapHosted = resolver.Resolve(new ContentSelection(ZeroHour, [ContentSource.Generals], explicitPaths: Paths(("generals", generals), ("generals_zh", zeroHour))));
+        Assert.True(mapHosted.Succeeded);
+        Assert.Equal("generals_zh", mapHosted.RulesHostProvider!.Source.Id);
+    }
+
+    [Fact]
+    public void Resolve_PathOnlyModelsWithoutMap_EngineHostsRulesAndKeepsModelOrder()
+    {
+        var ee2 = Ee2Root("mixed-ee2");
+        var resolver = CreateResolver(Catalog());
+
+        var result = resolver.Resolve(new ContentSelection(
+            modelProviders: [ContentSource.Ee2],
+            explicitPaths: Paths(("ee2", ee2))));
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(ContentSource.Panopticon.Id, result.RulesHostProvider!.Source.Id);
+        Assert.Null(result.RulesHostInstallation!.Path);
+        Assert.Null(result.MapProvider);
+        Assert.Equal(new[] { ee2 }, result.ModelProviders.Select(provider => provider.Path));
+    }
+
+    [Fact]
+    public void Resolve_PathOnlyModelsWithATitleModel_TitleHostsRules()
     {
         var generals = GeneralsRoot("mixed-generals");
         var ee2 = Ee2Root("mixed-ee2");
         var resolver = CreateResolver(Catalog());
 
         var result = resolver.Resolve(new ContentSelection(
-            modelProviders: [ContentSource.Generals, ContentSource.Ee2],
+            modelProviders: [ContentSource.Ee2, ContentSource.Generals],
             explicitPaths: Paths(("generals", generals), ("ee2", ee2))));
 
         Assert.True(result.Succeeded);
-        Assert.Equal(ContentSource.Panopticon.Id, result.RulesHostProvider!.Source.Id);
-        Assert.Null(result.RulesHostInstallation!.Path);
-        Assert.Null(result.MapProvider);
-        Assert.Equal(new[] { generals, ee2 }, result.ModelProviders.Select(provider => provider.Path));
+        Assert.Equal("generals", result.RulesHostProvider!.Source.Id);
+        Assert.Equal(new[] { ee2, generals }, result.ModelProviders.Select(provider => provider.Path));
     }
 
     [Fact]
@@ -366,6 +496,20 @@ public sealed class ContentSelectionResolverTests : IDisposable
         ];
     }
 
+    private static IReadOnlyList<ContentProviderDescriptor> CatalogWithBfme()
+    {
+        return Catalog().Append(ContentProviderDescriptor.ForDefinition(
+            Bfme,
+            BfmeDefinition.Instance,
+            AllCapabilities,
+            [BfmeDefinition.Instance.LauncherExecutable])).ToArray();
+    }
+
+    private static string FailureText(ContentResolution resolution)
+    {
+        return string.Join("\n", resolution.Failures.Select(failure => failure.ToString()));
+    }
+
     private static ContentSelectionResolver CreateResolver(
         IReadOnlyList<ContentProviderDescriptor> catalog,
         Func<string, string?>? environment = null,
@@ -399,6 +543,11 @@ public sealed class ContentSelectionResolverTests : IDisposable
     private string Ee2Root(string name)
     {
         return CreateRoot(name, "zips/graphics.zip");
+    }
+
+    private string BfmeRoot(string name)
+    {
+        return CreateRoot(name, "lotrbfme.exe");
     }
 
     private string EmptyRoot(string name)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Launcher;
 using Panopticon.Mods.BuiltIn;
@@ -12,6 +13,8 @@ namespace Panopticon.Tests.Launcher;
 
 public sealed class LauncherStartupTests : IDisposable
 {
+    private const ContentProviderCapabilities TitleCapabilities = ContentProviderCapabilities.Models | ContentProviderCapabilities.Maps | ContentProviderCapabilities.Rules;
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "LauncherStartupTests_" + Guid.NewGuid());
 
     public LauncherStartupTests()
@@ -257,7 +260,7 @@ public sealed class LauncherStartupTests : IDisposable
     }
 
     [Fact]
-    public void Plan_MapGeneralsModelEe2_ResolvesButStopsOnUnsupportedModelProvider()
+    public void Plan_MapGeneralsModelEe2_StartsWithEe2ModelsOnTheGeneralsHost()
     {
         var generals = GeneralsRoot("mixed-generals");
         var ee2 = Ee2Root("mixed-ee2");
@@ -268,10 +271,38 @@ public sealed class LauncherStartupTests : IDisposable
             Discovery(values: [("CNC_GENERALS_PATH", generals), ("EMPIRE_EARTH_II_PATH", ee2)]));
 
         Assert.True(plan.Resolution!.Succeeded);
+        Assert.True(plan.CanStart);
+        Assert.Equal("generals", plan.Resolution.RulesHostProvider!.Source.Id);
+        Assert.Equal("ee2", Assert.Single(plan.Resolution.ModelProviders).Provider.Source.Id);
+        Assert.DoesNotContain("#1297", Text(plan));
+    }
+
+    [Fact]
+    public void Plan_ModelWithoutLoaderOnTitleHost_RefusesNamingProviderHostAndLoaderIds()
+    {
+        var generals = GeneralsRoot("loader-generals");
+        var custom = CreateRoot("loader-custom", "mods/models.zip");
+        var catalog = new List<ContentProviderDescriptor>
+        {
+            ContentProviderCatalog.PanopticonEngine,
+            ContentProviderDescriptor.ForDefinition(ContentSource.Generals, GeneralsDefinition.Instance, TitleCapabilities, GeneralsDefinition.RequiredInstallFiles),
+            ContentProviderDescriptor.ForPathSource(new ContentSource("custom", caseSensitiveNames: false), "Custom models", ContentProviderCapabilities.Models, "CUSTOM_MODELS_PATH", ["mods/models.zip"]),
+        };
+
+        var plan = Plan(
+            new Program.Options { MapSource = "generals", ModelSources = ["custom"] },
+            EmptyDirectory(),
+            Discovery(catalog: catalog, values: [("CNC_GENERALS_PATH", generals), ("CUSTOM_MODELS_PATH", custom)]));
+
+        Assert.True(plan.Resolution!.Succeeded);
         Assert.False(plan.CanStart);
+        Assert.Equal(2, plan.ExitCode);
         var text = Text(plan);
-        Assert.Contains("not supported yet", text);
-        Assert.Contains("#1297", text);
+        Assert.Contains("Custom models ('custom')", text);
+        Assert.Contains("Command & Conquer (tm): Generals ('generals')", text);
+        Assert.Contains("ee2", text);
+        Assert.Contains("plus the rules host's own content", text);
+        Assert.DoesNotContain("#1297", text);
     }
 
     [Fact]

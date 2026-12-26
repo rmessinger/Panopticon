@@ -58,6 +58,18 @@ public class ContentProviderCatalogTests
     }
 
     [Fact]
+    public void ModelsRequireOwnRulesHost_TitlesAdvertiseIt_AndPathAndEngineSourcesDoNot()
+    {
+        foreach (var id in new[] { "generals", "generals_zh", "bfme", "bfme2", "bfme2_rotwk" })
+        {
+            Assert.True(Get(id).ModelsRequireOwnRulesHost, id);
+        }
+
+        Assert.False(Get("ee2").ModelsRequireOwnRulesHost);
+        Assert.False(Get("panopticon").ModelsRequireOwnRulesHost);
+    }
+
+    [Fact]
     public void EveryRegisteredTitle_HasExactlyOneProvider()
     {
         foreach (var definition in GameDefinition.All)
