@@ -1,6 +1,7 @@
 using System;
 using Panopticon.Data.Map;
 using Panopticon.Logic.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Scripting;
 using Panopticon.Terrain;
 
@@ -31,7 +32,7 @@ public sealed class NewMapParameters
     /// block names in the installed game ("FactionAmerica"); each must resolve there for the
     /// faction to start.
     /// </summary>
-    public IReadOnlyList<string> FactionTemplateNames { get; init; } = ["FactionAmerica", "FactionGLA"];
+    public IReadOnlyList<string> FactionTemplateNames { get; init; } = GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames;
 }
 
 /// <summary>Convenience size and elevation choice for the new-map wizard; custom sizes are also accepted.</summary>
@@ -172,6 +173,7 @@ public static class NewMapFactory
             (uint)p.PlayableHeight,
             (uint)p.BorderWidth,
             p.InitialHeight,
+            GeneralsMapDefaults.DefaultTextureName,
             p.Use16BitElevation);
 
         // WI-A5-35: skirmish-playable sides and one start waypoint per player slot, so a new

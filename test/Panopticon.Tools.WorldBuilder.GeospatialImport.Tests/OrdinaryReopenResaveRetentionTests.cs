@@ -7,6 +7,7 @@ using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial.Grid;
+using Panopticon.Mods.Generals;
 using Panopticon.Terrain;
 using Panopticon.Tools.WorldBuilder.Avalonia.ViewModels;
 using Panopticon.Tools.WorldBuilder.Core;
@@ -320,7 +321,7 @@ public sealed class OrdinaryReopenResaveRetentionTests : IDisposable
     {
         Directory.CreateDirectory(_scratchRoot);
         var legacyPath = Path.Combine(_scratchRoot, "legacy-source.map");
-        var legacy = EditorMap.Open(MapFile.CreateEmpty(30, 30, 0, 10), legacyPath);
+        var legacy = EditorMap.Open(MapFile.CreateEmpty(30, 30, 0, 10, GeneralsMapDefaults.DefaultTextureName), legacyPath);
         var savedMapPath = Path.Combine(_scratchRoot, "legacy-saved.map");
         legacy.SaveAs(savedMapPath);
 

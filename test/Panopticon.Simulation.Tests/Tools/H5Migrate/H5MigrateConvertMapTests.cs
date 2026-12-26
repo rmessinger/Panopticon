@@ -9,6 +9,7 @@ using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Tools.H5Migrate;
 using Xunit;
 
@@ -229,7 +230,7 @@ public sealed class H5MigrateConvertMapTests
             }
         }
 
-        var mapFile = MapFile.CreateFromHeights(heights, border);
+        var mapFile = MapFile.CreateFromHeights(heights, border, GeneralsMapDefaults.DefaultTextureName, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
 
         var mapPath = Path.Combine(tempRoot, "Synthetic.map");
 

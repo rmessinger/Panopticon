@@ -5,6 +5,7 @@ using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Terrain;
 using Panopticon.Tools.WorldBuilder.Core;
 using Panopticon.Utilities;
@@ -27,7 +28,7 @@ public sealed class GeneratedPackageWaterRetentionTests
 
         try
         {
-            var mapFile = MapFile.CreateFromHeights(new ushort[2, 2], 0);
+            var mapFile = MapFile.CreateFromHeights(new ushort[2, 2], 0, GeneralsMapDefaults.DefaultTextureName, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
             var outer = new[]
             {
                 new Vector2(10, 10), new Vector2(90, 10), new Vector2(90, 30),

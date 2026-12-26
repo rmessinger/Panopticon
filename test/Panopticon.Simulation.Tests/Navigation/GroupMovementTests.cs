@@ -16,6 +16,7 @@ using Panopticon.Data.Map;
 using Panopticon.IO;
 using Panopticon.Logic.Object;
 using Panopticon.Logic.Orders;
+using Panopticon.Mods.Generals;
 using Panopticon.Navigation;
 using Panopticon.Terrain;
 using Xunit;
@@ -522,7 +523,7 @@ public class GroupMovementTests : MockedGameTest
     private static (NavigationClass Navigation, HeightMap HeightMap, Vector3 Start, Vector3 End) CreateOpenNavigation()
     {
         // Sharing and exact formation offsets require unobstructed connecting segments.
-        var tiles = BlendTileData.Create(16, 16);
+        var tiles = BlendTileData.Create(16, 16, GeneralsMapDefaults.DefaultTextureName);
         var heightMap = new HeightMap(HeightMapData.Create(0, new ushort[16, 16]));
         return (new NavigationClass(tiles, heightMap), heightMap,
             heightMap.GetPosition(1, 1), heightMap.GetPosition(14, 14));

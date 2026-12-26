@@ -8,6 +8,7 @@ using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
+using Panopticon.Mods.Generals;
 using Panopticon.Rendering;
 using Panopticon.Terrain;
 using Panopticon.Tests.Data;
@@ -72,7 +73,7 @@ public sealed class TerrainStreamingTextureTests
         try
         {
             var heights = new ushort[width, height];
-            var map = MapFile.CreateFromHeights(heights, borderWidth: 0, textureName: "GrassType1");
+            var map = MapFile.CreateFromHeights(heights, borderWidth: 0, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
             var write = LegacyMapPackageImporter.Write(MapPackageConverter.ToInterchange(map), packagePath);
             Assert.True(write.Success, string.Join("; ", write.Diagnostics));
 

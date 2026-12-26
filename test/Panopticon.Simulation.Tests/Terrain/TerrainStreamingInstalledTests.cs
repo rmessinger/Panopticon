@@ -10,6 +10,7 @@ using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
+using Panopticon.Mods.Generals;
 using Panopticon.Rendering;
 using Panopticon.Terrain;
 using Panopticon.Terrain.Cdlod;
@@ -307,7 +308,7 @@ public sealed class TerrainStreamingInstalledTests
             }
         }
 
-        var mapFile = MapFile.CreateFromHeights(heights, borderWidth: BorderWidth, textureName: BlendTileData.DefaultTextureName);
+        var mapFile = MapFile.CreateFromHeights(heights, borderWidth: BorderWidth, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
         var interchange = MapPackageConverter.ToInterchange(mapFile);
         var writeResult = LegacyMapPackageImporter.Write(interchange, packagePath);
         Assert.True(writeResult.Success, string.Join("; ", writeResult.Diagnostics));

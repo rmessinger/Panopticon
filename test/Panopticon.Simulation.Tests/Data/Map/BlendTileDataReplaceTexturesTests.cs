@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Xunit;
 
 namespace Panopticon.Tests.Data.Map;
@@ -15,7 +16,7 @@ public sealed class BlendTileDataReplaceTexturesTests
     [Fact]
     public void ReplaceTextures_RebuildsTableInPlace_KeepsTilesAndPassability()
     {
-        var blend = BlendTileData.CreateUniform(9, 9);
+        var blend = BlendTileData.CreateUniform(9, 9, GeneralsMapDefaults.DefaultTextureName);
         blend.Tiles[4, 4] = 5;
         blend.Impassability[2, 2] = true;
 
@@ -45,7 +46,7 @@ public sealed class BlendTileDataReplaceTexturesTests
     [Fact]
     public void ReplaceTextures_RoundTripsThroughMapFile()
     {
-        var map = MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3);
+        var map = MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
         map.BlendTileData.ReplaceTextures(["DirtMediumType1", "GrassType1"]);
         map.BlendTileData.Tiles[0, 0] = 64;
 
@@ -60,7 +61,7 @@ public sealed class BlendTileDataReplaceTexturesTests
     [Fact]
     public void ReplaceTextures_RejectsInvalidArguments()
     {
-        var blend = BlendTileData.CreateUniform(9, 9);
+        var blend = BlendTileData.CreateUniform(9, 9, GeneralsMapDefaults.DefaultTextureName);
 
         Assert.Throws<ArgumentNullException>(() => blend.ReplaceTextures(null!));
         Assert.Throws<ArgumentException>(() => blend.ReplaceTextures([]));
@@ -71,13 +72,13 @@ public sealed class BlendTileDataReplaceTexturesTests
     [Fact]
     public void OldFactories_KeepSingleTextureDefaults()
     {
-        var uniform = BlendTileData.CreateUniform(9, 9);
+        var uniform = BlendTileData.CreateUniform(9, 9, GeneralsMapDefaults.DefaultTextureName);
         Assert.Single(uniform.Textures);
-        Assert.Equal(BlendTileData.DefaultTextureName, uniform.Textures[0].Name);
+        Assert.Equal(GeneralsMapDefaults.DefaultTextureName, uniform.Textures[0].Name);
 
-        var fromHeights = MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3);
+        var fromHeights = MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
         Assert.Single(fromHeights.BlendTileData.Textures);
-        Assert.Equal(BlendTileData.DefaultTextureName, fromHeights.BlendTileData.Textures[0].Name);
+        Assert.Equal(GeneralsMapDefaults.DefaultTextureName, fromHeights.BlendTileData.Textures[0].Name);
     }
 
     private static MapFile WriteAndReload(MapFile map)

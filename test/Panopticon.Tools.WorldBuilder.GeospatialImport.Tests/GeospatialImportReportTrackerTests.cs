@@ -1,4 +1,5 @@
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Tools.WorldBuilder.Core;
 using Panopticon.Tools.WorldBuilder.GeospatialImport;
 
@@ -188,7 +189,7 @@ public sealed class GeospatialImportReportTrackerTests : IDisposable
     public void LegacyDocument_IsNotAPackage()
     {
         var tracker = new GeospatialImportReportTracker();
-        tracker.SetDocument(EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10)));
+        tracker.SetDocument(EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10, GeneralsMapDefaults.DefaultTextureName)));
 
         var handle = tracker.PlanPackageReload();
         Assert.NotNull(handle);

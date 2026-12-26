@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Data.Map;
 using Panopticon.Logic.Object;
+using Panopticon.Mods.Generals;
 using Panopticon.Tests.Data;
 using Xunit;
 
@@ -21,7 +22,7 @@ public sealed class MapPlacedTransportScaleTests
 
         try
         {
-            var map = MapFile.CreateFromHeights(new ushort[131, 131], borderWidth: 3);
+            var map = MapFile.CreateFromHeights(new ushort[131, 131], borderWidth: 3, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
             map.ObjectsList.AddObject(new MapObject(new Vector3(80f, 80f, 0f), 0f, 0, "AmericaVehicleHumvee"));
             using (var stream = File.Create(mapPath))
             {

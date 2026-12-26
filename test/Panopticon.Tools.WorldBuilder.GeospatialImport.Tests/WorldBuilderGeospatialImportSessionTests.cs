@@ -402,7 +402,7 @@ public sealed class WorldBuilderGeospatialImportSessionTests : IDisposable
     private WorldBuilderGeospatialImportSession NewSuccessfulSession() =>
         new((_, _, _) => Succeeded(NewSyntheticDocument()));
 
-    private static EditorMap NewSyntheticDocument() => EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10));
+    private static EditorMap NewSyntheticDocument() => EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10, GeneralsMapDefaults.DefaultTextureName));
 
     private static WorldBuilderGeospatialImportResult Succeeded(EditorMap document) =>
         WorldBuilderGeospatialImportResult.Succeeded(document, [], [], null, [], []);

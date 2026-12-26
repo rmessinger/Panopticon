@@ -18,6 +18,7 @@ using Panopticon.Data.Ini;
 using Panopticon.Data.Map;
 using Panopticon.IO;
 using Panopticon.Logic.Object;
+using Panopticon.Mods.Generals;
 using Panopticon.Tests.Content.Importing.Units;
 using Panopticon.Tools.H5Migrate;
 using Xunit;
@@ -65,7 +66,7 @@ internal static class H7FaultInjectionFixtures
             }
         }
 
-        var mapFile = MapFile.CreateFromHeights(heights, border);
+        var mapFile = MapFile.CreateFromHeights(heights, border, GeneralsMapDefaults.DefaultTextureName, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
 
         var primary = new MapObject(new Vector3(120, 140, 25), 0.75f, RoadType.None, PrimaryObjectType);
         primary.Properties.AddReal("AuthoredElevationOffset", 12.5f);

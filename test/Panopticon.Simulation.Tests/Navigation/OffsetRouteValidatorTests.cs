@@ -11,6 +11,7 @@ using System.Numerics;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Logic.Object;
+using Panopticon.Mods.Generals;
 using Panopticon.Navigation;
 using Panopticon.Terrain;
 using Xunit;
@@ -32,7 +33,7 @@ public class OffsetRouteValidatorTests : MockedGameTest
     // rows 0..3 and 13..15 stay open, so around-the-wall routes exist.
     private static NavigationClass CreateNavigation()
     {
-        var tileData = BlendTileData.Create(Size, Size);
+        var tileData = BlendTileData.Create(Size, Size, GeneralsMapDefaults.DefaultTextureName);
         for (var y = 4; y <= 12; y++)
         {
             tileData.Impassability[5, y] = true;

@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Panopticon.Geospatial\Panopticon.Geospatial.csproj" />
+    <ProjectReference Include="..\Panopticon.Mods.Generals\Panopticon.Mods.Generals.csproj" />
     <ProjectReference Include="..\Panopticon.Simulation\Panopticon.Simulation.csproj" />
   </ItemGroup>
 

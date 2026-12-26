@@ -1,5 +1,6 @@
 using System.IO;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Xunit;
 
 namespace Panopticon.Tests.Data.Map;
@@ -13,7 +14,7 @@ public sealed class NewMapRoundTripTests
     [Fact]
     public void BlankNewMap_SavesAndReloadsWithAllRequiredChunks()
     {
-        var map = MapFile.CreateEmpty(playableWidth: 32, playableHeight: 32, borderWidth: 2, initialHeight: 10);
+        var map = MapFile.CreateEmpty(playableWidth: 32, playableHeight: 32, borderWidth: 2, initialHeight: 10, textureName: GeneralsMapDefaults.DefaultTextureName);
 
         // WriteTo closes the stream it writes to, so the bytes are buffered for re-reading.
         byte[] written;
@@ -49,7 +50,7 @@ public sealed class NewMapRoundTripTests
     [Fact]
     public void NewMapWithOnePlacedObject_SavesAndReloadsTheObject()
     {
-        var map = MapFile.CreateEmpty(playableWidth: 16, playableHeight: 16, borderWidth: 1, initialHeight: 5);
+        var map = MapFile.CreateEmpty(playableWidth: 16, playableHeight: 16, borderWidth: 1, initialHeight: 5, textureName: GeneralsMapDefaults.DefaultTextureName);
         map.ObjectsList.AddObject(new MapObject(new System.Numerics.Vector3(8, 0, 8), 0f, RoadType.None, "AmericaVehicleDozer"));
 
         byte[] written;

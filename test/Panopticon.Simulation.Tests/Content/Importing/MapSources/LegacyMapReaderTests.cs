@@ -10,6 +10,7 @@ using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.IO;
+using Panopticon.Mods.Generals;
 using Panopticon.Tests.Data;
 using Xunit;
 using Xunit.Abstractions;
@@ -464,7 +465,7 @@ public sealed class LegacyMapReaderTests
         }
     }
 
-    private static MapFile CreateEmptyMap() => MapFile.CreateEmpty(PlayableWidth, PlayableHeight, BorderWidth, InitialHeight);
+    private static MapFile CreateEmptyMap() => MapFile.CreateEmpty(PlayableWidth, PlayableHeight, BorderWidth, InitialHeight, GeneralsMapDefaults.DefaultTextureName);
 
     private static MapFile RoundTrip(MapFile mapFile)
     {

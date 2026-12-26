@@ -1,4 +1,5 @@
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Tools.WorldBuilder.Core;
 
 namespace Panopticon.Tests.Tools.WorldBuilder.Core;
@@ -59,7 +60,7 @@ public sealed class RegionDeltaContractTests
     [Fact]
     public void BlendSingleCellEditCyclesOneCellExactly()
     {
-        var blendTileData = BlendTileData.Create(4, 4);
+        var blendTileData = BlendTileData.Create(4, 4, GeneralsMapDefaults.DefaultTextureName);
         var stack = new UndoRedoStack<IMapEdit>();
         stack.Push(BlendTileEdit.CreateSingle(blendTileData, 2, 1, 77));
 

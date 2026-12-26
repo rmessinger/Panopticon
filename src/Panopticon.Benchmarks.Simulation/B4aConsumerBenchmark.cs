@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Terrain;
 using Panopticon.Tools.WorldBuilder.Core;
 
@@ -132,7 +133,11 @@ public static class B4aConsumerBenchmark
     private static (EditorMap Map, int BrushCenterDelta, MeshMoldStroke MoldStroke) Author(B4aConsumerPlan plan)
     {
         var worldWidth = WorldWidth(plan);
-        var mapFile = MapFile.CreateFromHeights(BuildHeights(plan), B4aConsumerPlan.BorderWidth);
+        var mapFile = MapFile.CreateFromHeights(
+            BuildHeights(plan),
+            B4aConsumerPlan.BorderWidth,
+            GeneralsMapDefaults.DefaultTextureName,
+            GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
         var map = EditorMap.CreateNew(mapFile);
 
         var placer = new PlaceObjectTool { SelectedObjectType = ObjectTypeName };

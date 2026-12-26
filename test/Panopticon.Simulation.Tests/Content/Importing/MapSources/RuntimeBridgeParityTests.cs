@@ -12,6 +12,7 @@ using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data;
 using Panopticon.Data.Map;
 using Panopticon.IO;
+using Panopticon.Mods.Generals;
 using Panopticon.Navigation;
 using Panopticon.Network;
 using Panopticon.Terrain;
@@ -895,7 +896,7 @@ public sealed class RuntimeBridgeParityTests
         return model with { Layout = model.Layout with { Chunks = [chunk with { Heights = new HeightLayer(samples) }] } };
     }
 
-    private static MapFile CreateEmptyMap() => MapFile.CreateEmpty(150, 150, 30, 100);
+    private static MapFile CreateEmptyMap() => MapFile.CreateEmpty(150, 150, 30, 100, GeneralsMapDefaults.DefaultTextureName);
 
     private static FileSystemEntry CreateStubEntry() => new(new DiskFileSystem("."), "synthetic.map", 0, () => Stream.Null);
 

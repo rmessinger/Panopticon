@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Scripting;
 using Xunit;
 
@@ -35,7 +36,7 @@ public sealed class MapFileCreateFromHeightsTests
         heights[0, 0] = 0;
         heights[size - 1, size - 1] = ushort.MaxValue;
 
-        var map = MapFile.CreateFromHeights(heights, border);
+        var map = MapFile.CreateFromHeights(heights, border, GeneralsMapDefaults.DefaultTextureName, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
         Assert.True(map.HeightMapData.ElevationsAre16Bit);
 
         var reloaded = WriteAndReload(map);
@@ -64,7 +65,7 @@ public sealed class MapFileCreateFromHeightsTests
     [Fact]
     public void ComposedMap_CarriesCompletePlayableDefaults()
     {
-        var reloaded = WriteAndReload(MapFile.CreateFromHeights(new ushort[131, 79], borderWidth: 3));
+        var reloaded = WriteAndReload(MapFile.CreateFromHeights(new ushort[131, 79], borderWidth: 3, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames));
 
         Assert.NotNull(reloaded.HeightMapData);
         Assert.NotNull(reloaded.BlendTileData);
@@ -77,7 +78,7 @@ public sealed class MapFileCreateFromHeightsTests
         Assert.Equal((ushort)8, reloaded.BlendTileData.Version);
         Assert.Equal(reloaded.HeightMapData.Width * reloaded.HeightMapData.Height, reloaded.BlendTileData.NumTiles);
         Assert.Single(reloaded.BlendTileData.Textures);
-        Assert.Equal(BlendTileData.DefaultTextureName, reloaded.BlendTileData.Textures[0].Name);
+        Assert.Equal(GeneralsMapDefaults.DefaultTextureName, reloaded.BlendTileData.Textures[0].Name);
         foreach (var impassable in reloaded.BlendTileData.Impassability)
         {
             Assert.False(impassable);
@@ -108,7 +109,7 @@ public sealed class MapFileCreateFromHeightsTests
             }
         }
 
-        var reloaded = WriteAndReload(MapFile.CreateFromHeights(heights, border));
+        var reloaded = WriteAndReload(MapFile.CreateFromHeights(heights, border, GeneralsMapDefaults.DefaultTextureName, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames));
 
         var objects = reloaded.ObjectsList.Objects;
         Assert.Equal(2, objects.Length);
@@ -134,7 +135,7 @@ public sealed class MapFileCreateFromHeightsTests
     [Fact]
     public void CreateEmpty_Keeps8BitSemantics()
     {
-        var map = MapFile.CreateEmpty(playableWidth: 16, playableHeight: 16, borderWidth: 2, initialHeight: 200);
+        var map = MapFile.CreateEmpty(playableWidth: 16, playableHeight: 16, borderWidth: 2, initialHeight: 200, textureName: GeneralsMapDefaults.DefaultTextureName);
         Assert.False(map.HeightMapData.ElevationsAre16Bit);
         var verticalScale = 0.625f * (float)UnitConversionPolicy.GeneralsFeetToMeters;
         Assert.Equal(verticalScale, map.HeightMapData.VerticalScale);
@@ -152,37 +153,92 @@ public sealed class MapFileCreateFromHeightsTests
     [Fact]
     public void CustomTerrainTexture_RoundTrips()
     {
-        var reloaded = WriteAndReload(MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3, textureName: "DirtMediumType1"));
+        var reloaded = WriteAndReload(MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3, textureName: "DirtMediumType1", factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames));
 
         Assert.Single(reloaded.BlendTileData.Textures);
         Assert.Equal("DirtMediumType1", reloaded.BlendTileData.Textures[0].Name);
     }
 
     [Fact]
+    public void CustomTextureAndFactions_AreUsedVerbatim()
+    {
+        var reloaded = WriteAndReload(MapFile.CreateFromHeights(
+            new ushort[131, 79],
+            borderWidth: 3,
+            textureName: "CustomTerrainBlock",
+            factionTemplateNames: ["FactionCustomAlpha", "FactionCustomBeta"]));
+
+        Assert.Single(reloaded.BlendTileData.Textures);
+        Assert.Equal("CustomTerrainBlock", reloaded.BlendTileData.Textures[0].Name);
+
+        // Neutral, civilian, then the supplied factions in order; no America/GLA substitution.
+        var players = reloaded.SidesList.Players;
+        Assert.Equal(4, players.Count);
+        Assert.Equal("FactionCivilian", players[1].Faction);
+        Assert.Equal("FactionCustomAlpha", players[2].Faction);
+        Assert.Equal("FactionCustomBeta", players[3].Faction);
+        Assert.Equal(2, reloaded.ObjectsList.Objects.Length);
+    }
+
+    [Fact]
+    public void SingleFaction_StartsAtPlayableCentre()
+    {
+        // 131 x 79 grid, border 3: 124 x 72 playable samples, centre sample (62, 36).
+        var reloaded = WriteAndReload(MapFile.CreateFromHeights(
+            new ushort[131, 79],
+            borderWidth: 3,
+            textureName: GeneralsMapDefaults.DefaultTextureName,
+            factionTemplateNames: ["FactionChina"]));
+
+        var players = reloaded.SidesList.Players;
+        Assert.Equal(3, players.Count);
+        Assert.Equal("FactionChina", players[2].Faction);
+
+        var objects = reloaded.ObjectsList.Objects;
+        Assert.Single(objects);
+        Assert.Equal("Player_1_Start", (string)objects[0].Properties["waypointName"].Value);
+
+        var meters = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+        Assert.Equal(620f * meters, objects[0].Position.X, 4);
+        Assert.Equal(360f * meters, objects[0].Position.Y, 4);
+        Assert.Equal(0f, objects[0].Position.Z, 4);
+    }
+
+    [Fact]
+    public void NullFactionList_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => MapFile.CreateFromHeights(
+            new ushort[9, 9],
+            borderWidth: 3,
+            textureName: GeneralsMapDefaults.DefaultTextureName,
+            factionTemplateNames: null!));
+    }
+
+    [Fact]
     public void InvalidSizeBorderOrTextureName_Throws()
     {
         // 1x1 with no border leaves no playable area.
-        Assert.Throws<ArgumentException>(() => MapFile.CreateFromHeights(new ushort[1, 1], borderWidth: 0));
+        Assert.Throws<ArgumentException>(() => MapFile.CreateFromHeights(new ushort[1, 1], borderWidth: 0, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames));
 
         // Border consumes the whole grid: 9 - 2*4 - 1 = 0 playable samples.
-        Assert.Throws<ArgumentException>(() => MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 4));
+        Assert.Throws<ArgumentException>(() => MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 4, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames));
 
-        Assert.Throws<ArgumentNullException>(() => MapFile.CreateFromHeights(null!, borderWidth: 3));
-        Assert.Throws<ArgumentException>(() => MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3, textureName: ""));
+        Assert.Throws<ArgumentNullException>(() => MapFile.CreateFromHeights(null!, borderWidth: 3, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames));
+        Assert.Throws<ArgumentException>(() => MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3, textureName: "", factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames));
     }
 
     [Fact]
     public void HugeBorder_ThrowsInsteadOfOverflowing()
     {
         // borderWidth * 2 + 2 wraps around uint at and above 2^31; the guard must widen.
-        Assert.Throws<ArgumentException>(() => MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: uint.MaxValue));
-        Assert.Throws<ArgumentException>(() => MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 2147483648u));
+        Assert.Throws<ArgumentException>(() => MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: uint.MaxValue, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames));
+        Assert.Throws<ArgumentException>(() => MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 2147483648u, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames));
     }
 
     [Fact]
     public void GeneratedMapLighting_SunsAreNonZeroFiniteNormalized_InAllTimesOfDay()
     {
-        var map = MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3);
+        var map = MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
 
         // Chunk shape stays the minimal version 6 / Morning of the old default.
         Assert.Equal((ushort)6, map.GlobalLighting.Version);
@@ -206,7 +262,7 @@ public sealed class MapFileCreateFromHeightsTests
     [Fact]
     public void GeneratedMapLighting_RoundTripsThroughFile()
     {
-        var map = MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3);
+        var map = MapFile.CreateFromHeights(new ushort[9, 9], borderWidth: 3, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
         var reloaded = WriteAndReload(map);
 
         Assert.Equal((ushort)6, reloaded.GlobalLighting.Version);
@@ -230,7 +286,7 @@ public sealed class MapFileCreateFromHeightsTests
     [Fact]
     public void CreateEmpty_KeepsOldDefaultZeroLighting()
     {
-        var map = MapFile.CreateEmpty(playableWidth: 16, playableHeight: 16, borderWidth: 2, initialHeight: 200);
+        var map = MapFile.CreateEmpty(playableWidth: 16, playableHeight: 16, borderWidth: 2, initialHeight: 200, textureName: GeneralsMapDefaults.DefaultTextureName);
         Assert.All(map.GlobalLighting.LightingConfigurations.Values, ZeroConfiguration);
 
         var reloaded = WriteAndReload(map);
