@@ -349,7 +349,7 @@ public sealed class GeospatialImportWindow : WbDialog
         IReadOnlyList<GeneratedMapSkirmishSlot>? slots = null;
         if (!string.IsNullOrWhiteSpace(_skirmishEntry.Text))
         {
-            if (!GeneratedMapSkirmishConfiguration.TryParse(_skirmishEntry.Text, out var parsed, out var skirmishError))
+            if (!GeneralsGeneratedMapSkirmishConfiguration.TryParse(_skirmishEntry.Text, out var parsed, out var skirmishError))
             {
                 error = skirmishError;
                 return false;

@@ -561,7 +561,7 @@ public class GeoImportPackageCliTests
         Assert.Equal(2, objects.Count);
         Assert.Equal((uint)RoadType.BridgeStart, objects[0].RoadType);
         Assert.Equal((uint)RoadType.BridgeEnd, objects[1].RoadType);
-        Assert.All(objects, placed => Assert.Equal(BridgeRule.DefaultBridgeTemplate, placed.Type.Name));
+        Assert.All(objects, placed => Assert.Equal(BridgeRule.DefaultGeneralsBridgeTemplate, placed.Type.Name));
         Assert.Equal((20d, 40d, 60d, 40d), (objects[0].X.Value, objects[0].Y.Value, objects[1].X.Value, objects[1].Y.Value));
     }
 
@@ -683,7 +683,7 @@ public class GeoImportPackageCliTests
         Assert.Equal(0, GeoImportCli.Run(["package", "--payload", payload, "--out", on, "--name", "roads", "--road-source", "roads"], new StringWriter(), new StringWriter(), CancellationToken.None, KnownCatalog));
 
         Assert.Empty(new PackageReader(off).Read().Objects?.Objects ?? []);
-        Assert.All(new PackageReader(on).Read().Objects!.Objects, placed => Assert.Equal(RoadRule.DefaultRoadTemplate, placed.Type.Name));
+        Assert.All(new PackageReader(on).Read().Objects!.Objects, placed => Assert.Equal(RoadRule.DefaultGeneralsRoadTemplate, placed.Type.Name));
         var offMembers = PackageMembers(off);
         var onMembers = PackageMembers(on);
         Assert.Equal(offMembers.Keys.Where(name => name.StartsWith("layers/", StringComparison.Ordinal)), onMembers.Keys.Where(name => name.StartsWith("layers/", StringComparison.Ordinal)));

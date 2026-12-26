@@ -4,20 +4,19 @@ using Panopticon.Content;
 using Panopticon.Data;
 using Panopticon.Geospatial;
 using Panopticon.Geospatial.Preview;
+using Panopticon.Mods.Generals;
 
 namespace Panopticon.Tools.WorldBuilder.GeospatialImport;
 
 /// <summary>
-/// Texture-map loading of the WorldBuilder geospatial import command. The default map
-/// mirrors the GeoImport CLI's default texture map so the editor command can run without a
-/// texture file, and a file map is bound to 1 MiB so a bad input cannot be streamed whole.
-/// The terrain texture catalog always comes from the installed game.
+/// Texture-map loading of the WorldBuilder geospatial import command. The default map is the
+/// Generals default (<see cref="GeneralsMapDefaults.DefaultGeospatialTextureMapJson"/>), shared with
+/// the GeoImport CLI, so the editor command can run without a texture file. A file map is bound to
+/// 1 MiB so a bad input cannot be streamed whole. The terrain texture catalog always comes from the
+/// installed game.
 /// </summary>
 public static class WorldBuilderGeospatialImportTextureMaps
 {
-    /// <summary>Palette bindings of the GeoImport CLI package verb's default texture map.</summary>
-    public const string DefaultJson = """{"grass":"GrassType1","dirt":"DirtMediumType1","rock":"RockType1","sand":"SandType1"}""";
-
     /// <summary>Bound on an accepted textures file, matching the CLI's encoded UTF-8 bound.</summary>
     public const int MaxTexturesFileBytes = 1024 * 1024;
 
@@ -25,12 +24,15 @@ public static class WorldBuilderGeospatialImportTextureMaps
 
     public const string TexturesFileUnreadable = "WB-GEO-IMPORT-008";
 
-    /// <summary>Parses <see cref="DefaultJson"/> against the installation's terrain textures.</summary>
+    /// <summary>
+    /// Parses the Generals default texture map (<see cref="GeneralsMapDefaults.DefaultGeospatialTextureMapJson"/>)
+    /// against the installation's terrain textures.
+    /// </summary>
     public static PreviewTextureMap? CreateDefault(GameInstallation installation, GeoDiagnosticBag diagnostics)
     {
         ArgumentNullException.ThrowIfNull(diagnostics);
 
-        return Parse(DefaultJson, installation, diagnostics);
+        return Parse(GeneralsMapDefaults.DefaultGeospatialTextureMapJson, installation, diagnostics);
     }
 
     /// <summary>

@@ -14,6 +14,7 @@ using Panopticon.Geospatial.Payload.Models;
 using Panopticon.Geospatial.Pipeline;
 using Panopticon.Geospatial.Pipeline.GenerationPlanning;
 using Panopticon.Geospatial.Preview;
+using Panopticon.Mods.Generals;
 
 namespace Panopticon.Tools.GeoImport;
 
@@ -37,9 +38,6 @@ public static class GeoImportCli
     private const int UsageExit = 2;
 
     private const int TexturesBlockBytes = 64 * 1024;
-
-    private const string DefaultPackageTexturesJson =
-        """{"grass":"GrassType1","dirt":"DirtMediumType1","rock":"RockType1","sand":"SandType1"}""";
 
     /// <summary>CLI-private encoded UTF-8 bound on the textures file, enforced while streaming (card 24 decision 12).</summary>
     internal const int MaxTexturesBytes = 1024 * 1024;
@@ -288,7 +286,7 @@ public static class GeoImportCli
         IReadOnlyList<GeneratedMapSkirmishSlot>? skirmishSlots = null;
 
         if (options.Skirmish is not null
-            && !GeneratedMapSkirmishConfiguration.TryParse(options.Skirmish, out skirmishSlots, out var skirmishError))
+            && !GeneralsGeneratedMapSkirmishConfiguration.TryParse(options.Skirmish, out skirmishSlots, out var skirmishError))
         {
             errorOut.WriteLine(NormalizeWhitespace($"{GeneratedMapPackageDiagnosticCodes.SkirmishConfiguration}: {skirmishError}"));
             errorOut.WriteLine(
@@ -489,8 +487,9 @@ public static class GeoImportCli
         GeoDiagnosticBag diagnostics,
         CancellationToken cancellationToken)
     {
+        // Without --textures the package uses the Generals default material-to-texture table.
         var json = texturesPath is null
-            ? DefaultPackageTexturesJson
+            ? GeneralsMapDefaults.DefaultGeospatialTextureMapJson
             : TryReadTextures(texturesPath, diagnostics, cancellationToken);
 
         if (json is null)
@@ -511,7 +510,7 @@ public static class GeoImportCli
             // call this, so they never probe for one.
             return cliOptions?.TerrainTextureCatalogResolver is { } resolver
                 ? resolver()
-                : InstallationTerrainTextureCatalog.FromFirstInstalledGenerals();
+                : InstallationTerrainTextureCatalog.FromDiscoveredGenerals();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
         {
@@ -629,11 +628,11 @@ public static class GeoImportCli
             return false;
         }
 
-        var template = options.BridgeTemplate ?? BridgeRule.DefaultBridgeTemplate;
+        var template = options.BridgeTemplate ?? BridgeRule.DefaultGeneralsBridgeTemplate;
 
-        if (!BridgeRule.VerifiedTemplateNames.Contains(template, StringComparer.Ordinal))
+        if (!BridgeRule.VerifiedGeneralsTemplateNames.Contains(template, StringComparer.Ordinal))
         {
-            error = $"bridge template '{template}' is not one of the verified templates: {string.Join(", ", BridgeRule.VerifiedTemplateNames)}";
+            error = $"bridge template '{template}' is not one of the verified templates: {string.Join(", ", BridgeRule.VerifiedGeneralsTemplateNames)}";
             return false;
         }
 
@@ -678,11 +677,11 @@ public static class GeoImportCli
             return false;
         }
 
-        var template = options.RoadTemplate ?? RoadRule.DefaultRoadTemplate;
+        var template = options.RoadTemplate ?? RoadRule.DefaultGeneralsRoadTemplate;
 
-        if (!RoadRule.VerifiedTemplateNames.Contains(template, StringComparer.Ordinal))
+        if (!RoadRule.VerifiedGeneralsTemplateNames.Contains(template, StringComparer.Ordinal))
         {
-            error = $"road template '{template}' is not one of the verified templates: {string.Join(", ", RoadRule.VerifiedTemplateNames)}";
+            error = $"road template '{template}' is not one of the verified templates: {string.Join(", ", RoadRule.VerifiedGeneralsTemplateNames)}";
             return false;
         }
 

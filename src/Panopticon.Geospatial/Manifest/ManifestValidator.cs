@@ -784,7 +784,7 @@ internal static class ManifestValidator
             return rules;
         }
 
-        var verified = new HashSet<string>(BridgeRule.VerifiedTemplateNames, StringComparer.Ordinal);
+        var verified = new HashSet<string>(BridgeRule.VerifiedGeneralsTemplateNames, StringComparer.Ordinal);
 
         for (var i = 0; i < dto.Count; i++)
         {
@@ -813,7 +813,7 @@ internal static class ManifestValidator
             string template;
             if (rule.BridgeTemplate is null)
             {
-                template = BridgeRule.DefaultBridgeTemplate;
+                template = BridgeRule.DefaultGeneralsBridgeTemplate;
             }
             else if (string.IsNullOrWhiteSpace(rule.BridgeTemplate))
             {
@@ -827,7 +827,7 @@ internal static class ManifestValidator
                 {
                     context.ValueInvalid(
                         $"{field}.bridgeTemplate '{template}' is not a bridge template of the installed game; known templates: "
-                        + $"{string.Join(", ", BridgeRule.VerifiedTemplateNames)}.");
+                        + $"{string.Join(", ", BridgeRule.VerifiedGeneralsTemplateNames)}.");
                 }
             }
 
