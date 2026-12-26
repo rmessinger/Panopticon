@@ -27,6 +27,8 @@ internal static class GeneratedBuildingObjectDefinition
         var definition = new ObjectDefinition(Name)
         {
             ExcludedFromAreaPassability = true,
+            // Generated structures have no INI-authored scale, so preserve unit scale.
+            Scale = 1f,
             SkipIdleObjectLogicTicks = true,
         };
 
