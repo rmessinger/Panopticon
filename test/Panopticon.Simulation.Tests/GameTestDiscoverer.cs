@@ -31,9 +31,12 @@ public sealed class GameTestDiscoverer : IXunitTestCaseDiscoverer
         {
             var gameNames = string.Join(", ", games.Select(definition => definition.DisplayName));
 
-            _diagnosticMessageSink.OnMessage(
-                new DiagnosticMessage($"Skipped test {testMethod.TestClass.Class.Name}.{testMethod.Method.Name}, because it requires one or more of the following games to be installed: {gameNames}.")
-            );
+            yield return new SkippedTestCase(
+                _diagnosticMessageSink,
+                discoveryOptions.MethodDisplayOrDefault(),
+                TestMethodDisplayOptions.All,
+                testMethod,
+                $"Requires one or more of the following games to be installed: {gameNames}.");
             yield break;
         }
 
