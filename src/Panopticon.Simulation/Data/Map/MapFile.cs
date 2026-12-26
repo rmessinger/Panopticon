@@ -205,7 +205,7 @@ public class MapFile
         return FromInterchange(ValidatedMapInterchange.Create(interchange));
     }
 
-    internal static MapFile FromInterchange(ValidatedMapInterchange validated)
+    internal static MapFile FromInterchange(ValidatedMapInterchange validated, bool synthesizeSkirmishDefaults = true)
     {
         var interchange = validated.Model;
 
@@ -251,9 +251,10 @@ public class MapFile
         // new-map default (neutral player plus the civilian entry the skirmish loader
         // resolves second). A present section keeps its parsed content, and a corrupt
         // one still fails through the reader above.
+        // A strict load (independent map or engine host) synthesizes only the neutral player, because the skirmish default names installed factions.
         SidesList? sidesList = retainedLookup.TryGetValue(SidesList.AssetName, out var sidesSec)
             ? MapBackendReaders.ReadSidesList(sidesSec, mapHasAssetList)
-            : SidesList.CreateSkirmish([]);
+            : synthesizeSkirmishDefaults ? SidesList.CreateSkirmish([]) : SidesList.Create();
 
         Teams? teams = retainedLookup.TryGetValue(Teams.AssetName, out var teamsSec)
             ? MapBackendReaders.ReadTeams(teamsSec)

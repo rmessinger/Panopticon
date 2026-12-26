@@ -48,9 +48,15 @@ public sealed class Game : DisposableBase, IGame
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
     }
 
+    private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
+
     private InputLoggerMessageHandler _inputLoggerHandler;
 
+    private readonly GameInstallation _installation;
     private readonly FileSystem _fileSystem;
+#nullable enable
+    private FileSystem? _mapProviderFileSystem;
+#nullable restore
     private readonly WndCallbackResolver _wndCallbackResolver;
 
     public CursorManager Cursors { get; }
@@ -482,6 +488,16 @@ public sealed class Game : DisposableBase, IGame
 
     private readonly LoadedModelProviderSet _modelProviders = new();
 
+    /// <summary>
+    /// The session's content: rules host, provider catalog and separate map provider. Defaults to the host installation alone until UseContentResolution binds a resolved selection.
+    /// </summary>
+    public ContentResolution Content { get; private set; }
+
+    /// <summary>The resolved references of the loaded map; owned until the next load, EndGame or Dispose.</summary>
+#nullable enable
+    internal ResolvedMapContent? MapContent { get; private set; }
+#nullable restore
+
     public string UserDataLeafName
     {
         get
@@ -715,6 +731,8 @@ public sealed class Game : DisposableBase, IGame
                     }));
 
             Definition = installation.Game;
+            _installation = installation;
+            Content = ContentResolution.ForInstallation(installation);
 
             _fileSystem = AddDisposable(installation.CreateFileSystem());
 
@@ -873,7 +891,7 @@ public sealed class Game : DisposableBase, IGame
             _pendingReplaySave = null;
         }
 
-        var useShellMap = Configuration.LoadShellMap;
+        var useShellMap = Configuration.LoadShellMap && !string.IsNullOrEmpty(AssetStore.GameData.Current?.ShellMapName);
         if (useShellMap)
         {
             var shellMapName = AssetStore.GameData.Current.ShellMapName;
@@ -893,12 +911,20 @@ public sealed class Game : DisposableBase, IGame
             ? new LegacyMapReader(mapFile, entry?.FilePath)
             : new PackageReader(entry?.FilePath ?? string.Empty);
 
+    /// <summary>
+    /// Resolves every reference of the map at this boundary before sides and scene are built. A strict load (independent map or engine host) throws MapImportException with map, source and key; any other load logs its diagnostics. The game owns the resolved content until the next load, EndGame or Dispose.
+    /// </summary>
     internal void LoadMap(
         string mapPath,
         PlayerSetting[] playerSettings,
         GameType gameType)
     {
-        var entry = ContentManager.GetMapEntry(mapPath);
+        var rulesHost = Content.RulesHostProvider!;
+        var mapProvider = Content.MapProvider;
+        var independent = ResolvedMapContent.IsIndependentMap(rulesHost, Content.Catalog, mapProvider);
+        var strict = ResolvedMapContent.IsStrictLoad(rulesHost, Content.Catalog, mapProvider);
+
+        var entry = independent ? MapProviderFileSystem(mapProvider!).GetFile(mapPath) : ContentManager.GetMapEntry(mapPath);
 
         if (IsArchiveAddressedPackage(mapPath, entry))
         {
@@ -914,6 +940,7 @@ public sealed class Game : DisposableBase, IGame
 
         MapFile mapFile;
         MapInterchange model;
+        ValidatedMapInterchange validatedModel;
         MapObject[] mapObjects;
         bool[,] maskFeed;
         bool useMaskFeed;
@@ -923,7 +950,7 @@ public sealed class Game : DisposableBase, IGame
         {
             mapFile = MapFile.FromFileSystemEntry(entry!);
             model = MapReaderFactory(entry!, mapFile).Read();
-            var validatedModel = ValidatedMapInterchange.Create(model);
+            validatedModel = ValidatedMapInterchange.Create(model);
             var heightMapData = RuntimeBridge.MaterializeHeightMapData(validatedModel);
             mapObjects = RuntimeBridge.MaterializeMapObjects(validatedModel);
             useMaskFeed = RuntimeBridge.TryGetMaskFeed(validatedModel, out maskFeed);
@@ -945,8 +972,8 @@ public sealed class Game : DisposableBase, IGame
             }
 
             model = reader.Read();
-            var validatedModel = ValidatedMapInterchange.Create(model);
-            mapFile = MapFile.FromInterchange(validatedModel);
+            validatedModel = ValidatedMapInterchange.Create(model);
+            mapFile = MapFile.FromInterchange(validatedModel, synthesizeSkirmishDefaults: !strict);
             mapObjects = RuntimeBridge.MaterializeMapObjects(validatedModel);
             useMaskFeed = RuntimeBridge.TryGetMaskFeed(validatedModel, out maskFeed);
             effectivePath = packageDirectory;
@@ -954,8 +981,32 @@ public sealed class Game : DisposableBase, IGame
 
         RemoveAndDispose(ref _generatedBuildingRenderer);
 
+        var mapContent = ResolvedMapContent.Resolve(
+            mapPath,
+            validatedModel,
+            mapObjects,
+            mapFile,
+            rulesHost,
+            Content.Catalog,
+            AssetStore,
+            _fileSystem,
+            mapProvider,
+            independent ? MapProviderFileSystem(mapProvider!) : null);
+
         try
         {
+            mapContent.ThrowIfRequiredReferencesMissing();
+
+            foreach (var diagnostic in mapContent.Diagnostics)
+            {
+                Logger.Warn(diagnostic.ToString());
+            }
+
+            foreach (var note in mapContent.Notes)
+            {
+                Logger.Info(note.ToString());
+            }
+
             SidesListUtility.SetupGameSides(
                 this,
                 mapFile,
@@ -971,6 +1022,7 @@ public sealed class Game : DisposableBase, IGame
                 this,
                 mapFile,
                 effectivePath,
+                mapContent,
                 mapPlayers,
                 mapTeams,
                 mapScriptLists,
@@ -991,9 +1043,20 @@ public sealed class Game : DisposableBase, IGame
         }
         catch
         {
+            mapContent.Dispose();
             RemoveAndDispose(ref _generatedBuildingRenderer);
             throw;
         }
+
+        MapContent?.Dispose();
+        MapContent = mapContent;
+    }
+
+    private FileSystem MapProviderFileSystem(ContentProviderDiscovery mapProvider)
+    {
+        _mapProviderFileSystem ??= AddDisposable(mapProvider.Installation?.CreateFileSystem()
+            ?? new DiskFileSystem(mapProvider.Path ?? throw new InvalidOperationException($"Map provider '{mapProvider.Provider.Source.Id}' is available without an installation path.")));
+        return _mapProviderFileSystem;
     }
 
     // Both helpers use nullable entry parameters; scope the annotations to these members
@@ -1260,6 +1323,8 @@ public sealed class Game : DisposableBase, IGame
 
         Scene3D.Dispose();
         Scene3D = null;
+        MapContent?.Dispose();
+        MapContent = null;
         RemoveAndDispose(ref _generatedBuildingRenderer);
 
         NetworkMessageBuffer.Dispose();
@@ -1295,6 +1360,38 @@ public sealed class Game : DisposableBase, IGame
     public IReadOnlyList<LoadedModelProvider> LoadModelProviders(IReadOnlyList<ContentProviderDiscovery> providers)
     {
         return _modelProviders.Load(this, providers, ModelProviderLoaderRegistry.Default);
+    }
+
+    /// <summary>
+    /// Binds the session's content resolution. Call after construction and before the first map load. The resolution must have succeeded and its rules host must be this game's installation.
+    /// </summary>
+    public void UseContentResolution(ContentResolution resolution)
+    {
+        ArgumentNullException.ThrowIfNull(resolution);
+
+        if (!resolution.Succeeded)
+        {
+            throw new ArgumentException("The content resolution failed; a session needs a resolved rules host.", nameof(resolution));
+        }
+
+        if (MapContent is not null)
+        {
+            throw new InvalidOperationException("The session's content cannot change while a map is loaded.");
+        }
+
+        if (resolution.RulesHostInstallation is not { } host || !IsThisInstallation(host))
+        {
+            throw new ArgumentException("The resolution's rules host is not this game's installation.", nameof(resolution));
+        }
+
+        Content = resolution;
+        _mapProviderFileSystem = null;
+    }
+
+    private bool IsThisInstallation(GameInstallation host)
+    {
+        return ReferenceEquals(host, _installation)
+            || (ReferenceEquals(host.Game, _installation.Game) && string.Equals(host.Path, _installation.Path, StringComparison.OrdinalIgnoreCase));
     }
 
     public void Update(IEnumerable<InputMessage> messages)
@@ -1406,6 +1503,9 @@ public sealed class Game : DisposableBase, IGame
 
     protected override void Dispose(bool disposeManagedResources)
     {
+        MapContent?.Dispose();
+        MapContent = null;
+
         // Destroying resources of an in-flight frame is undefined; NVIDIA reports VK_ERROR_DEVICE_LOST.
         GraphicsDevice?.WaitForIdle();
         _modelProviders.Dispose();
