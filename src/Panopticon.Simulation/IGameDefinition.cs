@@ -18,6 +18,8 @@ public interface IGameDefinition
     ContentSource ProviderSource => UnitSource;
     /// <summary>Name of this host's user-data folder, or null to read it from GameData as the other installed titles do. Generals, Zero Hour and the Panopticon engine name their own.</summary>
     string? UserDataLeafName => null;
+    /// <summary>True for a title whose content is an installation; false for a host that owns its content.</summary>
+    bool RequiresInstallation => true;
     IBootUnitImport? CreateBootUnitImport() => null;
     string DisplayName { get; }
     IGameDefinition? BaseGame { get; }

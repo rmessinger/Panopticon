@@ -54,4 +54,6 @@ public sealed class PanopticonEngineDefinition : IGameDefinition
 
     // Never an installation on disk.
     public bool Probe(string directory) => false;
+
+    public bool RequiresInstallation => false;
 }

@@ -82,7 +82,7 @@ public sealed class ContentResolution
                 current.Game.ProviderSource,
                 current.Game,
                 previous?.Source.Id,
-                requiresInstallation: current.Path is not null);
+                requiresInstallation: current.Game.RequiresInstallation);
             catalog.Add(descriptor);
             previous = descriptor;
         }

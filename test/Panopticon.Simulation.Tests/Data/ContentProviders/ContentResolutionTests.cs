@@ -58,6 +58,18 @@ public sealed class ContentResolutionTests
     }
 
     [Fact]
+    public void ForInstallation_FactoryWrappedTitle_StillRequiresItsInstallation()
+    {
+        var installation = new GameInstallation(GeneralsDefinition.Instance, () => new Panopticon.Tests.Content.MemoryFileSystem());
+
+        var resolution = ContentResolution.ForInstallation(installation);
+
+        Assert.True(resolution.Succeeded);
+        Assert.Null(installation.Path);
+        Assert.True(resolution.RulesHostProvider!.RequiresInstallation);
+    }
+
+    [Fact]
     public void ForInstallation_Null_Throws()
     {
         Assert.Throws<ArgumentNullException>(() => ContentResolution.ForInstallation(null!));
