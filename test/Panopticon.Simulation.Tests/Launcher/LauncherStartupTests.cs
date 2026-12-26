@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using CommandLine;
 using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Launcher;
@@ -570,19 +571,98 @@ public sealed class LauncherStartupTests : IDisposable
     }
 
     [Fact]
-    public void Plan_InlineMapWithGameAndModelSource_StopsNamingGameAndModelSource()
+    public void Plan_InlineMapWithGameAndModelSource_StartsWithTitleRulesHostAndModel()
     {
+        var generals = GeneralsRoot("inline-game-models-generals");
+        var ee2 = Ee2Root("inline-game-models-ee2");
         var map = MapRoot("inline-game-models-map");
 
         var plan = Plan(
-            new Program.Options { Game = SageGame.CncGenerals, MapSource = "pack=" + map, ModelSources = ["ee2"] },
+            new Program.Options { Game = SageGame.CncGenerals, MapSource = "pack=" + map, Map = "Flat", ModelSources = ["ee2"] },
             EmptyDirectory(),
-            Discovery());
+            Discovery(values: [("CNC_GENERALS_PATH", generals), ("EMPIRE_EARTH_II_PATH", ee2)]));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal("generals", plan.Selection.RulesHost?.Id);
+        Assert.Equal("ee2", Assert.Single(plan.Selection.ModelProviders).Id);
+    }
+
+    [Fact]
+    public void ParseErrors_UnknownGame_ExitsWithTwo()
+    {
+        Assert.Equal(2, Program.ExitCodeForParseErrors(ParseErrors("--game", "notagame")));
+    }
+
+    [Fact]
+    public void ParseErrors_UnknownOption_ExitsWithTwo()
+    {
+        Assert.Equal(2, Program.ExitCodeForParseErrors(ParseErrors("--no-such-option")));
+    }
+
+    [Fact]
+    public void ParseErrors_Help_ExitsWithZero()
+    {
+        Assert.Equal(0, Program.ExitCodeForParseErrors(ParseErrors("--help")));
+    }
+
+    [Fact]
+    public void ParseErrors_Version_ExitsWithZero()
+    {
+        Assert.Equal(0, Program.ExitCodeForParseErrors(ParseErrors("--version")));
+    }
+
+    [Fact]
+    public void Plan_GameWithModelSourceAndGamePath_StartsWithTitleRulesHostAndGamePathOnTitle()
+    {
+        var generals = GeneralsRoot("game-model-generals");
+        var ee2 = Ee2Root("game-model-ee2");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGenerals, GamePath = generals, ModelSources = ["ee2"] },
+            EmptyDirectory(),
+            Discovery(values: ("EMPIRE_EARTH_II_PATH", ee2)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal("generals", plan.Selection.RulesHost?.Id);
+        Assert.Equal(generals, plan.Installation!.Path);
+        Assert.Contains(plan.Selection.ModelProviders, model => model.Id == "ee2");
+    }
+
+    [Fact]
+    public void Plan_InlineMapWithGameModelSourceAndGamePath_StartsWithTitleRulesHostAndGamePathOnTitle()
+    {
+        var generals = GeneralsRoot("inline-game-model-gamepath-generals");
+        var ee2 = Ee2Root("inline-game-model-gamepath-ee2");
+        var map = MapRoot("inline-game-model-gamepath-map");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGenerals, GamePath = generals, MapSource = "pack=" + map, Map = "Flat", ModelSources = ["ee2"] },
+            EmptyDirectory(),
+            Discovery(values: ("EMPIRE_EARTH_II_PATH", ee2)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal("generals", plan.Selection.RulesHost?.Id);
+        Assert.Equal(generals, plan.Installation!.Path);
+        Assert.Equal(map, plan.Resolution!.MapProvider!.Path);
+        Assert.Contains(plan.Selection.ModelProviders, model => model.Id == "ee2");
+        Assert.Equal(MapStartRoute.SinglePlayer, plan.MapRoute);
+    }
+
+    [Fact]
+    public void Plan_GameBfmeWithGeneralsModelSource_RefusedByResolverRulesHostMismatch()
+    {
+        var bfme = BfmeRoot("bfme-generals-model-bfme");
+        var generals = GeneralsRoot("bfme-generals-model-generals");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.Bfme, ModelSources = ["generals"] },
+            EmptyDirectory(),
+            Discovery(values: [("BFME_PATH", bfme), ("CNC_GENERALS_PATH", generals)]));
 
         Assert.False(plan.CanStart);
-        var text = Text(plan);
-        Assert.Contains("--game", text);
-        Assert.Contains("--model-source", text);
+        Assert.NotNull(plan.Resolution);
+        Assert.False(plan.Resolution.Succeeded);
+        Assert.Contains(plan.Resolution.Failures, failure => failure.Reason == ContentResolutionFailureReason.RulesHostMismatch);
     }
 
     [Fact]
@@ -777,6 +857,14 @@ public sealed class LauncherStartupTests : IDisposable
     private static LauncherPlan Plan(Program.Options options, string currentDirectory, InstallationDiscovery discovery)
     {
         return new LauncherStartup(discovery).Plan(options, currentDirectory);
+    }
+
+    private static IEnumerable<CommandLine.Error> ParseErrors(params string[] args)
+    {
+        var errors = new List<CommandLine.Error>();
+        CommandLine.Parser.Default.ParseArguments<Program.Options>(args)
+            .WithNotParsed(found => errors.AddRange(found));
+        return errors;
     }
 
     private static InstallationDiscovery Discovery(
