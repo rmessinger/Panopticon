@@ -50,11 +50,19 @@ public static class PanopticonEngineContent
     /// <summary>
     /// Map cell size for spatial partitioning. Must be positive: PartitionCellManager divides by it.
     /// The value trades lookup granularity against cell count and has no gameplay meaning.
+    /// Camera values give the host a usable camera: pitch and yaw in degrees, heights in legacy distance units. Without a pitch the view offset divides by tan(0).
     /// </summary>
     private const string GameDataIni =
         """
         GameData
             PartitionCellSize = 64
+            CameraPitch = 55.0
+            CameraYaw = 0.0
+            CameraHeight = 500
+            MinCameraHeight = 80
+            MaxCameraHeight = 1400
+            EnforceMaxCameraHeight = Yes
+            CameraAdjustSpeed = 0.1
         End
         """;
 

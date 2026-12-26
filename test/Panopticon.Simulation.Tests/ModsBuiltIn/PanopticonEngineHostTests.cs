@@ -203,6 +203,15 @@ public class PanopticonEngineHostTests
 
             var gameData = assets.GameData.Current;
             Assert.True(gameData.PartitionCellSize > 0, $"PartitionCellSize was {gameData.PartitionCellSize}.");
+
+            // The camera values the tactical view needs: a non-zero pitch keeps the view offset finite.
+            Assert.Equal(55.0f, gameData.CameraPitch);
+            Assert.Equal(0.0f, gameData.CameraYaw);
+            Assert.True(gameData.CameraHeight > 0, $"CameraHeight was {gameData.CameraHeight}.");
+            Assert.True(gameData.MinCameraHeight > 0, $"MinCameraHeight was {gameData.MinCameraHeight}.");
+            Assert.True(gameData.MaxCameraHeight > gameData.MinCameraHeight, $"MaxCameraHeight was {gameData.MaxCameraHeight}.");
+            Assert.True(gameData.EnforceMaxCameraHeight);
+            Assert.True(gameData.CameraAdjustSpeed > 0, $"CameraAdjustSpeed was {gameData.CameraAdjustSpeed}.");
             Assert.Equal("Panopticon Data", game.UserDataLeafName);
             Assert.Equal("Panopticon Data", PanopticonEngineDefinition.Instance.UserDataLeafName);
 
