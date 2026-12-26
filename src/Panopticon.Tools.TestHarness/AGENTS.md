@@ -55,8 +55,11 @@ dotnet run --project src/Panopticon.Tools.TestHarness -- \
 ```
 
 `--map-source` takes a provider id (`generals`, then the map path resolves inside the title) or an
-inline declaration `<id>=<directory>` whose root contains `Data/INI` (then the map path is a `.map`
-file or a package directory on disk). `--model-source` repeats per provider. `--game`,
+inline declaration `<id>=<directory>` whose root contains `Data/INI` (then the map path is a
+`.map` file inside that directory, or a package directory addressed on disk; a package named by a
+path inside the source fails today with a file-missing diagnostic, because the engine's package
+reader probes the provider-relative manifest against the current directory).
+`--model-source` repeats per provider. `--game`,
 `--game-path`, and `--base-game-path` host the run on an installed title; without `--game` the
 engine host hosts it. `--frames` defaults to 30. `--config <path>` reads MapSource, ModelSources,
 Game, GamePath, BaseGamePath, and Renderer from a TestHarness.json-style file; command-line values

@@ -96,23 +96,11 @@ internal static class MapRunCommand
         var map = options.Map;
         var mapSourceId = resolution.MapProvider?.Provider.Source.Id
             ?? resolution.RulesHostProvider!.Source.Id;
-        var hostResident = resolution.MapProvider is null
-            || string.Equals(
-                resolution.MapProvider.Provider.Source.Id,
-                resolution.RulesHostProvider!.Source.Id,
-                StringComparison.OrdinalIgnoreCase);
-        var mapOnDisk = File.Exists(map) || Directory.Exists(map);
-        if (!mapOnDisk && !hostResident)
-        {
-            reporter.Error(
-                $"Map '{map}' does not exist under map source '{mapSourceId}'; pass an existing .map file or a map package directory (a directory with manifest.json).");
-            return ExitFailure;
-        }
 
-        return RunMap(map, mapOnDisk, resolution, options, reporter);
+        return RunMap(map, resolution, options, reporter, mapSourceId);
     }
 
-    private static int RunMap(string map, bool mapOnDisk, ContentResolution resolution, ParsedOptions options, ITestHarnessReporter reporter)
+    private static int RunMap(string map, ContentResolution resolution, ParsedOptions options, ITestHarnessReporter reporter, string mapSourceId)
     {
         Game? game = null;
         try
@@ -151,7 +139,7 @@ internal static class MapRunCommand
             }
 
             var resultRecord = new MapRunResult(
-                Map: mapOnDisk ? Path.GetFullPath(map) : map,
+                Map: map,
                 RulesHost: resolution.RulesHostProvider!.Source.Id,
                 MapSource: resolution.MapProvider?.Provider.Source.Id,
                 ModelSources: resolution.ModelProviders.Select(provider => provider.Provider.Source.Id).ToArray(),
@@ -171,9 +159,12 @@ internal static class MapRunCommand
         }
         catch (MapImportException exception)
         {
-            var mapSourceId = resolution.MapProvider?.Provider.Source.Id
-                ?? resolution.RulesHostProvider!.Source.Id;
-            reporter.Error($"Map '{map}' failed to load from map source '{mapSourceId}'; no map content was published.");
+            reporter.Error($"Map '{map}' failed to load from map source '{mapSourceId}'.");
+            if (exception.Diagnostics.Count == 0)
+            {
+                reporter.Error(exception.Message);
+            }
+
             foreach (var diagnostic in exception.Diagnostics)
             {
                 reporter.Error(diagnostic.ToString());
@@ -181,11 +172,9 @@ internal static class MapRunCommand
 
             return ExitFailure;
         }
-        catch (NullReferenceException exception) when (!mapOnDisk)
+        catch (NullReferenceException exception)
         {
-            // The engine dereferences a null entry for a host-resident map it cannot find; name the map instead of surfacing that null reference.
-            var mapSourceId = resolution.MapProvider?.Provider.Source.Id
-                ?? resolution.RulesHostProvider!.Source.Id;
+            // The engine dereferences a null entry when neither the map source nor the rules host answers for the map; name the map instead of surfacing that null reference.
             reporter.Error($"Map '{map}' was not found in map source '{mapSourceId}' or on disk; check the map path and the --map-source value. ({exception.Message})");
             return ExitFailure;
         }
