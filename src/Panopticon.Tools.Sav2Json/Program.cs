@@ -1,5 +1,5 @@
+using System;
 using System.IO;
-using System.Linq;
 using CommandLine;
 using Panopticon.Data;
 using Panopticon.Data.Sav;
@@ -9,19 +9,39 @@ namespace Panopticon.Tools.Sav2Json;
 
 public static class Program
 {
-    public static void Main(string[] args)
+    private const int FailureExit = 1;
+
+    public static int Main(string[] args)
     {
-        var result = Parser.Default
+        var exitCode = 0;
+        Parser.Default
             .ParseArguments<Options>(args)
-            .WithParsed(Run);
+            .WithParsed(opts => exitCode = Run(opts, Console.Error));
+        return exitCode;
     }
 
-    private static void Run(Options opts)
+    internal static int Run(Options opts, TextWriter errorOut, InstallationDiscovery? discovery = null)
     {
+        if (!File.Exists(opts.SaveFilePath))
+        {
+            errorOut.WriteLine($"Save file not found: '{opts.SaveFilePath}'.");
+            return FailureExit;
+        }
+
+        var resolution = ResolveInstallation(opts.SageGame, opts.GamePath, discovery);
+        if (!resolution.Succeeded)
+        {
+            foreach (var error in resolution.Errors)
+            {
+                errorOut.WriteLine(error);
+            }
+
+            return FailureExit;
+        }
+
         Platform.Start();
 
-        var definition = GameDefinition.FromGame(opts.SageGame);
-        var installation = InstallationLocators.FindAllInstallations(definition).First();
+        var installation = resolution.Resolution!.RulesHostInstallation!;
         var game = new Game(installation);
 
         // Read .sav file from binary file.
@@ -36,6 +56,16 @@ public static class Program
         game.EndGame();
 
         Platform.Stop();
+        return 0;
+    }
+
+    // Resolves the title's installation through the shared tool content rules, the same ones the other tools use.
+    internal static ToolContentResult ResolveInstallation(SageGame game, string? gamePath, InstallationDiscovery? discovery = null)
+    {
+        var resolver = new ToolContentResolver(
+            discovery ?? InstallationDiscovery.CreateDefault(ContentProviderCatalog.All),
+            new SelectionOptionNames("--game-path", null, null, null, null));
+        return resolver.Resolve(new ToolContentRequest(Game: game, GamePath: gamePath));
     }
 
     public sealed class Options
@@ -45,5 +75,8 @@ public static class Program
 
         [Value(1, MetaName = "SaveFilePath", HelpText = "Full path to .sav file.", Required = true)]
         public string SaveFilePath { get; set; } = null!;
+
+        [Option("game-path", Required = false, HelpText = "Path to the game installation. Defaults to the CNC_GENERALS_PATH environment variable, then to a single discovered install.")]
+        public string? GamePath { get; set; }
     }
 }

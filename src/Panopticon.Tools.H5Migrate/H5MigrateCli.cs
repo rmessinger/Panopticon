@@ -119,7 +119,7 @@ public static class H5MigrateCli
             }
             else
             {
-                var gamePath = options.GamePath ?? options.InstallPath ?? Environment.GetEnvironmentVariable("CNC_GENERALS_PATH");
+                var gamePath = SelectGamePath(options.GamePath, options.InstallPath, Environment.GetEnvironmentVariable);
                 if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
                 {
                     errorOut.WriteLine(
@@ -297,7 +297,7 @@ public static class H5MigrateCli
 
         var rosterUnits = ResolveRosterUnits(options);
 
-        var gamePath = options.GamePath ?? options.InstallPath ?? Environment.GetEnvironmentVariable("CNC_GENERALS_PATH");
+        var gamePath = SelectGamePath(options.GamePath, options.InstallPath, Environment.GetEnvironmentVariable);
         if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
         {
             errorOut.WriteLine(
@@ -499,6 +499,14 @@ public static class H5MigrateCli
         }
 
         return resolved.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // Reads a data directory rather than discovering installs: any directory with the Generals INI files works, with no generals.exe needed.
+    internal static string? SelectGamePath(string? gamePath, string? installPath, Func<string, string?> getEnvironmentVariable)
+    {
+        ArgumentNullException.ThrowIfNull(getEnvironmentVariable);
+
+        return gamePath ?? installPath ?? getEnvironmentVariable("CNC_GENERALS_PATH");
     }
 
     private static void CleanupDirectory(string directory, TextWriter errorOut)
