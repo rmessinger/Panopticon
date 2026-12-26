@@ -56,11 +56,6 @@ namespace Panopticon.Tests.Tools.GeoImport;
 [Collection("SerialGameTests")]
 public sealed class GeneratedPackageBridgeTraversalTests
 {
-    /// <summary>
-    /// Operator capture root, mounted on the agent host only; absent in the MCP container.
-    /// </summary>
-    private const string ExternalCaptureRoot = "/mnt/pit2/Network Storage/temp";
-
     /// <summary>Gorge band of the fixture terrain, in game units (lattice rows 61..67).</summary>
     private const float GorgeMinY = 610f * S;
 
@@ -2253,11 +2248,15 @@ public sealed class GeneratedPackageBridgeTraversalTests
     [GameFact(SageGame.CncGenerals)]
     public void DozerCrossing_CaptureTwoAngles_TraceAndGifFrames()
     {
-        // Kept after the run for evidence preservation (the capture PNGs); never deleted here.
-        var scratchRoot = NewScratchRoot();
+        var scratchRoot = GeoImportCaptureEvidence.CreateRunRoot("r3-g8-traversal-work");
+        var portableRoot = GeoImportCaptureEvidence.CreateRunRoot("r3-g8-traversal-evidence");
+        Console.WriteLine($"r3-g8 work root: {scratchRoot}");
+        Console.WriteLine($"r3-g8 retained traversal evidence: {portableRoot}");
+        Exception? testFailure = null;
 
         try
         {
+            Directory.CreateDirectory(scratchRoot);
             var payloadDir = StagePayload(Path.Combine(scratchRoot, "payload"));
             var packageOn = Path.Combine(scratchRoot, "package-on");
 
@@ -2266,11 +2265,11 @@ public sealed class GeneratedPackageBridgeTraversalTests
             var userRoot = Path.Combine(scratchRoot, "user");
             Directory.CreateDirectory(userRoot);
 
-            // Captures always land in a portable per-run directory; the operator capture
-            // root (/mnt/pit2, host-local only) receives best-effort additional copies
-            // when it is mounted, so the fact runs unchanged in the MCP container.
-            var portableRoot = Path.Combine(Path.GetTempPath(), "r3-g8-traversal", Guid.NewGuid().ToString("N"));
-            var framesRoot = Path.Combine(portableRoot, "frames", "r3-g8-bridge-traversal-v2");
+            // Captures always land in a portable per-run directory. Viewer publication
+            // requires PANOPTICON_PUBLISH_GEOIMPORT_CAPTURES=1.
+            var publicationRun = Guid.NewGuid().ToString("N");
+            var frameVersion = $"r3-g8-bridge-traversal-v3-{publicationRun}";
+            var framesRoot = Path.Combine(portableRoot, "frames", frameVersion);
             Directory.CreateDirectory(framesRoot);
 
             using var game = new Game(
@@ -2353,6 +2352,9 @@ public sealed class GeneratedPackageBridgeTraversalTests
 
                         var pngPath = Path.Combine(framesRoot, $"{angleName}-{captured:00}-f{frame:0000}.png");
                         FrameCapturer.CaptureToPng(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target, pngPath);
+                        GeoImportCaptureEvidence.RequireTexturedFrame(
+                            FrameCapturer.Capture(game.GraphicsDevice, game.Panel.Framebuffer.ColorTargets[0].Target).PixelData,
+                            $"bridge traversal {angleName} frame {captured}");
                         captured++;
 
                         var step = nextCaptureY < 340f * S || nextCaptureY > 960f * S
@@ -2386,15 +2388,24 @@ public sealed class GeneratedPackageBridgeTraversalTests
 
             foreach (var angleName in new[] { "side", "oblique" })
             {
-                var gifPath = BuildTraversalGif(framesRoot, portableRoot, angleName);
+                var gifPath = BuildTraversalGif(framesRoot, portableRoot, angleName, publicationRun);
                 gifPaths.Add(gifPath);
             }
 
-            PublishCaptureRoot(portableRoot, gifPaths);
+            var publicationEnabled = GeoImportCaptureEvidence.IsPublicationEnabled();
+            if (publicationEnabled)
+            {
+                PublishCaptureRoot(portableRoot, gifPaths, frameVersion);
+            }
+        }
+        catch (Exception exception)
+        {
+            testFailure = exception;
+            throw;
         }
         finally
         {
-            // Scratch and portable roots intentionally preserved for capture evidence.
+            GeoImportCaptureEvidence.DeleteDirectoryPreservingFailure(scratchRoot, testFailure);
         }
     }
 
@@ -2403,7 +2414,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
     /// frame) and returns the GIF path; the frame count must match the capture set and
     /// stay within the 20-30 frame band the evidence contract requires.
     /// </summary>
-    private static string BuildTraversalGif(string framesRoot, string portableRoot, string angleName)
+    private static string BuildTraversalGif(string framesRoot, string portableRoot, string angleName, string publicationRun)
     {
         var pngPaths = Directory.GetFiles(framesRoot, $"{angleName}-*.png").OrderBy(path => path, StringComparer.Ordinal).ToArray();
         Assert.True(
@@ -2423,7 +2434,7 @@ public sealed class GeneratedPackageBridgeTraversalTests
             frame.Metadata.GetGifMetadata().FrameDelay = GifFrameDelayCentiseconds;
         }
 
-        var gifPath = Path.Combine(portableRoot, $"r3-g8-bridge-traversal-{angleName}-v2.gif");
+        var gifPath = Path.Combine(portableRoot, $"r3-g8-bridge-traversal-{angleName}-v3-{publicationRun}.gif");
         master.SaveAsGif(gifPath);
 
         using var verify = Image.Load(gifPath);
@@ -2435,24 +2446,24 @@ public sealed class GeneratedPackageBridgeTraversalTests
 
     /// <summary>
     /// Best-effort publication of the portable capture set to the operator capture root:
-    /// GIFs top-level and the frames directory beneath it. Existing published files are
-    /// never overwritten (the historical copy stays); without the mount this is skipped.
+    /// GIFs top-level and the frames directory beneath it. Files are atomically created
+    /// without overwriting historical captures, with a unique version token per run.
     /// </summary>
-    private static void PublishCaptureRoot(string portableRoot, IReadOnlyList<string> gifPaths)
+    private static void PublishCaptureRoot(string portableRoot, IReadOnlyList<string> gifPaths, string frameVersion)
     {
-        if (!Directory.Exists(ExternalCaptureRoot))
+        if (!Directory.Exists(GeoImportCaptureEvidence.ViewerRoot))
         {
-            Console.WriteLine($"external capture root not mounted, skipped: {ExternalCaptureRoot}");
+            Console.WriteLine($"external capture root not mounted, skipped: {GeoImportCaptureEvidence.ViewerRoot}");
             return;
         }
 
         foreach (var gifPath in gifPaths)
         {
-            PublishFile(gifPath, ExternalCaptureRoot, Path.GetFileName(gifPath));
+            PublishFile(gifPath, GeoImportCaptureEvidence.ViewerRoot, Path.GetFileName(gifPath));
         }
 
-        var portableFrames = Path.Combine(portableRoot, "frames", "r3-g8-bridge-traversal-v2");
-        var externalFrames = Path.Combine(ExternalCaptureRoot, "frames", "r3-g8-bridge-traversal-v2");
+        var portableFrames = Path.Combine(portableRoot, "frames", frameVersion);
+        var externalFrames = Path.Combine(GeoImportCaptureEvidence.ViewerRoot, "frames", frameVersion);
         Directory.CreateDirectory(externalFrames);
 
         foreach (var file in Directory.GetFiles(portableFrames))
@@ -2464,16 +2475,8 @@ public sealed class GeneratedPackageBridgeTraversalTests
     private static void PublishFile(string sourcePath, string directory, string publishedName)
     {
         var publishedPath = Path.Combine(directory, publishedName);
-
-        if (File.Exists(publishedPath))
-        {
-            // Never overwrite published evidence; the existing file is the historical copy.
-            Console.WriteLine($"published capture already exists, kept: {publishedPath}");
-            return;
-        }
-
-        File.Copy(sourcePath, publishedPath);
-        Console.WriteLine($"published capture: {publishedPath} ({new FileInfo(publishedPath).Length} bytes)");
+        var published = GeoImportCaptureEvidence.PublishFile(sourcePath, directory, publishedName);
+        Console.WriteLine(published ? $"published capture: {publishedPath}" : $"published capture already exists, kept: {publishedPath}");
     }
 
     [GameFact(SageGame.CncGenerals)]

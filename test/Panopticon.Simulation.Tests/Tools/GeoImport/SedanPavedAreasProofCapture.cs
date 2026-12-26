@@ -1121,9 +1121,20 @@ internal static partial class SedanPavedAreasProofFlow
         var results = CaptureOverlayFill(run, packages, overlays, geo, BuildFillShots());
         var failures = results.SelectMany(result => result.Failures).ToArray();
 
-        WriteJson(Path.Combine(receipts, "overlay-fill.json"), new
+        WriteOverlayFillReceipt(Path.Combine(receipts, "overlay-fill.json"), packages, results);
+        Assert.True(failures.Length == 0,
+            "Overlay fill gates failed:" + Environment.NewLine + string.Join(Environment.NewLine, failures));
+    }
+
+    private static void WriteOverlayFillReceipt(string path, IReadOnlyDictionary<string, string> packages, IReadOnlyList<FillShotResult> results)
+    {
+        var failures = results.SelectMany(result => result.Failures).ToArray();
+        var judgedShotCount = results.Count(result => result.LocalFillJudged);
+        Assert.True(judgedShotCount > 0, "Overlay fill proof has no locally judged shots.");
+        WriteJson(path, new
         {
             version = 1,
+            judgedShotCount,
             packages = new { off = Path.GetFullPath(packages["paved-off"]), on = Path.GetFullPath(packages["paved-on"]) },
             gates = new
             {
@@ -1178,8 +1189,6 @@ internal static partial class SedanPavedAreasProofFlow
             }),
             passed = failures.Length == 0,
         });
-        Assert.True(failures.Length == 0,
-            "Overlay fill gates failed:" + Environment.NewLine + string.Join(Environment.NewLine, failures));
     }
 
     private static IReadOnlyList<FillShotResult> CaptureOverlayFill(
@@ -1187,6 +1196,8 @@ internal static partial class SedanPavedAreasProofFlow
     {
         var frames = Path.Combine(run, "frames");
         var user = Path.Combine(run, "user");
+        Assert.Contains(shots, shot => shot.LocalFillJudged);
+        Directory.CreateDirectory(frames);
         Directory.CreateDirectory(user);
         var overlayById = overlays.ToDictionary(overlay => overlay.Id, StringComparer.Ordinal);
         using var game = new Game(
