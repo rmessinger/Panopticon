@@ -12,9 +12,9 @@ public sealed class DynamicDecalFXNugget : FXNugget
     private static readonly IniParseTable<DynamicDecalFXNugget> FieldParseTable = FXNuggetFieldParseTable.Concat(new IniParseTable<DynamicDecalFXNugget>
     {
         { "DecalName", (parser, x) => x.DecalName = parser.ParseAssetReference() },
-        { "Size", (parser, x) => x.Size = parser.ParseInteger() },
+        { "Size", (parser, x) => x.Size = parser.ParseDistanceFloat() },
         { "Color", (parser, x) => x.Color = parser.ParseColorRgb() },
-        { "Offset", (parser, x) => x.Offset = parser.ParseVector2() },
+        { "Offset", (parser, x) => x.Offset = parser.ParseDistanceVector2() },
 
         { "OpacityStart", (parser, x) => x.OpacityStart = parser.ParseInteger() },
         { "OpacityFadeTimeOne", (parser, x) => x.OpacityFadeTimeOne = parser.ParseInteger() },
@@ -29,7 +29,7 @@ public sealed class DynamicDecalFXNugget : FXNugget
     });
 
     public string DecalName { get; private set; }
-    public int Size { get; private set; }
+    public float Size { get; private set; }
     public ColorRgb Color { get; private set; }
     public Vector2 Offset { get; private set; }
 

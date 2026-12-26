@@ -18,7 +18,7 @@ public sealed class BuffNugget : FXNugget
         { "BuffOrcTemplate", (parser, x) => x.BuffOrcTemplate = parser.ParseAssetReference() },
         { "IsComplexBuff", (parser, x) => x.IsComplexBuff = parser.ParseBoolean() },
         { "BuffLifeTime", (parser, x) => x.BuffLifeTime = parser.ParseLong() },
-        { "Extrusion", (parser, x) => x.Extrusion = parser.ParseFloat() },
+        { "Extrusion", (parser, x) => x.Extrusion = parser.ParseDistanceFloat() },
         { "Color", (parser, x) => x.Color = parser.ParseColorRgb() },
         { "BuffShipTemplate", (parser, x) => x.BuffShipTemplate = parser.ParseAssetReference() },
         { "BuffMonsterTemplate", (parser, x) => x.BuffMonsterTemplate = parser.ParseAssetReference() }

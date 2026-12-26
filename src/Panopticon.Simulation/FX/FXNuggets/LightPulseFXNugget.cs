@@ -11,14 +11,14 @@ public sealed class LightPulseFXNugget : FXNugget
     private static readonly IniParseTable<LightPulseFXNugget> FieldParseTable = FXNuggetFieldParseTable.Concat(new IniParseTable<LightPulseFXNugget>
     {
         { "Color", (parser, x) => x.Color = parser.ParseColorRgb() },
-        { "Radius", (parser, x) => x.Radius = parser.ParseInteger() },
+        { "Radius", (parser, x) => x.Radius = parser.ParseDistanceFloat() },
         { "RadiusAsPercentOfObjectSize", (parser, x) => x.RadiusAsPercentOfObjectSize = parser.ParsePercentage() },
         { "IncreaseTime", (parser, x) => x.IncreaseTime = parser.ParseTimeMilliseconds() },
         { "DecreaseTime", (parser, x) => x.DecreaseTime = parser.ParseTimeMilliseconds() }
     });
 
     public ColorRgb Color { get; private set; }
-    public int? Radius { get; private set; }
+    public float? Radius { get; private set; }
     public Percentage? RadiusAsPercentOfObjectSize { get; private set; }
     public TimeSpan IncreaseTime { get; private set; }
     public TimeSpan DecreaseTime { get; private set; }
