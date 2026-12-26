@@ -27,12 +27,11 @@ jobs:
       with:
         dotnet-version: '10.x'
 
-    # Native dependencies: SDL2 is loaded at runtime by Veldrid.Sdl2; Mesa provides a
-    # software Vulkan device for the graphics tests.
+    # Native dependency: SDL2 (libSDL2.so) is loaded at runtime by Veldrid.Sdl2.
     - name: Install Linux native dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libsdl2-dev libvulkan-dev mesa-vulkan-drivers
+        sudo apt-get install -y libsdl2-dev
 
     - name: Build
       id: build
