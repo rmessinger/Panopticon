@@ -371,6 +371,41 @@ public class IndependentMapLoadTests
     }
 
     [Fact]
+    public void EngineHost_SkirmishWithUndeclaredPlayerFaction_FailsBeforePublishingAndCanRetry()
+    {
+        var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+        Assert.True(resolution.Succeeded);
+
+        var userRoot = NewSandboxRoot("a6-missing-player-setting");
+        try
+        {
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+
+            var ex = Assert.Throws<MapImportException>(() => game.LoadMap(
+                SyntheticFlatMapFixture.PackageDirectory,
+                [new PlayerSetting(1, "Nobody", new ColorRgb(64, 128, 224), 0, PlayerOwner.Player, "A6 Flat")],
+                GameType.Skirmish));
+
+            Assert.Contains(SyntheticFlatMapFixture.PackageDirectory, ex.Message);
+            Assert.Contains(SyntheticFlatMap.MapSourceId, ex.Message);
+            Assert.Contains("Nobody", ex.Message);
+            Assert.Contains(SyntheticFlatMap.SideName, ex.Message);
+            Assert.Null(game.Scene3D);
+            Assert.Null(game.MapContent);
+
+            game.LoadMap(SyntheticFlatMapFixture.PackageDirectory, null, GameType.SinglePlayer);
+            Assert.NotNull(game.MapContent);
+
+            game.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public void EngineHost_LegacyScopedReference_IsRefusedWithTheRulesHostAdvice()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));

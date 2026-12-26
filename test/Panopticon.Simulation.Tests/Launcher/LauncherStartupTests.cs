@@ -461,6 +461,54 @@ public sealed class LauncherStartupTests : IDisposable
         Assert.Equal(new[] { PlayerOwner.Player, PlayerOwner.EasyAi }, plan.MapPlayers.Select(player => player.Owner).ToArray());
     }
 
+    [Theory]
+    [InlineData(false, "owner:Player")]
+    [InlineData(true, "owner:Player")]
+    [InlineData(false, "faction:")]
+    [InlineData(true, "faction:")]
+    public void Plan_DirectMapWithoutPlayerFaction_RefusesWithCorrection(bool titleHost, string token)
+    {
+        var map = MapRoot(titleHost ? "title-missing-player-faction" : "engine-missing-player-faction");
+        var options = new Program.Options
+        {
+            Game = titleHost ? SageGame.CncGenerals : null,
+            MapSource = "pack=" + map,
+            Map = "Flat",
+            Players = [token],
+        };
+        var discovery = titleHost
+            ? Discovery(values: ("CNC_GENERALS_PATH", GeneralsRoot("missing-player-faction-generals")))
+            : Discovery();
+
+        var plan = Plan(options, EmptyDirectory(), discovery);
+
+        Assert.False(plan.CanStart);
+        Assert.Contains(token, Text(plan));
+        Assert.Contains("faction:<name>", Text(plan));
+        Assert.Contains("drop --players", Text(plan));
+    }
+
+    [Fact]
+    public void ParsePlayerSetting_WithoutFaction_KeepsInstalledTitleDefault()
+    {
+        var player = LauncherStartup.ParsePlayerSetting("owner:Player", 1);
+
+        Assert.Equal("FactionAmerica", player.SideName);
+    }
+
+    [Fact]
+    public void Plan_InstalledTitleInlineMapSourceWithoutMap_RefusesWithMapOption()
+    {
+        var map = MapRoot("title-inline-source-no-map");
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGenerals, MapSource = "pack=" + map },
+            EmptyDirectory(),
+            Discovery(values: ("CNC_GENERALS_PATH", GeneralsRoot("title-inline-source-no-map-generals"))));
+
+        Assert.False(plan.CanStart);
+        Assert.Contains("--map <map or package path>", Text(plan));
+    }
+
     [Fact]
     public void Plan_InlineMapId_IsCaseInsensitiveAndKeepsItsSpelling()
     {
@@ -698,7 +746,7 @@ public sealed class LauncherStartupTests : IDisposable
     }
 
     [Fact]
-    public void Plan_TitleHostWithReplayAndIndependentMap_IsNotRefused()
+    public void Plan_TitleHostWithReplayAndInlineMapSourceWithoutMap_IsRefused()
     {
         var generals = GeneralsRoot("replay-title");
         var map = MapRoot("replay-title-map");
@@ -708,7 +756,8 @@ public sealed class LauncherStartupTests : IDisposable
             EmptyDirectory(),
             Discovery(values: ("CNC_GENERALS_PATH", generals)));
 
-        Assert.True(plan.CanStart);
+        Assert.False(plan.CanStart);
+        Assert.Contains("--map <map or package path>", Text(plan));
     }
 
     [Fact]

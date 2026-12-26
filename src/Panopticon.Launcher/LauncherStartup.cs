@@ -447,6 +447,11 @@ public sealed class LauncherStartup
             }
         }
 
+        if (independentMap && !engineHosted && options.Map is null)
+        {
+            return Refuse(notes, $"A map declared with {MapSourceOption} needs {MapOption} <map or package path> to start a session.", selection, resolution);
+        }
+
         foreach (var model in resolution.ModelProviders)
         {
             var modelId = model.Provider.Source.Id;
@@ -465,6 +470,24 @@ public sealed class LauncherStartup
         // --players decides the route: none means the map's own sides, any token means exactly those players.
         if ((engineHosted || independentMap) && options.Map is not null)
         {
+            var missingFaction = options.Players.FirstOrDefault(token =>
+            {
+                var faction = token.Split(',')
+                    .Select(part =>
+                    {
+                        var separator = part.IndexOf(':');
+                        return separator >= 0 && string.Equals(part[..separator].Trim(), "faction", StringComparison.OrdinalIgnoreCase)
+                            ? part[(separator + 1)..].Trim()
+                            : null;
+                    })
+                    .FirstOrDefault(value => value is not null);
+                return string.IsNullOrWhiteSpace(faction);
+            });
+            if (missingFaction is not null)
+            {
+                return Refuse(notes, $"Player token '{missingFaction}' needs a faction. Give every player faction:<name> using a faction the map declares, or drop --players to use the map's own sides.", selection, resolution);
+            }
+
             var players = ParsePlayers(options.Players);
             var route = players.Count == 0 ? MapStartRoute.SinglePlayer : MapStartRoute.Skirmish;
             return LauncherPlan.Start(selection, resolution, resolution.RulesHostInstallation!, notes, route, players);

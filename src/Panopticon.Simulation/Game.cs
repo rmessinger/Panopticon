@@ -987,6 +987,26 @@ public sealed class Game : DisposableBase, IGame
         try
         {
             mapContent.ThrowIfRequiredReferencesMissing();
+            if (mapContent.IsStrict && playerSettings is not null)
+            {
+                var declaredFactions = mapFile.SidesList?.Players.Select(player => player.Faction).ToArray() ?? [];
+                var missingPlayer = playerSettings
+                    .Where(setting => !declaredFactions.Any(faction =>
+                        faction == setting.SideName ||
+                        faction == "Faction" + setting.SideName))
+                    .Select(setting => (PlayerSetting?)setting)
+                    .FirstOrDefault();
+                if (missingPlayer.HasValue)
+                {
+                    var setting = missingPlayer.Value;
+                    var diagnostic = new MapInterchangeDiagnostic(
+                        "player",
+                        $"Map '{mapPath}' from source '{mapContent.MapSource.Id}' does not declare faction '{setting.SideName}'. Available factions: {string.Join(", ", declaredFactions)}.");
+                    throw new MapImportException(
+                        [diagnostic],
+                        $"Map '{mapPath}' has references that did not resolve; no map content was published.");
+                }
+            }
 
             foreach (var diagnostic in mapContent.Diagnostics)
             {
