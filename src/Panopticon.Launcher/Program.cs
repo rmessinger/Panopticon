@@ -222,6 +222,24 @@ public static class Program
                 window.Maximized = true;
             }
 
+            // Loading only mounts the provider; no units are published by the Launcher.
+            if (plan.Resolution is { } resolution)
+            {
+                try
+                {
+                    foreach (var provider in game.LoadModelProviders(resolution.ModelProviders))
+                    {
+                        Logger.Info($"Mounted model provider '{provider.Source.Id}'; the Launcher publishes no units from it yet.");
+                    }
+                }
+                catch (Exception exception)
+                {
+                    Console.WriteLine(exception.Message);
+                    Environment.ExitCode = 2;
+                    return;
+                }
+            }
+
             if (opts.ReplayFile != null)
             {
                 var replayFile = game.ContentManager.UserDataFileSystem?.GetFile(Path.Combine("Replays", opts.ReplayFile));

@@ -8,10 +8,7 @@ using Panopticon.Logic.Object;
 namespace Panopticon.Content.Importing.Units.Materialization;
 
 /// <summary>
-/// Card WI-H2a-12: registers a complete materialized closure in one new <see cref="AssetStore"/>
-/// scope (decision D3). Every check runs before the scope is pushed; a failure while registering
-/// pops the scope, so neither built-ins nor other sources see partial content. Non-Generals sources
-/// publish into their own collection set (decision D2).
+/// Registers materialized content in the root source collections or a source-owned scope.
 /// </summary>
 public sealed class UnitContentPublisher
 {
@@ -135,7 +132,7 @@ public sealed class UnitContentPublisher
 
     private Func<ContentKind, IScopedAssetCollection?> Target(ContentSource source)
     {
-        if (!source.Equals(ContentSource.Generals))
+        if (_store.RootUnitSource is not { } rootSource || !rootSource.Equals(source))
         {
             var content = _store.GetSourceContent(source);
             return content.For;
@@ -168,9 +165,11 @@ public sealed class UnitContentPublisher
                 continue;
             }
 
-            if (!seen.TryAdd((id.Kind, asset.InstanceId), id))
+            // Keyed as the source's collections are, so 'Foo' and 'foo' collide only in case-insensitive sources.
+            var nameKey = id.Source.CaseSensitiveNames ? AssetHash.GetHashCaseSensitive(asset.Name) : asset.InstanceId;
+            if (!seen.TryAdd((id.Kind, nameKey), id))
             {
-                yield return Error(DiagnosticCodes.NameCollision, $"'{id}' and '{seen[(id.Kind, asset.InstanceId)]}' share a runtime name hash.", id);
+                yield return Error(DiagnosticCodes.NameCollision, $"'{id}' and '{seen[(id.Kind, nameKey)]}' share a runtime name hash.", id);
             }
 
             if (collection.FindByName(asset.Name) is not null && !overrides.Contains(id))

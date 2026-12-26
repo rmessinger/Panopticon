@@ -9,6 +9,9 @@ namespace Panopticon.Content.Importing.Units.Packages;
 /// <summary>Parses and validates a unit-package manifest from JSON.</summary>
 public static class UnitPackageManifestReader
 {
+    /// <summary>Legacy package manifests without a source identity are Generals packages.</summary>
+    private static readonly ContentSource LegacySource = ContentSource.Generals;
+
     private static readonly HashSet<string> KnownTopLevelMembers = new(StringComparer.OrdinalIgnoreCase)
     {
         "containerKind",
@@ -375,7 +378,7 @@ public static class UnitPackageManifestReader
             }
 
             var overridesList = new List<ContentId>();
-            var sourceObj = sourceIdentity is not null ? new ContentSource(sourceIdentity.Id, sourceIdentity.CaseSensitiveNames) : ContentSource.Generals;
+            var sourceObj = sourceIdentity is not null ? new ContentSource(sourceIdentity.Id, sourceIdentity.CaseSensitiveNames) : LegacySource;
 
             if (root.TryGetProperty("overrides", out var overridesProp) && overridesProp.ValueKind == JsonValueKind.Array)
             {

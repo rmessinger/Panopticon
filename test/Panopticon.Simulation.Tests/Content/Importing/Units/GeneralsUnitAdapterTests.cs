@@ -93,7 +93,7 @@ public class GeneralsUnitAdapterTests
 
     private static ContentId Unit(string name) => new(ContentSource.Generals, ContentKind.Unit, name);
 
-    private static UnitRecord Record(GeneralsUnitImportReport report, string name)
+    private static UnitRecord Record(BootUnitImportReport report, string name)
     {
         return report.Set.Records.OfType<UnitRecord>().Single(r => r.Id.Equals(Unit(name)));
     }

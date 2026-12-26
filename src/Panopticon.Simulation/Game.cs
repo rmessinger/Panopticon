@@ -9,6 +9,7 @@ using Panopticon.Content;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Content.Providers;
 using Panopticon.Data;
 using Panopticon.Data.Apt;
 using Panopticon.Data.Map;
@@ -479,6 +480,8 @@ public sealed class Game : DisposableBase, IGame
 
     public Configuration Configuration { get; private set; }
 
+    private readonly LoadedModelProviderSet _modelProviders = new();
+
     public string UserDataLeafName
     {
         get
@@ -744,6 +747,7 @@ public sealed class Game : DisposableBase, IGame
                 GraphicsLoadContext.ShaderResources,
                 shaderSetStore,
                 assetLoadStrategy);
+            AssetStore.RootUnitSource = Definition.UnitSource;
 
             // TODO
             AssetStore.PushScope();
@@ -1282,6 +1286,17 @@ public sealed class Game : DisposableBase, IGame
         LogicStepper.StartRun(totalGameTime);
     }
 
+    /// <summary>
+    /// Opens model providers by source id through the loader registry. Providers whose definition is
+    /// this game's definition or its base chain are already loaded by the rules host and are skipped.
+    /// All-or-nothing: a provider without a loader, or any failing load, leaves nothing opened by this
+    /// call. Loading an already-loaded source returns the open instance. Disposing the game disposes them.
+    /// </summary>
+    public IReadOnlyList<LoadedModelProvider> LoadModelProviders(IReadOnlyList<ContentProviderDiscovery> providers)
+    {
+        return _modelProviders.Load(this, providers, ModelProviderLoaderRegistry.Default);
+    }
+
     public void Update(IEnumerable<InputMessage> messages)
     {
         // Update timers, input and UI state
@@ -1393,6 +1408,7 @@ public sealed class Game : DisposableBase, IGame
     {
         // Destroying resources of an in-flight frame is undefined; NVIDIA reports VK_ERROR_DEVICE_LOST.
         GraphicsDevice?.WaitForIdle();
+        _modelProviders.Dispose();
         base.Dispose(disposeManagedResources);
         if (_inputLoggerHandler != null)
         {

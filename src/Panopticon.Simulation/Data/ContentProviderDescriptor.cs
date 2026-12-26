@@ -63,6 +63,12 @@ public sealed class ContentProviderDescriptor
     public Func<FileSystem>? FileSystemFactory { get; }
     public bool RequiresInstallation => FileSystemFactory is null;
 
+    /// <summary>
+    /// True when this provider is a game title advertising models: its unit definitions need that
+    /// title's rules, so a session using its models must be hosted by the title or one of its expansions.
+    /// </summary>
+    public bool ModelsRequireOwnRulesHost => Definition is not null && Capabilities.HasFlag(ContentProviderCapabilities.Models);
+
     public static ContentProviderDescriptor ForDefinition(
         ContentSource source,
         IGameDefinition definition,
@@ -182,6 +188,35 @@ public sealed class ContentProviderDescriptor
 
         Ensure.NotNullOrWhiteSpace(requiredBaseSourceId, "Required base source id must not be empty.");
         return requiredBaseSourceId;
+    }
+
+    /// <summary>
+    /// True when <paramref name="id"/> names a title in this provider's declared base chain: its
+    /// required base, that base's required base, and so on, resolved through <paramref name="catalog"/>.
+    /// </summary>
+    public bool BaseChainContains(IReadOnlyList<ContentProviderDescriptor> catalog, string id)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        Ensure.NotNullOrWhiteSpace(id, "Base source id must not be empty.");
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var current = RequiredBaseSourceId;
+        while (current is not null && seen.Add(current))
+        {
+            if (string.Equals(current, id, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            current = Find(catalog, current)?.RequiredBaseSourceId;
+        }
+
+        return false;
+    }
+
+    private static ContentProviderDescriptor? Find(IReadOnlyList<ContentProviderDescriptor> catalog, string id)
+    {
+        return catalog.FirstOrDefault(provider => string.Equals(provider.Source.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
     private static Func<string, ContentProviderProbeResult> ProbeFiles(string[] requiredInstallFiles)

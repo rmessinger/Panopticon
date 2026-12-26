@@ -2,13 +2,10 @@ using System;
 using System.IO;
 using System.Linq;
 using Panopticon.Content.Importing;
-using Panopticon.Content.Importing.Nif;
 using Panopticon.Content.Importing.Units;
-using Panopticon.Content.Importing.Units.Ee2;
-using Panopticon.Content.Importing.Units.Generals;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Content.Importing.Units.Packages;
-using Panopticon.IO;
+using Panopticon.Content.Providers;
 using Panopticon.Tools.ReplaySketch.Model.Capture;
 
 namespace Panopticon.Tools.TestHarness;
@@ -51,87 +48,50 @@ public static class UnitContentImportRunner
             return false;
         }
 
-        using var database = new ZipFileSystem(Path.Combine(root, "zips/db.zip"));
-        using var graphics = new ZipFileSystem(Path.Combine(root, "zips/graphics.zip"));
-        using var textures = new ZipFileSystem(Path.Combine(root, "zips/textures.zip"));
-        var visualFiles = new CompositeFileSystem(graphics, textures);
+        Ee2ModelProvider provider;
+        try
+        {
+            provider = Ee2ModelProvider.Open(game, root);
+        }
+        catch (InvalidOperationException exception)
+        {
+            reporter.Error(exception.Message);
+            return false;
+        }
 
-        // Explicit row keys publish through the full db/Units inventory; bounded profiles keep
-        // their explicit DDF paths. Patch archives beside db.zip are reported, never composed.
-        var sourceFiles = import.RowKeys.Count > 0
-            ? Ee2SourceFiles.FromDatabase(
-                database,
-                graphics,
-                Directory.EnumerateFiles(Path.Combine(root, "zips"), "db_*.zip").Select(path => Path.GetFileName(path)!).ToArray())
-            : new Ee2SourceFiles(database, graphics, import.DdfPaths, Ee2SourceFiles.DefaultUnitTablePath);
+        using (provider)
+        {
+            var result = provider.Publish(ToRequest(import));
+            Report(result.Diagnostics, reporter);
+            if (!result.Succeeded)
+            {
+                return false;
+            }
 
-        var adapter = new Ee2UnitAdapter(sourceFiles, new Ee2ImportPolicy(
+            foreach (var conversion in result.Conversions)
+            {
+                reporter.Info($"Conversion {conversion.Subject.Name}.{conversion.Field}: {conversion.Source} -> {conversion.Runtime:0.####} {conversion.RuntimeUnit}");
+            }
+
+            reporter.Info($"Published {result.Published!.Ids.Count} {import.Source} assets: {string.Join(", ", result.Published.Ids.Where(id => id.Kind == ContentKind.Unit).Select(id => id.Name))}");
+            return true;
+        }
+    }
+
+    private static Ee2PublishRequest ToRequest(CaptureContentImport import)
+    {
+        return new Ee2PublishRequest(
+            import.UnitTypes,
+            import.RowKeys,
+            import.DdfPaths,
             import.Epoch,
             import.Region,
             import.ExcludedMechanics,
-            RpsDamageTypes: import.RpsDamageTypes));
-        var set = import.RowKeys.Count > 0 ? adapter.ReadRows(import.RowKeys) : adapter.Read(import.UnitTypes);
-        var resolution = UnitImportResolution.Resolve(set, UnitCapabilityRegistry.CreateDefault());
-        Report(resolution.Diagnostics, reporter);
-        if (!resolution.Succeeded)
-        {
-            return false;
-        }
-
-        var publisher = new UnitContentPublisher(game.AssetStore);
-
-        // Three scales stay distinct and are never conflated:
-        // 1. Authored profile compatibility scale: scenario-chosen (12 in capture-mixed-source-ee2.json, converted by similarity: 12 * 0.3048 = 3.6576 m per source distance).
-        // 2. Reference presentation anchor: 18.2505 * 0.3048 = 5.5627524 m per source distance (derived in Ee2ReferenceScale as 50 model units * 0.1 m * 3.6501).
-        // 3. True physical source calibration: 5 m per tile (50 model units * 0.1 m/unit). Not substituted silently.
-        var metersPerSourceDistance = import.GameUnitsPerSourceDistance > 0
-            ? UnitConversionPolicy.ScaleEe2SourceDistance(import.GameUnitsPerSourceDistance)
-            : (double?)null;
-        var policy = new UnitConversionPolicy(game.SageGame, metersPerSourceDistance: metersPerSourceDistance);
-        var damageEffects = import.DamageEffects.ToDictionary(
-            pair => new ContentId(set.Source, ContentKind.Unit, pair.Key), pair => pair.Value);
-        var impactEffectDamageTypes = import.ImpactEffectDamageTypes.ToDictionary(
-            pair => new ContentId(set.Source, ContentKind.Unit, pair.Key), pair => pair.Value);
-        var content = UnitRuntimeMaterializer.Materialize(resolution, new UnitMaterializationContext(
-            policy, publisher.Lookup, visualStore: game.AssetStore, damageEffects: damageEffects,
-            damageEffectLookup: name => game.AssetStore.DamageFXs.GetByName(name),
-            impactEffectDamageTypes: impactEffectDamageTypes));
-        Report(content.Diagnostics, reporter);
-        if (!content.Succeeded)
-        {
-            return false;
-        }
-
-        foreach (var conversion in content.Conversions)
-        {
-            reporter.Info($"Conversion {conversion.Subject.Name}.{conversion.Field}: {conversion.Source} -> {conversion.Runtime:0.####} {conversion.RuntimeUnit}");
-        }
-
-        var sourceContext = new AssetImportContext(visualFiles, language: null);
-        foreach (var modelKey in content.VisualAssets.Where(r => r.Kind == VisualAssetKind.Model).Select(r => r.SourceKey).Distinct())
-        {
-            if (new NifModelImporter().ImportModel(modelKey, sourceContext) is { } model)
-            {
-                Ee2TexcacheTextureInstaller.Install(game, visualFiles, Ee2NifProofScenario.CollectTextureNames(model));
-            }
-        }
-
-        // The model scale is applied once, at install: the imported model's root bone binds carry
-        // game units, so the runtime world matrix stays unscaled. Converted by similarity.
-        var modelScale = import.GameUnitsPerSourceModelUnit is { } scale
-            ? (float)UnitConversionPolicy.ScaleEe2SourceModelUnit(scale)
-            : 1f;
-        var installer = new ImportedVisualInstaller(
-            new NifModelImporter(), new NifAnimationImporter(), sourceContext, game.AssetStore.LoadContext, modelScale);
-        var publication = publisher.Publish(content, installer);
-        Report(publication.Diagnostics, reporter);
-        if (!publication.Succeeded)
-        {
-            return false;
-        }
-
-        reporter.Info($"Published {publication.Published!.Ids.Count} {import.Source} assets: {string.Join(", ", publication.Published.Ids.Where(id => id.Kind == ContentKind.Unit).Select(id => id.Name))}");
-        return true;
+            import.RpsDamageTypes,
+            import.DamageEffects,
+            import.ImpactEffectDamageTypes,
+            import.GameUnitsPerSourceDistance,
+            import.GameUnitsPerSourceModelUnit);
     }
 
     public static bool TryExtractPackageDescriptor(CaptureContentImport import, out HarnessPackageImportDescriptor? descriptor)
@@ -198,7 +158,7 @@ public static class UnitContentImportRunner
             return false;
         }
 
-        var resolution = UnitImportResolution.Resolve(set, GeneralsUnitAdapter.CreateRegistry());
+        var resolution = UnitImportResolution.Resolve(set, UnitPackageImportPolicy.Registry(set.Source));
         Report(resolution.Diagnostics, reporter);
         if (!resolution.Succeeded)
         {
@@ -207,7 +167,7 @@ public static class UnitContentImportRunner
 
         var publisher = new UnitContentPublisher(game.AssetStore);
         var context = new UnitMaterializationContext(
-            new UnitConversionPolicy(game.SageGame),
+            new UnitConversionPolicy(UnitPackageImportPolicy.Dialect(set.Source, game.SageGame)),
             publisher.Lookup,
             reader.Natives,
             game.AssetStore);

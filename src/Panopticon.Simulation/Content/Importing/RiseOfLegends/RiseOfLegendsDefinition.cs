@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Panopticon.Content.Importing;
+using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Gui;
 using Panopticon.Gui.CommandListOverlay;
@@ -22,6 +23,8 @@ internal sealed class RiseOfLegendsDefinition : IGameDefinition
     {
         get => SageGame.RiseOfLegends;
     }
+
+    public ContentSource UnitSource { get; } = new("rol", caseSensitiveNames: false);
 
     public string DisplayName
     {

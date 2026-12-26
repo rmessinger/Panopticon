@@ -66,7 +66,7 @@ public sealed class StagedPackTests : IDisposable
 
         var packReader = new StagedPackReader(packDir);
         // Attempt load without overrides
-        var result = packReader.LoadAndPublish(store);
+        var result = packReader.LoadAndPublish(store, SageGame.CncGenerals, UnitPackageImportPolicy.Registry);
 
         Assert.False(result.Succeeded);
         Assert.Contains(result.Diagnostics, d => d.Code == DiagnosticCodes.NameCollision);
@@ -95,7 +95,7 @@ public sealed class StagedPackTests : IDisposable
 
         var packReader = new StagedPackReader(packDir);
         var declaredOverrides = new[] { new ContentId(ContentSource.Generals, ContentKind.Unit, SyntheticUnitPackage.RootName) };
-        var result = packReader.LoadAndPublish(store, overrides: declaredOverrides);
+        var result = packReader.LoadAndPublish(store, SageGame.CncGenerals, UnitPackageImportPolicy.Registry, overrides: declaredOverrides);
 
         Assert.True(result.Succeeded, string.Join("; ", result.Errors.Select(e => e.Message)));
         Assert.NotNull(result.Publication);
@@ -136,7 +136,7 @@ public sealed class StagedPackTests : IDisposable
         File.WriteAllText(Path.Combine(packPkg2, UnitPackageFormat.ManifestFileName), "invalid json");
 
         var packReader = new StagedPackReader(packDir);
-        var result = packReader.LoadAndPublish(store);
+        var result = packReader.LoadAndPublish(store, SageGame.CncGenerals, UnitPackageImportPolicy.Registry);
 
         Assert.False(result.Succeeded);
         Assert.Null(result.Publication);
@@ -171,7 +171,7 @@ public sealed class StagedPackTests : IDisposable
         builder.Dispose();
 
         var packReader = new StagedPackReader(packDir);
-        var result = packReader.LoadAndPublish(store);
+        var result = packReader.LoadAndPublish(store, SageGame.CncGenerals, UnitPackageImportPolicy.Registry);
 
         Assert.True(result.Succeeded, string.Join("; ", result.Errors.Select(e => e.Message)));
         Assert.NotNull(result.Publication);
@@ -183,6 +183,33 @@ public sealed class StagedPackTests : IDisposable
 
         Assert.True(result.Publication.IsUnloaded);
         Assert.Equal(initialDepth, store.ScopeDepth);
+    }
+
+    [Fact]
+    public void PackJsonOverrideUsesManifestPackageSource()
+    {
+        var builder = new UnitPackageTestBuilder()
+            .WithSource("ee2", caseSensitive: true)
+            .AddRecord("Ee2Unit", ContentKind.Unit, "records/Unit/Ee2Unit.json", """{"maxHealth": {"value": 100, "unit": "HitPoints"}}""")
+            .AddRoot("Ee2Unit");
+        builder.Build();
+        var packDir = Path.Combine(_tempRoot, "ee2-pack");
+        Directory.CreateDirectory(packDir);
+        CopyDirectory(builder.PackageDir, Path.Combine(packDir, "pkg-01"));
+        File.WriteAllText(Path.Combine(packDir, "pack.json"), """{"overrides":["Ee2Unit"]}""");
+        builder.Dispose();
+
+        using var fileSystem = new MemoryFileSystem();
+        var store = new AssetStore(SageGame.Bfme, fileSystem, null, null, null, null, null, OnDemandAssetLoadStrategy.None);
+        store.PushScope();
+        var source = new ContentSource("ee2", caseSensitiveNames: true);
+        var existing = new ObjectDefinition("Ee2Unit");
+        store.GetSourceContent(source).ObjectDefinitions.Add(existing);
+
+        var result = new StagedPackReader(packDir).LoadAndPublish(store, SageGame.Bfme, UnitPackageImportPolicy.Registry);
+
+        Assert.True(result.Succeeded, string.Join("; ", result.Errors.Select(error => error.Message)));
+        Assert.NotSame(existing, store.GetSourceContent(source).ObjectDefinitions.GetByName("Ee2Unit"));
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -221,7 +248,7 @@ public sealed class StagedPackTests : IDisposable
         // Load Pack 1 (P6b roster with wildcard override)
         var pack1Reader = new StagedPackReader(pack1Dir);
         var overrides1 = new[] { new ContentId(ContentSource.Generals, ContentKind.Unit, "*") };
-        var result1 = pack1Reader.LoadAndPublish(store, overrides: overrides1);
+        var result1 = pack1Reader.LoadAndPublish(store, SageGame.CncGenerals, UnitPackageImportPolicy.Registry, overrides: overrides1);
         Assert.True(result1.Succeeded, string.Join("; ", result1.Errors.Select(e => e.Message)));
         Assert.Equal(initialDepth + 1, store.ScopeDepth);
 
@@ -234,7 +261,7 @@ public sealed class StagedPackTests : IDisposable
         // Load Pack 2 (Humvee with wildcard override)
         var pack2Reader = new StagedPackReader(pack2Dir);
         var overrides2 = new[] { new ContentId(ContentSource.Generals, ContentKind.Unit, "*") };
-        var result2 = pack2Reader.LoadAndPublish(store, overrides: overrides2);
+        var result2 = pack2Reader.LoadAndPublish(store, SageGame.CncGenerals, UnitPackageImportPolicy.Registry, overrides: overrides2);
         Assert.True(result2.Succeeded, string.Join("; ", result2.Errors.Select(e => e.Message)));
         Assert.Equal(initialDepth + 2, store.ScopeDepth);
 
@@ -304,7 +331,7 @@ public sealed class StagedPackTests : IDisposable
 
         // Loading without overrides when assets collide with built-ins fails
         var reader = new StagedPackReader(packDir);
-        var loadResult = reader.LoadAndPublish(game.AssetStore);
+        var loadResult = reader.LoadAndPublish(game.AssetStore, game.SageGame, UnitPackageImportPolicy.Registry);
 
         Assert.False(loadResult.Succeeded);
         Assert.Contains(loadResult.Diagnostics, d => d.Code == DiagnosticCodes.NameCollision);
@@ -374,7 +401,7 @@ public sealed class StagedPackTests : IDisposable
         CopyDirectory(packageDir, packPkgDir);
 
         var packReader = new StagedPackReader(packDir);
-        var result = packReader.LoadAndPublish(store);
+        var result = packReader.LoadAndPublish(store, SageGame.CncGenerals, UnitPackageImportPolicy.Registry);
 
         Assert.False(result.Succeeded);
         Assert.Contains(result.Diagnostics, d => d.IsError && d.Message.Contains("Quantity 'value' must be a finite number or numeric string, got Object."));
