@@ -10,7 +10,8 @@ namespace Panopticon.Content;
 
 public sealed class SubsystemLoader
 {
-    private const string GeneralsSubsystemLegendIni =
+    // Generals did not ship a subsystemlegend.ini, so this retro-fits one for its definitions.
+    public const string GeneralsSubsystemLegendIni =
         """
         LoadSubsystem TheWritableGlobalData
             Loader = INI
@@ -145,19 +146,15 @@ public sealed class SubsystemLoader
         _contentManager = contentManager;
         _fileSystem = fileSystem;
 
-        switch (gameDefinition.Game)
+        var legend = gameDefinition.SubsystemLegend;
+        if (legend.BuiltInText is { } builtInText)
         {
-            case SageGame.CncGenerals:
-            case SageGame.CncGeneralsZeroHour:
-                // These games didn't use subsystemlegend.ini so we use our own retro-fitted one.
-                _contentManager.LoadIniFile(new FileSystemEntry(fileSystem, "subsystemlegend.ini", 0, () => new MemoryStream(Encoding.ASCII.GetBytes(GeneralsSubsystemLegendIni))));
-                break;
-
-            default:
-                _contentManager.LoadIniFile(@"Data\INI\Default\subsystemlegend.ini");
-                break;
+            _contentManager.LoadIniFile(new FileSystemEntry(fileSystem, "subsystemlegend.ini", 0, () => new MemoryStream(Encoding.ASCII.GetBytes(builtInText))));
         }
-
+        else if (legend.InstallFilePath is { } installFilePath)
+        {
+            _contentManager.LoadIniFile(installFilePath);
+        }
 
         _subsystems = game.AssetStore.Subsystems;
     }
@@ -373,9 +370,19 @@ public sealed class SubsystemLoader
             .WhereNot(c => excludePaths.Contains(c.FilePath));
     }
 
+    private FileSystemEntry RequireFile(string filePath)
+    {
+        return _fileSystem.GetFile(filePath)
+            ?? throw new RequiredIniFileMissingException(filePath, _gameDefinition.Identifier, _gameDefinition.DisplayName, _contentManager.InstallationPath);
+    }
+
     private IEnumerable<FileSystemEntry> GetFilesForSubsystem(Subsystem abstractSubsystem)
     {
-        var subsystems = GetSubsystemEntryName(abstractSubsystem).Select(entryName => _subsystems.GetByName(entryName)).ToList();
+        // A name the legend does not declare contributes no entries.
+        var subsystems = GetSubsystemEntryName(abstractSubsystem)
+            .Select(entryName => _subsystems.GetByName(entryName))
+            .Where(subsystem => subsystem != null)
+            .ToList();
 
         foreach (var subsystem in subsystems)
         {
@@ -385,7 +392,7 @@ public sealed class SubsystemLoader
                 switch (entry)
                 {
                     case InitFile file:
-                        yield return _fileSystem.GetFile(file.Value);
+                        yield return RequireFile(file.Value);
                         break;
 
                     case InitPath folder:

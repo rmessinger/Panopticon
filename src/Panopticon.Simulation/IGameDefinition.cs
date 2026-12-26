@@ -16,7 +16,7 @@ public interface IGameDefinition
     IGameDefinition? BaseGame { get; }
 
     bool LauncherImagePrefixLang { get; }
-    string LauncherImagePath { get; }
+    string? LauncherImagePath { get; }
     string LauncherExecutable { get; }
 
     IEnumerable<RegistryKeyPath> RegistryKeys { get; }
@@ -37,6 +37,13 @@ public interface IGameDefinition
     OnDemandAssetLoadStrategy CreateAssetLoadStrategy();
 
     Scene25D CreateScene25D(IScene3D scene3D, AssetStore assetStore);
+
+    /// <summary>
+    /// Boot subsystem legend: the LoadSubsystem blocks whose InitFile entries the engine loads at
+    /// startup. Titles that ship a legend read it from their installation; a host without one supplies
+    /// its own text, so a host declares only the content it ships.
+    /// </summary>
+    SubsystemLegendSource SubsystemLegend => SubsystemLegendSource.FromInstallFile(@"Data\INI\Default\subsystemlegend.ini");
 
     // Case-insensitive because installs ship the executable in different casing on case-sensitive file systems.
     bool Probe(string directory) => InstallationFileProbe.GetMissingFiles(directory, [LauncherExecutable]).Count == 0;
