@@ -34,35 +34,81 @@ jobs:
     - name: Install .NET
       uses: actions/setup-dotnet@v5
       with:
-        dotnet-version: '8.x'
+        dotnet-version: '10.x'
 
     - name: Install MAUI Mac Catalyst workload
       if: matrix.os == 'macos-latest'
       run: dotnet workload install maui-maccatalyst
 
-    # One step per project: a multi-line pwsh block on Windows reports only the
-    # last command's exit code, which hid Simulation.Tests failures. !cancelled() keeps
-    # every project reporting after an earlier one fails.
+    # Tests run on Linux only. Windows and macOS build and publish without tests.
+    # Linux native dependency: SDL2 (libSDL2.so) is loaded at runtime by Veldrid.Sdl2.
+    - name: Install Linux native dependencies
+      id: linux-deps
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsdl2-dev
+
+    - name: Test gate unit tests
+      if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
+      run: python3 -m unittest discover -s scripts/tests -p 'test_ci_test_gate.py' -v
+
+    # One gated step per project: each step's !cancelled() keeps every project
+    # reporting after an earlier one fails. The gate fails the step on unlisted
+    # failures, crashes, or unexplained exit codes.
     - name: Test Mathematics
-      run: dotnet test test/Panopticon.Mathematics.Tests/Panopticon.Mathematics.Tests.csproj --configuration Release --filter Category!=Interactive --collect:"XPlat Code Coverage"
+      if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.linux-deps.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project Mathematics \
+          --trx "$GITHUB_WORKSPACE/TestResults/Mathematics/Mathematics.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/Mathematics/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/Mathematics/summary.json" \
+          -- dotnet test test/Panopticon.Mathematics.Tests/Panopticon.Mathematics.Tests.csproj \
+          --configuration Release --filter 'Category!=Interactive' --collect:"XPlat Code Coverage"
 
     - name: Test Simulation
-      if: ${{ !cancelled() }}
-      run: dotnet test test/Panopticon.Simulation.Tests/Panopticon.Simulation.Tests.csproj --configuration Release --filter Category!=Interactive --collect:"XPlat Code Coverage"
+      if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.linux-deps.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project Simulation \
+          --trx "$GITHUB_WORKSPACE/TestResults/Simulation/Simulation.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/Simulation/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/Simulation/summary.json" \
+          -- dotnet test test/Panopticon.Simulation.Tests/Panopticon.Simulation.Tests.csproj \
+          --configuration Release --filter 'Category!=Interactive' --collect:"XPlat Code Coverage"
 
     - name: Test ReplaySketch
-      if: ${{ !cancelled() }}
-      run: dotnet test test/Panopticon.Tools.ReplaySketch.Tests/Panopticon.Tools.ReplaySketch.Tests.csproj --configuration Release --filter Category!=Interactive --collect:"XPlat Code Coverage"
+      if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.linux-deps.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project ReplaySketch \
+          --trx "$GITHUB_WORKSPACE/TestResults/ReplaySketch/ReplaySketch.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/ReplaySketch/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/ReplaySketch/summary.json" \
+          -- dotnet test test/Panopticon.Tools.ReplaySketch.Tests/Panopticon.Tools.ReplaySketch.Tests.csproj \
+          --configuration Release --filter 'Category!=Interactive' --collect:"XPlat Code Coverage"
 
     - name: Test WorldBuilder
-      if: ${{ !cancelled() }}
-      run: dotnet test test/Panopticon.Tools.WorldBuilder.Core.Tests/Panopticon.Tools.WorldBuilder.Core.Tests.csproj --configuration Release --filter Category!=Interactive --collect:"XPlat Code Coverage"
+      if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.linux-deps.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project WorldBuilder.Core \
+          --trx "$GITHUB_WORKSPACE/TestResults/WorldBuilder.Core/WorldBuilder.Core.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/WorldBuilder.Core/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/WorldBuilder.Core/summary.json" \
+          -- dotnet test test/Panopticon.Tools.WorldBuilder.Core.Tests/Panopticon.Tools.WorldBuilder.Core.Tests.csproj \
+          --configuration Release --filter 'Category!=Interactive' --collect:"XPlat Code Coverage"
 
     - name: Test WorldBuilder GeospatialImport
-      if: ${{ !cancelled() }}
-      run: dotnet test test/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests.csproj --configuration Release --filter Category!=Interactive --collect:"XPlat Code Coverage"
+      if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.linux-deps.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project WorldBuilder.GeospatialImport \
+          --trx "$GITHUB_WORKSPACE/TestResults/WorldBuilder.GeospatialImport/WorldBuilder.GeospatialImport.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/WorldBuilder.GeospatialImport/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/WorldBuilder.GeospatialImport/summary.json" \
+          -- dotnet test test/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests.csproj \
+          --configuration Release --filter 'Category!=Interactive' --collect:"XPlat Code Coverage"
 
+    # Implicit success(): coverage is uploaded only when all Linux test steps passed.
     - name: Upload coverage
+      if: matrix.os == 'ubuntu-latest'
       uses: codecov/codecov-action@v5
       with:
         token: ${{ secrets.CODECOV_TOKEN }}

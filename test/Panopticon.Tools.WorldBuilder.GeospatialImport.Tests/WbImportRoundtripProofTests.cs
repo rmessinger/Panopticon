@@ -187,7 +187,7 @@ public sealed class WbImportRoundtripProofTests : IDisposable
         _output.WriteLine($"independent imports: {keys.Count} files byte-identical in both final packages.");
     }
 
-    [Fact]
+    [InstalledGeneralsFact]
     public void EditedPackage_LoadsThroughTheViewportPreviewPath_AndRuns300FixedLogicFrames_WithSceneInvariants()
     {
         var record = Roundtrip(_scratchRoot);

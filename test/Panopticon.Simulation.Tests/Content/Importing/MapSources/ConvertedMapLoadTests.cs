@@ -19,6 +19,7 @@ using Panopticon.IO;
 using Panopticon.Logic.Map;
 using Panopticon.Mathematics;
 using Panopticon.Tests.Data;
+using Panopticon.Tests.InstalledAssets;
 using Panopticon.Tools.H5Migrate;
 using Xunit;
 using Xunit.Abstractions;
@@ -272,7 +273,8 @@ public sealed class ConvertedMapLoadTests
         Assert.Contains(ex.Diagnostics, d => d.Code == MapInterchangeDiagnostic.HeightRepresentable);
     }
 
-    [Fact]
+    [InstalledAssetsFact(SageGame.CncGenerals)]
+    [Trait("Category", InstalledAssetsEnvironment.CategoryName)]
     public void Negative_ArchiveAddressedPackage_FailsWithUnsupportedAddressing()
     {
         Platform.Start();
@@ -299,7 +301,8 @@ public sealed class ConvertedMapLoadTests
         }
     }
 
-    [Fact]
+    [InstalledAssetsFact(SageGame.CncGenerals)]
+    [Trait("Category", InstalledAssetsEnvironment.CategoryName)]
     public void ConvertedDirectoryPackage_LoadsThroughGameLoadMapBranch()
     {
         Platform.Start();
@@ -359,7 +362,8 @@ public sealed class ConvertedMapLoadTests
         }
     }
 
-    [Fact]
+    [InstalledAssetsFact(SageGame.CncGenerals)]
+    [Trait("Category", InstalledAssetsEnvironment.CategoryName)]
     public void AbsentSidesListSection_DefaultSurvivesSkirmishSideSetup()
     {
         Platform.Start();

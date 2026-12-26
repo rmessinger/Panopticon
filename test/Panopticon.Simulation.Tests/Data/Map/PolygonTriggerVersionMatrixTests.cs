@@ -13,6 +13,7 @@ using Panopticon.FileFormats;
 using Panopticon.Logic.Map;
 using Panopticon.Mathematics;
 using Panopticon.Tests.Data;
+using Panopticon.Tests.InstalledAssets;
 using Panopticon.Tools.H5Migrate;
 using Xunit;
 
@@ -249,7 +250,8 @@ public sealed class PolygonTriggerVersionMatrixTests
         Assert.Equal(baselineBytes, revertedBytes);
     }
 
-    [Fact]
+    [InstalledAssetsFact(SageGame.CncGenerals)]
+    [Trait("Category", InstalledAssetsEnvironment.CategoryName)]
     public void MapPackage_MaterializedTriggers_LegacyReExport_ReparsesSuccessfully()
     {
         var installation = InstalledFilesTestData.GetInstallation(SageGame.CncGenerals);
@@ -404,7 +406,8 @@ public sealed class PolygonTriggerVersionMatrixTests
         }
     }
 
-    [Fact]
+    [InstalledAssetsFact(SageGame.CncGenerals)]
+    [Trait("Category", InstalledAssetsEnvironment.CategoryName)]
     public void ConvertedMapPackage_GeneralsV1Source_MaterializesPolygonTriggersViaRetainedBackend()
     {
         var installation = InstalledFilesTestData.GetInstallation(SageGame.CncGenerals);

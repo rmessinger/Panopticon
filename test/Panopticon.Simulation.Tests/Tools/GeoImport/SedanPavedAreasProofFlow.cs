@@ -723,6 +723,7 @@ internal static partial class SedanPavedAreasProofFlow
                     {
                         baselineOutput[index] = baseline;
                     }
+
                     assigned[index] = true;
                 }
             }
