@@ -40,7 +40,9 @@ public sealed class GameTestDiscoverer : IXunitTestCaseDiscoverer
             yield break;
         }
 
-        if (factAttribute.GetNamedArgument<bool>(nameof(GameFactAttribute.RequiresGraphicsDevice))
+        // Other attributes share this discoverer without the property, and GetNamedArgument
+        // throws for them, so read it from the attribute instance.
+        if (factAttribute is IReflectionAttributeInfo { Attribute: GameFactAttribute { RequiresGraphicsDevice: true } }
             && !GraphicsFactDiscoverer.HeadlessDeviceSupported)
         {
             yield return new SkippedTestCase(
