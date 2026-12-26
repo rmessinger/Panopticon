@@ -23,12 +23,13 @@ jobs:
         dotnet-version: '10.x'
 
     # Tests run on Linux only. Windows and macOS build and publish without tests.
-    # Linux native dependency: SDL2 (libSDL2.so) is loaded at runtime by Veldrid.Sdl2.
+    # Linux native dependencies: SDL2 is loaded at runtime by Veldrid.Sdl2; Mesa provides a
+    # software Vulkan device for the graphics tests.
     - name: Install Linux native dependencies
       id: linux-deps
       run: |
         sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        sudo apt-get install -y libsdl2-dev libvulkan-dev mesa-vulkan-drivers
 
     - name: Test gate unit tests
       if: ${{ !cancelled() }}
@@ -100,11 +101,12 @@ jobs:
       with:
         dotnet-version: '10.x'
 
-    # Native dependency: SDL2 (libSDL2.so) is loaded at runtime by Veldrid.Sdl2.
+    # Native dependencies: SDL2 is loaded at runtime by Veldrid.Sdl2; Mesa provides a
+    # software Vulkan device for the graphics tests.
     - name: Install Linux native dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        sudo apt-get install -y libsdl2-dev libvulkan-dev mesa-vulkan-drivers
 
     - name: Build
       id: build
