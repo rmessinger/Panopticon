@@ -141,6 +141,35 @@ public sealed class ContentProviderDescriptor
             fileSystemFactory);
     }
 
+    /// <summary>
+    /// A host the session already holds. The probe is never used; a host that supplies its own file system does not require an installation.
+    /// </summary>
+    internal static ContentProviderDescriptor ForSessionHost(
+        ContentSource source,
+        IGameDefinition definition,
+        string? requiredBaseSourceId,
+        bool requiresInstallation)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(definition);
+
+        return new ContentProviderDescriptor(
+            source,
+            definition.DisplayName,
+            ContentProviderCapabilities.Maps | ContentProviderCapabilities.Models | ContentProviderCapabilities.Rules,
+            definition,
+            null,
+            requiredBaseSourceId,
+            [],
+            _ => ContentProviderProbeResult.Valid,
+            requiresInstallation ? null : ThrowingFileSystemFactory);
+    }
+
+    private static FileSystem ThrowingFileSystemFactory()
+    {
+        throw new NotSupportedException("A session host's file system is provided by its installation.");
+    }
+
     // Test seam: lets tests inject a probe, for example one that throws.
     internal static ContentProviderDescriptor ForProbe(
         ContentSource source,

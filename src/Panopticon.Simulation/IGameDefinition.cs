@@ -14,6 +14,8 @@ public interface IGameDefinition
 {
     SageGame Game { get; }
     ContentSource UnitSource { get; }
+    /// <summary>Identity of this title as a content provider. A title whose unit definitions share its base game's source still has its own provider identity.</summary>
+    ContentSource ProviderSource => UnitSource;
     IBootUnitImport? CreateBootUnitImport() => null;
     string DisplayName { get; }
     IGameDefinition? BaseGame { get; }

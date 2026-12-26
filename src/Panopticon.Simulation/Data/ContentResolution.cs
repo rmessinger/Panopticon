@@ -1,5 +1,6 @@
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -38,19 +39,55 @@ public sealed class ContentResolution
     {
         Failures = failures.ToArray();
         ModelProviders = [];
+        Catalog = [];
     }
 
     internal ContentResolution(
         GameInstallation rulesHostInstallation,
         ContentProviderDescriptor rulesHostProvider,
         ContentProviderDiscovery? mapProvider,
-        IReadOnlyList<ContentProviderDiscovery> modelProviders)
+        IReadOnlyList<ContentProviderDiscovery> modelProviders,
+        IReadOnlyList<ContentProviderDescriptor> catalog)
     {
+        ArgumentNullException.ThrowIfNull(catalog);
+
         Failures = [];
         RulesHostInstallation = rulesHostInstallation;
         RulesHostProvider = rulesHostProvider;
         MapProvider = mapProvider;
         ModelProviders = modelProviders;
+        Catalog = catalog.ToArray();
+    }
+
+    /// <summary>
+    /// A session hosted by one installation with no separate map or model providers. The host and its base chain are the catalog. An installed title requires its installation; a host that supplies its own file system does not.
+    /// Each host is known by the provider identity its definition declares.
+    /// </summary>
+    public static ContentResolution ForInstallation(GameInstallation installation)
+    {
+        ArgumentNullException.ThrowIfNull(installation);
+
+        var chain = new List<GameInstallation>();
+        for (var current = installation; current is not null; current = current.BaseGame)
+        {
+            chain.Add(current);
+        }
+
+        chain.Reverse();
+        var catalog = new List<ContentProviderDescriptor>(chain.Count);
+        ContentProviderDescriptor? previous = null;
+        foreach (var current in chain)
+        {
+            var descriptor = ContentProviderDescriptor.ForSessionHost(
+                current.Game.ProviderSource,
+                current.Game,
+                previous?.Source.Id,
+                requiresInstallation: current.Path is not null);
+            catalog.Add(descriptor);
+            previous = descriptor;
+        }
+
+        return new ContentResolution(installation, previous!, mapProvider: null, modelProviders: [], catalog);
     }
 
     public bool Succeeded => Failures.Count == 0;
@@ -66,4 +103,9 @@ public sealed class ContentResolution
     public IReadOnlyList<ContentProviderDiscovery> ModelProviders { get; }
 
     public IReadOnlyList<ContentResolutionFailure> Failures { get; }
+
+    /// <summary>
+    /// Every provider the resolver knew about. The rules host's base chain is walked through it.
+    /// </summary>
+    public IReadOnlyList<ContentProviderDescriptor> Catalog { get; }
 }
