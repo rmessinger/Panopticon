@@ -14,6 +14,7 @@ using Panopticon.Mods.Generals;
 using Panopticon.Network;
 using Panopticon.Tests.Data.IndependentMaps;
 using Xunit;
+using static Panopticon.Tests.Content.Importing.MapSources.IndependentMapSession;
 
 namespace Panopticon.Tests.Content.Importing.MapSources;
 
@@ -287,34 +288,6 @@ public class IndependentMapLoadTests
         {
             Directory.Delete(userRoot, recursive: true);
         }
-    }
-
-    // The catalog and discovery of a session that can reach the fixture provider through its environment variable.
-    private static ContentSelectionResolver SessionResolver(out ContentProviderDescriptor provider)
-    {
-        provider = SyntheticFlatMapFixture.Provider;
-        var catalog = ContentProviderCatalog.All.Append(provider).ToArray();
-        var discovery = new InstallationDiscovery(
-            catalog,
-            [],
-            name => name == SyntheticFlatMap.ProviderEnvironmentVariable ? SyntheticFlatMapFixture.SourceDirectory : null);
-        return new ContentSelectionResolver(discovery, catalog);
-    }
-
-    private static Game CreateSessionGame(ContentResolution resolution, string userRoot)
-    {
-        return new Game(
-            resolution.RulesHostInstallation!,
-            null,
-            new Configuration { NoAudio = true, UserDataRootPath = userRoot },
-            null);
-    }
-
-    private static string NewSandboxRoot(string name)
-    {
-        var root = Path.Combine(Path.GetTempPath(), "opencode", name, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        return root;
     }
 
     [Theory]

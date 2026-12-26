@@ -35,12 +35,19 @@ internal static class SyntheticFlatMap
     internal const string WaypointTypeName = Panopticon.Scripting.Waypoint.ObjectTypeName;
 
     internal const string GltfUnitScope = "gltfproof";
-    internal const string GltfUnitName = "TexturedSoldier";
+    internal const string GltfUnitName = "AnimatedSoldier";
 
     private const int CoreExtent = 129;
     private const int StoredExtent = CoreExtent + 2;
-    private const float FlatHeight = 10.0f;
     private const int MapAreaCells = CoreExtent * CoreExtent;
+
+    // Stored heights are feet in whole 0.625 ft steps (8-bit elevations). The map is a plateau at 150 ft with a lake
+    // basin: bed at 85 ft inside the lake, a one-sample ring at 110 ft, water surface at 140 ft. The engine's water
+    // shader needs that depth to show the surface.
+    private const float FlatHeight = 150f;
+    private const float LakeBedHeight = 85f;
+    private const float LakeRingHeight = 110f;
+    private const float LakeWaterHeightFeet = 140f;
 
     private static readonly string[] TimesOfDay = ["Morning", "Afternoon", "Evening", "Night"];
 
@@ -54,6 +61,10 @@ internal static class SyntheticFlatMap
 
         var heights = new float[StoredExtent * StoredExtent];
         Array.Fill(heights, FlatHeight);
+
+        // Lake polygon x 720..1120 ft, y 180..500 ft; lattice index is feet / 10.
+        CarveHeights(heights, xMin: 74, xMax: 110, yMin: 20, yMax: 48, LakeBedHeight);
+        CarveHeights(heights, xMin: 73, xMax: 111, yMin: 19, yMax: 49, LakeRingHeight, ringOnly: true);
 
         var chunk = new Chunk(
             new ChunkKey(0, 0),
@@ -191,7 +202,8 @@ internal static class SyntheticFlatMap
             ["originalOwner"] = new MapPropertyValue.AsciiStringValue(OriginalOwner(ownerTeam)),
         };
 
-        return Placed("gltf-unit", 480, 420, new AssetReference(GltfUnitScope, GltfUnitName), 0, owner);
+        // The animated-skin fixture is a flat mesh facing +X and the default camera looks along +Y, so the unit is turned to face the camera.
+        return Placed("gltf-unit", 480, 420, new AssetReference(GltfUnitScope, GltfUnitName), 0, owner, orientation: -(double)(MathF.PI / 2));
     }
 
     /// <summary>Writes the provider directory: INI definitions and the uncompressed TGA images they name.</summary>
@@ -231,7 +243,7 @@ internal static class SyntheticFlatMap
             "End"));
 
         WriteBytes(sourceRoot, "Art/Terrain/A6Ground.tga", Tga(168, 158, 110));
-        WriteBytes(sourceRoot, "Art/Textures/A6Road.tga", Tga(64, 64, 68));
+        WriteBytes(sourceRoot, "Art/Textures/A6Road.tga", Tga(128, 84, 56));
         WriteBytes(sourceRoot, "Art/Textures/A6Water.tga", Tga(38, 92, 156));
         WriteBytes(sourceRoot, "Art/Textures/A6Sky.tga", Tga(176, 204, 236));
     }
@@ -246,19 +258,38 @@ internal static class SyntheticFlatMap
             ProviderEnvironmentVariable,
             ["Data/INI/Terrain.ini"]);
 
+    // Stored index of core sample (x, y) is ((y + 1) * StoredExtent) + (x + 1). With ringOnly, only the rectangle's border is set.
+    private static void CarveHeights(float[] heights, int xMin, int xMax, int yMin, int yMax, float value, bool ringOnly = false)
+    {
+        for (var y = yMin; y <= yMax; y++)
+        {
+            for (var x = xMin; x <= xMax; x++)
+            {
+                var onRing = x == xMin || x == xMax || y == yMin || y == yMax;
+                if (ringOnly && !onRing)
+                {
+                    continue;
+                }
+
+                heights[((y + 1) * StoredExtent) + (x + 1)] = value;
+            }
+        }
+    }
+
     private static PlacedObject Placed(
         string stableId,
         double x,
         double y,
         AssetReference type,
         uint roadType,
-        Dictionary<string, MapPropertyValue>? properties) =>
+        Dictionary<string, MapPropertyValue>? properties,
+        double orientation = 0.0) =>
         new(
             stableId,
             GameUnit(x, MapQuantityFrame.MapLocalXy),
             GameUnit(y, MapQuantityFrame.MapLocalXy),
             GameUnit(0, MapQuantityFrame.MapLocalZ),
-            0.0,
+            orientation,
             type,
             roadType,
             properties ?? new Dictionary<string, MapPropertyValue>());
@@ -346,10 +377,10 @@ internal static class SyntheticFlatMap
                 false,
                 0,
                 [
-                    new Vector3(720, 180, 0),
-                    new Vector3(1120, 180, 0),
-                    new Vector3(1120, 500, 0),
-                    new Vector3(720, 500, 0),
+                    new Vector3(720, 180, LakeWaterHeightFeet),
+                    new Vector3(1120, 180, LakeWaterHeightFeet),
+                    new Vector3(1120, 500, LakeWaterHeightFeet),
+                    new Vector3(720, 500, LakeWaterHeightFeet),
                 ],
                 false,
                 Vector2.Zero,
@@ -395,7 +426,7 @@ internal static class SyntheticFlatMap
         lines.AddRange(
         [
             "WaterTransparency",
-            "  TransparentWaterMinOpacity = 0.25",
+            "  TransparentWaterMinOpacity = 0.85",
             "  TransparentWaterDepth = 4",
             "  StandingWaterColor = R:38 G:92 B:156",
             "  StandingWaterTexture = A6Water.tga",

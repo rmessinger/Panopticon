@@ -210,10 +210,10 @@
         "unit": "GameUnit",
         "frame": "MapLocalZ"
       },
-      "orientationRadians": 0,
+      "orientationRadians": -1.5707963705062866,
       "type": {
         "scope": "gltfproof",
-        "name": "TexturedSoldier"
+        "name": "AnimatedSoldier"
       },
       "roadType": 0,
       "legacyProperties": {
@@ -244,7 +244,7 @@
       "width": 131,
       "height": 131,
       "byteLength": 68644,
-      "sha256": "14e3b76992d9dc29b5dd359c5f47bc8a3f8f4ec640d7f4cde2d2a5757f8cbaf0"
+      "sha256": "0059a76a8db556c3b8539797125a79e10db5966100184072e180c62d74ba1da5"
     },
     {
       "chunkX": 0,
@@ -303,7 +303,7 @@
       "sectionVersion": 4,
       "path": "retained/PolygonTriggers.bin",
       "byteLength": 80,
-      "sha256": "155fa9de34f768b54ede0766d56ca48f5c32ec21296814e57768ea81c9dfc3f0"
+      "sha256": "7eba0dfb60dcf88031cad7cf468fbb84e2047bc0ead980768e9e8d316815a077"
     }
   ]
 }
