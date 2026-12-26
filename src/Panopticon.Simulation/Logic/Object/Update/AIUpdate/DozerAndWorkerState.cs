@@ -50,6 +50,7 @@ internal sealed class DozerAndWorkerState : IPersistableObject
         if (BuildTarget != null || RepairTarget != null)
         {
             _gameObject.ModelConditionFlags.Set(ModelConditionFlag.ActivelyConstructing, true);
+            _gameObject.ProductionUpdate?.WakeForInputChange();
         }
     }
 
@@ -78,6 +79,7 @@ internal sealed class DozerAndWorkerState : IPersistableObject
         {
             ClearDozerTasks();
             _gameObject.ModelConditionFlags.Set(ModelConditionFlag.ActivelyConstructing, false);
+            _gameObject.ProductionUpdate?.WakeForInputChange();
         }
         else if (repairTarget.HealedEndFrame <= _gameEngine.GameLogic.CurrentFrame)
         {
@@ -117,6 +119,7 @@ internal sealed class DozerAndWorkerState : IPersistableObject
     private void ClearBuildTarget()
     {
         _gameObject.ClearModelConditionState(ModelConditionFlag.ActivelyConstructing);
+        _gameObject.ProductionUpdate?.WakeForInputChange();
         _dozerTargets[0] = new DozerTarget();
     }
 

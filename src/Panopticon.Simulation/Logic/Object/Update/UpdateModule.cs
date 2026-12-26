@@ -16,6 +16,14 @@ public abstract class UpdateModule : BehaviorModule, IUpdateModule
     // Wake delay applied after a pure no-op pass. Only consulted when IsPureIdleNoOp is true.
     internal virtual UpdateSleepTime IdleWakeDelay => UpdateSleepTime.None;
 
+    // Frame value that no real frame reaches, used as "not recorded".
+    internal static readonly LogicFrame NoFrame = new(uint.MaxValue);
+
+    // Called by GameLogic after a pure-idle pass on `frame`. Modules that need the frame of their last idle pass record it here.
+    internal virtual void OnIdleSleep(LogicFrame frame)
+    {
+    }
+
     UpdateOrder IUpdateModule.UpdatePhase => UpdateOrder;
 
     // These properties are used for sleepy update stuff in GameLogic.

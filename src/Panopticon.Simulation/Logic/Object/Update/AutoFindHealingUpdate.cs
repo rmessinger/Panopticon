@@ -12,23 +12,83 @@ public sealed class AutoFindHealingUpdate : UpdateModule
         _moduleData = moduleData;
     }
 
+    // Persisted countdown: the value after the update on _counterFrame. The per-frame countdown is derived
+    // from it, not stored: while _updatesEveryFrameSince holds, every frame after _counterFrame stepped it.
     private LogicFrameSpan _framesUntilNextScan;
+    private LogicFrame _counterFrame = NoFrame;
+    private bool _updatesEveryFrameSince;
 
     public override UpdateSleepTime Update()
     {
-        if (_framesUntilNextScan == LogicFrameSpan.Zero)
-        {
-            _framesUntilNextScan = _moduleData.ScanRate;
+        var now = GameEngine.GameLogic.CurrentFrame;
+        var steps = _counterFrame == NoFrame || !_updatesEveryFrameSince ? 1u : now.Value - _counterFrame.Value;
+        var value = Advance(_framesUntilNextScan, steps);
 
-            // TODO: Find healing.
-        }
-        else
+        _framesUntilNextScan = value;
+        _counterFrame = now;
+        _updatesEveryFrameSince = true;
+
+        // The countdown reaches zero on the update at now + value and resets on the following frame, which is the next wake.
+        // TODO(Port): Find healing on reset.
+        return UpdateSleepTime.Frames(value + LogicFrameSpan.One);
+    }
+
+    // Applies the per-frame rule for `steps` frames: zero resets to ScanRate, otherwise the countdown decrements.
+    private LogicFrameSpan Advance(LogicFrameSpan value, uint steps)
+    {
+        var scanRate = _moduleData.ScanRate.Value;
+        if (steps <= value.Value)
         {
-            _framesUntilNextScan--;
+            return new LogicFrameSpan(value.Value - steps);
         }
 
-        // TODO(Port): Use correct value.
-        return UpdateSleepTime.None;
+        // Past zero the countdown cycles ScanRate, ScanRate - 1, ..., 0 with a period of ScanRate + 1.
+        return new LogicFrameSpan(scanRate - ((steps - value.Value - 1) % (scanRate + 1)));
+    }
+
+    // Applies the frames after _counterFrame up to and including lastFrame, when the per-frame rule would have stepped them.
+    private void MaterializeThrough(uint lastFrame)
+    {
+        if (!_updatesEveryFrameSince || _counterFrame == NoFrame || lastFrame <= _counterFrame.Value)
+        {
+            return;
+        }
+
+        _framesUntilNextScan = Advance(_framesUntilNextScan, lastFrame - _counterFrame.Value);
+        _counterFrame = new LogicFrame(lastFrame);
+    }
+
+    // The countdown a save holds at the frame boundary `frame`, which is the value after frame - 1.
+    internal LogicFrameSpan CountdownAfterFrame(uint frame)
+    {
+        if (frame == 0 || !_updatesEveryFrameSince || _counterFrame == NoFrame || frame - 1 <= _counterFrame.Value)
+        {
+            return _framesUntilNextScan;
+        }
+
+        return Advance(_framesUntilNextScan, frame - 1 - _counterFrame.Value);
+    }
+
+    // Called when the object's disabled state changes. The old per-frame code skipped Update while the object was
+    // disabled, so the countdown froze: the frames before a disable are applied here, and the next enabled update steps once.
+    // Known limit: an object disabled on the same frame as this module's old turn had already passed still steps that frame in the old code.
+    internal void OnDisabledStateChanged(bool disabled)
+    {
+        var logic = GameEngine.GameLogic;
+        var now = logic.CurrentFrame;
+        if (disabled && now.Value > 0)
+        {
+            MaterializeThrough(now.Value - 1);
+        }
+
+        _updatesEveryFrameSince = false;
+
+        // While disabled, GameLogic re-arms the module for the next frame, so UnDisable only needs a wake for a module that is asleep.
+        var wakeLimit = disabled ? now : now + LogicFrameSpan.One;
+        if (NextCallFrame > wakeLimit)
+        {
+            logic.AwakenUpdateModule(GameObject, this, now);
+        }
     }
 
     internal override void Load(StatePersister reader)
@@ -39,7 +99,27 @@ public sealed class AutoFindHealingUpdate : UpdateModule
         base.Load(reader);
         reader.EndObject();
 
+        if (reader.Mode == StatePersistMode.Write)
+        {
+            var frame = GameEngine.GameLogic.CurrentFrame.Value;
+            if (frame > 0)
+            {
+                MaterializeThrough(frame - 1);
+            }
+        }
+
         reader.PersistLogicFrameSpan(ref _framesUntilNextScan);
+
+        if (reader.Mode == StatePersistMode.Read)
+        {
+            // A loaded countdown is the value after frame - 1. A checkpoint from the per-frame code loads the same way.
+            // GameObject loads its disabled flags before its modules, so the skip test below sees the saved state.
+            var frame = GameEngine.GameLogic.CurrentFrame.Value;
+            _counterFrame = frame == 0 ? NoFrame : new LogicFrame(frame - 1);
+
+            var disabledFlags = GameObject.DisabledFlags;
+            _updatesEveryFrameSince = !disabledFlags.AnyBitSet || disabledFlags.Intersects(DisabledTypesToProcess);
+        }
     }
 }
 
