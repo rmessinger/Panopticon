@@ -305,6 +305,42 @@ public sealed class MapRunCommandTests : IDisposable
         Assert.Equal(directoryBefore, Directory.GetCurrentDirectory());
     }
 
+    // T6: a relative package path inside the source directory resolves through the source, not the
+    // working directory.
+    [Fact]
+    public void RelativePackageInsideSource_RunMapExitsZero()
+    {
+        var sourceDirectory = Path.Combine(_root, "run-source");
+        CopyDirectory(Source, sourceDirectory);
+        var relativeMap = Path.Combine("RelPkg-" + Guid.NewGuid().ToString("N"), "pkg");
+        CopyDirectory(Package, Path.Combine(sourceDirectory, relativeMap));
+        var outputPath = Path.Combine(_root, "t6.json");
+
+        var exit = MapRunCommand.Run(
+            ["--run-map", relativeMap, "--map-source", $"a6flat={sourceDirectory}", "--output", outputPath],
+            _reporter,
+            Discovery());
+
+        Assert.Equal(0, exit);
+        using var document = JsonDocument.Parse(File.ReadAllText(outputPath));
+        Assert.Equal("a6flat", document.RootElement.GetProperty("mapSource").GetString());
+        Assert.Equal(relativeMap, document.RootElement.GetProperty("map").GetString());
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.EnumerateFiles(source))
+        {
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+        }
+
+        foreach (var directory in Directory.EnumerateDirectories(source))
+        {
+            CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+        }
+    }
+
     private string Errors()
     {
         return string.Join("\n", _reporter.Errors);
