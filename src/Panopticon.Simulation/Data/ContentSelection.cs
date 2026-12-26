@@ -63,8 +63,9 @@ public sealed class ContentSelection
         return new ContentSelection(MapProvider, ModelProviders, RulesHost, paths);
     }
 
-    // The explicit rules host wins. Otherwise the map provider hosts the rules when it advertises them, and
-    // the engine-owned content hosts them when it does not.
+    // The explicit rules host wins. Otherwise the map provider hosts the rules when it advertises them,
+    // then the one remaining title does when every self-hosting model provider reduces to it, and the
+    // engine-owned content hosts them when no single title remains.
     public ContentSource ResolveRulesHost(IReadOnlyList<ContentProviderDescriptor> catalog)
     {
         ArgumentNullException.ThrowIfNull(catalog);
@@ -75,12 +76,45 @@ public sealed class ContentSelection
         }
 
         var map = MapProvider;
-        if (map != null && catalog.Any(provider => string.Equals(provider.Source.Id, map.Id, StringComparison.OrdinalIgnoreCase) && provider.Capabilities.HasFlag(ContentProviderCapabilities.Rules)))
+        if (map != null && catalog.Any(provider => SameId(provider, map) && provider.Capabilities.HasFlag(ContentProviderCapabilities.Rules)))
         {
             return map;
         }
 
-        return ContentSource.Panopticon;
+        return SelfHostingModelHost(catalog) ?? ContentSource.Panopticon;
+    }
+
+    // A self-hosting model provider's title can host the session when no other selected title depends
+    // on it: a title that is the declared base of another selected title is hosted by that title.
+    private ContentSource? SelfHostingModelHost(IReadOnlyList<ContentProviderDescriptor> catalog)
+    {
+        var titles = ModelProviders
+            .Select(model => DescriptorFor(catalog, model))
+            .OfType<ContentProviderDescriptor>()
+            .Where(provider => provider.ModelsRequireOwnRulesHost)
+            .Distinct()
+            .ToList();
+
+        if (titles.Count == 0)
+        {
+            return null;
+        }
+
+        var hosts = titles
+            .Where(title => titles.All(other => ReferenceEquals(other, title) || !other.BaseChainContains(catalog, title.Source.Id)))
+            .ToList();
+
+        return hosts.Count == 1 ? hosts[0].Source : null;
+    }
+
+    private static ContentProviderDescriptor? DescriptorFor(IReadOnlyList<ContentProviderDescriptor> catalog, ContentSource source)
+    {
+        return catalog.FirstOrDefault(provider => SameId(provider, source));
+    }
+
+    private static bool SameId(ContentProviderDescriptor provider, ContentSource source)
+    {
+        return string.Equals(provider.Source.Id, source.Id, StringComparison.OrdinalIgnoreCase);
     }
 
     private static IReadOnlyList<ContentSource> CopyModelProviders(IEnumerable<ContentSource>? modelProviders)

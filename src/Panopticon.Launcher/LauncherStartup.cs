@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Panopticon.Content.Importing.Units;
+using Panopticon.Content.Providers;
 using Panopticon.Data;
 using Panopticon.Mods.BuiltIn;
 
@@ -259,10 +260,16 @@ public sealed class LauncherStartup
 
         foreach (var model in resolution.ModelProviders)
         {
-            if (!SameId(model.Provider.Source.Id, rulesId))
+            var modelId = model.Provider.Source.Id;
+            if (SameId(modelId, rulesId)
+                || rulesProvider.BaseChainContains(_discovery.Catalog, modelId)
+                || ModelProviderLoaderRegistry.Default.Find(modelId) is not null)
             {
-                return Refuse(notes, $"Loading models from {Label(model.Provider)} into a session hosted by {Label(rulesProvider)} is not supported yet (OP #1297 unit and model resolution).", selection, resolution);
+                continue;
             }
+
+            var supported = string.Join(", ", ModelProviderLoaderRegistry.Default.SourceIds);
+            return Refuse(notes, $"Loading models from {Label(model.Provider)} into a session hosted by {Label(rulesProvider)} is not supported yet. Supported loader ids: {supported}, plus the rules host's own content.", selection, resolution);
         }
 
         if (resolution.MapProvider is { } map && !SameId(map.Provider.Source.Id, rulesId))
@@ -301,27 +308,10 @@ public sealed class LauncherStartup
     private ContentProviderDescriptor? ExpansionOf(IReadOnlyList<ContentProviderDescriptor> matches)
     {
         var expansions = matches
-            .Where(candidate => matches.All(other => ReferenceEquals(other, candidate) || InBaseChain(candidate, other.Source.Id)))
+            .Where(candidate => matches.All(other => ReferenceEquals(other, candidate) || candidate.BaseChainContains(_discovery.Catalog, other.Source.Id)))
             .ToList();
 
         return expansions.Count == 1 ? expansions[0] : null;
-    }
-
-    private bool InBaseChain(ContentProviderDescriptor title, string id)
-    {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var current = title.RequiredBaseSourceId;
-        while (current is not null && seen.Add(current))
-        {
-            if (SameId(current, id))
-            {
-                return true;
-            }
-
-            current = ProviderFor(current)?.RequiredBaseSourceId;
-        }
-
-        return false;
     }
 
     private ContentSelection WithBasePath(ContentSelection selection, string basePath)
