@@ -1,6 +1,6 @@
 # A6 Generals dependency inventory
 
-> Audience: human + agent. Inventory of implicit Generals dependencies for OpenProject #1296, with the traces executed for the work package, the command records for each trace, fixture selection for #1300, overlaps with existing tickets, and recommendation-only seams. Baseline: origin/main `6d6e5bebe0cfafc1275831f111501483b0b8db4c`. Not a settled design.
+> Audience: human + agent. Inventory of implicit Generals dependencies for OpenProject #1296, with the traces executed for the work package, the command records for each trace, fixture selection for #1300, overlaps with existing tickets, and recommendation-only seams. Execution and source-inventory baseline: `6d6e5bebe0cfafc1275831f111501483b0b8db4c`. Rebased branch base: `4e8ee04f98eef5d25168157afae619279908e12d`. Traces were not rerun on the rebased base. Not a settled design.
 
 ## 1. Scope and evidence key
 
