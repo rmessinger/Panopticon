@@ -21,6 +21,7 @@ internal sealed class ArmorUpgrade : UpgradeModule
         if (IsTriggeredBy("Upgrade_AmericaChemicalSuits"))
         {
             GameObject.Client?.SetTerrainDecal(ObjectDecalType.ChemSuit);
+            GameObject.HordeUpdate?.InvalidateHordeEffects();
         }
     }
 

@@ -532,7 +532,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
             var borderWidth = mapFile.HeightMapData.BorderWidth * HeightMap.HorizontalScale;
             var width = mapFile.HeightMapData.Width * HeightMap.HorizontalScale;
             var height = mapFile.HeightMapData.Height * HeightMap.HorizontalScale;
-            Quadtree = new Quadtree<GameObject>(new RectangleF(-borderWidth, -borderWidth, width, height));
+            Quadtree = new HordeNeighbourQuadtree(new Quadtree<GameObject>(new RectangleF(-borderWidth, -borderWidth, width, height)));
         }
 
         GameEngine = new GameEngine(

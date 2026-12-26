@@ -328,6 +328,14 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
             _owner = value;
 
+            if (_gameEngine?.Quadtree is HordeNeighbourQuadtree indexed)
+            {
+                indexed.Index.SetOwner(this);
+            }
+
+            // Nationalism is read from the owner, so the horde decal can change with the owner.
+            HordeUpdate?.InvalidateHordeEffects();
+
             if (wasTracked)
             {
                 oldOwner.RemoveOwnedObject(this);
@@ -412,6 +420,7 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
     public AIUpdate AIUpdate { get; }
     public ProductionUpdate ProductionUpdate { get; }
+    public HordeUpdate HordeUpdate { get; }
 
     private readonly UpgradeSet _upgrades = new();
 
@@ -619,6 +628,10 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
                     case ProductionUpdate productionUpdate:
                         ProductionUpdate = productionUpdate;
+                        break;
+
+                    case HordeUpdate horde when HordeUpdate == null:
+                        HordeUpdate = horde;
                         break;
 
                     case PhysicsBehavior physics:
@@ -1690,6 +1703,7 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
     public void RemoveWeaponBonusType(WeaponBonusType bonusType)
     {
         _weaponBonusTypes.Set(bonusType, false);
+        HordeUpdate?.InvalidateHordeEffects();
     }
 
     public bool IsUndetectedDefector => _privateStatus.HasFlag(ObjectPrivateStatusFlags.UndetectedDefector);

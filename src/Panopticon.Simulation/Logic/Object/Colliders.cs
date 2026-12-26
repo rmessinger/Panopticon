@@ -120,11 +120,7 @@ public class SphereCollider : Collider
 
     public override bool Intersects(Collider other, bool twoDimensional = false)
     {
-        var distance = twoDimensional
-            ? (WorldBounds.Center.Vector2XY() - other.WorldBounds.Center.Vector2XY()).Length()
-            : (WorldBounds.Center - other.WorldBounds.Center).Length();
-
-        if (distance <= WorldBounds.Radius + other.WorldBounds.Radius)
+        if (RoughCirclesTouch(WorldBounds, other.WorldBounds, twoDimensional))
         {
             if (other is BoxCollider box)
             {
@@ -135,6 +131,25 @@ public class SphereCollider : Collider
         }
 
         return false;
+    }
+
+    // Shared with HordeNeighbourIndex so the indexed query compares the same floats as the collider path.
+    internal static bool RoughCirclesTouch(in BoundingSphere a, in BoundingSphere b, bool twoDimensional)
+    {
+        var distance = twoDimensional
+            ? (a.Center.Vector2XY() - b.Center.Vector2XY()).Length()
+            : (a.Center - b.Center).Length();
+
+        return distance <= a.Radius + b.Radius;
+    }
+
+    // Equals new SphereCollider(transform, radius).WorldBounds, without building a Transform object.
+    internal static BoundingSphere QueryBounds(in Transform transform, float radius)
+    {
+        var rotation = transform.Rotation;
+        var translation = transform.Translation + Vector3.Transform(Vector3.Zero, rotation);
+        var matrix = Matrix4x4.CreateScale(1f) * Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(translation);
+        return BoundingSphere.Transform(new BoundingSphere(Vector3.Zero, radius), matrix);
     }
 
     private bool Intersects(BoxCollider other, bool twoDimensional = false)

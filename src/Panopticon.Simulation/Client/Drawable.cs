@@ -1969,6 +1969,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         }
 
         _terrainDecalType = decalType;
+        GameObject?.HordeUpdate?.InvalidateHordeEffects();
 
         foreach (var drawModule in DrawModules)
         {

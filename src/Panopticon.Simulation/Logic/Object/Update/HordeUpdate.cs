@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using ImGuiNET;
 using Panopticon.Content;
 using Panopticon.Data.Ini;
+using Panopticon.DataStructures;
 using Panopticon.Mathematics;
 
 namespace Panopticon.Logic.Object;
@@ -14,6 +15,13 @@ public sealed class HordeUpdate : UpdateModule
     private readonly HordeUpdateModuleData _moduleData;
 
     private bool _isInHorde;
+
+    // Not persisted. True when the bonus bit and the decal written by the last AddToHorde are still in place.
+    private bool _hordeEffectsCurrent;
+
+    // Location of this module's entry in the horde neighbour index: -1 none, -2 overflow list, otherwise the grid cell.
+    internal int IndexCell = -1;
+    internal int IndexSlot;
 
     // Reused per update; cleared at the start of each query so no per-frame allocation occurs.
     private readonly List<GameObject> _nearby = new();
@@ -35,6 +43,57 @@ public sealed class HordeUpdate : UpdateModule
     }
 
     public override UpdateSleepTime Update()
+    {
+        if (GameEngine.Quadtree is HordeNeighbourQuadtree indexed)
+        {
+            UpdateFromIndex(indexed.Index);
+        }
+        else
+        {
+            UpdateFromQuadtree();
+        }
+
+        return UpdateSleepTime.Frames(NextDelay());
+    }
+
+    // The index holds the same entries as the quadtree query filtered by MatchesAlliance and MatchesType,
+    // so both branches below mirror UpdateFromQuadtree.
+    private void UpdateFromIndex(HordeNeighbourIndex index)
+    {
+        index.FindNeighbours(GameObject, _moduleData, _moduleData.Radius, _nearbyInConstraints);
+        if (_nearbyInConstraints.Count >= _moduleData.Count - 1) // this list doesn't include us, but count does
+        {
+            foreach (var nearbyItem in _nearbyInConstraints)
+            {
+                nearbyItem.AddToHorde();
+            }
+
+            AddToHorde();
+            return;
+        }
+
+        if (!_isInHorde)
+        {
+            return;
+        }
+
+        index.FindNeighbours(GameObject, _moduleData, _moduleData.RubOffRadius, _nearbyInConstraints);
+        var nearbyRubOffInConstraints = 0;
+        foreach (var candidate in _nearbyInConstraints)
+        {
+            if (candidate._isInHorde)
+            {
+                nearbyRubOffInConstraints++;
+            }
+        }
+
+        if (nearbyRubOffInConstraints < _moduleData.Count - 1)
+        {
+            RemoveFromHorde();
+        }
+    }
+
+    private void UpdateFromQuadtree()
     {
         _nearby.Clear();
         GameEngine.Scene3D.Quadtree.FindNearbyInto(GameObject, GameObject.Transform, _moduleData.Radius, null, _nearby);
@@ -78,8 +137,6 @@ public sealed class HordeUpdate : UpdateModule
                 RemoveFromHorde();
             }
         }
-
-        return UpdateSleepTime.Frames(NextDelay());
     }
 
     /// <summary>
@@ -115,13 +172,25 @@ public sealed class HordeUpdate : UpdateModule
 
     private void AddToHorde()
     {
+        if (_isInHorde && _hordeEffectsCurrent)
+        {
+            return;
+        }
+
         _isInHorde = true;
         GameObject.Client?.SetTerrainDecal(GameObjectDecalType);
         GameObject.AddWeaponBonusType(_moduleData.Action);
+        // Without a client no decal was applied, so a client attached later must still receive it.
+        _hordeEffectsCurrent = GameObject.Client != null;
     }
+
+    // Called by every writer of the bonus bit, the terrain decal or the nationalism state: GameObject.RemoveWeaponBonusType,
+    // GameObject.Owner, Drawable.SetTerrainDecal, ArmorUpgrade.OnUpgrade, Player.AddUpgrade and HordeUpdate.Load.
+    internal void InvalidateHordeEffects() => _hordeEffectsCurrent = false;
 
     private void RemoveFromHorde()
     {
+        _hordeEffectsCurrent = false;
         _isInHorde = false;
         GameObject.Client?.SetTerrainDecal(ObjectDecalType.None);
         GameObject.RemoveWeaponBonusType(_moduleData.Action);
@@ -161,6 +230,19 @@ public sealed class HordeUpdate : UpdateModule
               gameObject.Definition.KindOf.Intersects(_moduleData.KindOf); // and the kindof needs to match
     }
 
+    internal static bool MatchesAlliance(GameObject gameObject, GameObject searcher, HordeUpdateModuleData moduleData)
+    {
+        return !moduleData.AlliesOnly || gameObject.Owner == searcher.Owner || gameObject.Owner.Allies.Contains(searcher.Owner);
+    }
+
+    internal static bool MatchesType(GameObject gameObject, GameObject searcher, HordeUpdateModuleData moduleData)
+    {
+        return moduleData.ExactMatch
+            ? gameObject.Definition == searcher.Definition // if the definitions match, then we have everything we need
+            : gameObject.FindBehavior<HordeUpdate>() != null && // otherwise, we need the horde update behavior
+              gameObject.Definition.KindOf.Intersects(moduleData.KindOf); // and the kindof needs to match
+    }
+
     internal override void Load(StatePersister reader)
     {
         reader.PersistVersion(1);
@@ -172,6 +254,8 @@ public sealed class HordeUpdate : UpdateModule
         reader.PersistBoolean(ref _isInHorde);
 
         reader.SkipUnknownBytes(1);
+
+        _hordeEffectsCurrent = false;
     }
 
     internal override void DrawInspector()
