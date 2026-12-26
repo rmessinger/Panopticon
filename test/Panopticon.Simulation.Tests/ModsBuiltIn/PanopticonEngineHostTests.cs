@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
+using System.Text;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.Gltf;
 using Panopticon.Content.Importing.Units;
@@ -23,6 +25,34 @@ namespace Panopticon.Tests.ModsBuiltIn;
 public class PanopticonEngineHostTests
 {
     private const int CaptureSize = 256;
+
+    private static readonly string[] ExpectedLegendLines =
+    [
+        "LoadSubsystem TheWritableGlobalData",
+        @"InitFile = Data\INI\GameData.ini",
+        "LoadSubsystem TheTerrainTypes",
+        @"InitFile = Data\INI\Terrain.ini",
+        "LoadSubsystem TheTerrainRoads",
+        @"InitFile = Data\INI\Roads.ini",
+        "LoadSubsystem ThePlayerTemplateStore",
+        @"InitFile = Data\INI\PlayerTemplate.ini",
+        "LoadSubsystem TheRankInfoStore",
+        @"InitFile = Data\INI\Rank.ini",
+    ];
+
+    // Names of shipped Generals assets, install locations and factions that engine content must never use.
+    private static readonly string[] ForbiddenGeneralsTokens =
+    [
+        "Command and Conquer",
+        "Generals",
+        "Zero Hour",
+        "GrassType1",
+        "DirtType1",
+        "causts",
+        "tsnoiseurb",
+        "FactionAmerica",
+        "FactionGLA",
+    ];
 
     private static string GltfFixtureRoot
     {
@@ -79,7 +109,7 @@ public class PanopticonEngineHostTests
     }
 
     [Fact]
-    public void Definition_ProbeOfTempDirectory_IsFalse_AndLegendDeclaresNoInitFiles()
+    public void Definition_ProbeOfTempDirectory_IsFalse_AndLegendDeclaresEngineDefaults()
     {
         var root = NewSandboxRoot("engine-host-probe");
         try
@@ -89,7 +119,12 @@ public class PanopticonEngineHostTests
             Assert.False(definition.Probe(root));
 
             var legend = definition.SubsystemLegend;
-            Assert.DoesNotContain("InitFile =", legend.BuiltInText);
+            var declared = legend.BuiltInText!
+                .Split('\n')
+                .Select(line => line.Trim())
+                .Where(line => line.StartsWith("LoadSubsystem", StringComparison.Ordinal) || line.StartsWith("InitFile", StringComparison.Ordinal))
+                .ToArray();
+            Assert.Equal(ExpectedLegendLines, declared);
             Assert.Null(legend.InstallFilePath);
         }
         finally
@@ -146,10 +181,209 @@ public class PanopticonEngineHostTests
                 Assert.False(Path.IsPathRooted(normalized), $"Rooted path requested: {path}");
                 Assert.DoesNotContain("Command and Conquer Generals", normalized.Split(Path.DirectorySeparatorChar));
             });
+
+            // The engine's own declared INI files are requested through the same recording file system.
+            var gameDataPath = FileSystem.NormalizeFilePath(@"Data\INI\GameData.ini");
+            Assert.Contains(requested, path => string.Equals(FileSystem.NormalizeFilePath(path), gameDataPath, StringComparison.OrdinalIgnoreCase));
         }
         finally
         {
             Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Game_ExposesEngineDeclaredDefinitions()
+    {
+        var userRoot = NewSandboxRoot("engine-host-definitions");
+        try
+        {
+            using var game = CreateEngineGame(userRoot, new List<string>());
+            var assets = game.AssetStore;
+
+            var gameData = assets.GameData.Current;
+            Assert.True(gameData.PartitionCellSize > 0, $"PartitionCellSize was {gameData.PartitionCellSize}.");
+            Assert.Equal("Panopticon Data", gameData.UserDataLeafName);
+
+            Assert.Equal(1, assets.Ranks.Count);
+            Assert.Equal(1, assets.Ranks.GetByName("1").InternalId);
+
+            Assert.Equal(1, assets.TerrainTextures.Count);
+            Assert.NotNull(assets.TerrainTextures.GetByName("PanopticonGround"));
+
+            Assert.Equal(1, assets.RoadTemplates.Count);
+            Assert.NotNull(assets.RoadTemplates.GetByName("PanopticonRoad"));
+
+            Assert.Equal(4, assets.WaterSets.Count);
+            foreach (var timeOfDay in new[] { "Morning", "Afternoon", "Evening", "Night" })
+            {
+                Assert.NotNull(assets.WaterSets.GetByName(timeOfDay));
+            }
+
+            Assert.NotNull(assets.WaterTransparency.Current);
+
+            Assert.Equal(1, assets.PlayerTemplates.Count);
+            Assert.NotNull(assets.PlayerTemplates.GetByName("FactionPanopticon"));
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PlayableTemplate_IsNonObserver_WithNoStartingBuildingOrUnits()
+    {
+        var userRoot = NewSandboxRoot("engine-host-player");
+        try
+        {
+            using var game = CreateEngineGame(userRoot, new List<string>());
+
+            var template = game.AssetStore.PlayerTemplates.GetByName("FactionPanopticon");
+
+            Assert.True(template.PlayableSide);
+            Assert.False(template.IsObserver);
+            Assert.Null(template.StartingBuilding);
+            Assert.Empty(template.StartingUnits);
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TerrainTemplate_TextureOpensAtArtTerrainPath_AsNonEmptyTga()
+    {
+        var userRoot = NewSandboxRoot("engine-host-terrain");
+        try
+        {
+            using var game = CreateEngineGame(userRoot, new List<string>());
+
+            var terrain = game.AssetStore.TerrainTextures.GetByName("PanopticonGround");
+            Assert.NotNull(terrain);
+            Assert.Equal("PanopticonGround.tga", terrain.Texture);
+
+            // Terrain.CreateTextures opens Art/Terrain/<Texture> through the game file system.
+            var entry = game.ContentManager.FileSystem.GetFile(Path.Combine("Art", "Terrain", terrain.Texture));
+            Assert.NotNull(entry);
+
+            byte[] bytes;
+            using (var stream = entry.Open())
+            using (var buffer = new MemoryStream())
+            {
+                stream.CopyTo(buffer);
+                bytes = buffer.ToArray();
+            }
+
+            // TGA header: byte 2 is the image type (2 = uncompressed truecolour); bytes 12-15 hold width and height.
+            Assert.Equal(2, bytes[2]);
+            var headerWidth = BitConverter.ToUInt16(bytes, 12);
+            var headerHeight = BitConverter.ToUInt16(bytes, 14);
+            Assert.True(headerWidth > 0 && headerWidth == headerHeight, $"Terrain TGA is {headerWidth}x{headerHeight}.");
+
+            using var image = Image.Load<Rgba32>(bytes);
+            Assert.Equal(headerWidth, image.Width);
+            Assert.Equal(headerHeight, image.Height);
+
+            var hasColour = false;
+            for (var y = 0; y < image.Height && !hasColour; y++)
+            {
+                for (var x = 0; x < image.Width && !hasColour; x++)
+                {
+                    var pixel = image[x, y];
+                    hasColour = pixel.R != 0 || pixel.G != 0 || pixel.B != 0;
+                }
+            }
+
+            Assert.True(hasColour, "Terrain TGA has no non-black pixel.");
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PlayableSide_FactionNameAndSideName_ResolveToSameTemplate()
+    {
+        var userRoot = NewSandboxRoot("engine-host-side-match");
+        try
+        {
+            using var game = CreateEngineGame(userRoot, new List<string>());
+
+            var template = game.AssetStore.PlayerTemplates.GetByName("FactionPanopticon");
+            Assert.NotNull(template);
+            Assert.Equal("Panopticon", template.Side);
+
+            // Map players carry "Faction" + Side (SidesListUtility matches a map faction and a bare SideName this way).
+            var mapFaction = "Faction" + template.Side;
+            Assert.Equal("FactionPanopticon", mapFaction);
+
+            // Player.FromMapData resolves the map faction as the template name.
+            Assert.Same(template, game.AssetStore.PlayerTemplates.GetByName(mapFaction));
+
+            // PlayerSetting.SideName is the bare Side; the prefix rule maps it to the same template name.
+            Assert.Same(template, game.AssetStore.PlayerTemplates.GetByName("Faction" + template.Side));
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TextureOnlyStrategy_ResolvesRoadAndWaterTextures_AndLoadsNoModels()
+    {
+        var userRoot = NewSandboxRoot("engine-host-textures");
+        try
+        {
+            using var game = CreateEngineGame(userRoot, new List<string>());
+            var assets = game.AssetStore;
+
+            var roadTexture = assets.Textures.GetByName("PanopticonRoad.tga");
+            Assert.NotNull(roadTexture);
+            Assert.True(roadTexture.Texture.Width > 0 && roadTexture.Texture.Height > 0);
+            Assert.Same(roadTexture, assets.RoadTemplates.GetByName("PanopticonRoad").Texture.Value);
+
+            var waterTexture = assets.Textures.GetByName("PanopticonWater.tga");
+            Assert.NotNull(waterTexture);
+            Assert.True(waterTexture.Texture.Width > 0 && waterTexture.Texture.Height > 0);
+            Assert.Same(waterTexture, assets.WaterSets.GetByName("Morning").WaterTexture.Value);
+
+            // The texture-only strategy has no model or audio loader, so those collections resolve nothing.
+            Assert.Null(assets.Models.GetByName("PanopticonRoad"));
+            Assert.Null(assets.AudioFiles.GetByName("PanopticonRoad"));
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EngineContent_NamesNoGeneralsInstallOrAssets()
+    {
+        var fileSystem = PanopticonEngineContent.CreateFileSystem();
+        var texts = new List<string> { PanopticonEngineContent.SubsystemLegend };
+
+        Assert.NotEmpty(PanopticonEngineContent.FilePaths);
+        foreach (var path in PanopticonEngineContent.FilePaths)
+        {
+            texts.Add(path);
+            var entry = fileSystem.GetFile(path) ?? throw new InvalidOperationException($"Engine file missing: {path}");
+            using var stream = entry.Open();
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            texts.Add(Encoding.ASCII.GetString(buffer.ToArray()));
+        }
+
+        foreach (var text in texts)
+        {
+            foreach (var token in ForbiddenGeneralsTokens)
+            {
+                Assert.False(text.Contains(token, StringComparison.OrdinalIgnoreCase), $"Engine content names '{token}'.");
+            }
         }
     }
 

@@ -44,7 +44,8 @@ public sealed class PanopticonEngineDefinition : IGameDefinition
 
     public string GetLocalizedStringsPath(string language) => "Strings/panopticon";
 
-    public OnDemandAssetLoadStrategy CreateAssetLoadStrategy() => OnDemandAssetLoadStrategy.None;
+    // Textures only: the engine content ships no W3D models or audio, so those loaders stay absent.
+    public OnDemandAssetLoadStrategy CreateAssetLoadStrategy() => OnDemandAssetLoadStrategy.CreateTextureOnly(PathResolvers.StandardTexture);
 
     public Scene25D CreateScene25D(IScene3D scene3D, AssetStore assetStore) => new Scene25D(scene3D, assetStore);
 

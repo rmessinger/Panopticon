@@ -7,7 +7,14 @@ public static class PathResolvers
 {
     public static readonly IPathResolver W3d = new StandardW3dPathResolver();
     public static readonly IPathResolver Bfme2W3d = new Bfme2W3dPathResolver();
-    public static readonly IPathResolver GeneralsTexture = new StandardTexturePathResolver();
+    /// <summary>
+    /// Generic texture resolver: data/&lt;language&gt;/art/textures, then art/textures, then the bare name.
+    /// Declared before GeneralsTexture because GeneralsTexture aliases it.
+    /// </summary>
+    public static readonly IPathResolver StandardTexture = new StandardTexturePathResolver();
+
+    /// <summary>Alias of StandardTexture, kept for existing Generals call sites.</summary>
+    public static readonly IPathResolver GeneralsTexture = StandardTexture;
     public static readonly IPathResolver BfmeTexture = new BfmeTexturePathResolver();
     public static readonly IPathResolver Bfme2Texture = new Bfme2TexturePathResolver();
 
