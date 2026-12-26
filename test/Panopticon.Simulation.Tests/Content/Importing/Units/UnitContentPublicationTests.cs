@@ -47,6 +47,33 @@ public class UnitContentPublicationTests
     }
 
     [Fact]
+    public void RootCollectionsBelongOnlyToTheDeclaredRootSource()
+    {
+        var rootSource = new ContentSource("panopticon", caseSensitiveNames: false);
+        var store = new AssetStore(SageGame.CncGenerals, null!, null!, null!, null!, null!, null!, OnDemandAssetLoadStrategy.None)
+        {
+            RootUnitSource = rootSource,
+        };
+        store.PushScope();
+        var unitId = new ContentId(ContentSource.Generals, ContentKind.Unit, "GeneralUnit");
+        var set = new UnitContentSet(ContentSource.Generals,
+            [new UnitRecord(unitId, At(1)) { MaxHealth = Authored.Of(Hp(100)) }],
+            [unitId]);
+        var publisher = new UnitContentPublisher(store);
+        var resolution = UnitImportResolution.Resolve(set, UnitCapabilityRegistry.CreateDefault());
+        Assert.True(resolution.Succeeded);
+        var content = UnitRuntimeMaterializer.Materialize(resolution,
+            new UnitMaterializationContext(new UnitConversionPolicy(SageGame.CncGenerals), publisher.Lookup, visualStore: store));
+
+        var result = publisher.Publish(content);
+
+        Assert.True(result.Succeeded, string.Join("\n", result.Diagnostics));
+        Assert.NotNull(store.GetSourceContent(ContentSource.Generals).ObjectDefinitions.GetByName("GeneralUnit"));
+        Assert.Null(store.ObjectDefinitions.GetByName("GeneralUnit"));
+        Assert.Equal(rootSource, store.RootUnitSource);
+    }
+
+    [Fact]
     public void SameNameInAnotherSourceDoesNotCollide()
     {
         var store = CreateStore();

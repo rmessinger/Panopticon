@@ -744,6 +744,7 @@ public sealed class Game : DisposableBase, IGame
                 GraphicsLoadContext.ShaderResources,
                 shaderSetStore,
                 assetLoadStrategy);
+            AssetStore.RootUnitSource = Definition.UnitSource;
 
             // TODO
             AssetStore.PushScope();

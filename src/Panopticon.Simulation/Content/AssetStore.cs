@@ -1,6 +1,7 @@
 #nullable enable annotations
 using System.Collections.Generic;
 using Panopticon.Audio;
+using Panopticon.Content.Importing.Units;
 using Panopticon.Content.Loaders;
 using Panopticon.Eva;
 using Panopticon.FX;
@@ -35,6 +36,8 @@ public sealed class AssetStore
     private readonly List<IScopedAssetCollection> _scopedAssetCollections;
 
     internal AssetLoadContext LoadContext { get; }
+
+    public ContentSource? RootUnitSource { get; internal set; }
 
     // Singletons
     public ScopedSingleAsset<AIData> AIData { get; }
@@ -187,6 +190,8 @@ public sealed class AssetStore
         ShaderSetStore? shaderSetStore,
         OnDemandAssetLoadStrategy loadStrategy)
     {
+        // Stores without a definition retain the legacy Generals root only for Generals dialects.
+        RootUnitSource = sageGame is SageGame.CncGenerals or SageGame.CncGeneralsZeroHour ? ContentSource.Generals : null;
         LoadContext = new AssetLoadContext(
             fileSystem,
             language,

@@ -12,9 +12,9 @@ namespace Panopticon.Mods.BuiltIn;
 public static class ContentProviderCatalog
 {
     public static readonly ContentSource GeneralsZeroHour = new("generals_zh", caseSensitiveNames: false);
-    public static readonly ContentSource Bfme = new("bfme", caseSensitiveNames: false);
-    public static readonly ContentSource Bfme2 = new("bfme2", caseSensitiveNames: false);
-    public static readonly ContentSource Bfme2Rotwk = new("bfme2_rotwk", caseSensitiveNames: false);
+    public static readonly ContentSource Bfme = BfmeDefinition.Instance.UnitSource;
+    public static readonly ContentSource Bfme2 = Bfme2Definition.Instance.UnitSource;
+    public static readonly ContentSource Bfme2Rotwk = Bfme2RotwkDefinition.Instance.UnitSource;
 
     private const ContentProviderCapabilities TitleCapabilities = ContentProviderCapabilities.Models | ContentProviderCapabilities.Maps | ContentProviderCapabilities.Rules;
 
