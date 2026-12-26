@@ -33,6 +33,9 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
     private LogicFrame _currentFrame;
 
     public LogicFrame CurrentFrame => _currentFrame;
+
+    internal UpdateModule CurrentUpdateModule => _currentUpdateModule;
+
     public GameOutcome CurrentOutcome => _game.CurrentOutcome;
 
     internal event EventHandler<GameObjectLifecycleEventArgs> ObjectLifecycleChanged;
@@ -356,6 +359,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
             {
                 // Same heap position as calling Update() and getting IdleWakeDelay.
                 updateModule.NextCallFrame = now + updateModule.IdleWakeDelay.FrameSpan;
+                updateModule.OnIdleSleep(now);
                 _sleepyUpdates.RequeueDueRoot();
                 continue;
             }

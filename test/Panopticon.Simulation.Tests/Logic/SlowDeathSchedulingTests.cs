@@ -187,12 +187,11 @@ public sealed class SlowDeathSchedulingTests : MockedGameTest
     {
         var obj = CreateObject("ModuleTag_Production", new ProductionUpdateModuleData());
         var production = obj.BehaviorModules.OfType<ProductionUpdate>().Single();
-        var logic = ZeroHour.GameLogic;
 
         Advance(2);
 
         Assert.True(production.IsPureIdleNoOp);
-        Assert.Equal(logic.CurrentFrame, production.NextCallFrame);
+        Assert.Equal(UpdateSleepTime.SleepForever, production.NextCallFrame.Value);
     }
 
     [Fact]
