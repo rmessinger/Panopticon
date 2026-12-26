@@ -219,7 +219,7 @@ public sealed class HordeUpdate : UpdateModule
 
     private bool MatchesAlliance(GameObject gameObject)
     {
-        return !_moduleData.AlliesOnly || gameObject.Owner == GameObject.Owner || gameObject.Owner.Allies.Contains(GameObject.Owner);
+        return MatchesAlliance(gameObject, GameObject, _moduleData);
     }
 
     private bool MatchesType(GameObject gameObject)
@@ -233,14 +233,6 @@ public sealed class HordeUpdate : UpdateModule
     internal static bool MatchesAlliance(GameObject gameObject, GameObject searcher, HordeUpdateModuleData moduleData)
     {
         return !moduleData.AlliesOnly || gameObject.Owner == searcher.Owner || gameObject.Owner.Allies.Contains(searcher.Owner);
-    }
-
-    internal static bool MatchesType(GameObject gameObject, GameObject searcher, HordeUpdateModuleData moduleData)
-    {
-        return moduleData.ExactMatch
-            ? gameObject.Definition == searcher.Definition // if the definitions match, then we have everything we need
-            : gameObject.FindBehavior<HordeUpdate>() != null && // otherwise, we need the horde update behavior
-              gameObject.Definition.KindOf.Intersects(moduleData.KindOf); // and the kindof needs to match
     }
 
     internal override void Load(StatePersister reader)
