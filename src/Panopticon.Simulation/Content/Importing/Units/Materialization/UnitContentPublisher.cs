@@ -165,9 +165,11 @@ public sealed class UnitContentPublisher
                 continue;
             }
 
-            if (!seen.TryAdd((id.Kind, asset.InstanceId), id))
+            // Keyed as the source's collections are, so 'Foo' and 'foo' collide only in case-insensitive sources.
+            var nameKey = id.Source.CaseSensitiveNames ? AssetHash.GetHashCaseSensitive(asset.Name) : asset.InstanceId;
+            if (!seen.TryAdd((id.Kind, nameKey), id))
             {
-                yield return Error(DiagnosticCodes.NameCollision, $"'{id}' and '{seen[(id.Kind, asset.InstanceId)]}' share a runtime name hash.", id);
+                yield return Error(DiagnosticCodes.NameCollision, $"'{id}' and '{seen[(id.Kind, nameKey)]}' share a runtime name hash.", id);
             }
 
             if (collection.FindByName(asset.Name) is not null && !overrides.Contains(id))

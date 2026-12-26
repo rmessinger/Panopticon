@@ -28,11 +28,12 @@ public sealed class SourceContentCollections
     internal SourceContentCollections(ContentSource source, AssetStore store)
     {
         Source = source;
-        ObjectDefinitions = new ScopedAssetCollection<ObjectDefinition>(store);
-        WeaponTemplates = new ScopedAssetCollection<WeaponTemplate>(store);
-        ArmorTemplates = new ScopedAssetCollection<ArmorTemplate>(store);
-        LocomotorTemplates = new ScopedAssetCollection<LocomotorTemplate>(store);
-        Upgrades = new ScopedAssetCollection<UpgradeTemplate>(store);
+        // Each collection follows the source's own name rule (Generals case-insensitive, EE2 exact).
+        ObjectDefinitions = new ScopedAssetCollection<ObjectDefinition>(store, caseSensitiveNames: source.CaseSensitiveNames);
+        WeaponTemplates = new ScopedAssetCollection<WeaponTemplate>(store, caseSensitiveNames: source.CaseSensitiveNames);
+        ArmorTemplates = new ScopedAssetCollection<ArmorTemplate>(store, caseSensitiveNames: source.CaseSensitiveNames);
+        LocomotorTemplates = new ScopedAssetCollection<LocomotorTemplate>(store, caseSensitiveNames: source.CaseSensitiveNames);
+        Upgrades = new ScopedAssetCollection<UpgradeTemplate>(store, caseSensitiveNames: source.CaseSensitiveNames);
     }
 
     internal IScopedAssetCollection[] All => [ObjectDefinitions, WeaponTemplates, ArmorTemplates, LocomotorTemplates, Upgrades];

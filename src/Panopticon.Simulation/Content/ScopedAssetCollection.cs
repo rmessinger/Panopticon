@@ -25,6 +25,10 @@ public sealed class ScopedAssetCollection<TAsset> : IScopedAssetCollection, IEnu
     private readonly AssetStore _assetStore;
     private readonly IOnDemandAssetLoader<TAsset> _loader;
 
+    // Case-insensitive is the legacy rule for every global collection; a case-sensitive source
+    // (decision D2, EE2 DDF names) keys by the exact spelling of its names.
+    private readonly bool _caseSensitiveNames;
+
     private int _nextId = 1;
 
     public int Count => _byInternalId.Count;
@@ -33,10 +37,12 @@ public sealed class ScopedAssetCollection<TAsset> : IScopedAssetCollection, IEnu
 
     internal ScopedAssetCollection(
         AssetStore assetStore,
-        IOnDemandAssetLoader<TAsset> loader = null)
+        IOnDemandAssetLoader<TAsset> loader = null,
+        bool caseSensitiveNames = false)
     {
         _assetStore = assetStore;
         _loader = loader;
+        _caseSensitiveNames = caseSensitiveNames;
     }
 
     void IScopedAssetStorage.PushScope()
@@ -66,11 +72,7 @@ public sealed class ScopedAssetCollection<TAsset> : IScopedAssetCollection, IEnu
 
     public TAsset GetByName(string name, string role)
     {
-        // Role variants share the source name but must not collide with the base
-        // asset's identity, so the role prefixes the hash case-sensitively.
-        var instanceId = role.Length == 0
-            ? AssetHash.GetHash(name)
-            : AssetHash.GetHashCaseSensitive(role + ':' + name.ToLowerInvariant());
+        var instanceId = InstanceIdFor(name, role);
 
         // Find existing cached item.
         foreach (var assetScope in _assetScopes)
@@ -136,11 +138,48 @@ public sealed class ScopedAssetCollection<TAsset> : IScopedAssetCollection, IEnu
         return _list[index];
     }
 
+    /// <summary>
+    /// Scope-only lookup with the same keying as <see cref="GetByName(string, string)"/>. It never
+    /// invokes the on-demand loader, so a name cannot fall through to the host's files.
+    /// </summary>
+    internal TAsset FindLoaded(string name, string role = "")
+    {
+        var instanceId = InstanceIdFor(name, role);
+        foreach (var assetScope in _assetScopes)
+        {
+            if (assetScope.Assets.TryGetValue(instanceId, out var result))
+            {
+                return result;
+            }
+        }
+
+        return null;
+    }
+
+    private uint InstanceIdFor(string name, string role)
+    {
+        // Role variants share the source name but must not collide with the base
+        // asset's identity, so the role prefixes the hash case-sensitively.
+        if (role.Length == 0)
+        {
+            return NameHash(name);
+        }
+
+        return _caseSensitiveNames
+            ? AssetHash.GetHashCaseSensitive(role + ':' + name)
+            : AssetHash.GetHashCaseSensitive(role + ':' + name.ToLowerInvariant());
+    }
+
+    private uint NameHash(string name)
+    {
+        return _caseSensitiveNames ? AssetHash.GetHashCaseSensitive(name) : AssetHash.GetHash(name);
+    }
+
     internal void Add(TAsset asset)
     {
         // Existing entries take precedence
         var assetScope = _assetScopes.Peek();
-        var key = asset.InstanceId;
+        var key = _caseSensitiveNames ? AssetHash.GetHashCaseSensitive(asset.Name) : asset.InstanceId;
         if (!assetScope.Assets.ContainsKey(key))
         {
             assetScope.Assets.Add(key, asset);
@@ -159,7 +198,7 @@ public sealed class ScopedAssetCollection<TAsset> : IScopedAssetCollection, IEnu
         Add((TAsset)asset);
     }
 
-    BaseAsset IScopedAssetCollection.FindByName(string name) => GetByInstanceId(AssetHash.GetHash(name));
+    BaseAsset IScopedAssetCollection.FindByName(string name) => GetByInstanceId(NameHash(name));
 
     public IEnumerable<BaseAsset> GetAssets()
     {

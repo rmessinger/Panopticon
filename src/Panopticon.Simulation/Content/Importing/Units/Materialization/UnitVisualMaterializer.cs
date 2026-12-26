@@ -43,7 +43,7 @@ internal static class UnitVisualMaterializer
 
         var source = visual.Id.Source;
         var modelName = RuntimeName(source, visual.ModelKey.Value);
-        context.VisualAssets.Add(new VisualAssetRequest(visual.Id, VisualAssetKind.Model, visual.ModelKey.Value, modelName));
+        context.VisualAssets.Add(new VisualAssetRequest(visual.Id, VisualAssetKind.Model, visual.ModelKey.Value, modelName, record.Id));
 
         var draw = new W3dModelDrawModuleData();
 
@@ -63,7 +63,7 @@ internal static class UnitVisualMaterializer
 
             var animationKey = animation.Value;
             var animationName = RuntimeName(source, animationKey);
-            context.VisualAssets.Add(new VisualAssetRequest(visual.Id, VisualAssetKind.Animation, animationKey, animationName));
+            context.VisualAssets.Add(new VisualAssetRequest(visual.Id, VisualAssetKind.Animation, animationKey, animationName, record.Id));
 
             var state = new AnimationState { StateName = stateName.ToUpperInvariant(), IsIdleAnimation = flag is null };
             var flags = new BitArray<ModelConditionFlag>();
