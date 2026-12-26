@@ -22,15 +22,16 @@ namespace Panopticon.Content.Importing.MapSources;
 /// the textures it loads; the host store and file systems belong to the caller.
 /// </summary>
 /// <remarks>
-/// Source selection: a legacy SAGE title is the rules host when it is installed. A map whose source is the
-/// rules host, its legacy title, or a base title in the host's base chain is host-resident and reads the host
-/// store and file system. Any other map source is independent and reads only its isolated store. Strict
-/// loads (independent maps and every engine-host load) throw from <see cref="ThrowIfRequiredReferencesMissing"/>;
-/// legacy SAGE host loads return diagnostics for logging.
+/// Legacy source: a SAGE map provider names its own legacy source; otherwise the installed SAGE rules host
+/// does, and an engine-only host has none. A map whose source is the rules host, its installed legacy title,
+/// or a base title in the host's base chain is host-resident and reads the host store and file system. Any
+/// other map source is independent and reads only its isolated store. Strict loads (independent maps and
+/// every engine-host load) throw from <see cref="ThrowIfRequiredReferencesMissing"/>; legacy SAGE host loads
+/// return diagnostics for logging.
 /// </remarks>
 internal sealed class ResolvedMapContent : IDisposable
 {
-    // Stands for the legacy rule when no SAGE title is the rules host. Compared by reference, never declared.
+    // Stands for the legacy rule when no SAGE title supplies it. Compared by reference, never declared.
     private static readonly ContentSource NoLegacySource = new("legacy", caseSensitiveNames: false);
 
     private static readonly string TerrainDirectory = "Art";
@@ -41,6 +42,7 @@ internal sealed class ResolvedMapContent : IDisposable
     private readonly MapSourceContent _host;
     private readonly MapSourceContent? _isolated;
     private readonly ContentSource _legacySource;
+    private readonly ContentSource _installedLegacy;
     private readonly ContentSource _mapSource;
     private readonly bool _isIndependent;
     private readonly Dictionary<AssetReference, ObjectDefinition?> _objects = new();
@@ -56,6 +58,7 @@ internal sealed class ResolvedMapContent : IDisposable
         MapSourceContent host,
         MapSourceContent? isolated,
         ContentSource legacySource,
+        ContentSource installedLegacy,
         ContentSource mapSource,
         bool isIndependent)
     {
@@ -65,6 +68,7 @@ internal sealed class ResolvedMapContent : IDisposable
         _host = host;
         _isolated = isolated;
         _legacySource = legacySource;
+        _installedLegacy = installedLegacy;
         _mapSource = mapSource;
         _isIndependent = isIndependent;
     }
@@ -75,19 +79,19 @@ internal sealed class ResolvedMapContent : IDisposable
     /// <summary>Source of the map's own references.</summary>
     public ContentSource MapSource => _mapSource;
 
-    /// <summary>The SAGE title selected as the legacy source, or null on an engine-only host.</summary>
+    /// <summary>The SAGE title that supplies the legacy rule, or null when none does.</summary>
     public ContentSource? LegacySource => ReferenceEquals(_legacySource, NoLegacySource) ? null : _legacySource;
 
-    /// <summary>True when the map source is neither the host, its legacy title, nor a base title of the host.</summary>
+    /// <summary>True when the map source is neither the host, its installed legacy title, nor a base title of the host.</summary>
     public bool IsIndependent => _isIndependent;
 
     /// <summary>True for independent maps and every engine-host load; <see cref="ThrowIfRequiredReferencesMissing"/> throws for these.</summary>
     public bool IsStrict => _isIndependent || !_rulesHost.RequiresInstallation;
 
-    /// <summary>True when a SAGE host resolves a host-resident map: SAGE starting buildings may be added implicitly.</summary>
+    /// <summary>True when a SAGE legacy title resolves a host-resident map: SAGE starting buildings may be added implicitly.</summary>
     public bool AllowsImplicitStartingBuildings => LegacyHostResident;
 
-    /// <summary>True when a SAGE host resolves a host-resident map: SAGE skirmish scripts may be added implicitly.</summary>
+    /// <summary>True when a SAGE legacy title resolves a host-resident map: SAGE skirmish scripts may be added implicitly.</summary>
     public bool AllowsImplicitSkirmishScripts => LegacyHostResident;
 
     /// <summary>Every required reference that did not resolve, in discovery order, each with map, source, kind and key.</summary>
@@ -100,15 +104,13 @@ internal sealed class ResolvedMapContent : IDisposable
     public IReadOnlyList<ResolvedRoad> RoadTemplates => _roads;
 
     /// <summary>Water sets of the map source; empty for dry maps.</summary>
-    public IReadOnlyList<WaterSet> WaterSets => _waterSets;
+    public IReadOnlyList<WaterSet> WaterSets { get; private set; } = [];
 
     /// <summary>Water transparency of the map source.</summary>
     public WaterTransparency? WaterTransparency { get; private set; }
 
     /// <summary>The water set for the lighting time; null for dry maps and when lighting or the set is missing.</summary>
     public WaterSet? ActiveWaterSet { get; private set; }
-
-    private IReadOnlyList<WaterSet> _waterSets = [];
 
     private bool LegacyHostResident => !ReferenceEquals(_legacySource, NoLegacySource) && !_isIndependent;
 
@@ -117,14 +119,14 @@ internal sealed class ResolvedMapContent : IDisposable
     /// in <see cref="Diagnostics"/>, and <see cref="ThrowIfRequiredReferencesMissing"/> decides whether the load fails.
     /// </summary>
     /// <param name="mapPath">Map path, carried into every diagnostic.</param>
-    /// <param name="map">The validated interchange whose palette, lighting and water areas are resolved.</param>
+    /// <param name="map">The validated interchange whose palette, lighting and water areas are resolved first.</param>
     /// <param name="objects">Materialized placed objects; their type scopes, road types and properties are resolved.</param>
-    /// <param name="mapFile">Resident legacy map for player and team references; null skips those checks.</param>
-    /// <param name="rulesHost">Provider that hosts the rules; its SAGE title, if any, is the legacy source.</param>
+    /// <param name="mapFile">Resident legacy map: fallback for blend, lighting and water members absent from the interchange, and player and team references. Null skips the resident checks.</param>
+    /// <param name="rulesHost">Provider that hosts the rules; its installed SAGE title, if any, is the default legacy source.</param>
     /// <param name="catalog">All known providers, used to walk the host's base chain.</param>
     /// <param name="hostStore">The main store the host owns. Host-resident references resolve here, never in a copy.</param>
     /// <param name="hostFileSystem">The host's file system for host-resident textures and files.</param>
-    /// <param name="mapDiscovery">Provider of a separate map source; null for maps of the host's own source.</param>
+    /// <param name="mapDiscovery">Provider of the map's source; null for maps of the host's own source.</param>
     /// <param name="mapFileSystem">File system of the separate map provider; required when the map is independent.</param>
     public static ResolvedMapContent Resolve(
         string mapPath,
@@ -151,10 +153,10 @@ internal sealed class ResolvedMapContent : IDisposable
             throw new ArgumentException($"Map provider '{mapDiscovery.Provider.Source.Id}' is not available: {mapDiscovery.Describe()}.", nameof(mapDiscovery));
         }
 
-        var legacySource = rulesHost.RequiresInstallation && rulesHost.Definition is not null ? rulesHost.Source : NoLegacySource;
+        var installedLegacy = rulesHost.RequiresInstallation && rulesHost.Definition is not null ? rulesHost.Source : NoLegacySource;
+        var legacySource = mapDiscovery is { Provider.ModelsRequireOwnRulesHost: true } ? mapDiscovery.Provider.Source : installedLegacy;
         var mapSource = mapDiscovery?.Provider.Source ?? rulesHost.Source;
-        var hostResident = IsHostResident(mapSource, rulesHost, catalog, legacySource);
-        var isIndependent = !hostResident;
+        var isIndependent = !IsHostResident(mapSource, rulesHost, catalog, installedLegacy);
 
         if (isIndependent && mapFileSystem is null)
         {
@@ -166,7 +168,7 @@ internal sealed class ResolvedMapContent : IDisposable
             ? MapSourceContent.Isolate(mapSource, mapFileSystem!, rulesHost.Definition?.Game ?? SageGame.CncGenerals, hostStore)
             : null;
 
-        var content = new ResolvedMapContent(mapPath, rulesHost, catalog, host, isolated, legacySource, mapSource, isIndependent);
+        var content = new ResolvedMapContent(mapPath, rulesHost, catalog, host, isolated, legacySource, installedLegacy, mapSource, isIndependent);
 
         try
         {
@@ -211,14 +213,14 @@ internal sealed class ResolvedMapContent : IDisposable
         _isolated?.Dispose();
     }
 
-    private static bool IsHostResident(ContentSource source, ContentProviderDescriptor rulesHost, IReadOnlyList<ContentProviderDescriptor> catalog, ContentSource legacySource)
+    private static bool IsHostResident(ContentSource source, ContentProviderDescriptor rulesHost, IReadOnlyList<ContentProviderDescriptor> catalog, ContentSource installedLegacy)
     {
         if (source.Equals(rulesHost.Source))
         {
             return true;
         }
 
-        if (!ReferenceEquals(legacySource, NoLegacySource) && source.Equals(legacySource))
+        if (!ReferenceEquals(installedLegacy, NoLegacySource) && source.Equals(installedLegacy))
         {
             return true;
         }
@@ -235,10 +237,10 @@ internal sealed class ResolvedMapContent : IDisposable
             BindIsolatedTextures(_isolated);
         }
 
-        ResolveTerrain(model);
+        ResolveTerrain(model, mapFile);
         ResolveObjects(objects);
         ResolveRoads(objects);
-        ResolveWater(model);
+        ResolveWater(model, mapFile);
         ResolvePlayers(mapFile);
         ResolveTeams(objects, mapFile);
     }
@@ -265,10 +267,11 @@ internal sealed class ResolvedMapContent : IDisposable
         }
     }
 
-    private void ResolveTerrain(MapInterchange model)
+    private void ResolveTerrain(MapInterchange model, MapFile? mapFile)
     {
         var entries = new List<(ContentSource Source, string Name)>();
 
+        // Fallback order: the palette, then the typed blend tiles, then the resident blend tiles of a retained-only package.
         if (model.Blend.Palette.Count > 0)
         {
             foreach (var entry in model.Blend.Palette)
@@ -277,10 +280,16 @@ internal sealed class ResolvedMapContent : IDisposable
                 entries.Add((SourceFor(entry.Texture.Scope), name));
             }
         }
-        else if (model.BlendTileData is { } blend)
+        else if (model.BlendTileData is { } typedBlend)
         {
-            // Heights-and-tiles legacy sources carry texture names without palette scopes.
-            foreach (var texture in blend.Textures)
+            foreach (var texture in typedBlend.Textures)
+            {
+                entries.Add((SourceFor(null), texture.Name));
+            }
+        }
+        else if (mapFile?.BlendTileData is { } residentBlend)
+        {
+            foreach (var texture in residentBlend.Textures)
             {
                 entries.Add((SourceFor(null), texture.Name));
             }
@@ -332,6 +341,12 @@ internal sealed class ResolvedMapContent : IDisposable
                 continue;
             }
 
+            // Waypoints are placed as objects of a reserved type name and are never object definitions.
+            if (placed.TypeName == Panopticon.Scripting.Waypoint.ObjectTypeName)
+            {
+                continue;
+            }
+
             var reference = new AssetReference(placed.TypeScope ?? string.Empty, placed.TypeName);
             if (_objects.ContainsKey(reference))
             {
@@ -354,7 +369,9 @@ internal sealed class ResolvedMapContent : IDisposable
         for (var i = 0; i < objects.Count; i++)
         {
             var start = objects[i];
-            if (start.RoadType is not (RoadType.Start or RoadType.End))
+
+            // Scene3D matches the primary road flags after masking, so a start or end carrying extra flags is still a road marker.
+            if ((start.RoadType & RoadType.PrimaryType) is not (RoadType.Start or RoadType.End))
             {
                 continue;
             }
@@ -362,7 +379,7 @@ internal sealed class ResolvedMapContent : IDisposable
             // Roads are placed as start and end pairs; the end follows its start.
             var end = i + 1 < objects.Count ? objects[++i] : null;
 
-            if (string.IsNullOrEmpty(start.TypeName))
+            if (string.IsNullOrEmpty(start.TypeName) || (end is not null && string.IsNullOrEmpty(end.TypeName)))
             {
                 continue;
             }
@@ -371,7 +388,7 @@ internal sealed class ResolvedMapContent : IDisposable
             var template = FindRoad(source, start.TypeName);
 
             // A legacy SAGE map may name the template by its end, a corruption that SAGE and WB tolerate.
-            if (template is null && LegacyHostResident && end is not null && !string.IsNullOrEmpty(end.TypeName))
+            if (template is null && LegacyHostResident && end is not null)
             {
                 source = SourceFor(end.TypeScope);
                 template = FindRoad(source, end.TypeName);
@@ -395,7 +412,7 @@ internal sealed class ResolvedMapContent : IDisposable
         }
     }
 
-    private void ResolveWater(MapInterchange model)
+    private void ResolveWater(MapInterchange model, MapFile? mapFile)
     {
         var content = Lookup(_mapSource);
         if (content is null)
@@ -404,26 +421,25 @@ internal sealed class ResolvedMapContent : IDisposable
         }
 
         WaterTransparency = content.Store.WaterTransparency.Current;
-        _waterSets = content.Store.WaterSets.ToArray();
+        WaterSets = content.Store.WaterSets.ToArray();
 
-        var hasWater = (model.StandingWaterAreas?.Areas.Count ?? 0) > 0 || (model.RiverAreas?.Areas.Count ?? 0) > 0;
-        if (!hasWater)
+        // Lighting is required on every map: the water set and its time of day come from it.
+        var time = LightingTime(model, mapFile);
+        if (time is null)
+        {
+            AddMissing("lighting", _mapSource, "GlobalLighting");
+            return;
+        }
+
+        if (!HasWater(model, mapFile))
         {
             return;
         }
 
-        if (model.GlobalLighting is not { } lighting)
-        {
-            AddDiagnostic(
-                $"Map '{_mapPath}': lighting reference 'GlobalLighting' is missing; the water set is selected by its time of day in source '{_mapSource.Id}'.");
-            return;
-        }
-
-        var time = Enum.Parse<TimeOfDay>(lighting.Time.ToString());
-        var waterSet = _waterSets.FirstOrDefault(set => set.TimeOfDay == time);
+        var waterSet = WaterSets.FirstOrDefault(set => set.TimeOfDay == time.Value);
         if (waterSet is null)
         {
-            AddMissing("water", _mapSource, $"WaterSet {time}");
+            AddMissing("water", _mapSource, $"WaterSet {time.Value}");
             return;
         }
 
@@ -434,6 +450,39 @@ internal sealed class ResolvedMapContent : IDisposable
         {
             AddMissing("water", _mapSource, textureName ?? "WaterTexture");
         }
+    }
+
+    // The interchange member is used when present; the resident member covers an absent one.
+    private static TimeOfDay? LightingTime(MapInterchange model, MapFile? mapFile)
+    {
+        if (model.GlobalLighting is { } typed)
+        {
+            return Enum.Parse<TimeOfDay>(typed.Time.ToString());
+        }
+
+        return mapFile?.GlobalLighting?.Time;
+    }
+
+    // Standing water, rivers, standing waves and polygon triggers flagged water or river all make a map wet.
+    private static bool HasWater(MapInterchange model, MapFile? mapFile)
+    {
+        var polygonWater = model.PolygonTriggers is { } typedPolygons
+            ? typedPolygons.Triggers.Any(trigger => trigger.IsWater || trigger.IsRiver)
+            : mapFile?.PolygonTriggers?.Triggers.Any(trigger => trigger.IsWater || trigger.IsRiver) ?? false;
+
+        var standingWater = model.StandingWaterAreas is { } typedWater
+            ? typedWater.Areas.Count > 0
+            : (mapFile?.StandingWaterAreas?.Areas.Length ?? 0) > 0;
+
+        var rivers = model.RiverAreas is { } typedRivers
+            ? typedRivers.Areas.Count > 0
+            : (mapFile?.RiverAreas?.Areas.Length ?? 0) > 0;
+
+        var waves = model.StandingWaveAreas is { } typedWaves
+            ? typedWaves.Areas.Count > 0
+            : (mapFile?.StandingWaveAreas?.Areas.Length ?? 0) > 0;
+
+        return polygonWater || standingWater || rivers || waves;
     }
 
     private void ResolvePlayers(MapFile? mapFile)
@@ -518,7 +567,7 @@ internal sealed class ResolvedMapContent : IDisposable
             return _isolated;
         }
 
-        return IsHostResident(source, _rulesHost, _catalog, _legacySource) ? _host : null;
+        return IsHostResident(source, _rulesHost, _catalog, _installedLegacy) ? _host : null;
     }
 
     private ObjectDefinition? FindObject(ContentSource source, string name)

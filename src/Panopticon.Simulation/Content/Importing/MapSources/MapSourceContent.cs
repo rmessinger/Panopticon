@@ -18,8 +18,10 @@ namespace Panopticon.Content.Importing.MapSources;
 
 /// <summary>
 /// One content source's lookup scope for a map load: the store and file system its references
-/// resolve through. A borrowed store belongs to the host and is never popped here. An isolated
-/// store is data-only, owned by this instance, and popped on dispose.
+/// resolve through. A borrowed store belongs to the host: its textures load through the host's own
+/// texture collection, so the host cache and its loader stay authoritative and nothing loaded there
+/// is disposed here. An isolated store is data-only, owned by this instance, and popped on dispose;
+/// its textures load directly from the source's file system.
 /// </summary>
 internal sealed class MapSourceContent : IDisposable
 {
@@ -34,18 +36,27 @@ internal sealed class MapSourceContent : IDisposable
 
     private static readonly string[] TextureExtensions = [".dds", ".tga", ".jpg"];
 
-    private readonly Dictionary<string, TextureAsset?> _textures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Name, string Role), TextureAsset?> _textures = new();
     private readonly List<TextureAsset> _ownedTextures = [];
     private readonly AssetLoadContext _graphicsContext;
-    private readonly OnDemandTextureLoader _textureLoader = new(true, PathResolvers.StandardTexture);
+    private readonly ScopedAssetCollection<TextureAsset>? _hostTextures;
+    private readonly OnDemandTextureLoader _textureLoader;
     private bool _disposed;
 
-    private MapSourceContent(ContentSource source, AssetStore store, FileSystem fileSystem, AssetLoadContext graphicsContext, bool ownsStore)
+    private MapSourceContent(
+        ContentSource source,
+        AssetStore store,
+        FileSystem fileSystem,
+        AssetLoadContext graphicsContext,
+        ScopedAssetCollection<TextureAsset>? hostTextures,
+        bool ownsStore)
     {
         Source = source;
         Store = store;
         FileSystem = fileSystem;
         _graphicsContext = graphicsContext;
+        _hostTextures = hostTextures;
+        _textureLoader = new OnDemandTextureLoader(true, PathResolvers.StandardTexture, ColourSpaceOf(graphicsContext));
         OwnsStore = ownsStore;
     }
 
@@ -58,10 +69,10 @@ internal sealed class MapSourceContent : IDisposable
     /// <summary>True when this instance created <see cref="Store"/> and must pop its scope.</summary>
     public bool OwnsStore { get; }
 
-    /// <summary>Wraps a store owned by the host. Textures load through the host's graphics resources.</summary>
+    /// <summary>Wraps a store owned by the host. Textures resolve through the host's texture collection.</summary>
     internal static MapSourceContent Borrow(ContentSource source, AssetStore hostStore, FileSystem fileSystem)
     {
-        return new MapSourceContent(source, hostStore, fileSystem, hostStore.LoadContext, ownsStore: false);
+        return new MapSourceContent(source, hostStore, fileSystem, hostStore.LoadContext, hostStore.Textures, ownsStore: false);
     }
 
     /// <summary>
@@ -102,7 +113,7 @@ internal sealed class MapSourceContent : IDisposable
             throw;
         }
 
-        return new MapSourceContent(source, store, mapFileSystem, hostStore.LoadContext, ownsStore: true);
+        return new MapSourceContent(source, store, mapFileSystem, hostStore.LoadContext, hostTextures: null, ownsStore: true);
     }
 
     /// <summary>True when a texture of this name has a file under the source's file system. Loads nothing.</summary>
@@ -128,17 +139,23 @@ internal sealed class MapSourceContent : IDisposable
     }
 
     /// <summary>
-    /// Loads a texture from this source's file system through the host's graphics resources. Results are cached by
-    /// name and kept alive until dispose. Returns null without a graphics device or when no file matches.
+    /// Texture of a name and role. A borrowed source returns the host collection's instance, which the host owns.
+    /// An isolated source loads from its own file system and caches each role variant separately until dispose.
+    /// Returns null after dispose, without a graphics device, or when no file matches.
     /// </summary>
-    internal TextureAsset? LoadTexture(string name)
+    internal TextureAsset? LoadTexture(string name, string role = "")
     {
         if (_disposed)
         {
             return null;
         }
 
-        if (_textures.TryGetValue(name, out var cached))
+        if (_hostTextures is not null)
+        {
+            return _hostTextures.GetByName(name, role);
+        }
+
+        if (_textures.TryGetValue((name, role), out var cached))
         {
             return cached;
         }
@@ -155,21 +172,21 @@ internal sealed class MapSourceContent : IDisposable
                 _graphicsContext.ShaderSetStore,
                 Store);
 
-            texture = _textureLoader.Load(name, context);
+            texture = _textureLoader.Load(name, role, context);
             if (texture is not null)
             {
                 _ownedTextures.Add(texture);
             }
         }
 
-        _textures[name] = texture;
+        _textures[(name, role)] = texture;
         return texture;
     }
 
-    /// <summary>A lazy texture reference that loads through <see cref="LoadTexture"/>.</summary>
-    internal LazyAssetReference<TextureAsset> BindTexture(string name)
+    /// <summary>A lazy texture reference of a name and role that loads through <see cref="LoadTexture"/>.</summary>
+    internal LazyAssetReference<TextureAsset> BindTexture(string name, string role = "")
     {
-        return new LazyAssetReference<TextureAsset>(name, () => LoadTexture(name)!);
+        return new LazyAssetReference<TextureAsset>(name, () => LoadTexture(name, role)!);
     }
 
     internal TerrainTexture? FindTerrainTexture(string name) => Store.TerrainTextures.FindLoaded(name);
@@ -204,6 +221,7 @@ internal sealed class MapSourceContent : IDisposable
 
         _disposed = true;
 
+        // Host-collection textures are not in this list; only textures loaded directly from this source are disposed.
         foreach (var texture in _ownedTextures)
         {
             texture.Dispose();
@@ -216,5 +234,10 @@ internal sealed class MapSourceContent : IDisposable
         {
             Store.PopScope();
         }
+    }
+
+    private static ColourSpaceMode ColourSpaceOf(AssetLoadContext context)
+    {
+        return context.StandardGraphicsResources?.Settings.ColourSpaceMode ?? ColourSpaceMode.LegacyGamma;
     }
 }

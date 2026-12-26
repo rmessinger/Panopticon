@@ -11,13 +11,18 @@ using Panopticon.Content;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.Units;
+using Panopticon.Content.Loaders;
 using Panopticon.Data;
 using Panopticon.Data.Ini;
 using Panopticon.Data.Map;
+using Panopticon.Graphics;
+using Panopticon.Graphics.Rendering;
+using Panopticon.Graphics.Shaders;
 using Panopticon.IO;
 using Panopticon.Logic.Map;
 using Panopticon.Logic.Object;
 using Panopticon.Mods.BuiltIn;
+using Panopticon.Rendering;
 using Panopticon.Tests.Content;
 using Panopticon.Tests.Content.Importing;
 using Xunit;
@@ -34,6 +39,8 @@ public sealed class ResolvedMapContentTests
     private const string MapPath = "maps/synthetic/synthetic.map";
 
     private const string MapSourceId = "mapsrc";
+
+    private const string WaterIni = "WaterSet MORNING\n  WaterTexture = watertex.tga\nEnd\n";
 
     private static readonly byte[] HostTga = [0x48, 0x4F, 0x53, 0x54];
 
@@ -122,7 +129,7 @@ public sealed class ResolvedMapContentTests
         var mapFs = new MemoryFileSystem();
         AddIni(mapFs, "Data/INI/Terrain.ini", TerrainIni("Grass", "Grass.tga"));
         AddIni(mapFs, "Data/INI/Roads.ini", "Road Road1\n  Texture = roadtex.tga\n  RoadWidth = 10\n  RoadWidthInTexture = 0.5\nEnd\n");
-        AddIni(mapFs, "Data/INI/Water.ini", "WaterSet MORNING\n  WaterTexture = watertex.tga\nEnd\n");
+        AddIni(mapFs, "Data/INI/Water.ini", WaterIni);
         mapFs.AddFile("Art/Terrain/Grass.tga", MapTga);
         mapFs.AddFile("art/textures/roadtex.tga", Tga());
         mapFs.AddFile("art/textures/watertex.tga", Tga());
@@ -258,11 +265,13 @@ public sealed class ResolvedMapContentTests
             [PlacedObject("generals", "HostObject")],
             hostFs,
             store,
-            MapDiscoveryFor(ContentProviderCatalog.All.Single(p => string.Equals(p.Source.Id, "generals", StringComparison.OrdinalIgnoreCase))),
+            MapDiscoveryFor(GeneralsCatalog()),
             mapFs: null,
             host: zeroHour);
 
         Assert.False(content.IsIndependent);
+        Assert.False(content.IsStrict);
+        Assert.Equal("generals", content.LegacySource?.Id);
         Assert.Empty(content.Diagnostics);
         Assert.Same(store.ObjectDefinitions.GetByName("HostObject"), content.ResolveObject(new AssetReference("generals", "HostObject")));
         Assert.Equal(HostTga, Assert.Single(content.TerrainTextures).TgaBytes);
@@ -314,6 +323,327 @@ public sealed class ResolvedMapContentTests
         Assert.Contains(MapPath, diagnostic.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void WaypointObjectIsNotResolvedAsAnObjectDefinition()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFs = MapFileSystem(terrain: ("Grass", "Grass.tga"), tga: ("Art/Terrain/Grass.tga", MapTga));
+
+        var content = Resolve(
+            [Entry(0, "grass", MapSourceId, "Grass")],
+            [PlacedObject(MapSourceId, Panopticon.Scripting.Waypoint.ObjectTypeName)],
+            hostFs,
+            store,
+            MapDiscovery(),
+            mapFs,
+            GeneralsCatalog());
+
+        try
+        {
+            Assert.True(content.IsStrict);
+            Assert.Empty(content.Diagnostics);
+            content.ThrowIfRequiredReferencesMissing();
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void FlaggedStartAndEndRoadMarkersResolveTheirTemplate()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFs = MapFileSystem(terrain: ("Grass", "Grass.tga"), tga: ("Art/Terrain/Grass.tga", MapTga));
+        AddMapRoad(mapFs);
+
+        var content = Resolve(
+            [Entry(0, "grass", MapSourceId, "Grass")],
+            [
+                RoadObject(MapSourceId, "Road1", RoadType.Start | RoadType.Angled),
+                RoadObject(MapSourceId, "Road1", RoadType.End | RoadType.TightCurve),
+            ],
+            hostFs,
+            store,
+            MapDiscovery(),
+            mapFs,
+            GeneralsCatalog());
+
+        try
+        {
+            Assert.Empty(content.Diagnostics);
+            var road = Assert.Single(content.RoadTemplates);
+            Assert.Equal("Road1", road.Name);
+            Assert.Equal(MapSourceId, road.Source.Id);
+            Assert.NotSame(store.RoadTemplates.GetByName("Road1"), road.Template);
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void PolygonWaterSelectsTheLightingWaterSet()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFs = MapWithWater();
+        var polygons = new MapPolygonTriggersRecord(1, [WaterPolygon("Lake")]);
+
+        var content = Resolve(
+            [Entry(0, "grass", MapSourceId, "Grass")],
+            [],
+            hostFs,
+            store,
+            MapDiscovery(),
+            mapFs,
+            GeneralsCatalog(),
+            polygons: polygons);
+
+        try
+        {
+            Assert.Empty(content.Diagnostics);
+            Assert.Single(content.WaterSets);
+            Assert.NotNull(content.ActiveWaterSet);
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void StandingWaveAreasCountAsWater()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFs = MapWithWater();
+        var waves = new MapStandingWaveAreasRecord(1, [new MapStandingWaveAreaRecord(1, "Surf", "", 0f, false, [], 0, 0, 0, 0, 0, 0, 0, 0, 0, "wavetex", false, "")]);
+
+        var content = Resolve(
+            [Entry(0, "grass", MapSourceId, "Grass")],
+            [],
+            hostFs,
+            store,
+            MapDiscovery(),
+            mapFs,
+            GeneralsCatalog(),
+            waves: waves);
+
+        try
+        {
+            Assert.Empty(content.Diagnostics);
+            Assert.NotNull(content.ActiveWaterSet);
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ResidentPolygonWaterAndLightingCoverAbsentTypedMembers()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFs = MapWithWater();
+        var mapFile = new MapFile
+        {
+            SidesList = SidesList.Create(),
+            PolygonTriggers = new PolygonTriggers { Triggers = [new PolygonTrigger { Name = "Lake", IsWater = true }] },
+            GlobalLighting = GlobalLighting.Create(),
+        };
+
+        var content = Resolve(
+            [Entry(0, "grass", MapSourceId, "Grass")],
+            [],
+            hostFs,
+            store,
+            MapDiscovery(),
+            mapFs,
+            GeneralsCatalog(),
+            mapFile,
+            declareLighting: false);
+
+        try
+        {
+            Assert.Empty(content.Diagnostics);
+            Assert.NotNull(content.ActiveWaterSet);
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void MissingLightingOnStrictDryMapIsDiagnosed()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFs = MapFileSystem(terrain: ("Grass", "Grass.tga"), tga: ("Art/Terrain/Grass.tga", MapTga));
+
+        var content = Resolve(
+            [Entry(0, "grass", MapSourceId, "Grass")],
+            [],
+            hostFs,
+            store,
+            MapDiscovery(),
+            mapFs,
+            GeneralsCatalog(),
+            declareLighting: false);
+
+        try
+        {
+            Assert.True(content.IsStrict);
+            var diagnostic = Assert.Single(content.Diagnostics);
+            Assert.Equal(MapInterchangeDiagnostic.ContentReference, diagnostic.Code);
+            Assert.Contains("lighting reference 'GlobalLighting'", diagnostic.Message, StringComparison.Ordinal);
+            Assert.Contains($"Map '{MapPath}'", diagnostic.Message, StringComparison.Ordinal);
+            Assert.Contains($"source '{MapSourceId}'", diagnostic.Message, StringComparison.Ordinal);
+            Assert.Throws<MapImportException>(() => content.ThrowIfRequiredReferencesMissing());
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ResidentBlendTilesResolveWhenThePaletteAndTypedBlendAreAbsent()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFile = new MapFile
+        {
+            SidesList = SidesList.Create(),
+            BlendTileData = BlendTileData.CreateUniform(2, 2, "Grass"),
+        };
+
+        var content = Resolve(
+            [],
+            [],
+            hostFs,
+            store,
+            mapDiscovery: null,
+            mapFs: null,
+            host: GeneralsCatalog(),
+            mapFile: mapFile);
+
+        Assert.Empty(content.Diagnostics);
+        var terrain = Assert.Single(content.TerrainTextures);
+        Assert.Equal("Grass", terrain.Name);
+        Assert.Equal(HostTga, terrain.TgaBytes);
+    }
+
+    [Fact]
+    public void TypedBlendTilesPrecedeResidentBlendTiles()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFile = new MapFile
+        {
+            SidesList = SidesList.Create(),
+            BlendTileData = BlendTileData.CreateUniform(2, 2, "Missing"),
+        };
+
+        var content = Resolve(
+            [],
+            [],
+            hostFs,
+            store,
+            mapDiscovery: null,
+            mapFs: null,
+            host: GeneralsCatalog(),
+            mapFile: mapFile,
+            typedBlend: TypedBlend("Grass"));
+
+        Assert.Empty(content.Diagnostics);
+        Assert.Equal("Grass", Assert.Single(content.TerrainTextures).Name);
+    }
+
+    [Fact]
+    public void BorrowedHostTexturesKeepTheHostCacheAndRoleVariants()
+    {
+        var hostFs = new MemoryFileSystem();
+        hostFs.AddFile("art/textures/hosttex.tga", Tga());
+
+        using var graphics = new TestGraphicsContext(hostFs, OnDemandAssetLoadStrategy.CreateTextureOnly(PathResolvers.StandardTexture));
+        var store = graphics.Context.AssetStore;
+        var before = store.Textures.GetByName("hosttex");
+        Assert.NotNull(before);
+
+        var host = MapSourceContent.Borrow(ContentSource.Generals, store, hostFs);
+
+        var plain = host.LoadTexture("hosttex");
+        Assert.Same(before, plain);
+        Assert.Same(store.Textures.GetByName("hosttex"), plain);
+
+        var cutout = host.LoadTexture("hosttex", OnDemandTextureLoader.CutoutRole);
+        Assert.NotNull(cutout);
+        Assert.NotSame(plain, cutout);
+        Assert.Same(store.Textures.GetByName("hosttex", OnDemandTextureLoader.CutoutRole), cutout);
+
+        host.Dispose();
+
+        // Borrowed content must not pop or dispose the host cache it reads.
+        Assert.Same(before, store.Textures.GetByName("hosttex"));
+    }
+
+    [Fact]
+    public void IsolatedTextureRoleVariantsAreCachedSeparately()
+    {
+        var mapFs = new MemoryFileSystem();
+        mapFs.AddFile("art/textures/roletex.tga", Tga());
+
+        using var graphics = new TestGraphicsContext();
+        using var isolated = MapSourceContent.Isolate(new ContentSource(MapSourceId, caseSensitiveNames: false), mapFs, SageGame.CncGenerals, graphics.Context.AssetStore);
+
+        var plain = isolated.LoadTexture("roletex");
+        var cutout = isolated.LoadTexture("roletex", OnDemandTextureLoader.CutoutRole);
+
+        Assert.NotNull(plain);
+        Assert.NotNull(cutout);
+        Assert.NotSame(plain, cutout);
+        Assert.Same(plain, isolated.LoadTexture("roletex"));
+        Assert.Same(cutout, isolated.LoadTexture("roletex", OnDemandTextureLoader.CutoutRole));
+    }
+
+    [Fact]
+    public void LinearIsolatedTexturesUseAnSrgbFormat()
+    {
+        var hostFs = HostFileSystem();
+        var mapFs = new MemoryFileSystem();
+        mapFs.AddFile("art/textures/lineartex.tga", Tga());
+
+        var device = GraphicsDeviceUtility.CreateGraphicsDevice(null, null);
+        var settings = GraphicsSettings.Enhanced();
+        var standard = new StandardGraphicsResources(device, settings);
+        var shaderSet = new ShaderSetStore(device, RenderPipeline.CreateGameOutputDescription(settings));
+        var shaders = new ShaderResourceManager(device, standard, shaderSet);
+        try
+        {
+            var store = new AssetStore(SageGame.CncGenerals, hostFs, "english", device, standard, shaders, shaderSet, OnDemandAssetLoadStrategy.None);
+            using var isolated = MapSourceContent.Isolate(new ContentSource(MapSourceId, caseSensitiveNames: false), mapFs, SageGame.CncGenerals, store);
+
+            var texture = isolated.LoadTexture("lineartex");
+
+            Assert.NotNull(texture);
+            Assert.Equal(Veldrid.PixelFormat.R8_G8_B8_A8_UNorm_SRgb, texture.Texture.Format);
+        }
+        finally
+        {
+            device.WaitForIdle();
+            shaders.Dispose();
+            shaderSet.Dispose();
+            standard.Dispose();
+            device.Dispose();
+        }
+    }
+
     private static ContentProviderDescriptor GeneralsCatalog() =>
         ContentProviderCatalog.All.Single(p => string.Equals(p.Source.Id, "generals", StringComparison.OrdinalIgnoreCase));
 
@@ -330,9 +660,13 @@ public sealed class ResolvedMapContentTests
         ContentProviderDiscovery? mapDiscovery,
         FileSystem? mapFs,
         ContentProviderDescriptor host,
-        MapFile? mapFile = null)
+        MapFile? mapFile = null,
+        bool declareLighting = true,
+        MapPolygonTriggersRecord? polygons = null,
+        MapStandingWaveAreasRecord? waves = null,
+        MapBlendTileData? typedBlend = null)
     {
-        var model = BuildModel(palette);
+        var model = BuildModel(palette, declareLighting, polygons, waves, typedBlend);
         var validated = ValidatedMapInterchange.Create(model);
         return ResolvedMapContent.Resolve(
             MapPath,
@@ -367,6 +701,21 @@ public sealed class ResolvedMapContentTests
         AddIni(fs, "Data/INI/Terrain.ini", TerrainIni(terrain.Name, terrain.Texture));
         fs.AddFile(tga.Path, tga.Bytes);
         return fs;
+    }
+
+    private static MemoryFileSystem MapWithWater()
+    {
+        var fs = MapFileSystem(terrain: ("Grass", "Grass.tga"), tga: ("Art/Terrain/Grass.tga", MapTga));
+        AddIni(fs, "Data/INI/Water.ini", WaterIni);
+        fs.AddFile("art/textures/watertex.tga", Tga());
+        fs.AddFile("art/textures/wavetex.tga", Tga());
+        return fs;
+    }
+
+    private static void AddMapRoad(MemoryFileSystem fs)
+    {
+        AddIni(fs, "Data/INI/Roads.ini", "Road Road1\n  Texture = roadtex.tga\n  RoadWidth = 10\n  RoadWidthInTexture = 0.5\nEnd\n");
+        fs.AddFile("art/textures/roadtex.tga", Tga());
     }
 
     private static string TerrainIni(string name, string texture) => $"Terrain {name}\n  Texture = {texture}\nEnd\n";
@@ -424,6 +773,25 @@ public sealed class ResolvedMapContentTests
         return new MapObject(Vector3.Zero, 0f, roadType, typeName) { TypeScope = scope };
     }
 
+    private static MapPolygonTriggerRecord WaterPolygon(string name) =>
+        new(name, null, 1, true, false, 0, [], false, Vector2.Zero, null, null, null, null, null, null, 0, 0, 0, 0, 0f);
+
+    private static MapBlendTileData TypedBlend(string textureName) => new(
+        8,
+        0u,
+        new ushort[0, 0],
+        new uint[0, 0],
+        new uint[0, 0],
+        new uint[0, 0],
+        new bool[0, 0],
+        16u,
+        [new MapBlendTextureRecord(textureName, 0u, 1u, 4u, 0u)],
+        0u,
+        0u,
+        [],
+        0u,
+        []);
+
     private static byte[] Tga()
     {
         var header = new byte[18];
@@ -435,7 +803,12 @@ public sealed class ResolvedMapContentTests
         return [.. header, .. new byte[2 * 2 * 4]];
     }
 
-    private static MapInterchange BuildModel(MaterialPaletteEntry[] palette)
+    private static MapInterchange BuildModel(
+        MaterialPaletteEntry[] palette,
+        bool declareLighting,
+        MapPolygonTriggersRecord? polygons,
+        MapStandingWaveAreasRecord? waves,
+        MapBlendTileData? typedBlend)
     {
         var layout = new TerrainLayout(
             new MapQuantity(10, MapQuantityUnit.GameUnit, MapQuantityFrame.MapLocalXy),
@@ -449,7 +822,7 @@ public sealed class ResolvedMapContentTests
             3,
             (uint)(Lattice.LatticeWidth * Lattice.LatticeHeight),
             [new MapTerrainBorder(0, 0, (uint)(Lattice.LatticeWidth - 1), (uint)(Lattice.LatticeHeight - 1))],
-            [BuildChunk(0, 0), BuildChunk(1, 0)]);
+            [BuildChunk(0, 0, withLayers: palette.Length > 0), BuildChunk(1, 0, withLayers: palette.Length > 0)]);
 
         var provenance = new Panopticon.Content.Importing.Maps.Provenance(
             null,
@@ -461,6 +834,10 @@ public sealed class ResolvedMapContentTests
         var bytes = new byte[] { 1, 2, 3, 4 };
         var retained = new RetainedSection("GlobalVersion", 8, bytes, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant());
 
+        var lighting = declareLighting
+            ? new MapGlobalLightingRecord(1, MapTimeOfDay.Morning, new Dictionary<MapTimeOfDay, MapLightingConfigurationRecord>(), 0xFF000000u)
+            : null;
+
         return new MapInterchange(
             MapInterchange.CurrentSchemaVersion,
             new MapIdentity("synthetic", MapSourceKind.Generated, null),
@@ -470,18 +847,23 @@ public sealed class ResolvedMapContentTests
             null,
             provenance,
             report,
-            [retained]);
+            [retained],
+            blendTileData: typedBlend,
+            globalLighting: lighting,
+            polygonTriggers: polygons,
+            standingWaveAreas: waves);
     }
 
-    private static Chunk BuildChunk(int cx, int cy)
+    // Heights-only chunks (no palette) carry neither material nor mask layers; the validator requires both or neither.
+    private static Chunk BuildChunk(int cx, int cy, bool withLayers)
     {
         var cells = CoreExtent(Lattice.LatticeWidth, cx) * CoreExtent(Lattice.LatticeHeight, cy);
 
         return new Chunk(
             new ChunkKey(cx, cy),
             new HeightLayer(BuildSamples(cx, cy)),
-            new MaterialLayer(new byte[cells]),
-            new MaskLayer(new byte[cells]),
+            withLayers ? new MaterialLayer(new byte[cells]) : null,
+            withLayers ? new MaskLayer(new byte[cells]) : null,
             null);
     }
 
