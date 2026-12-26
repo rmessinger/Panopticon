@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.IO;
 using Panopticon.Content;
+using Panopticon.Content.Importing.Units;
+using Panopticon.Content.Importing.Units.Generals;
 using Panopticon.Data;
 using Panopticon.Gui;
 using Panopticon.Gui.CommandListOverlay;
@@ -15,6 +17,8 @@ public class GeneralsDefinition : IGameDefinition
     public static readonly string[] RequiredInstallFiles = ["generals.exe", "INI.big"];
 
     public SageGame Game => SageGame.CncGenerals;
+    public ContentSource UnitSource { get; } = ContentSource.Generals;
+    public IBootUnitImport CreateBootUnitImport() => new GeneralsBootUnitImport(Game, new UnitContentStaging());
     public string DisplayName => "Command & Conquer (tm): Generals";
     public IGameDefinition BaseGame => null;
 

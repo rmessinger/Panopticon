@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using Panopticon.Content;
+using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Gui;
 using Panopticon.Gui.Apt;
@@ -13,6 +14,7 @@ namespace Panopticon.Mods.Bfme;
 public class BfmeDefinition : IGameDefinition
 {
     public SageGame Game => SageGame.Bfme;
+    public ContentSource UnitSource { get; } = new("bfme", caseSensitiveNames: false);
     public string DisplayName => "The Lord of the Rings (tm): The Battle for Middle-earth (tm)";
     public IGameDefinition BaseGame => null;
 

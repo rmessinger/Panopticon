@@ -4,6 +4,7 @@ using System.IO;
 using System.Numerics;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.Gltf;
+using Panopticon.Content.Importing.Units;
 using Panopticon.Content.Loaders;
 using Panopticon.Data;
 using Panopticon.Gui;
@@ -132,6 +133,8 @@ public class PanopticonEngineHostTests
 
             Assert.Same(PanopticonEngineDefinition.Instance, game.Definition);
             Assert.Equal(SageGame.CncGenerals, game.SageGame);
+            Assert.Equal(ContentSource.Panopticon, game.AssetStore.RootUnitSource);
+            Assert.Null(game.ContentManager.UnitImport);
             Assert.Null(game.LauncherImage);
             Assert.Null(game.ContentManager.InstallationPath);
 

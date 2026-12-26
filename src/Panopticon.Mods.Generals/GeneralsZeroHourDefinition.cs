@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.IO;
 using Panopticon.Content;
+using Panopticon.Content.Importing.Units;
+using Panopticon.Content.Importing.Units.Generals;
 using Panopticon.Data;
 using Panopticon.Gui;
 using Panopticon.Gui.CommandListOverlay;
@@ -15,6 +17,8 @@ public class GeneralsZeroHourDefinition : IGameDefinition
     public static readonly string[] RequiredInstallFiles = ["generals.exe", "INIZH.big"];
 
     public SageGame Game => SageGame.CncGeneralsZeroHour;
+    public ContentSource UnitSource { get; } = ContentSource.Generals;
+    public IBootUnitImport CreateBootUnitImport() => new GeneralsBootUnitImport(Game, new UnitContentStaging());
     public string DisplayName => "Command & Conquer (tm): Generals - Zero Hour";
     public IGameDefinition BaseGame => GeneralsDefinition.Instance;
 
