@@ -56,7 +56,7 @@ public static class ResultsExportService
         var contents = RunBundle.Load(bundlePath)
             ?? throw new InvalidOperationException($"Run bundle not loadable: {bundlePath}");
 
-        using var timeline = new RunBundleTimeline(contents, SageGame.CncGenerals);
+        using var timeline = new RunBundleTimeline(contents, RunBundle.LegacyStateDialect);
         var clampedFrame = Math.Min(frame, timeline.LastFrame);
         var state = timeline.SeekTo(clampedFrame);
         var projection = RecordedStateProjector.Project(state, contents.Manifest.T1Configuration);

@@ -17,17 +17,26 @@ internal interface IHarnessProcess : IDisposable
 
 internal interface IHarnessProcessFactory { IHarnessProcess Start(string executablePath, string arguments); }
 
-internal sealed class SystemHarnessProcessFactory : IHarnessProcessFactory
+internal sealed class SystemHarnessProcessFactory(Action<ProcessStartInfo>? configure = null) : IHarnessProcessFactory
 {
-    public IHarnessProcess Start(string executablePath, string arguments) => new SystemHarnessProcess(Process.Start(new ProcessStartInfo
+    public IHarnessProcess Start(string executablePath, string arguments) => new SystemHarnessProcess(Process.Start(CreateStartInfo(executablePath, arguments))
+        ?? throw new InvalidOperationException($"Failed to start '{executablePath}'."));
+
+    // Built without starting a process so the configure callback can be tested headlessly.
+    internal ProcessStartInfo CreateStartInfo(string executablePath, string arguments)
     {
-        FileName = executablePath,
-        Arguments = arguments,
-        UseShellExecute = false,
-        RedirectStandardOutput = true,
-        RedirectStandardError = true,
-        CreateNoWindow = true,
-    }) ?? throw new InvalidOperationException($"Failed to start '{executablePath}'."));
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = executablePath,
+            Arguments = arguments,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        configure?.Invoke(startInfo);
+        return startInfo;
+    }
 }
 
 internal sealed class SystemHarnessProcess(Process process) : IHarnessProcess

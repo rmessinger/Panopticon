@@ -18,6 +18,7 @@
     <ProjectReference Include="..\Panopticon.Core\Panopticon.Core.csproj" />
     <ProjectReference Include="..\Panopticon.Simulation\Panopticon.Simulation.csproj" />
     <ProjectReference Include="..\Panopticon.Mods.Generals\Panopticon.Mods.Generals.csproj" />
+    <ProjectReference Include="..\Panopticon.Mods.BuiltIn\Panopticon.Mods.BuiltIn.csproj" />
   </ItemGroup>
 
 </Project>

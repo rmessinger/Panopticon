@@ -24,8 +24,24 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly IMainThreadDispatcher _mainThreadDispatcher;
     private readonly IProcessLauncher _processLauncher;
 
+    private const string PreviewUnavailablePrefix = "Preview unavailable: ";
+
+    /// <summary>The session's installation service. Child processes take its explicit path through <see cref="GeneralsInstallationService.ApplyTo"/>.</summary>
+    public GeneralsInstallationService InstallationService => _installationService;
+
     // ── State ─────────────────────────────────────────────────────────────
     public ReplayScenario Scenario { get; } = ReplayScenarioFactory.CreateAlpineAssaultUSAvGLA();
+
+    // Set by the last installation resolution. The reason is null when the installation resolved.
+    private bool _installationResolved;
+    private string? _installationUnavailableReason;
+
+    /// <summary>
+    /// Why features that need game content are unavailable, or null when they are available. Names the
+    /// installation failure first; otherwise the map load error's first line.
+    /// </summary>
+    public string? ContentUnavailableReason =>
+        MapLoaded ? null : _installationUnavailableReason ?? _mapLoadError?.Split('\n', 2)[0];
 
     private ObservableCollection<string> _availableMaps = new();
     public ObservableCollection<string> AvailableMaps
@@ -133,7 +149,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (!TryResolveInstallation(out var installation) || installation is null)
         {
-            PreviewSummary = "Preview: no installation resolved";
             return;
         }
 
@@ -202,7 +217,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         ReloadMapCommand = new RelayCommand(execute: _ => LoadMap());
 
-        _previewCommand = new RelayCommand(execute: _ => { _ = RunPreviewAsync(); });
+        _previewCommand = new RelayCommand(
+            execute: _ => { _ = RunPreviewAsync(); },
+            canExecute: _ => _installationResolved);
 
         // Restore a previously saved installation path
         var savedPath = _preferences.Get("cnc_generals_path", string.Empty);
@@ -253,7 +270,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (!TryResolveInstallation(out var installation) || installation is null)
         {
             var diag = _installationService.GetDiagnostics();
-            MapLoadError = $"Generals installation not found.\nSet CNC_GENERALS_PATH to the game folder, or use Browse below.\n\nDiagnostics:\n{diag}\n\nLog: {ReplaySketchLog.LogPath}";
+            MapLoadError = $"{diag}\n\nUse Browse on the map panel to choose the install folder.\n\nLog: {ReplaySketchLog.LogPath}";
             ReplaySketchLog.Write($"LoadMapAsync failed because installation was not found. Diagnostics: {diag.Replace(Environment.NewLine, " | ")}");
             UpdateCommandStates();
             return;
@@ -371,6 +388,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             UseShellExecute = false,
             CreateNoWindow = false,
         };
+        _installationService.ApplyTo(psi);
         _processLauncher.Start(psi);
     }
 
@@ -383,6 +401,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (name is nameof(Map) or nameof(MapLoadError))
         {
             UpdateCommandStates();
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ContentUnavailableReason)));
         }
     }
 
@@ -391,22 +410,34 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _validateCommand.RaiseCanExecuteChanged();
         _exportCommand.RaiseCanExecuteChanged();
         _playInGameCommand.RaiseCanExecuteChanged();
+        _previewCommand.RaiseCanExecuteChanged();
     }
 
     private bool TryResolveInstallation(out Panopticon.Data.GameInstallation? installation)
     {
         var foundInstallation = _installationService.TryGetInstallation(out installation) && installation is not null;
         CurrentInstallationPath = installation?.Path;
+        _installationResolved = foundInstallation;
+        _installationUnavailableReason = foundInstallation
+            ? null
+            : _installationService.UnavailableReason ?? "Generals installation not found.";
 
         if (foundInstallation)
         {
             ReplaySketchLog.Write($"TryResolveInstallation resolved '{installation!.Path}'");
+            if (PreviewSummary?.StartsWith(PreviewUnavailablePrefix, StringComparison.Ordinal) == true)
+            {
+                PreviewSummary = null;
+            }
         }
         else
         {
             ReplaySketchLog.Write("TryResolveInstallation did not resolve an installation");
+            PreviewSummary = PreviewUnavailablePrefix + _installationUnavailableReason;
         }
 
+        OnPropertyChanged(nameof(ContentUnavailableReason));
+        UpdateCommandStates();
         return foundInstallation;
     }
 

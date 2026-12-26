@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -13,6 +14,9 @@ public sealed class HarnessRunClient : IHarnessRunClient
     internal HarnessRunClient(Func<string?>? locate, IHarnessProcessFactory? processFactory) { var locator = new SiblingBuildExecutableLocator(); _locate = locate ?? (() => locator.Locate("Panopticon.Tools.TestHarness")); _processFactory = processFactory ?? new SystemHarnessProcessFactory(); }
 
     public HarnessRunClient() : this(null, null) { }
+
+    /// <summary>Starts TestHarness runs with <paramref name="configureProcess"/> applied to each start info.</summary>
+    public HarnessRunClient(Action<ProcessStartInfo> configureProcess) : this(null, new SystemHarnessProcessFactory(configureProcess)) { }
 
     public async Task<HarnessRunResult> RunAsync(HarnessLaunchRequest request, HarnessCatalog catalog, IProgress<string>? output, CancellationToken cancellationToken)
     {

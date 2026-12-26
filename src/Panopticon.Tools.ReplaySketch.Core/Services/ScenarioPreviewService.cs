@@ -95,7 +95,7 @@ public static class ScenarioPreviewService
         stopwatch.Stop();
 
         var contents = RunBundle.Load(bundleDirectory);
-        using var reader = new WorldStateArtifactReader(contents.StateArtifactPath, SageGame.CncGenerals);
+        using var reader = new WorldStateArtifactReader(contents.StateArtifactPath, RunBundle.LegacyStateDialect);
 
         var diagnostics = new List<string>();
         if (reader.IsTruncated && reader.TruncationDiagnostic is { } truncation)

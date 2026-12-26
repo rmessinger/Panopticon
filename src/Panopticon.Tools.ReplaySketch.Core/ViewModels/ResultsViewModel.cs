@@ -321,7 +321,7 @@ public sealed class ResultsViewModel : IDisposable
         try
         {
             var bundle = RunBundle.Load(_bundlePath);
-            var timeline = new RunBundleTimeline(bundle, Panopticon.SageGame.CncGenerals);
+            var timeline = new RunBundleTimeline(bundle, RunBundle.LegacyStateDialect);
             _playback?.Dispose();
             _timeline?.Dispose();
             Timeline = timeline;

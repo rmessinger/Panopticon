@@ -27,10 +27,11 @@ internal static class ScreenshotCapture
     {
         try
         {
-            var install = ResolveInstallation();
+            var service = new GeneralsInstallationService();
+            var install = ResolveInstallation(service);
             if (install == null)
             {
-                WriteError(path, "Could not locate a C&C Generals installation. Set CNC_GENERALS_PATH.");
+                WriteError(path, $"Could not locate a C&C Generals installation: {service.UnavailableReason}");
                 return;
             }
 
@@ -53,16 +54,9 @@ internal static class ScreenshotCapture
         }
     }
 
-    private static GameInstallation? ResolveInstallation()
+    private static GameInstallation? ResolveInstallation(GeneralsInstallationService service)
     {
-        var envPath = Environment.GetEnvironmentVariable("CNC_GENERALS_PATH");
-        var svc = new GeneralsInstallationService();
-        if (!string.IsNullOrEmpty(envPath))
-        {
-            svc.SetPath(envPath);
-        }
-
-        return svc.TryGetInstallation(out var install) ? install : null;
+        return service.TryGetInstallation(out var install) ? install : null;
     }
 
     private static SKBitmap? BuildPreviewBitmap(MapMetadataService map)

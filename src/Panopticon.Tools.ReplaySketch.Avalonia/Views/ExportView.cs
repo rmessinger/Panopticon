@@ -52,6 +52,7 @@ public sealed class ExportView : UserControl
         _vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(MainViewModel.MapLoaded)
+                                or nameof(MainViewModel.ContentUnavailableReason)
                                 or nameof(MainViewModel.ExportResult)
                                 or nameof(MainViewModel.ValidationResult))
                 Refresh();
@@ -63,14 +64,19 @@ public sealed class ExportView : UserControl
     {
         if (_vm == null) return;
 
+        // Game-content actions show the reason they are disabled; the launcher check comes second.
+        var reason = _vm.ContentUnavailableReason;
         _validateButton.IsEnabled = _vm.MapLoaded;
         _exportButton.IsEnabled = _vm.MapLoaded;
+        global::Avalonia.Controls.ToolTip.SetTip(_validateButton, reason ?? "Validate the loaded scenario");
+        global::Avalonia.Controls.ToolTip.SetTip(_exportButton, reason ?? "Export the scenario to the replays directory");
 
         var launcherFound = _vm.LauncherPath != null;
         _playButton.IsEnabled = _vm.MapLoaded && launcherFound;
-        global::Avalonia.Controls.ToolTip.SetTip(_playButton, launcherFound
-            ? "Export sketch_preview.rep and launch Panopticon.Launcher"
-            : "Panopticon.Launcher not found in sibling build dirs");
+        global::Avalonia.Controls.ToolTip.SetTip(_playButton, reason
+            ?? (launcherFound
+                ? "Export sketch_preview.rep and launch Panopticon.Launcher"
+                : "Panopticon.Launcher not found in sibling build dirs"));
 
         var text = _vm.ValidationResult ?? _vm.ExportResult;
         if (text != null)
@@ -79,6 +85,11 @@ public sealed class ExportView : UserControl
                      (_vm.ExportResult != null && _vm.ExportOk);
             _resultLabel.Text = text;
             _resultLabel.Foreground = ok ? OkBrush : FailBrush;
+        }
+        else if (reason != null)
+        {
+            _resultLabel.Text = reason;
+            _resultLabel.Foreground = FailBrush;
         }
         else
         {

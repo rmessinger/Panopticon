@@ -27,7 +27,7 @@ public sealed class ValidationGroundScenario
     /// TestHarness from its config so the builder can skip roster entries that do not exist in that
     /// game (see <see cref="UnitOption.ZeroHourOnly"/>) instead of reporting resolution gaps.
     /// </summary>
-    public string Game { get; set; } = "CncGenerals";
+    public string Game { get; set; } = StockContentRequirements.GameName;
 
     /// <summary>Faction indices (per <see cref="UnitCatalog"/>) to stand up, one row each.</summary>
     public IReadOnlyList<int> FactionIndices { get; set; } = [2, 3, 4];
