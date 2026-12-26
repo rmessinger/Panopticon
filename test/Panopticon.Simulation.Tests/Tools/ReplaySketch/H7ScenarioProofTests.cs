@@ -121,7 +121,7 @@ public sealed class H7ScenarioProofTests
             using (var iniErr = new StringWriter())
             {
                 var iniExit = H5MigrateCli.Run(
-                    ["convert-ini", "--p6b", "--game-path", installation.Path, "--out", unitPackageDirectory],
+                    ["convert-ini", "--p6b", "--game-path", installation.Path!, "--out", unitPackageDirectory],
                     iniOut,
                     iniErr,
                     CancellationToken.None);
@@ -138,7 +138,7 @@ public sealed class H7ScenarioProofTests
                     $"Map round-trip validator failed under provenance allowlist: {string.Join("; ", mapReport.Sections.SelectMany(s => s.Findings).Select(f => $"{f.Code} {f.Message}"))}");
             }
 
-            using (var installFileSystem = new CompositeFileSystem(new DiskFileSystem(installation.Path), new BigFileSystem(installation.Path)))
+            using (var installFileSystem = new CompositeFileSystem(new DiskFileSystem(installation.Path!), new BigFileSystem(installation.Path!)))
             {
                 var expected = LoadExpectedResolution(installFileSystem, BehavioralParityRunner.P6bRosterNames);
                 var provider = new IniRetainedPayloadProvider(installFileSystem);
