@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Tools.TestHarness;
 using Xunit;
 
@@ -10,6 +11,18 @@ namespace Panopticon.Tests.Tools.TestHarness;
 
 public class NavigationDeadlockPlannerTests
 {
+    [Fact]
+    public void RunnerLayout_UsesExactMetricConversions()
+    {
+        var feetToMeters = (float)UnitConversionPolicy.GeneralsFeetToMeters;
+
+        Assert.Equal(NavigationDeadlockRunner.CorridorCenterX, 1000f * feetToMeters);
+        Assert.Equal(NavigationDeadlockRunner.WallY, 1000f * feetToMeters);
+        Assert.Equal(NavigationDeadlockRunner.WallSpanFrom, 550f * feetToMeters);
+        Assert.Equal(NavigationDeadlockRunner.WallSpanTo, 1450f * feetToMeters);
+        Assert.Equal(NavigationDeadlockRunner.ArrivalRadius, 90f * feetToMeters);
+    }
+
     [Fact]
     public void BuildCases_ListsAllElevenCasesInOrder()
     {

@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text.Json;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
@@ -37,6 +38,7 @@ public class MassBattleCapacityProbeScenarioTests
     [GameFact(SageGame.CncGenerals)]
     public void AttackMove_StaggersRepeatSearchesButAcquiresImmediatelyOnNewOrders()
     {
+        var feetToMeters = (float)UnitConversionPolicy.GeneralsFeetToMeters;
         Platform.Start();
         try
         {
@@ -63,7 +65,7 @@ public class MassBattleCapacityProbeScenarioTests
             var units = Enumerable.Range(0, 2).Select(index =>
             {
                 var unit = scene.GameObjects.CreateObject(definition, scene.Players[2]);
-                unit.UpdateTransform(new Vector3(600, 600 + index * 20, 0), null);
+                unit.UpdateTransform(new Vector3(600 * feetToMeters, (600 + index * 20) * feetToMeters, 0), null);
                 unit.UpdateColliders();
                 return unit;
             }).ToArray();
@@ -73,14 +75,14 @@ public class MassBattleCapacityProbeScenarioTests
             Assert.NotEqual(dueFrames[0], dueFrames[1]);
             foreach (var unit in units)
             {
-                unit.AIUpdate!.SetTargetPoint(unit.Translation + new Vector3(400, 0, 0));
+                unit.AIUpdate!.SetTargetPoint(unit.Translation + new Vector3(400 * feetToMeters, 0, 0));
                 unit.AIUpdate!.ConfigureAttackMove(true);
                 unit.AIUpdate.Update();
                 Assert.Null(unit.CurrentWeapon!.CurrentTarget);
             }
 
             var enemy = scene.GameObjects.CreateObject(definition, scene.Players[3]);
-            enemy.UpdateTransform(new Vector3(650, 600, 0), null);
+            enemy.UpdateTransform(new Vector3(650 * feetToMeters, 600 * feetToMeters, 0), null);
             enemy.UpdateColliders();
             enemy.BodyModule.SetMaxHealth(10000f, MaxHealthChangeType.FullyHeal);
             foreach (var unit in units)
@@ -114,7 +116,7 @@ public class MassBattleCapacityProbeScenarioTests
             }
 
             var replacement = scene.GameObjects.CreateObject(definition, scene.Players[3]);
-            replacement.UpdateTransform(new Vector3(650, 600, 0), null);
+            replacement.UpdateTransform(new Vector3(650 * feetToMeters, 600 * feetToMeters, 0), null);
             replacement.UpdateColliders();
             foreach (var unit in units)
             {
@@ -132,6 +134,7 @@ public class MassBattleCapacityProbeScenarioTests
     [GameFact(SageGame.CncGenerals)]
     public void AttackMove_HoldsInRangeAndResumesForBothSides_WhileMoveToKeepsAdvancing()
     {
+        var feetToMeters = (float)UnitConversionPolicy.GeneralsFeetToMeters;
         Platform.Start();
         try
         {
@@ -161,15 +164,15 @@ public class MassBattleCapacityProbeScenarioTests
                     index < 2 ? "AmericaInfantryRanger" : "AmericaTankPaladin");
                 var unit = scene.GameObjects.CreateObject(definition, scene.Players[2 + side]);
                 var enemy = scene.GameObjects.CreateObject(definition, scene.Players[3 - side]);
-                var start = new Vector3(600, 600 + 500 * index, 0);
+                var start = new Vector3(600 * feetToMeters, (600 + 500 * index) * feetToMeters, 0);
                 unit.UpdateTransform(start, null);
-                enemy.UpdateTransform(start + new Vector3(50, 0, 0), null);
+                enemy.UpdateTransform(start + new Vector3(50 * feetToMeters, 0, 0), null);
                 unit.UpdateColliders();
                 enemy.UpdateColliders();
                 var player = unit.Owner;
                 player.SelectUnits([unit]);
                 var attackMove = new Order(scene.GetPlayerIndex(player), OrderType.AttackMove);
-                attackMove.AddPositionArgument(start + new Vector3(300, 0, 0));
+                attackMove.AddPositionArgument(start + new Vector3(300 * feetToMeters, 0, 0));
                 var processor = new OrderProcessor(game);
                 processor.Process([attackMove]);
                 Assert.NotEmpty(unit.AIUpdate!.TargetPoints);
@@ -197,19 +200,19 @@ public class MassBattleCapacityProbeScenarioTests
                 Assert.False(unit.ModelConditionFlags.Get(ModelConditionFlag.Moving));
                 Assert.True(enemy.BodyModule.Health < healthBefore, "Attack-move must fire while holding position.");
 
-                enemy.UpdateTransform(start + new Vector3(1000, 0, 0), null);
+                enemy.UpdateTransform(start + new Vector3(1000 * feetToMeters, 0, 0), null);
                 enemy.UpdateColliders();
                 unit.AIUpdate.Update();
                 Assert.NotEmpty(unit.AIUpdate.TargetPoints);
                 Assert.True(unit.ModelConditionFlags.Get(ModelConditionFlag.Moving));
 
-                enemy.UpdateTransform(start + new Vector3(50, 0, 0), null);
+                enemy.UpdateTransform(start + new Vector3(50 * feetToMeters, 0, 0), null);
                 enemy.UpdateColliders();
                 unit.AIUpdate.Update();
                 Assert.False(unit.ModelConditionFlags.Get(ModelConditionFlag.Moving));
 
                 var move = new Order(scene.GetPlayerIndex(player), OrderType.MoveTo);
-                move.AddPositionArgument(start + new Vector3(300, 0, 0));
+                move.AddPositionArgument(start + new Vector3(300 * feetToMeters, 0, 0));
                 processor.Process([move]);
                 unit.AIUpdate.Update();
                 Assert.NotEmpty(unit.AIUpdate.TargetPoints);
@@ -440,25 +443,25 @@ public class MassBattleCapacityProbeScenarioTests
               "id": "sideA",
               "side": "FactionAmerica",
               "color": "409FFF",
-              "zone": { "x": 1900, "y": 370, "width": 2200, "height": 1400 },
+              "zone": { "x": 579.12, "y": 112.78, "width": 670.56, "height": 426.72 },
               "facingDegrees": 90,
               "airfieldDefinition": "AmericaAirfield",
-              "airfieldAnchors": [ { "x": 2450, "y": 150 }, { "x": 3450, "y": 150 } ]
+              "airfieldAnchors": [ { "x": 746.76, "y": 45.72 }, { "x": 1051.56, "y": 45.72 } ]
             },
             {
               "id": "sideB",
               "side": "FactionAmerica",
               "color": "FF5040",
-              "zone": { "x": 1900, "y": 2250, "width": 2200, "height": 1400 },
+              "zone": { "x": 579.12, "y": 685.8, "width": 670.56, "height": 426.72 },
               "facingDegrees": -90,
               "airfieldDefinition": "AmericaAirfield",
-              "airfieldAnchors": [ { "x": 2450, "y": 3830 }, { "x": 3450, "y": 3830 } ]
+              "airfieldAnchors": [ { "x": 746.76, "y": 1167.38 }, { "x": 1051.56, "y": 1167.38 } ]
             }
           ],
           "capacity": {
             "unitsPerSide": 40,
             "spacingFactor": 2.0,
-            "minPitch": 25,
+            "minPitch": 7.62,
             "blocks": [
               { "definition": "AmericaInfantryRanger", "count": 20 },
               { "definition": "AmericaTankPaladin", "count": 10 },
@@ -467,7 +470,7 @@ public class MassBattleCapacityProbeScenarioTests
             "aircraft": { "definition": "AmericaJetAurora", "count": 2 }
           },
           "reachability": {
-            "arrivalRadius": 60,
+            "arrivalRadius": 18.29,
             "maxSpeedSafetyFactor": 2.0,
             "minTimeoutFrames": 900,
             "maxFrameBudget": 30000

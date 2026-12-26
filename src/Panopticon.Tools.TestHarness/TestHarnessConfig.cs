@@ -320,9 +320,12 @@ public sealed class TestHarnessConfig
     [HarnessParameter("RoutingChoke", "RoutingChokeUnitCount.", nameof(BuiltInScenario.RoutingChoke))]
     public int? RoutingChokeUnitCount { get; set; } = null;
 
-    /// <summary>Width of the wall's only opening in world units (default 120).</summary>
-    [HarnessParameter("RoutingChoke", "RoutingChokeGapWidth.", nameof(BuiltInScenario.RoutingChoke))]
-    public int? RoutingChokeGapWidth { get; set; } = null;
+    /// <summary>
+    /// Width of the wall's only opening in metric world units. The default is 120 legacy feet
+    /// (36.576 meters).
+    /// </summary>
+    [HarnessParameter("RoutingChoke", "Gap width in metric world units (default 36.576 meters; minimum 12.192 meters).", nameof(BuiltInScenario.RoutingChoke))]
+    public float? RoutingChokeGapWidth { get; set; } = null;
 
     /// <summary>Frame limit before the run reports stuck units (default 9000).</summary>
     [HarnessParameter("RoutingChoke", "RoutingChokeFrameLimit.", nameof(BuiltInScenario.RoutingChoke))]

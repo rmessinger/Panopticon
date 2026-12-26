@@ -500,7 +500,7 @@ Case notes:
 
 - head-on-pair: two tanks ordered through each other's start block every frame from the
   first contact; 3487 frames without progress at the end. One wait-for cycle (the pair).
-- corridor-opposed-20: both columns jam at the 120-wide gap; 4 cycles among column heads.
+- corridor-opposed-20: both columns jam at the 120-legacy-foot gap; 4 cycles among column heads.
 - crowd-goal-100: 100 squad-less tanks onto one point; 3 reach the goal radius, 99 hold
   blocked records. The reason-None record is the crowd-wait pattern behind arrived units
   (N9 evidence, same as the M4 reason-None population).
@@ -633,7 +633,7 @@ falls through to the local repath instead of looping. One sidestep per blocker p
   settles 2/2 at frame 367 with 0 cycles and 1 repath (the yield plus the expired-wait repath
   resolves the pair; was 0/2 forever at N8-01); queue-behind-idle settles 6/10 with 0 cycles (was
   0/10; the idle tanks give way and the column flows); crowd-goal-100 reaches 9/100 (was 3);
-  corridor-opposed-20 remains 0/40 (two 20-columns through one 120-wide gap is a capacity
+  corridor-opposed-20 remains 0/40 (two 20-columns through one 120-legacy-foot gap is a capacity
   problem, recorded as unmet rather than tuned away); async-no-route and squad-offset-retrace
   unchanged (6/6 at frame 93, 2/8).
 - M4 army-AI probe with AsyncOrderPaths and BlockedUnitResolution on, deepdivide, 4500 frames:
@@ -723,7 +723,7 @@ Deep dive section 3 verdicts:
 | No-route settle latency | Met | pocket failure settles 6/6 at frames 92-93 in every config and seed; the drain delivers the failure within 4 frames of the order, inside the 60-frame watchdog bound |
 | Resolution cost keeps N5 budgets | Met | M4 `system.path.spanMs` medians 0.537-1.644 ms, `tick.wallMs` 17-21 ms, async 0 deadline misses in all 12 runs; the (2W+1)^2 repath bound is pinned by the N8 tests |
 
-Residual causes for the misses: corridor-opposed-20 pushes 40 tanks through one 120-unit gap
+Residual causes for the misses: corridor-opposed-20 pushes 40 tanks through one nominal 120-legacy-foot gap
 (capacity, not liveness); crowd-goal-100's interior holds mutually blocked ordered units whose
 goals are other units' positions (arrival semantics terminate 17 and convert 3 to
 `CrowdArrived`, but the pile cannot drain through the ring); queue-behind-idle settles the
@@ -842,15 +842,16 @@ async settle frame 92-93); head-on 0/2, queue 0/10, async 6/6 hold exactly.
 
 Geometry findings recorded as section 3 revisions, per the card:
 
-- Wall gaps built from 80-unit power-plant footprints at 80 spacing quantize to openings
-  of roughly 90 units (one wall center skipped, gapWidth <= 20) or 160 units (two skipped).
-  At tank pitch (~4 cells) these read 2 and 4 lanes. The 120-unit gap the deep dive
-  assumed is not realizable; the one-tank-lane target is unreachable from these
-  footprints, so passage-opposed-1lane was built at gapWidth 20 and its expectation
-  revised to at most 2 lanes, with reason.
+- Wall gaps built from 80-legacy-foot power-plant footprints at 80-legacy-foot spacing quantize to openings
+  of roughly 90 legacy feet (one wall center skipped, gapWidth <= 20 legacy feet) or 160 legacy feet (two skipped).
+  At tank pitch (~4 cells) these read 2 and 4 lanes. The nominal 120-legacy-foot gap the deep dive
+  assumed is not realizable; the aspirational 60-legacy-foot one-tank-lane target is
+  unreachable from these footprints. Passage-opposed-1lane was built at gapWidth 20 legacy feet
+  and therefore opens roughly 90 legacy feet, about 2 lanes. Its expectation
+  was revised to at most 2 lanes, with reason.
 - Routes through the wall detour around the wall's east end rather than threading the
   nominal gap: the power-plant colliders seal it tightly. Every detected span on these
-  maps is an incidental alpine-assault terrain slot east of the wall (world x 1400-1900).
+  maps is an incidental alpine-assault terrain slot east of the wall (world x 1400-1900 legacy feet).
   The w1 slots are true single-file features; w3-w7 slots read 2-3 lanes at infantry
   pitch. N12 case tuning should either narrow the wall span so detours stop paying off or
   place terrain-anchored slots deliberately.

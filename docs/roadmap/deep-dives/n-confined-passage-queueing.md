@@ -14,7 +14,7 @@ Reactive jam resolution (wait, give way, local repath) is N8, in the
 
 | Source | Finding |
 |---|---|
-| `RoutingChoke` scenario | 40 tanks ordered through a 120-unit wall gap end on `NoProgress` once units jam at the mouth; the progress monitor exists because the jam is the common outcome. |
+| `RoutingChoke` scenario | 40 tanks ordered through a nominal 120-legacy-foot wall gap end on `NoProgress` once units jam at the mouth; the progress monitor exists because the jam is the common outcome. |
 | N6 `corridor-opposed-20` case | Opposing columns through the same gap are the planned regression for a chokepoint cycle; nothing prevents the cycle from forming. |
 | [N2 results](../implementation/track-n-pathfinding-performance.md#wi-n2-results) | Squad followers retrace leader offsets across impassable cells; a spread formation crossing a gap is the worst case. |
 
@@ -98,11 +98,16 @@ Terms:
 
 | Case | Setup | Mechanism exercised |
 |---|---|---|
-| `passage-column-40` | `RoutingChoke` setup: 40 tanks, 120-unit gap | single-direction column |
+| `passage-column-40` | `RoutingChoke` setup: 40 tanks, nominal 120-legacy-foot gap | single-direction column |
 | `passage-converge-2x20` | two 20-tank groups approaching the gap from 45 degrees left and right, one shared goal beyond | lateral merge at the mouth |
 | `passage-mixed-30` | 20 infantry and 10 tanks, one selection | mixed pitch in one queue |
-| `passage-opposed-1lane` | 60-unit gap (one tank lane), two 10-tank columns in opposite directions | single-lane opposing flow |
+| `passage-opposed-1lane` | Aspirational 60-legacy-foot gap (one tank lane), two 10-tank columns in opposite directions | single-lane opposing flow |
 | `passage-squad-12` | one army-AI squad of 12 in spread formation through the gap | formation through a constraint |
+
+The gap widths above are legacy Generals feet. Implementation found the nominal 120-foot
+opening is not realizable with the power-plant footprints; `gapWidth 20` legacy feet actually
+produces an opening of roughly 90 legacy feet (about two tank lanes), not the aspirational
+60-foot single lane. See the historical WI-N11-02 geometry findings.
 
 `corridor-opposed-20` from N6 is reused as the two-lane opposing case.
 

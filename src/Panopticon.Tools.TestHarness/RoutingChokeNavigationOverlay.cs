@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Logic.Object;
 
 namespace Panopticon.Tools.TestHarness;
@@ -10,6 +11,7 @@ public sealed record RoutingChokeNavigationOverlay(
     IReadOnlyList<RoutingChokePartition> Cells,
     IReadOnlyList<RoutingChokeUnitOverlay> Units)
 {
+    private const float FeetToMeters = (float)UnitConversionPolicy.GeneralsFeetToMeters;
     public static RoutingChokeNavigationOverlay Capture(Game game, IReadOnlyList<GameObject> units)
     {
         RoutingChokeScreenPoint Project(Vector3 point)
@@ -29,7 +31,8 @@ public sealed record RoutingChokeNavigationOverlay(
             {
                 var cell = manager[x, y];
                 var bounds = cell.WorldSpaceBounds;
-                if (bounds.Right < 450 || bounds.Left > 1550 || bounds.Bottom < 350 || bounds.Top > 1500)
+                if (bounds.Right < 450f * FeetToMeters || bounds.Left > 1550f * FeetToMeters ||
+                    bounds.Bottom < 350f * FeetToMeters || bounds.Top > 1500f * FeetToMeters)
                 {
                     continue;
                 }

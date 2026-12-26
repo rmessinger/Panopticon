@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Benchmarks.Simulation;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data;
 using Panopticon.Graphics;
 using Panopticon.Input;
@@ -1063,7 +1064,7 @@ public static class MassBattleCapacityProbeRunner
         view.SetAngleAndPitchToDefault();
         // Focus on the engagement rather than fitting both rear deployment areas.
         view.Angle = -MathF.PI / 2f;
-        view.SnapHeightAboveGround(700f);
+        view.SnapHeightAboveGround((float)(700 * UnitConversionPolicy.GeneralsFeetToMeters));
         view.LookAt(new Vector3(
             bounds.X + bounds.Width / 2f,
             bounds.Y + bounds.Height / 2f,

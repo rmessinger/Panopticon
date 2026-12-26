@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text.Json;
+using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data;
 using Panopticon.Graphics;
 using Panopticon.Logic;
@@ -34,21 +35,22 @@ public static class RoutingChokeRunner
     private const string DefaultMapPath = "maps/alpine assault/alpine assault.map";
     private const string UnitDefinitionName = "AmericaTankCrusader";
     private const string WallDefinitionName = "AmericaPowerPlant";
+    private const float FeetToMeters = (float)UnitConversionPolicy.GeneralsFeetToMeters;
 
     // The corridor runs north (+Y): units spawn south of the wall, the destination lies
     // behind it, and the wall's only opening is the configured gap.
-    private const float CorridorCenterX = 1000f;
-    private const float WallY = 1000f;
-    private const float SpawnCenterY = 700f;
-    private const float DestinationY = 1280f;
-    private const float WallSpanFrom = 550f;
-    private const float WallSpanTo = 1450f;
-    private const float WallSpacing = 80f;
-    private const float UnitSpacing = 60f;
+    private const float CorridorCenterX = 1000f * FeetToMeters;
+    private const float WallY = 1000f * FeetToMeters;
+    private const float SpawnCenterY = 700f * FeetToMeters;
+    private const float DestinationY = 1280f * FeetToMeters;
+    private const float WallSpanFrom = 550f * FeetToMeters;
+    private const float WallSpanTo = 1450f * FeetToMeters;
+    private const float WallSpacing = 80f * FeetToMeters;
+    private const float UnitSpacing = 60f * FeetToMeters;
     private const int UnitColumns = 8;
-    private const float ArrivalRadius = 90f;
+    private const float ArrivalRadius = 90f * FeetToMeters;
     private const int SettleFrames = 30;
-    private const float CameraHeight = 1600f;
+    private const float CameraHeight = 1600f * FeetToMeters;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -70,16 +72,16 @@ public static class RoutingChokeRunner
         ArgumentNullException.ThrowIfNull(reporter);
 
         var unitCount = config.RoutingChokeUnitCount ?? 40;
-        var gapWidth = config.RoutingChokeGapWidth ?? 120;
+        var gapWidth = config.RoutingChokeGapWidth ?? 120f * FeetToMeters;
         var frameLimit = config.RoutingChokeFrameLimit ?? 9000;
         var captureStride = config.RoutingChokeCaptureStride ?? 15;
         var mapPath = string.IsNullOrWhiteSpace(config.RoutingChokeMapPath) ? DefaultMapPath : config.RoutingChokeMapPath!;
         var reportPath = config.RoutingChokeReportPath ?? "artifacts/routing-choke/routing-choke.json";
         var captureDirectory = config.RoutingChokeCaptureDirectory;
 
-        if (unitCount < 1 || gapWidth < 40 || frameLimit < 1 || captureStride < 1 || config.RoutingChokeProgressTimeoutFrames < 1)
+        if (unitCount < 1 || gapWidth < 40f * FeetToMeters || frameLimit < 1 || captureStride < 1 || config.RoutingChokeProgressTimeoutFrames < 1)
         {
-            reporter.Error("RoutingChoke knobs must satisfy: unit count >= 1, gap width >= 40, frame limit >= 1, capture stride >= 1, progress timeout >= 1.");
+            reporter.Error("RoutingChoke knobs must satisfy: unit count >= 1, gap width >= 12.192 metric world units (40 legacy feet), frame limit >= 1, capture stride >= 1, progress timeout >= 1.");
             return 1;
         }
 
@@ -345,7 +347,7 @@ public static class RoutingChokeRunner
     private static void RenderFrame(Game game)
     {
         game.Panel.EnsureFrame(new Mathematics.Rectangle(0, 0, ViewportWidth, ViewportHeight));
-        var center = new Vector2(CorridorCenterX, 925f);
+        var center = new Vector2(CorridorCenterX, 925f * FeetToMeters);
         var target = new Vector3(center, game.Scene3D.Terrain.GetGroundHeight(center) ?? 0);
         // Apply after tactical camera updates; a horizontal up vector supports exact overhead.
         game.Scene3D.Camera.SetLookAt(target + Vector3.UnitZ * CameraHeight, target, Vector3.UnitY);
