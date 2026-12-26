@@ -32,14 +32,19 @@ internal static class IndependentMapSession
     internal const float UnitCameraHeight = 60f * S;
 
     // The catalog and discovery of a session that can reach the fixture provider through its environment variable.
-    internal static ContentSelectionResolver SessionResolver(out ContentProviderDescriptor provider)
+    internal static ContentSelectionResolver SessionResolver(out ContentProviderDescriptor provider) =>
+        SessionResolverFor(SyntheticFlatMapFixture.SourceDirectory, out provider);
+
+    // Same as SessionResolver, but the map provider reads from <paramref name="sourceDirectory"/> (a scratch copy of the fixture source).
+    // Other names come from the process environment, so a Generals rules host finds CNC_GENERALS_PATH.
+    internal static ContentSelectionResolver SessionResolverFor(string sourceDirectory, out ContentProviderDescriptor provider)
     {
         provider = SyntheticFlatMapFixture.Provider;
         var catalog = ContentProviderCatalog.All.Append(provider).ToArray();
         var discovery = new InstallationDiscovery(
             catalog,
             [],
-            name => name == SyntheticFlatMap.ProviderEnvironmentVariable ? SyntheticFlatMapFixture.SourceDirectory : null);
+            name => name == SyntheticFlatMap.ProviderEnvironmentVariable ? sourceDirectory : Environment.GetEnvironmentVariable(name));
         return new ContentSelectionResolver(discovery, catalog);
     }
 
