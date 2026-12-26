@@ -1,0 +1,456 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Panopticon.Data;
+using Panopticon.Launcher;
+using Panopticon.Mods.BuiltIn;
+using Panopticon.Mods.Generals;
+using Xunit;
+
+namespace Panopticon.Tests.Launcher;
+
+public sealed class LauncherStartupTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "LauncherStartupTests_" + Guid.NewGuid());
+
+    public LauncherStartupTests()
+    {
+        Directory.CreateDirectory(_root);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ListSources_NothingInstalled_ListsEveryProviderWithCapabilitiesAndStatus()
+    {
+        var writer = new StringWriter();
+
+        var exitCode = new LauncherStartup(Discovery()).ListSources(writer);
+
+        Assert.Equal(0, exitCode);
+        var lines = Lines(writer.ToString());
+        foreach (var provider in ContentProviderCatalog.All)
+        {
+            Assert.Contains(lines, line => line.StartsWith(provider.Source.Id + " | ", StringComparison.Ordinal));
+        }
+
+        Assert.Contains(lines, line => line.StartsWith("panopticon | ", StringComparison.Ordinal) && line.Contains(" | rules | ") && line.Contains("available"));
+        Assert.Contains(lines, line => line.StartsWith("generals | ", StringComparison.Ordinal) && line.Contains(" | models maps rules | ") && line.Contains("not configured"));
+        Assert.Contains(lines, line => line.StartsWith("ee2 | ", StringComparison.Ordinal) && line.Contains(" | models | ") && line.Contains("not configured"));
+        Assert.Contains(lines, line => line.StartsWith("bfme | ", StringComparison.Ordinal) && line.Contains("(--game Bfme)"));
+    }
+
+    [Fact]
+    public void ListSources_GeneralsVariableWithoutFiles_ReportsMissingItemsAndEe2Variable()
+    {
+        var empty = CreateRoot("list-invalid-generals");
+        var writer = new StringWriter();
+
+        new LauncherStartup(Discovery(values: ("CNC_GENERALS_PATH", empty))).ListSources(writer);
+
+        var lines = Lines(writer.ToString());
+        var generals = Assert.Single(lines, line => line.StartsWith("generals | ", StringComparison.Ordinal));
+        Assert.Contains("invalid path", generals);
+        Assert.Contains("INI.big", generals);
+        var ee2 = Assert.Single(lines, line => line.StartsWith("ee2 | ", StringComparison.Ordinal));
+        Assert.Contains("EMPIRE_EARTH_II_PATH", ee2);
+    }
+
+    [Fact]
+    public void Plan_BareCommandNothingInstalled_StopsWithStatusLinesAndHints()
+    {
+        var plan = Plan(new Program.Options(), EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        Assert.Equal(2, plan.ExitCode);
+        Assert.Null(plan.Installation);
+        var text = Text(plan);
+        Assert.Contains("--game", text);
+        Assert.Contains("--map-source", text);
+        Assert.Contains("--model-source", text);
+        Assert.Contains("--list-sources", text);
+        foreach (var discovery in Discovery().DiscoverAll())
+        {
+            var expected = $"{discovery.Provider.Source.Id}: {discovery.Describe()}";
+            Assert.Contains(plan.Messages, message => message.Trim() == expected);
+        }
+    }
+
+    [Fact]
+    public void Plan_BareCommandOneGeneralsRoot_StartsOnGenerals()
+    {
+        var generals = GeneralsRoot("bare-generals");
+
+        var plan = Plan(new Program.Options(), EmptyDirectory(), Discovery(values: ("CNC_GENERALS_PATH", generals)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(generals, plan.Installation!.Path);
+        Assert.Equal("generals", plan.Selection.MapProvider?.Id);
+        Assert.Equal("generals", Assert.Single(plan.Selection.ModelProviders).Id);
+        Assert.Equal("generals", plan.Selection.RulesHost?.Id);
+    }
+
+    [Fact]
+    public void Plan_BareCommandGeneralsAndBfme_StopsNamingBothTitlesAndGame()
+    {
+        var generals = GeneralsRoot("two-generals");
+        var bfme = BfmeRoot("two-bfme");
+
+        var plan = Plan(new Program.Options(), EmptyDirectory(), Discovery(values: [("CNC_GENERALS_PATH", generals), ("BFME_PATH", bfme)]));
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains(ContentProviderCatalog.All.Single(provider => provider.Source.Id == "generals").DisplayName, text);
+        Assert.Contains(ContentProviderCatalog.All.Single(provider => provider.Source.Id == "bfme").DisplayName, text);
+        Assert.Contains(generals, text);
+        Assert.Contains(bfme, text);
+        Assert.Contains("--game", text);
+    }
+
+    [Fact]
+    public void Plan_BareCommandInvalidGeneralsAndValidBfme_StartsOnBfmeWithNamedNote()
+    {
+        var invalid = CreateRoot("bare-invalid-generals");
+        var bfme = BfmeRoot("bare-bfme");
+
+        var plan = Plan(new Program.Options(), EmptyDirectory(), Discovery(values: [("CNC_GENERALS_PATH", invalid), ("BFME_PATH", bfme)]));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(bfme, plan.Installation!.Path);
+        Assert.Contains(plan.Messages, message => message.StartsWith("Note:", StringComparison.Ordinal) && message.Contains("CNC_GENERALS_PATH"));
+    }
+
+    [Fact]
+    public void Plan_BareCommandTwoSteamLibraries_StopsListingBothPathsAndNamingGamePath()
+    {
+        var libraryOne = Path.Combine(_root, "steam-library-one");
+        var libraryTwo = Path.Combine(_root, "steam-library-two");
+        var first = SteamGeneralsRoot(libraryOne);
+        var second = SteamGeneralsRoot(libraryTwo);
+        var vdf = Path.Combine(_root, "libraryfolders.vdf");
+        File.WriteAllText(vdf, $"\"libraryfolders\"\n{{\n    \"0\"\n    {{\n        \"path\"\t\t\"{libraryOne}\"\n    }}\n    \"1\"\n    {{\n        \"path\"\t\t\"{libraryTwo}\"\n    }}\n}}\n");
+        var discovery = Discovery(locators: [new SteamInstallationLocator(vdf)]);
+
+        var plan = Plan(new Program.Options(), EmptyDirectory(), discovery);
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains(first, text);
+        Assert.Contains(second, text);
+        Assert.Contains("--gamepath", text);
+    }
+
+    [Fact]
+    public void Plan_GamePathWithZeroHourFiles_ChoosesExpansionInEitherCatalogOrder()
+    {
+        var zeroHour = CreateRoot("zh-both-files", "generals.exe", "INI.big", "INIZH.big");
+        var options = new Program.Options { GamePath = zeroHour };
+
+        var forward = Plan(options, EmptyDirectory(), Discovery());
+        var reversed = Plan(options, EmptyDirectory(), Discovery(catalog: ContentProviderCatalog.All.Reverse().ToList()));
+
+        foreach (var plan in new[] { forward, reversed })
+        {
+            Assert.False(plan.CanStart);
+            Assert.Equal(ContentProviderCatalog.GeneralsZeroHour.Id, plan.Selection.MapProvider?.Id);
+            var text = Text(plan);
+            Assert.Contains("Command & Conquer (tm): Generals", text);
+            Assert.Contains("CNC_GENERALS_PATH", text);
+            Assert.Contains("--basegamepath", text);
+        }
+
+        Assert.Equal(forward.Messages, reversed.Messages);
+    }
+
+    [Fact]
+    public void Plan_GamePathWithZeroHourFilesAndGeneralsVariable_StartsWithBaseGame()
+    {
+        var generals = GeneralsRoot("zh-start-generals");
+        var zeroHour = CreateRoot("zh-start-zh", "generals.exe", "INI.big", "INIZH.big");
+
+        var plan = Plan(new Program.Options { GamePath = zeroHour }, EmptyDirectory(), Discovery(values: ("CNC_GENERALS_PATH", generals)));
+
+        Assert.True(plan.CanStart);
+        Assert.Same(GeneralsZeroHourDefinition.Instance, plan.Installation!.Game);
+        Assert.Equal(generals, plan.Installation.BaseGame!.Path);
+    }
+
+    [Fact]
+    public void Plan_GamePathNamingBfmeAndGenerals_StopsNamingBothIdsAndGame()
+    {
+        var both = CreateRoot("bfme-and-generals", "lotrbfme.exe", "generals.exe", "INI.big");
+
+        var plan = Plan(new Program.Options { GamePath = both }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains("bfme", text);
+        Assert.Contains("generals", text);
+        Assert.Contains("--game", text);
+    }
+
+    [Fact]
+    public void Plan_GamePathWithoutInstallFiles_StopsNamingPathAndGame()
+    {
+        var empty = EmptyDirectory();
+
+        var plan = Plan(new Program.Options { GamePath = empty }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains(empty, text);
+        Assert.Contains("--game", text);
+    }
+
+    [Fact]
+    public void Plan_GameGeneralsWithVariable_StartsWithExplicitGeneralsRulesHost()
+    {
+        var generals = GeneralsRoot("game-generals");
+
+        var plan = Plan(new Program.Options { Game = SageGame.CncGenerals }, EmptyDirectory(), Discovery(values: ("CNC_GENERALS_PATH", generals)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal("generals", plan.Selection.RulesHost?.Id);
+    }
+
+    [Fact]
+    public void Plan_GameGeneralsWithMapSource_StopsNamingGameAndMapSource()
+    {
+        var plan = Plan(new Program.Options { Game = SageGame.CncGenerals, MapSource = "generals" }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains("--game", text);
+        Assert.Contains("--map-source", text);
+    }
+
+    [Fact]
+    public void Plan_GameCnc3_StopsListingTheTitleNames()
+    {
+        var plan = Plan(new Program.Options { Game = SageGame.Cnc3 }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains("CncGenerals", text);
+        Assert.Contains("CncGeneralsZeroHour", text);
+    }
+
+    [Fact]
+    public void Plan_MapAndModelGenerals_StartsOnGenerals()
+    {
+        var generals = GeneralsRoot("map-model-generals");
+
+        var plan = Plan(
+            new Program.Options { MapSource = "generals", ModelSources = ["generals"] },
+            EmptyDirectory(),
+            Discovery(values: ("CNC_GENERALS_PATH", generals)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(generals, plan.Installation!.Path);
+    }
+
+    [Fact]
+    public void Plan_MapGeneralsModelEe2_ResolvesButStopsOnUnsupportedModelProvider()
+    {
+        var generals = GeneralsRoot("mixed-generals");
+        var ee2 = Ee2Root("mixed-ee2");
+
+        var plan = Plan(
+            new Program.Options { MapSource = "generals", ModelSources = ["ee2"] },
+            EmptyDirectory(),
+            Discovery(values: [("CNC_GENERALS_PATH", generals), ("EMPIRE_EARTH_II_PATH", ee2)]));
+
+        Assert.True(plan.Resolution!.Succeeded);
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains("not supported yet", text);
+        Assert.Contains("#1297", text);
+    }
+
+    [Fact]
+    public void Plan_ModelEe2Only_StopsOnEngineHost()
+    {
+        var ee2 = Ee2Root("ee2-only");
+
+        var plan = Plan(
+            new Program.Options { ModelSources = ["ee2"] },
+            EmptyDirectory(),
+            Discovery(values: ("EMPIRE_EARTH_II_PATH", ee2)));
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains("engine host", text);
+        Assert.Contains("#1301", text);
+    }
+
+    [Fact]
+    public void Plan_MapSourceWithGamePath_UsesGamePathForTheMapProvider()
+    {
+        var generals = GeneralsRoot("gamepath-map-generals");
+
+        var plan = Plan(new Program.Options { MapSource = "generals", GamePath = generals }, EmptyDirectory(), Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(generals, plan.Installation!.Path);
+    }
+
+    [Fact]
+    public void Plan_ModelEe2WithGamePath_ResolvesThenStopsOnEngineHost()
+    {
+        var ee2 = Ee2Root("gamepath-ee2");
+
+        var plan = Plan(new Program.Options { ModelSources = ["ee2"], GamePath = ee2 }, EmptyDirectory(), Discovery());
+
+        Assert.True(plan.Resolution!.Succeeded);
+        Assert.False(plan.CanStart);
+        Assert.Contains("engine host", Text(plan));
+    }
+
+    [Fact]
+    public void Plan_SeveralModelSourcesWithGamePath_StopsBeforeResolution()
+    {
+        var generals = GeneralsRoot("several-generals");
+        var ee2 = Ee2Root("several-ee2");
+
+        var plan = Plan(
+            new Program.Options { ModelSources = ["generals", "ee2"], GamePath = generals },
+            EmptyDirectory(),
+            Discovery());
+
+        Assert.False(plan.CanStart);
+        Assert.Null(plan.Resolution);
+        Assert.Contains("one provider must be selected", Text(plan));
+    }
+
+    [Fact]
+    public void Plan_ZeroHourWithBaseGamePath_StartsWithBaseGame()
+    {
+        var zeroHour = CreateRoot("zh-base-ok", "generals.exe", "INIZH.big");
+        var generals = GeneralsRoot("zh-base-ok-generals");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGeneralsZeroHour, GamePath = zeroHour, BaseGamePath = generals },
+            EmptyDirectory(),
+            Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(generals, plan.Installation!.BaseGame!.Path);
+    }
+
+    [Fact]
+    public void Plan_ZeroHourWithoutBaseGamePath_StopsNamingBaseVariableAndOption()
+    {
+        var zeroHour = CreateRoot("zh-base-missing", "generals.exe", "INIZH.big");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGeneralsZeroHour, GamePath = zeroHour },
+            EmptyDirectory(),
+            Discovery());
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains("CNC_GENERALS_PATH", text);
+        Assert.Contains("--basegamepath", text);
+    }
+
+    [Fact]
+    public void Plan_GameGeneralsWithoutVariables_StopsNamingRequestingRolesAndGamePath()
+    {
+        var plan = Plan(new Program.Options { Game = SageGame.CncGenerals }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        Assert.Contains(plan.Messages, message => message.Contains("map, model, scenario") && message.Contains("CNC_GENERALS_PATH") && message.Contains("--gamepath"));
+    }
+
+    [Fact]
+    public void Plan_GameGeneralsWithBaseGamePath_StopsBecauseNoSelectedProviderNeedsBase()
+    {
+        var generals = GeneralsRoot("game-generals-base");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGenerals, BaseGamePath = generals },
+            EmptyDirectory(),
+            Discovery());
+
+        Assert.False(plan.CanStart);
+        Assert.Contains("none of the selected providers requires a base game", Text(plan));
+    }
+
+    private static LauncherPlan Plan(Program.Options options, string currentDirectory, InstallationDiscovery discovery)
+    {
+        return new LauncherStartup(discovery).Plan(options, currentDirectory);
+    }
+
+    private static InstallationDiscovery Discovery(
+        IReadOnlyList<ContentProviderDescriptor>? catalog = null,
+        IEnumerable<IInstallationLocator>? locators = null,
+        params (string Name, string Value)[] values)
+    {
+        var environment = values.ToDictionary(value => value.Name, value => value.Value, StringComparer.Ordinal);
+        return new InstallationDiscovery(
+            catalog ?? ContentProviderCatalog.All,
+            locators ?? Array.Empty<IInstallationLocator>(),
+            name => environment.TryGetValue(name, out var value) ? value : null);
+    }
+
+    private static string Text(LauncherPlan plan)
+    {
+        return string.Join("\n", plan.Messages);
+    }
+
+    private static string[] Lines(string text)
+    {
+        return text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    private string EmptyDirectory()
+    {
+        return CreateRoot("empty-" + Guid.NewGuid().ToString("N"));
+    }
+
+    private string GeneralsRoot(string name)
+    {
+        return CreateRoot(name, "generals.exe", "INI.big");
+    }
+
+    private string BfmeRoot(string name)
+    {
+        return CreateRoot(name, "lotrbfme.exe");
+    }
+
+    private string Ee2Root(string name)
+    {
+        return CreateRoot(name, "zips/graphics.zip");
+    }
+
+    // A Steam library layout: <library>/steamapps/common/Command and Conquer Generals/.
+    private static string SteamGeneralsRoot(string library)
+    {
+        var root = Path.Combine(library, "steamapps", "common", "Command and Conquer Generals");
+        Directory.CreateDirectory(root);
+        File.Create(Path.Combine(root, "generals.exe")).Dispose();
+        File.Create(Path.Combine(root, "INI.big")).Dispose();
+        return root;
+    }
+
+    private string CreateRoot(string name, params string[] files)
+    {
+        var root = Path.Combine(_root, name);
+        Directory.CreateDirectory(root);
+        foreach (var file in files)
+        {
+            var full = Path.Combine(root, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.Create(full).Dispose();
+        }
+
+        return root;
+    }
+}
