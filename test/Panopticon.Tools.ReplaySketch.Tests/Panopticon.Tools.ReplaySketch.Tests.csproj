@@ -35,6 +35,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>Content\Importing\Gltf\Fixtures\%(RecursiveDir)%(Filename)%(Extension)</Link>
     </Content>
+    <Content Include="..\Panopticon.Simulation.Tests\Data\IndependentMaps\PanopticonFlat\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>Data\IndependentMaps\PanopticonFlat\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Content>
   </ItemGroup>
 
 

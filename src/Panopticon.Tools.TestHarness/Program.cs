@@ -51,6 +51,12 @@ public static class Program
             return;
         }
 
+        if (Array.Exists(args, a => a.Equals("--run-map", StringComparison.OrdinalIgnoreCase)))
+        {
+            Environment.Exit(MapRunCommand.Run(args, reporter));
+            return;
+        }
+
         if (Array.Exists(args, a => a.Equals("--list-scenarios", StringComparison.OrdinalIgnoreCase)))
         {
             Console.WriteLine(ListScenariosJson());

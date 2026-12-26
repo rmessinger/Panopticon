@@ -28,7 +28,7 @@ for a single run.
 
 ## Content selection
 
-Every run resolves its content once through `ScenarioBuilder.ResolveContent`, which wraps the shared `ToolContentResolver`. With `Game: null`, the scenario's requirement (declared in `ScenarioContentRequirements`) applies: stock scenarios host on `CncGenerals` (the `LegacyDefaultGame` rule, logged once per run), and `GltfRuntimeProof`/`PbrMaterialProof` host on the Panopticon engine, which needs no installation. An explicit `Game` hosts any scenario on that title. `GamePath` pins the title's installation and `BaseGamePath` pins its required base (Zero Hour needs Generals); an invalid `GamePath` is an error, and several discovered installations without a choice are an error. `MapSource` and `ModelSources` do not apply to the built-in scenarios and are rejected with an error.
+Every run resolves its content once through `ScenarioBuilder.ResolveContent`, which wraps the shared `ToolContentResolver`. With `Game: null`, the scenario's requirement (declared in `ScenarioContentRequirements`) applies: stock scenarios host on `CncGenerals` (the `LegacyDefaultGame` rule, logged once per run), and `GltfRuntimeProof`/`PbrMaterialProof` host on the Panopticon engine, which needs no installation. An explicit `Game` hosts any scenario on that title. `GamePath` pins the title's installation and `BaseGamePath` pins its required base (Zero Hour needs Generals); an invalid `GamePath` is an error, and several discovered installations without a choice are an error. `MapSource` and `ModelSources` are rejected by the built-in scenarios, which load their own content; `--run-map` consumes them.
 
 All windowed scenarios show a performance overlay in the upper-left corner. The `-`/`+`
 button collapses/expands it independently of F1. Values are one-second averages: FPS, frame
@@ -39,6 +39,36 @@ only) bracketing the render submissions; results arrive frames late and read `n/
 backends. `PANOPTICON_NOVSYNC=true` (environment) disables vsync so profiling reads uncapped
 frame cost. Overlay mouse input is consumed instead of reaching the game. Headless runs have
 no overlay except explicit validation-ground overlay captures.
+
+### `--run-map` (independent map, headless)
+
+Runs one map headless on its resolved content, ticks a fixed number of frames with no input,
+optionally captures one PNG with the camera the map start placed, and prints plus writes a JSON
+result (map, rulesHost, mapSource, modelSources, frames, finalFrame, objectCount, capture). This
+is the non-Generals headless and visual path: with the engine host it needs no installation.
+
+```bash
+dotnet run --project src/Panopticon.Tools.TestHarness -- \
+  --run-map test/Panopticon.Simulation.Tests/Data/IndependentMaps/PanopticonFlat/Package \
+  --map-source a6flat=test/Panopticon.Simulation.Tests/Data/IndependentMaps/PanopticonFlat/Source \
+  --frames 30 --capture frame.png --output result.json
+```
+
+`--map-source` takes a provider id (`generals`, then the map path resolves inside the title) or an
+inline declaration `<id>=<directory>` whose root contains `Data/INI` (then the map path is a `.map`
+file or a package directory on disk). `--model-source` repeats per provider. `--game`,
+`--game-path`, and `--base-game-path` host the run on an installed title; without `--game` the
+engine host hosts it. `--frames` defaults to 30. `--config <path>` reads MapSource, ModelSources,
+Game, GamePath, BaseGamePath, and Renderer from a TestHarness.json-style file; command-line values
+override it, and without `--config` no config file is read or created. Exit codes: 0 ok; 1 usage,
+resolution, or load error; 5 logic did not advance the requested frames. A failed map import
+prints every diagnostic; they name the map, the source, and the unresolved key.
+
+`PackageGltf` in the fixture places the glTF unit `AnimatedSoldier` from source `gltfproof`, which
+no provider publishes, so the run fails with that diagnostic. Publishing that unit would need a
+model-source loader registered for source `gltfproof` (see `ModelProviderLoaderRegistry`), or a
+unit pack from that source published before the map loads (the map scene proofs do this in
+`GltfFixtureUnit.PublishAnimatedSoldier`).
 
 ### `PbrMaterialProof` scenario
 
