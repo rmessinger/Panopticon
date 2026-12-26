@@ -27,6 +27,7 @@ Each artifact owns one view. A plan change usually touches several. Know which o
 | [`plans/macos-battle-artifacts.md`](../plans/macos-battle-artifacts.md) | G6/P6 corrective evidence, particle boundary diagrams, jet lifecycle design gate, and follow-up card dependencies. |
 | [`plans/known-test-failures.md`](../plans/known-test-failures.md) | Recurring test-failure inventory, remediation sequence, and closeout gates. |
 | [`plans/m5-closeout.md`](../plans/m5-closeout.md) | Track M closeout order of operations: staging of remaining phases, measurement-driven B2/B3 decision, and M5 acceptance. |
+| [`plans/a6-generals-dependency-inventory.md`](../plans/a6-generals-dependency-inventory.md) | A6 independent model and map sources (OpenProject #1294, inventory #1296): source of truth for the Generals-only model and map dependency inventory and the independent source-selection scope. Phase definition stays in the track doc. |
 | [`current-state.md`](current-state.md) | Snapshot of the code the roadmap assumes. |
 | [`agent/`](./) | Card-to-ticket mapping + the execution-agent workflow. Ticket status and completion records live in OpenProject. |
 | [`README.md`](../README.md) | Index: doc map, deep-dive table, at-a-glance, guiding principles. |
