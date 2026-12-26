@@ -3,10 +3,13 @@ using System.IO;
 using System.Linq;
 using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
+using Panopticon.Input;
 using Panopticon.Logic;
+using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
 using Panopticon.Mods.BuiltIn;
 using Panopticon.Mods.Generals;
+using Panopticon.Network;
 using Panopticon.Tests.Data.IndependentMaps;
 using Xunit;
 
@@ -145,6 +148,105 @@ public class IndependentMapLoadTests
                 Assert.Empty(list.ScriptGroups);
                 Assert.Empty(list.Scripts);
             }
+
+            game.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EngineHost_StartSinglePlayerGame_RunsWithoutControlBarOrStartingBuildings_AndPlacesTheCamera()
+    {
+        var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+        Assert.True(resolution.Succeeded);
+
+        var userRoot = NewSandboxRoot("independent-map-singleplayer");
+        try
+        {
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+            game.StartSinglePlayerGame(SyntheticFlatMapFixture.PackageDirectory);
+
+            Assert.True(game.InGame);
+            Assert.NotNull(game.NetworkMessageBuffer);
+            Assert.Null(game.Scene2D.ControlBar);
+
+            var scene = Assert.IsType<Scene3D>(game.Scene3D);
+            Assert.DoesNotContain(scene.GameObjects.Objects, o => o.Definition.KindOf.Get(ObjectKinds.Structure));
+
+            Assert.True(scene.Waypoints.TryGetByName("InitialCameraPosition", out var waypoint));
+            Assert.Equal(waypoint!.Position.X, scene.TacticalView.Position.X, 1e-3f);
+            Assert.Equal(waypoint.Position.Y, scene.TacticalView.Position.Y, 1e-3f);
+
+            game.EnableFixedLogicTimestep();
+            var before = game.GameLogic.CurrentFrame.Value;
+            for (var frame = 0; frame < 10; frame++)
+            {
+                game.Update(Array.Empty<InputMessage>());
+            }
+
+            Assert.Equal(before + 10, game.GameLogic.CurrentFrame.Value);
+            Assert.True(game.IsLogicRunning);
+
+            game.EndGame();
+
+            Assert.False(game.InGame);
+            Assert.Null(game.Scene3D);
+            Assert.Null(game.MapContent);
+
+            game.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EngineHost_StartSkirmish_PlacesTheCameraAtThePlayerStart()
+    {
+        var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+        Assert.True(resolution.Succeeded);
+
+        var userRoot = NewSandboxRoot("independent-map-skirmish-start");
+        try
+        {
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+            game.StartSkirmishOrMultiPlayerGame(
+                SyntheticFlatMapFixture.PackageDirectory,
+                new EchoConnection(),
+                [new PlayerSetting(1, SyntheticFlatMap.SideName, new ColorRgb(64, 128, 224), 0, PlayerOwner.Player, "A6 Flat")],
+                1,
+                isMultiPlayer: false);
+
+            Assert.True(game.InGame);
+            Assert.Null(game.Scene2D.ControlBar);
+
+            var scene = Assert.IsType<Scene3D>(game.Scene3D);
+            Assert.DoesNotContain(scene.GameObjects.Objects, o => o.Definition.KindOf.Get(ObjectKinds.Structure));
+            Assert.True(scene.LocalPlayer.IsHuman);
+
+            Assert.True(scene.Waypoints.TryGetPlayerStart(1, out var start));
+            Assert.Equal(start!.Position.X, scene.TacticalView.Position.X, 1e-3f);
+            Assert.Equal(start.Position.Y, scene.TacticalView.Position.Y, 1e-3f);
+
+            game.EnableFixedLogicTimestep();
+            var before = game.GameLogic.CurrentFrame.Value;
+            for (var frame = 0; frame < 10; frame++)
+            {
+                game.Update(Array.Empty<InputMessage>());
+            }
+
+            Assert.Equal(before + 10, game.GameLogic.CurrentFrame.Value);
+
+            game.EndGame();
+
+            Assert.False(game.InGame);
+            Assert.Null(game.Scene3D);
 
             game.Dispose();
         }

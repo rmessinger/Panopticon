@@ -1168,6 +1168,17 @@ public sealed class Game : DisposableBase, IGame
         return new AptWindow(this, ContentManager, aptFile);
     }
 
+    // The engine's own camera waypoint name, as UserMapCache reads it.
+    private const string InitialCameraWaypointName = "InitialCameraPosition";
+
+    private void LookAtStart(Vector3 position)
+    {
+        Scene3D.TacticalView.LookAt(position);
+        Scene3D.TacticalView.InitHeightForMap();
+        Scene3D.TacticalView.SetAngleAndPitchToDefault();
+        Scene3D.TacticalView.SetZoomToDefault();
+    }
+
     // TODO(Port): GameLogic::startNewGame in GameLogic.cpp
     private void StartGame(
         string mapFileName,
@@ -1205,8 +1216,9 @@ public sealed class Game : DisposableBase, IGame
         var runSeed = unchecked((uint)seed);
         GameLogic.Random.Initialize(runSeed);
         GameClient.Random.Initialize(runSeed);
+        var implicitStartingBuildings = MapContent?.AllowsImplicitStartingBuildings == true;
 
-        if (gameType != GameType.SinglePlayer && !Configuration.SkipStartingBuildings)
+        if (gameType != GameType.SinglePlayer && !Configuration.SkipStartingBuildings && implicitStartingBuildings)
         {
             var cameraSet = false;
             for (var i = 0; i < playerSettings.Length; i++)
@@ -1224,6 +1236,22 @@ public sealed class Game : DisposableBase, IGame
                     Scene3D.TacticalView.SetZoomToDefault();
                 }
             }
+        }
+        else if (gameType != GameType.SinglePlayer)
+        {
+            // A map that may add no implicit starting buildings takes its camera from its own waypoints.
+            var humanIndex = Array.FindIndex(playerSettings, setting => setting.Owner == PlayerOwner.Player);
+
+            if (humanIndex >= 0 && Scene3D.Waypoints.TryGetPlayerStart(playerSettings[humanIndex].StartPosition ?? 1, out var start))
+            {
+                LookAtStart(start.Position);
+            }
+        }
+
+        if (gameType == GameType.SinglePlayer && !implicitStartingBuildings
+            && Scene3D.Waypoints.TryGetByName(InitialCameraWaypointName, out var initialCamera))
+        {
+            LookAtStart(initialCamera.Position);
         }
 
         Scene3D.FrustumCulling = true;
@@ -1247,10 +1275,13 @@ public sealed class Game : DisposableBase, IGame
         }
 
         // Spectators (WI-M5-09) get no control bar: the observer side has none authored, and a
-        // spectated battle shows no command UI by design.
-        if (Scene3D.LocalPlayer.Side != "FactionObserver")
+        // spectated battle shows no command UI by design. The bar is host UI: a definition without one,
+        // or a local player whose side the host itself does not define, runs without it.
+        if (Definition.ControlBar is { } controlBar
+            && Scene3D.LocalPlayer.Side != "FactionObserver"
+            && (MapContent?.IsHostPlayerTemplate(Scene3D.LocalPlayer.Template) ?? true))
         {
-            Scene2D.ControlBar = Definition.ControlBar.Create(Scene3D.LocalPlayer.Side, this);
+            Scene2D.ControlBar = controlBar.Create(Scene3D.LocalPlayer.Side, this);
             Scene2D.ControlBar.AddToScene(Scene2D);
         }
 
