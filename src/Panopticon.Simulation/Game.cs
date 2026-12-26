@@ -498,24 +498,7 @@ public sealed class Game : DisposableBase, IGame
     internal ResolvedMapContent? MapContent { get; private set; }
 #nullable restore
 
-    public string UserDataLeafName
-    {
-        get
-        {
-            // TODO: Move this to IGameDefinition?
-            switch (SageGame)
-            {
-                case SageGame.CncGenerals:
-                    return "Command and Conquer Generals Data";
-
-                case SageGame.CncGeneralsZeroHour:
-                    return "Command and Conquer Generals Zero Hour Data";
-
-                default:
-                    return AssetStore.GameData.Current.UserDataLeafName;
-            }
-        }
-    }
+    public string UserDataLeafName => Definition.UserDataLeafName ?? AssetStore.GameData.Current.UserDataLeafName;
 
     public string UserDataFolder
     {

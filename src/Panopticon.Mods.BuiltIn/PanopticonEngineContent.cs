@@ -50,13 +50,11 @@ public static class PanopticonEngineContent
     /// <summary>
     /// Map cell size for spatial partitioning. Must be positive: PartitionCellManager divides by it.
     /// The value trades lookup granularity against cell count and has no gameplay meaning.
-    /// UserDataLeafName is read by Game only for non-Generals dialects, so it names no user-data folder for this engine.
     /// </summary>
     private const string GameDataIni =
         """
         GameData
             PartitionCellSize = 64
-            UserDataLeafName = "Panopticon Data"
         End
         """;
 

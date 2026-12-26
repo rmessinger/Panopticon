@@ -21,6 +21,7 @@ public sealed class PanopticonEngineDefinition : IGameDefinition
 
     public SageGame Game => SageGame.CncGenerals;
     public ContentSource UnitSource { get; } = ContentSource.Panopticon;
+    public string UserDataLeafName => "Panopticon Data";
     public string DisplayName => "Panopticon engine";
     public IGameDefinition? BaseGame => null;
 

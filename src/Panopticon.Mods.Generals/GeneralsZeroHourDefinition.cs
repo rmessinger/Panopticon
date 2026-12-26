@@ -19,6 +19,7 @@ public class GeneralsZeroHourDefinition : IGameDefinition
     public SageGame Game => SageGame.CncGeneralsZeroHour;
     public ContentSource UnitSource { get; } = ContentSource.Generals;
     public ContentSource ProviderSource { get; } = new ContentSource("generals_zh", caseSensitiveNames: false);
+    public string UserDataLeafName => "Command and Conquer Generals Zero Hour Data";
     public IBootUnitImport CreateBootUnitImport() => new GeneralsBootUnitImport(Game, new UnitContentStaging());
     public string DisplayName => "Command & Conquer (tm): Generals - Zero Hour";
     public IGameDefinition BaseGame => GeneralsDefinition.Instance;

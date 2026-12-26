@@ -203,7 +203,8 @@ public class PanopticonEngineHostTests
 
             var gameData = assets.GameData.Current;
             Assert.True(gameData.PartitionCellSize > 0, $"PartitionCellSize was {gameData.PartitionCellSize}.");
-            Assert.Equal("Panopticon Data", gameData.UserDataLeafName);
+            Assert.Equal("Panopticon Data", game.UserDataLeafName);
+            Assert.Equal("Panopticon Data", PanopticonEngineDefinition.Instance.UserDataLeafName);
 
             Assert.Equal(1, assets.Ranks.Count);
             Assert.Equal(1, assets.Ranks.GetByName("1").InternalId);
@@ -229,6 +230,23 @@ public class PanopticonEngineHostTests
         {
             Directory.Delete(userRoot, recursive: true);
         }
+    }
+
+    [Fact]
+    public void EngineHost_UserDataFolder_IsTheEnginesOwn()
+    {
+        var installation = new GameInstallation(
+            PanopticonEngineDefinition.Instance,
+            () => PanopticonEngineContent.CreateFileSystem());
+        using var game = new Game(installation, null, new Configuration { NoAudio = true }, null);
+
+        Assert.Equal("Panopticon Data", game.UserDataLeafName);
+        Assert.Equal(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Panopticon Data"),
+            game.UserDataFolder);
+        Assert.Equal(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Panopticon Data"),
+            game.UserAppDataFolder);
     }
 
     [Fact]

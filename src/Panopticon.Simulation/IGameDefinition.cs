@@ -16,6 +16,8 @@ public interface IGameDefinition
     ContentSource UnitSource { get; }
     /// <summary>Identity of this title as a content provider. A title whose unit definitions share its base game's source still has its own provider identity.</summary>
     ContentSource ProviderSource => UnitSource;
+    /// <summary>Name of this host's user-data folder, or null to read it from GameData as the other installed titles do. Generals, Zero Hour and the Panopticon engine name their own.</summary>
+    string? UserDataLeafName => null;
     IBootUnitImport? CreateBootUnitImport() => null;
     string DisplayName { get; }
     IGameDefinition? BaseGame { get; }
