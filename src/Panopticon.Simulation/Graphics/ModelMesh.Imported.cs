@@ -309,7 +309,8 @@ partial class ModelMesh
         };
     }
 
-    private static Texture GetFixedFunctionTexture(
+    // Internal for the source-scoping regression tests (a namespaced mesh never resolves a bare name).
+    internal static Texture GetFixedFunctionTexture(
         ImportedMaterial material,
         string propertyName,
         AssetLoadContext context,
@@ -325,11 +326,25 @@ partial class ModelMesh
                         $"Material property '{propertyName}' must hold a texture name.");
                 }
 
-                return context.AssetStore.Textures.GetByName(property.TextureName, role);
+                return ResolveTexture(context, property.TextureName, role);
             }
         }
 
         return null;
+    }
+
+    private static Texture ResolveTexture(AssetLoadContext context, string textureName, string role)
+    {
+        if (context.TextureNamespace is not { } textureNamespace)
+        {
+            return context.AssetStore.Textures.GetByName(textureName, role);
+        }
+
+        // Namespaced imports read only textures this source installed. Scope-only lookups keep the
+        // host's on-demand loader, and so its bare-name Generals textures, out of the search.
+        var qualified = AssetLoadContext.QualifyTextureName(textureNamespace, textureName);
+        return context.AssetStore.Textures.FindLoaded(qualified, role)
+            ?? context.AssetStore.Textures.FindLoaded(qualified);
     }
 
     private static FaceCullMode MapCullMode(ImportedCullMode cullMode)
