@@ -27,7 +27,6 @@ public sealed class WaterAreaCollection : DisposableBase
         WaterSets = mapContent.WaterSets;
         WaterTransparency = mapContent.WaterTransparency;
 
-
         if (polygonTriggers != null)
         {
             // TODO: Handle rivers differently. Water texture should be animated "downstream".

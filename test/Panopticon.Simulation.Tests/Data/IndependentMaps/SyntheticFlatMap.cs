@@ -207,9 +207,11 @@ internal static class SyntheticFlatMap
     }
 
     /// <summary>Writes the provider directory: INI definitions and the uncompressed TGA images they name.</summary>
-    internal static void WriteSourceContent(string sourceRoot)
+    /// <param name="playerTemplateName">Name of the player template the source declares; the committed fixture uses <see cref="PlayerTemplateName"/>.</param>
+    internal static void WriteSourceContent(string sourceRoot, string playerTemplateName = PlayerTemplateName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(playerTemplateName);
 
         WriteText(sourceRoot, "Data/INI/Terrain.ini", Ini(
             "Terrain A6Ground",
@@ -229,7 +231,7 @@ internal static class SyntheticFlatMap
         WriteText(sourceRoot, "Data/INI/Water.ini", WaterIni());
 
         WriteText(sourceRoot, "Data/INI/PlayerTemplate.ini", Ini(
-            $"PlayerTemplate {PlayerTemplateName}",
+            $"PlayerTemplate {playerTemplateName}",
             $"  Side = {SideName}",
             "  PlayableSide = Yes",
             "  IsObserver = No",

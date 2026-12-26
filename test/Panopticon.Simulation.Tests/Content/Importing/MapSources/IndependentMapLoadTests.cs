@@ -209,6 +209,42 @@ public class IndependentMapLoadTests
     }
 
     [Fact]
+    public void EngineHost_IndependentFactionWithGeneralsPrefix_IsNotNormalized()
+    {
+        const string faction = "FactionAmericaX";
+
+        var scratch = NewSandboxRoot("a6-independent-faction");
+        var userRoot = NewSandboxRoot("a6-independent-faction-session");
+        try
+        {
+            var sourceRoot = Path.Combine(scratch, "Source");
+            SyntheticFlatMap.WriteSourceContent(sourceRoot, faction);
+
+            var resolution = SessionResolverFor(sourceRoot, out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+            Assert.True(resolution.Succeeded);
+
+            var packageDirectory = WriteMapPackage(scratch, "independent-faction", new SyntheticFlatMapOptions { PlayerFaction = faction });
+
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+            game.StartSinglePlayerGame(packageDirectory);
+
+            var scene = Assert.IsType<Scene3D>(game.Scene3D);
+            Assert.Equal(faction, scene.LocalPlayer.Side);
+            Assert.NotNull(scene.LocalPlayer.Template);
+            Assert.Equal(faction, scene.LocalPlayer.Template!.Name);
+
+            game.EndGame();
+            game.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(scratch, recursive: true);
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public void EngineHost_StartSkirmish_PlacesTheCameraAtThePlayerStart()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));

@@ -154,7 +154,6 @@ public class IndependentMapSceneProofTests
         AssertPngWritten(fileName);
     }
 
-    /// <summary>Asserts the close-up frame is lit and varied, shows the unit, and that its PNG was written.</summary>
     /// <summary>Asserts the close-up shows the unit as non-terrain pixels. The uniformity check is for overviews only: a close-up is mostly ground.</summary>
     private static void AssertUnitRendered(CapturedFrame frame, string fileName)
     {

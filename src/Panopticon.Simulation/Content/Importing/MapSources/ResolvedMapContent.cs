@@ -133,7 +133,8 @@ internal sealed class ResolvedMapContent : IDisposable
     /// <summary>Non-blocking findings such as absent optional visuals, each naming the map.</summary>
     internal IReadOnlyList<MapInterchangeDiagnostic> Notes => _notes;
 
-    private bool LegacyHostResident => !ReferenceEquals(_legacySource, NoLegacySource) && !_isIndependent;
+    /// <summary>True only for a map resolved from the host with a SAGE legacy title; the only loads that keep the host's faction prefix rules.</summary>
+    internal bool LegacyHostResident => !ReferenceEquals(_legacySource, NoLegacySource) && !_isIndependent;
 
     /// <summary>
     /// Resolves every reference of a validated map. Nothing is thrown for missing references: they are collected
@@ -226,8 +227,8 @@ internal sealed class ResolvedMapContent : IDisposable
     }
 
     /// <summary>
-    /// The player template for a map faction, with the America, China and GLA normalization of Logic.Player.FromMapData;
-    /// null when it is not declared. Legacy host-resident loads also read the host for an undeclared faction; strict loads do not.
+    /// The player template for a map faction; null when it is not declared. Legacy host-resident loads apply the America, China and GLA
+    /// prefix normalization of Logic.Player.FromMapData and also read the host for an undeclared faction; strict loads do neither.
     /// </summary>
     internal PlayerTemplate? ResolvePlayerTemplate(string faction)
     {
@@ -709,9 +710,14 @@ internal sealed class ResolvedMapContent : IDisposable
         }
     }
 
-    private static string PlayerTemplateName(string faction)
+    private string PlayerTemplateName(string faction)
     {
-        // Matches Logic.Player.FromMapData: America, China and GLA factions share one template name.
+        if (!LegacyHostResident)
+        {
+            return faction;
+        }
+
+        // Matches Logic.Player.FromMapData: legacy America, China and GLA factions share one template name.
         foreach (var prefix in new[] { "FactionAmerica", "FactionChina", "FactionGLA" })
         {
             if (faction.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))

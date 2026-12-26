@@ -153,7 +153,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
     {
         game.Scene3D = this;
 
-        game.PlayerManager.OnNewGame(mapPlayers, gameType, playerSettings, mapContent.ResolvePlayerTemplate);
+        game.PlayerManager.OnNewGame(mapPlayers, gameType, playerSettings, mapContent.ResolvePlayerTemplate, mapContent.LegacyHostResident);
 
         game.TeamFactory.Initialize(mapTeams);
 

@@ -28,9 +28,10 @@ public sealed class PlayerManager : IPersistableObject
         Data.Map.Player[] mapPlayers,
         GameType gameType,
         PlayerSetting[] playerSettings,
-        Func<string, PlayerTemplate> resolvePlayerTemplate = null)
+        Func<string, PlayerTemplate> resolvePlayerTemplate = null,
+        bool normalizeFactionPrefixes = true)
     {
-        _players = CreatePlayers(mapPlayers, gameType, BuildAIDecisionPolicies(mapPlayers, playerSettings), resolvePlayerTemplate).ToArray();
+        _players = CreatePlayers(mapPlayers, gameType, BuildAIDecisionPolicies(mapPlayers, playerSettings), resolvePlayerTemplate, normalizeFactionPrefixes).ToArray();
 
         if (playerSettings != null)
         {
@@ -131,7 +132,8 @@ public sealed class PlayerManager : IPersistableObject
         Data.Map.Player[] mapPlayers,
         GameType gameType,
         AI.AIDecisionPolicyPayload[] aiDecisionPolicies = null,
-        Func<string, PlayerTemplate> resolvePlayerTemplate = null)
+        Func<string, PlayerTemplate> resolvePlayerTemplate = null,
+        bool normalizeFactionPrefixes = true)
     {
         var players = new Dictionary<string, Player>();
         var allies = new Dictionary<string, string[]>();
@@ -143,7 +145,7 @@ public sealed class PlayerManager : IPersistableObject
             var aiDecisionPolicy = aiDecisionPolicies != null && id < aiDecisionPolicies.Length
                 ? aiDecisionPolicies[id]
                 : null;
-            var player = Player.FromMapData(id++, mapPlayer, _game, gameType != GameType.SinglePlayer, aiDecisionPolicy, resolvePlayerTemplate);
+            var player = Player.FromMapData(id++, mapPlayer, _game, gameType != GameType.SinglePlayer, aiDecisionPolicy, resolvePlayerTemplate, normalizeFactionPrefixes);
             players[player.Name] = player;
             allies[player.Name] =
                 mapPlayer.Allies?.Split(' ')

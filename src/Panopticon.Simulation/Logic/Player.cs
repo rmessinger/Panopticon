@@ -776,27 +776,29 @@ public class Player : IPersistableObject
     }
 
     /// <param name="resolvePlayerTemplate">`resolvePlayerTemplate` supplies the template resolved for the map's own source. When it is supplied it is the only source; otherwise the game's store is read as before.</param>
+    /// <param name="normalizeFactionPrefixes">True collapses FactionAmerica*, FactionChina* and FactionGLA* to their shared side. Only legacy host-resident loads pass true; independent and engine-host loads pass false so each keeps its exact faction.</param>
     public static Player FromMapData(
         uint index,
         Data.Map.Player mapPlayer,
         IGame game,
         bool isSkirmish,
         AI.AIDecisionPolicyPayload? aiDecisionPolicy = null,
-        Func<string, PlayerTemplate?>? resolvePlayerTemplate = null)
+        Func<string, PlayerTemplate?>? resolvePlayerTemplate = null,
+        bool normalizeFactionPrefixes = true)
     {
         var side = mapPlayer.Faction ?? throw new InvalidStateException($"Player {mapPlayer.Name} has no faction.");
 
-        if (side.StartsWith("FactionAmerica", System.StringComparison.InvariantCultureIgnoreCase))
+        if (normalizeFactionPrefixes && side.StartsWith("FactionAmerica", System.StringComparison.InvariantCultureIgnoreCase))
         {
             // TODO: Probably not right.
             side = "FactionAmerica";
         }
-        else if (side.StartsWith("FactionChina", System.StringComparison.InvariantCultureIgnoreCase))
+        else if (normalizeFactionPrefixes && side.StartsWith("FactionChina", System.StringComparison.InvariantCultureIgnoreCase))
         {
             // TODO: Probably not right.
             side = "FactionChina";
         }
-        else if (side.StartsWith("FactionGLA", System.StringComparison.InvariantCultureIgnoreCase))
+        else if (normalizeFactionPrefixes && side.StartsWith("FactionGLA", System.StringComparison.InvariantCultureIgnoreCase))
         {
             // TODO: Probably not right.
             side = "FactionGLA";
