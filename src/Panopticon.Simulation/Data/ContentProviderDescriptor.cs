@@ -1,0 +1,195 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Panopticon.Content.Importing.Units;
+using Panopticon.IO;
+
+namespace Panopticon.Data;
+
+[Flags]
+public enum ContentProviderCapabilities
+{
+    None = 0,
+    Models = 1,
+    Maps = 2,
+    Rules = 4,
+}
+
+public sealed record ContentProviderProbeResult(bool IsValid, IReadOnlyList<string> Missing)
+{
+    public static ContentProviderProbeResult Valid { get; } = new(true, []);
+
+    public static ContentProviderProbeResult Invalid(params string[] missing) => new(false, missing);
+}
+
+/// <summary>
+/// Identity, capabilities and installation rules of one content provider. Providers that need an
+/// installation are probed by files under a directory; engine-owned providers need none.
+/// </summary>
+public sealed class ContentProviderDescriptor
+{
+    private ContentProviderDescriptor(
+        ContentSource source,
+        string displayName,
+        ContentProviderCapabilities capabilities,
+        IGameDefinition? definition,
+        string? environmentVariable,
+        string? requiredBaseSourceId,
+        string[] requiredInstallFiles,
+        Func<string, ContentProviderProbeResult> probe,
+        Func<FileSystem>? fileSystemFactory)
+    {
+        Source = source;
+        DisplayName = displayName;
+        Capabilities = capabilities;
+        Definition = definition;
+        EnvironmentVariable = environmentVariable;
+        RequiredBaseSourceId = requiredBaseSourceId;
+        RequiredInstallFiles = requiredInstallFiles;
+        Probe = probe;
+        FileSystemFactory = fileSystemFactory;
+    }
+
+    public ContentSource Source { get; }
+    public string DisplayName { get; }
+    public ContentProviderCapabilities Capabilities { get; }
+    public IGameDefinition? Definition { get; }
+    public string? EnvironmentVariable { get; }
+    public string? RequiredBaseSourceId { get; }
+    public IReadOnlyList<string> RequiredInstallFiles { get; }
+    public Func<string, ContentProviderProbeResult> Probe { get; }
+    public Func<FileSystem>? FileSystemFactory { get; }
+    public bool RequiresInstallation => FileSystemFactory is null;
+
+    public static ContentProviderDescriptor ForDefinition(
+        ContentSource source,
+        IGameDefinition definition,
+        ContentProviderCapabilities capabilities,
+        IEnumerable<string> requiredInstallFiles,
+        string? requiredBaseSourceId = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(definition);
+        Ensure.NotNullOrWhiteSpace(definition.Identifier, "Game definition identifier must not be empty.");
+
+        var files = CopyFiles(requiredInstallFiles);
+        return new ContentProviderDescriptor(
+            source,
+            definition.DisplayName,
+            capabilities,
+            definition,
+            definition.Identifier.ToUpperInvariant() + "_PATH",
+            ValidateBaseSourceId(requiredBaseSourceId),
+            files,
+            ProbeFiles(files),
+            null);
+    }
+
+    public static ContentProviderDescriptor ForPathSource(
+        ContentSource source,
+        string displayName,
+        ContentProviderCapabilities capabilities,
+        string environmentVariable,
+        IEnumerable<string> requiredInstallFiles,
+        string? requiredBaseSourceId = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        Ensure.NotNullOrWhiteSpace(displayName, "Content provider display name must not be empty.");
+        Ensure.NotNullOrWhiteSpace(environmentVariable, "Content provider environment variable must not be empty.");
+
+        var files = CopyFiles(requiredInstallFiles);
+        return new ContentProviderDescriptor(
+            source,
+            displayName,
+            capabilities,
+            null,
+            environmentVariable,
+            ValidateBaseSourceId(requiredBaseSourceId),
+            files,
+            ProbeFiles(files),
+            null);
+    }
+
+    public static ContentProviderDescriptor ForEngineHost(
+        ContentSource source,
+        string displayName,
+        IGameDefinition definition,
+        Func<FileSystem> fileSystemFactory)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        Ensure.NotNullOrWhiteSpace(displayName, "Content provider display name must not be empty.");
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(fileSystemFactory);
+
+        return new ContentProviderDescriptor(
+            source,
+            displayName,
+            ContentProviderCapabilities.Rules,
+            definition,
+            null,
+            null,
+            [],
+            _ => ContentProviderProbeResult.Valid,
+            fileSystemFactory);
+    }
+
+    // Test seam: lets tests inject a probe, for example one that throws.
+    internal static ContentProviderDescriptor ForProbe(
+        ContentSource source,
+        string displayName,
+        ContentProviderCapabilities capabilities,
+        string environmentVariable,
+        Func<string, ContentProviderProbeResult> probe)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        Ensure.NotNullOrWhiteSpace(displayName, "Content provider display name must not be empty.");
+        Ensure.NotNullOrWhiteSpace(environmentVariable, "Content provider environment variable must not be empty.");
+        ArgumentNullException.ThrowIfNull(probe);
+
+        return new ContentProviderDescriptor(
+            source,
+            displayName,
+            capabilities,
+            null,
+            environmentVariable,
+            null,
+            [],
+            probe,
+            null);
+    }
+
+    private static string[] CopyFiles(IEnumerable<string> requiredInstallFiles)
+    {
+        ArgumentNullException.ThrowIfNull(requiredInstallFiles);
+
+        var files = requiredInstallFiles.ToArray();
+        foreach (var file in files)
+        {
+            Ensure.NotNullOrWhiteSpace(file, "Required install file names must not be empty.");
+        }
+
+        return files;
+    }
+
+    private static string? ValidateBaseSourceId(string? requiredBaseSourceId)
+    {
+        if (requiredBaseSourceId is null)
+        {
+            return null;
+        }
+
+        Ensure.NotNullOrWhiteSpace(requiredBaseSourceId, "Required base source id must not be empty.");
+        return requiredBaseSourceId;
+    }
+
+    private static Func<string, ContentProviderProbeResult> ProbeFiles(string[] requiredInstallFiles)
+    {
+        return directory =>
+        {
+            var missing = InstallationFileProbe.GetMissingFiles(directory, requiredInstallFiles);
+            return missing.Count == 0 ? ContentProviderProbeResult.Valid : ContentProviderProbeResult.Invalid(missing.ToArray());
+        };
+    }
+}
