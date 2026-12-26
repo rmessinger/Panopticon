@@ -86,9 +86,9 @@ public class PathEqualityCorpusAsyncTests
 
     private static void WaitForCompletion(IReadOnlyList<PathRequestHandle> handles)
     {
-        var deadline = Stopwatch.GetTimestamp() + TimeSpan.FromSeconds(30).Ticks;
+        var start = Stopwatch.GetTimestamp();
 
-        while (Stopwatch.GetTimestamp() < deadline)
+        while (Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(30))
         {
             var allDone = true;
 
