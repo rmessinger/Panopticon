@@ -1,0 +1,77 @@
+{
+  // A6 group 3 mixed-source proof beside a USA unit (OP #1297): a real EE2 maceman, published
+  // through the shared unit-content layer, walks to a USA AmericaInfantryRanger and strikes it
+  // (5 authored damage per hit); the ranger then returns fire until the maceman dies. Same shape
+  // and EE2 import as capture-mixed-source-ee2.json (the unit has no declared model scale and
+  // appears about a third taller than the Ranger; see #1303) with the GLA rebel replaced by the
+  // ranger and the players re-sided so the two units stay hostile. Requires CNC_GENERALS_PATH and
+  // EMPIRE_EARTH_II_PATH.
+  // Run with:
+  //   dotnet run --project src/Panopticon.Tools.TestHarness -- --headless \
+  //     --built-in-scenario ScenarioCapture --scenario capture-mixed-source-ee2-ranger.json
+  "Name": "mixed-source-ee2-ranger",
+  "MapPath": "maps/alpine assault/alpine assault.map",
+  "DurationFrames": 720,
+  "SettleFrames": 10,
+  "CaptureStride": 6,
+  "RenderEveryFrame": true,
+  "HideHud": true,
+  "Players": [
+    { "Id": "ee2", "Side": "FactionGLA", "Name": "EE2" },
+    { "Id": "usa", "Side": "FactionAmerica", "Name": "USA" }
+  ],
+  "ContentImports": [
+    {
+      "Source": "ee2",
+      "UnitTypes": [ "HeavyInfantry1" ],
+      "Epoch": 1,
+      "Region": "we",
+      "GameUnitsPerSourceDistance": 12,
+      "DdfPaths": [ "db/Units/human.ddf", "db/Units/heavy_infantry1.ddf" ],
+      "ExcludedMechanics": [
+        "ownertype", "rps", "FootprintType", "SizeY", "mass", "popCount", "attributes", "stance",
+        "Garrisonable", "Convertable", "ConvertAttack", "Cost", "UPGRADEREFS", "Attack.applyDamageTime",
+        "Attack.WeaponType", "Move.angAccel"
+      ]
+    }
+  ],
+  "Actors": [
+    {
+      "Id": "maceman",
+      "Definition": "ee2:HeavyInfantry1UpgradeEpoch1",
+      "Owner": "ee2",
+      "X": 470,
+      "Y": 700,
+      "FacingDegrees": 0,
+      "Role": "attacker"
+    },
+    {
+      "Id": "ranger",
+      "Definition": "AmericaInfantryRanger",
+      "Owner": "usa",
+      "X": 550,
+      "Y": 700,
+      "FacingDegrees": 180,
+      "Role": "target"
+    }
+  ],
+  "Camera": {
+    "Mode": "AutoFit",
+    "SubjectActorIds": [ "maceman", "ranger" ],
+    "DesiredSpanFraction": 0.5,
+    "InitialCameraHeight": 120,
+    "MinCameraHeight": 50,
+    "MaxCameraHeight": 300
+  },
+  "Commands": [
+    { "Type": "Move", "Frame": 12, "ActorId": "maceman", "X": 530, "Y": 700 },
+    { "Type": "Attack", "Frame": 90, "SourceActorId": "maceman", "TargetActorId": "ranger" },
+    { "Type": "Attack", "Frame": 400, "SourceActorId": "ranger", "TargetActorId": "maceman" }
+  ],
+  "Expectations": [
+    { "Type": "MinDisplacement", "ActorId": "maceman", "MinDisplacement": 40 },
+    { "Type": "ActorDamaged", "ActorId": "ranger" },
+    { "Type": "ActorDestroyed", "ActorId": "maceman" }
+  ],
+  "StopWhenActorDestroyed": null
+}
