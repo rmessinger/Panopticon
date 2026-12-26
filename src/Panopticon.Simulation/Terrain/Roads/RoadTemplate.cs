@@ -51,6 +51,13 @@ public sealed class RoadTemplate : BaseAsset
     public const string GeneratedWidthScaleKey = "roadWidthScale";
 
     public LazyAssetReference<TextureAsset> Texture { get; private set; }
+
+    /// <summary>Rebinds the texture to a map source's loader; the parsed reference is replaced.</summary>
+    internal void BindTexture(LazyAssetReference<TextureAsset> texture)
+    {
+        Texture = texture;
+    }
+
     public float RoadWidth { get; private set; }
     public float RoadWidthInTexture { get; private set; }
 

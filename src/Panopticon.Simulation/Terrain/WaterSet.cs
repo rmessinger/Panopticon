@@ -39,6 +39,20 @@ public sealed class WaterSet : BaseAsset
 
     public LazyAssetReference<TextureAsset> SkyTexture { get; private set; }
     public LazyAssetReference<TextureAsset> WaterTexture { get; private set; }
+
+    /// <summary>
+    /// Rebinds the water texture, and the sky texture when this set declares one, to a map source's loader.
+    /// </summary>
+    internal void BindTextures(LazyAssetReference<TextureAsset> waterTexture, LazyAssetReference<TextureAsset> skyTexture)
+    {
+        WaterTexture = waterTexture;
+
+        if (SkyTexture is not null && skyTexture is not null)
+        {
+            SkyTexture = skyTexture;
+        }
+    }
+
     public ColorRgba Vertex00Color { get; private set; }
     public ColorRgba Vertex10Color { get; private set; }
     public ColorRgba Vertex01Color { get; private set; }
