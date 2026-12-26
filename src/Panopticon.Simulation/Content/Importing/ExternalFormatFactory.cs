@@ -62,6 +62,10 @@ internal static class ExternalFormatFactory
         {
             importer = new Shogun2AnimationImporter();
         }
+        else if (formatId == ThreeKingdomsAnimationImporter.FormatId)
+        {
+            importer = new ThreeKingdomsAnimationImporter();
+        }
         else if (formatId == RonAnimationImporter.FormatId)
         {
             importer = new RonAnimationImporter(options.Diagnostics);

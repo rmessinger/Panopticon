@@ -161,7 +161,7 @@ public sealed class ThreeKingdomsRmv2File
         ushort[] indices = ReadIndices(data, baseOffset, indexOffset, indexCount, vertexCount, sectionSize, ThrowMeshError);
         bool supportedLayout = IsSupportedLayout(version, material.VertexFormat, stride);
         IReadOnlyList<ThreeKingdomsRmv2Vertex> vertices = supportedLayout
-            ? DecodeVertices(data, baseOffset, vertexOffset, (int)vertexCount, stride, material.VertexFormat)
+            ? DecodeVertices(data, baseOffset, vertexOffset, (int)vertexCount, stride, material.VertexFormat, ThrowMeshError)
             : Array.Empty<ThreeKingdomsRmv2Vertex>();
 
         return new ThreeKingdomsRmv2Mesh(
@@ -270,7 +270,7 @@ public sealed class ThreeKingdomsRmv2File
         return indices;
     }
 
-    private static IReadOnlyList<ThreeKingdomsRmv2Vertex> DecodeVertices(byte[] data, int baseOffset, uint vertexOffset, int vertexCount, int stride, ushort format)
+    private static IReadOnlyList<ThreeKingdomsRmv2Vertex> DecodeVertices(byte[] data, int baseOffset, uint vertexOffset, int vertexCount, int stride, ushort format, Func<string, InvalidDataException> error)
     {
         var vertices = new ThreeKingdomsRmv2Vertex[vertexCount];
         for (int vertexIndex = 0; vertexIndex < vertexCount; vertexIndex++)
@@ -281,7 +281,7 @@ public sealed class ThreeKingdomsRmv2File
             {
                 0 => DecodeFormat0(data, offset, position),
                 3 => DecodeFormat3(data, offset, position),
-                4 => DecodeFormat4(data, offset, position),
+                4 => DecodeFormat4(data, offset, position, vertexIndex, error),
                 _ => throw new InvalidOperationException($"Unsupported vertex format {format}.")
             };
         }
@@ -297,29 +297,50 @@ public sealed class ThreeKingdomsRmv2File
             ReadPacked(data, offset + 20, true),
             ReadPacked(data, offset + 24, true),
             new Vector2(ReadHalf(data, offset + 8), ReadHalf(data, offset + 10)),
-            new Vector2(ReadHalf(data, offset + 12), ReadHalf(data, offset + 14)));
+            new Vector2(ReadHalf(data, offset + 12), ReadHalf(data, offset + 14)),
+            Array.Empty<byte>(),
+            Array.Empty<float>());
     }
 
     private static ThreeKingdomsRmv2Vertex DecodeFormat3(byte[] data, int offset, Vector3 position)
     {
+        // Byte +11 is a stored second weight that is zero in measured files and ignored by the shader.
+        float weight0 = data[offset + 10] / 255f;
         return new ThreeKingdomsRmv2Vertex(
             position,
             ReadPacked(data, offset + 12, false),
             ReadPacked(data, offset + 24, false),
             ReadPacked(data, offset + 20, false),
             new Vector2(ReadHalf(data, offset + 16), ReadHalf(data, offset + 18)),
-            null);
+            null,
+            new[] { data[offset + 8], data[offset + 9] },
+            new[] { weight0, 1 - weight0 });
     }
 
-    private static ThreeKingdomsRmv2Vertex DecodeFormat4(byte[] data, int offset, Vector3 position)
+    private static ThreeKingdomsRmv2Vertex DecodeFormat4(byte[] data, int offset, Vector3 position, int vertexIndex, Func<string, InvalidDataException> error)
     {
+        // Measured weight sums are 252..255; normalizing by the integer sum makes effective weights total 1.
+        int weightSum = data[offset + 12] + data[offset + 13] + data[offset + 14] + data[offset + 15];
+        if (weightSum == 0)
+        {
+            throw error($"vertex {vertexIndex} has zero bone weight sum.");
+        }
+
+        var weights = new float[4];
+        for (int influence = 0; influence < weights.Length; influence++)
+        {
+            weights[influence] = data[offset + 12 + influence] / (float)weightSum;
+        }
+
         return new ThreeKingdomsRmv2Vertex(
             position,
             ReadPacked(data, offset + 16, false),
             ReadPacked(data, offset + 28, false),
             ReadPacked(data, offset + 24, false),
             new Vector2(ReadHalf(data, offset + 20), ReadHalf(data, offset + 22)),
-            null);
+            null,
+            new[] { data[offset + 8], data[offset + 9], data[offset + 10], data[offset + 11] },
+            weights);
     }
 
     private static Vector3 ReadPosition(byte[] data, int offset)

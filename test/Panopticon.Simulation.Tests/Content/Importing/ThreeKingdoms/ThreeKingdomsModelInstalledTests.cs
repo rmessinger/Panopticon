@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.Gltf;
 using Panopticon.Content.Importing.ThreeKingdoms;
@@ -207,6 +208,84 @@ public sealed class ThreeKingdomsModelInstalledTests
             $"wsmodel census: imported={imported}; invalidData={invalidData}; unsupported={unsupported}; " +
             $"otherFailures={otherFailures}; reasons={FormatCounts(reasons)}");
         Assert.Equal(0, otherFailures);
+    }
+
+    [ThreeKingdomsFact]
+    [Trait("Category", "Interactive")]
+    public void InstalledProofSkinsResolveSkeletonsAndReconstructBind()
+    {
+        using var fileSystem = new PackFileSystem(ThreeKingdomsInstall.GetDataDirectory());
+        var context = new AssetImportContext(fileSystem, null);
+        var importer = new ThreeKingdomsModelImporter(new ExternalImportDiagnostics());
+
+        ImportedModel helmet = importer.ImportModel(
+            "variantmeshes/_variantmodels/character/human/male/chinese/components/helmets/hat_felt/hat_felt_02.wsmodel",
+            context)!;
+        AssertReferencedSkin(helmet, "male01", 121);
+
+        ImportedModel horse = importer.ImportModel(
+            "variantmeshes/_variantmodels/mount/horse/horse_body_bay_dark_socks_01.wsmodel",
+            context)!;
+        AssertReferencedSkin(horse, "horse01_3k", 54);
+    }
+
+    private void AssertReferencedSkin(ImportedModel model, string skeletonName, int boneCount)
+    {
+        Assert.Equal(ImportedSkeletonOrigin.Referenced, model.SkeletonOrigin);
+        Assert.Equal(skeletonName, model.Skeleton.Name);
+        Assert.Equal(boneCount, model.Skeleton.Bones.Count);
+        ImportedMesh mesh = Assert.IsType<ImportedMesh>(Assert.Single(model.SubObjects).RenderObject);
+        Assert.True(mesh.IsSkinned);
+
+        // Bind world comes from BindLocalMatrix parent chains, independent of the stored InverseBindMatrix.
+        Matrix4x4[] worlds = BindWorlds(model.Skeleton);
+        float maxSumError = 0f;
+        float maxReconstructionError = 0f;
+        foreach (ImportedVertex vertex in mesh.Vertices)
+        {
+            uint[] indices = { vertex.BoneIndex0, vertex.BoneIndex1, vertex.BoneIndex2, vertex.BoneIndex3 };
+            float[] weights = { vertex.BoneWeight0, vertex.BoneWeight1, vertex.BoneWeight2, vertex.BoneWeight3 };
+            Assert.All(weights, weight => Assert.True(float.IsFinite(weight)));
+            foreach (uint index in indices)
+            {
+                Assert.True(index < boneCount, $"{skeletonName}: bone index {index} outside {boneCount} bones.");
+            }
+
+            maxSumError = Math.Max(maxSumError, MathF.Abs(weights.Sum() - 1f));
+            var reconstructed = Vector3.Zero;
+            for (int slot = 0; slot < 4; slot++)
+            {
+                if (weights[slot] == 0f)
+                {
+                    continue;
+                }
+
+                Matrix4x4 skin = model.Skeleton.Bones[(int)indices[slot]].InverseBindMatrix * worlds[indices[slot]];
+                reconstructed += weights[slot] * Vector3.Transform(vertex.Position, skin);
+            }
+
+            maxReconstructionError = Math.Max(maxReconstructionError, Vector3.Distance(reconstructed, vertex.Position));
+        }
+
+        _output.WriteLine(
+            $"{skeletonName}: vertices={mesh.Vertices.Count}; maxWeightSumError={maxSumError:G3}; " +
+            $"maxBindReconstructionError={maxReconstructionError:G3}");
+        Assert.InRange(maxSumError, 0f, 1e-5f);
+        Assert.InRange(maxReconstructionError, 0f, 1e-3f);
+    }
+
+    private static Matrix4x4[] BindWorlds(ImportedSkeleton skeleton)
+    {
+        var worlds = new Matrix4x4[skeleton.Bones.Count];
+        for (int bone = 0; bone < worlds.Length; bone++)
+        {
+            ImportedBone imported = skeleton.Bones[bone];
+            worlds[bone] = imported.ParentIndex < 0
+                ? imported.BindLocalMatrix
+                : imported.BindLocalMatrix * worlds[imported.ParentIndex];
+        }
+
+        return worlds;
     }
 
     private static void ValidateMaterial(
