@@ -1,0 +1,223 @@
+name: WP1304 Verify (temporary)
+
+# Temporary branch-only verification workflow. Remove in a follow-up commit.
+# No Codecov upload, no publish, no release, no artifacts beyond crash diagnostics.
+
+on:
+  push:
+    branches:
+    - fix-wp1304-linux-ci
+
+jobs:
+  release-tests:
+    name: Release tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+
+    - name: Install .NET
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: '10.x'
+
+    # Tests run on Linux only. Windows and macOS build and publish without tests.
+    # Linux native dependency: SDL2 (libSDL2.so) is loaded at runtime by Veldrid.Sdl2.
+    - name: Install Linux native dependencies
+      id: linux-deps
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsdl2-dev
+
+    - name: Test gate unit tests
+      if: ${{ !cancelled() }}
+      run: python3 -m unittest discover -s scripts/tests -p 'test_ci_test_gate.py' -v
+
+    # One gated step per project: each step's !cancelled() keeps every project
+    # reporting after an earlier one fails. The gate fails the step on unlisted
+    # failures, crashes, or unexplained exit codes.
+    - name: Test Mathematics
+      if: ${{ !cancelled() && steps.linux-deps.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project Mathematics \
+          --trx "$GITHUB_WORKSPACE/TestResults/Mathematics/Mathematics.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/Mathematics/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/Mathematics/summary.json" \
+          -- dotnet test test/Panopticon.Mathematics.Tests/Panopticon.Mathematics.Tests.csproj \
+          --configuration Release --filter 'Category!=Interactive' --collect:"XPlat Code Coverage"
+
+    - name: Test Simulation
+      if: ${{ !cancelled() && steps.linux-deps.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project Simulation \
+          --trx "$GITHUB_WORKSPACE/TestResults/Simulation/Simulation.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/Simulation/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/Simulation/summary.json" \
+          -- dotnet test test/Panopticon.Simulation.Tests/Panopticon.Simulation.Tests.csproj \
+          --configuration Release --filter 'Category!=Interactive' --collect:"XPlat Code Coverage"
+
+    - name: Test ReplaySketch
+      if: ${{ !cancelled() && steps.linux-deps.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project ReplaySketch \
+          --trx "$GITHUB_WORKSPACE/TestResults/ReplaySketch/ReplaySketch.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/ReplaySketch/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/ReplaySketch/summary.json" \
+          -- dotnet test test/Panopticon.Tools.ReplaySketch.Tests/Panopticon.Tools.ReplaySketch.Tests.csproj \
+          --configuration Release --filter 'Category!=Interactive' --collect:"XPlat Code Coverage"
+
+    - name: Test WorldBuilder
+      if: ${{ !cancelled() && steps.linux-deps.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project WorldBuilder.Core \
+          --trx "$GITHUB_WORKSPACE/TestResults/WorldBuilder.Core/WorldBuilder.Core.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/WorldBuilder.Core/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/WorldBuilder.Core/summary.json" \
+          -- dotnet test test/Panopticon.Tools.WorldBuilder.Core.Tests/Panopticon.Tools.WorldBuilder.Core.Tests.csproj \
+          --configuration Release --filter 'Category!=Interactive' --collect:"XPlat Code Coverage"
+
+    - name: Test WorldBuilder GeospatialImport
+      if: ${{ !cancelled() && steps.linux-deps.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project WorldBuilder.GeospatialImport \
+          --trx "$GITHUB_WORKSPACE/TestResults/WorldBuilder.GeospatialImport/WorldBuilder.GeospatialImport.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/WorldBuilder.GeospatialImport/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/WorldBuilder.GeospatialImport/summary.json" \
+          -- dotnet test test/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests.csproj \
+          --configuration Release --filter 'Category!=Interactive' --collect:"XPlat Code Coverage"
+
+  debug-build:
+    name: Debug build and tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+
+    - name: Install .NET
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: '10.x'
+
+    # Native dependency: SDL2 (libSDL2.so) is loaded at runtime by Veldrid.Sdl2.
+    - name: Install Linux native dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsdl2-dev
+
+    - name: Build
+      id: build
+      run: dotnet build src/Panopticon.sln --configuration Debug
+
+    - name: Test gate unit tests
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: python3 -m unittest discover -s scripts/tests -p 'test_ci_test_gate.py' -v
+
+    # One gated step per test project (all seven solution test projects). Each project
+    # gets its own TRX, log, summary and results directory so the runs never collide.
+    # --blame-crash names the test running when a host crashes and saves a dump.
+    # !cancelled() keeps every project reporting after an earlier one fails.
+    - name: Test Mathematics
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project Mathematics \
+          --trx "$GITHUB_WORKSPACE/TestResults/Mathematics/Mathematics.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/Mathematics/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/Mathematics/summary.json" \
+          -- dotnet test test/Panopticon.Mathematics.Tests/Panopticon.Mathematics.Tests.csproj \
+          --configuration Debug --filter 'Category!=Interactive' --blame-crash \
+          --results-directory "$GITHUB_WORKSPACE/TestResults/Mathematics"
+
+    - name: Test Simulation
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project Simulation \
+          --trx "$GITHUB_WORKSPACE/TestResults/Simulation/Simulation.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/Simulation/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/Simulation/summary.json" \
+          -- dotnet test test/Panopticon.Simulation.Tests/Panopticon.Simulation.Tests.csproj \
+          --configuration Debug --filter 'Category!=Interactive' --blame-crash \
+          --results-directory "$GITHUB_WORKSPACE/TestResults/Simulation"
+
+    - name: Test ReplaySketch
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project ReplaySketch \
+          --trx "$GITHUB_WORKSPACE/TestResults/ReplaySketch/ReplaySketch.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/ReplaySketch/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/ReplaySketch/summary.json" \
+          -- dotnet test test/Panopticon.Tools.ReplaySketch.Tests/Panopticon.Tools.ReplaySketch.Tests.csproj \
+          --configuration Debug --filter 'Category!=Interactive' --blame-crash \
+          --results-directory "$GITHUB_WORKSPACE/TestResults/ReplaySketch"
+
+    - name: Test WorldBuilder Core
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project WorldBuilder.Core \
+          --trx "$GITHUB_WORKSPACE/TestResults/WorldBuilder.Core/WorldBuilder.Core.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/WorldBuilder.Core/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/WorldBuilder.Core/summary.json" \
+          -- dotnet test test/Panopticon.Tools.WorldBuilder.Core.Tests/Panopticon.Tools.WorldBuilder.Core.Tests.csproj \
+          --configuration Debug --filter 'Category!=Interactive' --blame-crash \
+          --results-directory "$GITHUB_WORKSPACE/TestResults/WorldBuilder.Core"
+
+    - name: Test WorldBuilder GeospatialImport
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project WorldBuilder.GeospatialImport \
+          --trx "$GITHUB_WORKSPACE/TestResults/WorldBuilder.GeospatialImport/WorldBuilder.GeospatialImport.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/WorldBuilder.GeospatialImport/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/WorldBuilder.GeospatialImport/summary.json" \
+          -- dotnet test test/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests/Panopticon.Tools.WorldBuilder.GeospatialImport.Tests.csproj \
+          --configuration Debug --filter 'Category!=Interactive' --blame-crash \
+          --results-directory "$GITHUB_WORKSPACE/TestResults/WorldBuilder.GeospatialImport"
+
+    - name: Test Geospatial
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project Geospatial \
+          --trx "$GITHUB_WORKSPACE/TestResults/Geospatial/Geospatial.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/Geospatial/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/Geospatial/summary.json" \
+          -- dotnet test test/Panopticon.Geospatial.Tests/Panopticon.Geospatial.Tests.csproj \
+          --configuration Debug --filter 'Category!=Interactive' --blame-crash \
+          --results-directory "$GITHUB_WORKSPACE/TestResults/Geospatial"
+
+    - name: Test Geospatial Preview
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: |
+        python3 scripts/ci_test_gate.py run --project Geospatial.Preview \
+          --trx "$GITHUB_WORKSPACE/TestResults/Geospatial.Preview/Geospatial.Preview.trx" \
+          --log "$GITHUB_WORKSPACE/TestResults/Geospatial.Preview/dotnet.log" \
+          --summary-json "$GITHUB_WORKSPACE/TestResults/Geospatial.Preview/summary.json" \
+          -- dotnet test test/Panopticon.Geospatial.Preview.Tests/Panopticon.Geospatial.Preview.Tests.csproj \
+          --configuration Debug --filter 'Category!=Interactive' --blame-crash \
+          --results-directory "$GITHUB_WORKSPACE/TestResults/Geospatial.Preview"
+
+    - name: Upload crash diagnostics
+      if: failure()
+      uses: actions/upload-artifact@v6
+      with:
+        name: test-crash-diagnostics-Debug
+        path: TestResults/
+        if-no-files-found: ignore
+
+  format:
+    name: Format validate (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+
+    - name: Install .NET
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: '10.x'
+
+    - name: Check brace newline rule
+      run: python3 scripts/check_brace_newline.py .
+
+    - name: Check formatting
+      run: dotnet format src/Panopticon.sln --verify-no-changes --verbosity diagnostic
