@@ -746,7 +746,7 @@ public sealed class LauncherStartupTests : IDisposable
     }
 
     [Fact]
-    public void Plan_TitleHostWithReplayAndInlineMapSourceWithoutMap_IsRefused()
+    public void Plan_TitleHostWithReplayAndIndependentMap_IsNotRefused()
     {
         var generals = GeneralsRoot("replay-title");
         var map = MapRoot("replay-title-map");
@@ -756,8 +756,7 @@ public sealed class LauncherStartupTests : IDisposable
             EmptyDirectory(),
             Discovery(values: ("CNC_GENERALS_PATH", generals)));
 
-        Assert.False(plan.CanStart);
-        Assert.Contains("--map <map or package path>", Text(plan));
+        Assert.True(plan.CanStart);
     }
 
     [Fact]

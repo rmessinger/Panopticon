@@ -447,7 +447,8 @@ public sealed class LauncherStartup
             }
         }
 
-        if (independentMap && !engineHosted && options.Map is null)
+        // A replay or save names its own map, so only a plain start needs --map.
+        if (independentMap && !engineHosted && options.Map is null && options.ReplayFile is null && options.SaveFile is null)
         {
             return Refuse(notes, $"A map declared with {MapSourceOption} needs {MapOption} <map or package path> to start a session.", selection, resolution);
         }
