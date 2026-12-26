@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using Panopticon.Content.Importing.Maps;
+using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Input;
@@ -313,5 +315,210 @@ public class IndependentMapLoadTests
         var root = Path.Combine(Path.GetTempPath(), "opencode", name, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         return root;
+    }
+
+    [Theory]
+    [InlineData("terrain", "A6Missing")]
+    [InlineData("road", "A6MissingRoad")]
+    [InlineData("object", "A6MissingObject")]
+    [InlineData("team", "teamNobody")]
+    [InlineData("player", "FactionNobody")]
+    public void EngineHost_MissingReference_FailsBeforeTheScene(string kind, string key)
+    {
+        var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+        Assert.True(resolution.Succeeded);
+
+        var scratch = NewSandboxRoot("a6-missing-reference");
+        var userRoot = NewSandboxRoot("a6-missing-reference-session");
+        try
+        {
+            var packageDirectory = WriteMapPackage(scratch, kind, MissingReferenceOptions(kind, key));
+
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+
+            var ex = Assert.Throws<MapImportException>(() => game.LoadMap(packageDirectory, null, GameType.SinglePlayer));
+
+            Assert.Contains(key, ex.Message);
+            Assert.Contains(SyntheticFlatMap.MapSourceId, ex.Message);
+            Assert.Contains(packageDirectory, ex.Message);
+            Assert.NotEmpty(ex.Diagnostics);
+            Assert.All(ex.Diagnostics, diagnostic => Assert.Equal(MapInterchangeDiagnostic.ContentReference, diagnostic.Code));
+
+            Assert.Null(game.Scene3D);
+            Assert.Null(game.MapContent);
+
+            // The failed load published nothing, so the same session loads the committed map.
+            game.LoadMap(SyntheticFlatMapFixture.PackageDirectory, null, GameType.SinglePlayer);
+            Assert.NotNull(game.MapContent);
+
+            game.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(scratch, recursive: true);
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EngineHost_LegacyScopedReference_IsRefusedWithTheRulesHostAdvice()
+    {
+        var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+        Assert.True(resolution.Succeeded);
+
+        var scratch = NewSandboxRoot("a6-legacy-reference");
+        var userRoot = NewSandboxRoot("a6-legacy-reference-session");
+        try
+        {
+            // An empty scope is the legacy rule, and the engine host has no SAGE title to supply it.
+            var options = new SyntheticFlatMapOptions { TerrainTexture = new AssetReference("", SyntheticFlatMap.TerrainTypeName) };
+            var packageDirectory = WriteMapPackage(scratch, "legacy", options);
+
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+
+            var ex = Assert.Throws<MapImportException>(() => game.LoadMap(packageDirectory, null, GameType.SinglePlayer));
+
+            Assert.Contains("no SAGE title is the rules host", ex.Message);
+            Assert.Contains("Select the map's title as the rules host", ex.Message);
+            Assert.Contains(SyntheticFlatMap.TerrainTypeName, ex.Message);
+
+            Assert.Null(game.Scene3D);
+            Assert.Null(game.MapContent);
+
+            game.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(scratch, recursive: true);
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EngineHost_UnpublishedUnitReference_FailsWithItsSource()
+    {
+        var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+        Assert.True(resolution.Succeeded);
+
+        var userRoot = NewSandboxRoot("a6-unpublished-unit-session");
+        try
+        {
+            // The glTF unit is not published in this session, so its object reference cannot resolve.
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+
+            var ex = Assert.Throws<MapImportException>(() => game.LoadMap(SyntheticFlatMapFixture.PackageGltfDirectory, null, GameType.SinglePlayer));
+
+            Assert.Contains(SyntheticFlatMap.GltfUnitName, ex.Message);
+            Assert.Contains(SyntheticFlatMap.GltfUnitScope, ex.Message);
+            Assert.Single(ex.Diagnostics);
+
+            Assert.Null(game.Scene3D);
+
+            game.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EngineHost_AbsentSidesListSection_SynthesizesOnlyTheNeutralPlayer()
+    {
+        var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+        Assert.True(resolution.Succeeded);
+
+        var scratch = NewSandboxRoot("a6-absent-sides");
+        var userRoot = NewSandboxRoot("a6-absent-sides-session");
+        try
+        {
+            // The marker needs the team from the sides section, so it is left out here.
+            var model = SyntheticFlatMap.Build(new SyntheticFlatMapOptions { MarkerType = null }) with { RetainedSections = [] };
+            var packageDirectory = Path.Combine(scratch, "package-absent-sides");
+            var result = SyntheticFlatMap.WritePackage(model, packageDirectory);
+            Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
+
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+            game.LoadMap(packageDirectory, null, GameType.SinglePlayer);
+
+            var scene = Assert.IsType<Scene3D>(game.Scene3D);
+            Assert.Equal(2, scene.Players.Count);
+
+            var mapPlayer = Assert.Single(scene.MapFile.SidesList.Players);
+            Assert.Equal("", mapPlayer.Faction);
+            Assert.DoesNotContain(scene.MapFile.SidesList.Players, player => player.Faction == "FactionCivilian");
+
+            game.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(scratch, recursive: true);
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EngineHost_InvalidPackage_FailsWithoutBuildingAScene()
+    {
+        var scratch = NewSandboxRoot("a6-invalid-package");
+        var userRoot = NewSandboxRoot("a6-invalid-package-session");
+        try
+        {
+            var badDirectory = Path.Combine(scratch, "bad");
+            Directory.CreateDirectory(badDirectory);
+            File.WriteAllText(Path.Combine(badDirectory, "manifest.json"), "not a map package");
+
+            var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+            Assert.True(resolution.Succeeded);
+
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+
+            var ex = Assert.ThrowsAny<Exception>(() => game.LoadMap(badDirectory, null, GameType.SinglePlayer));
+            Assert.IsNotType<NullReferenceException>(ex);
+
+            Assert.Null(game.Scene3D);
+            Assert.Null(game.MapContent);
+
+            game.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(scratch, recursive: true);
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    private static SyntheticFlatMapOptions MissingReferenceOptions(string kind, string key)
+    {
+        return kind switch
+        {
+            "terrain" => new SyntheticFlatMapOptions { TerrainTexture = new AssetReference(SyntheticFlatMap.MapSourceId, key) },
+            "road" => new SyntheticFlatMapOptions { RoadType = new AssetReference(SyntheticFlatMap.MapSourceId, key) },
+            "object" => new SyntheticFlatMapOptions { MarkerType = new AssetReference(SyntheticFlatMap.MapSourceId, key) },
+            "team" => new SyntheticFlatMapOptions { OwnerTeam = key },
+            "player" => new SyntheticFlatMapOptions { PlayerFaction = key },
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown reference kind."),
+        };
+    }
+
+    private static string WriteMapPackage(string scratch, string kind, SyntheticFlatMapOptions options)
+    {
+        var model = SyntheticFlatMap.Build(options);
+
+        // CreateSidesSection declares the team under the same OwnerTeam option, so the sides keep the default team and only the marker names the missing one.
+        if (kind == "team")
+        {
+            model = model with { RetainedSections = [SyntheticFlatMap.CreateSidesSection(new SyntheticFlatMapOptions())] };
+        }
+
+        var packageDirectory = Path.Combine(scratch, "package-" + kind);
+        var result = SyntheticFlatMap.WritePackage(model, packageDirectory);
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
+        return packageDirectory;
     }
 }
