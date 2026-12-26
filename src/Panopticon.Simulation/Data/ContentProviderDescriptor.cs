@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Panopticon.Content.Importing.Units;
 using Panopticon.IO;
@@ -120,19 +119,19 @@ public sealed class ContentProviderDescriptor
     }
 
     /// <summary>
-    /// Path-only provider whose root must contain every required directory. Names are relative paths
-    /// separated by <c>/</c> or <c>\</c>, matched case-insensitively per segment. Has no environment variable.
+    /// Path-only provider with no environment variable. The probe decides whether a root is valid, so a
+    /// provider can require a directory rather than files.
     /// </summary>
-    public static ContentProviderDescriptor ForDirectorySource(
+    public static ContentProviderDescriptor ForPathSource(
         ContentSource source,
         string displayName,
         ContentProviderCapabilities capabilities,
-        IEnumerable<string> requiredDirectories)
+        Func<string, ContentProviderProbeResult> probe)
     {
         ArgumentNullException.ThrowIfNull(source);
         Ensure.NotNullOrWhiteSpace(displayName, "Content provider display name must not be empty.");
+        ArgumentNullException.ThrowIfNull(probe);
 
-        var directories = CopyFiles(requiredDirectories);
         return new ContentProviderDescriptor(
             source,
             displayName,
@@ -140,8 +139,8 @@ public sealed class ContentProviderDescriptor
             null,
             null,
             null,
-            directories,
-            ProbeDirectories(directories),
+            [],
+            probe,
             null);
     }
 
@@ -282,45 +281,5 @@ public sealed class ContentProviderDescriptor
             var missing = InstallationFileProbe.GetMissingFiles(directory, requiredInstallFiles);
             return missing.Count == 0 ? ContentProviderProbeResult.Valid : ContentProviderProbeResult.Invalid(missing.ToArray());
         };
-    }
-
-    private static Func<string, ContentProviderProbeResult> ProbeDirectories(string[] requiredDirectories)
-    {
-        return root =>
-        {
-            var missing = requiredDirectories.Where(directory => !DirectoryExists(root, directory)).ToArray();
-            return missing.Length == 0 ? ContentProviderProbeResult.Valid : ContentProviderProbeResult.Invalid(missing);
-        };
-    }
-
-    private static bool DirectoryExists(string root, string relativePath)
-    {
-        var segments = relativePath.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 0 || !Directory.Exists(root))
-        {
-            return false;
-        }
-
-        try
-        {
-            var current = root;
-            foreach (var segment in segments)
-            {
-                var next = Directory.EnumerateDirectories(current)
-                    .FirstOrDefault(entry => string.Equals(Path.GetFileName(entry), segment, StringComparison.OrdinalIgnoreCase));
-                if (next is null)
-                {
-                    return false;
-                }
-
-                current = next;
-            }
-
-            return true;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
     }
 }

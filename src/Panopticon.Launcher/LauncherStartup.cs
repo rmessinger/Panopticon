@@ -30,6 +30,11 @@ public sealed class LauncherStartup
     // The directory that every independent map package root must contain.
     private const string MapRequiredDirectory = "Data/INI";
 
+    private static readonly Func<string, ContentProviderProbeResult> MapRootProbe = root =>
+        Directory.Exists(Path.Combine(root, "Data", "INI"))
+            ? ContentProviderProbeResult.Valid
+            : ContentProviderProbeResult.Invalid(MapRequiredDirectory);
+
     private static readonly SelectionOptionNames OptionNames = new(GamePathOption, BaseGamePathOption, MapSourceOption, ModelSourceOption, ListSourcesOption);
 
     private readonly InstallationDiscovery _discovery;
@@ -222,11 +227,11 @@ public sealed class LauncherStartup
             return Refuse([], $"{MapSourceOption} {id}: the directory '{directory}' does not exist. Pass {MapSourceOption} {id}=<directory> with an existing map package root.", ContentSelection.Empty);
         }
 
-        var descriptor = ContentProviderDescriptor.ForDirectorySource(
+        var descriptor = ContentProviderDescriptor.ForPathSource(
             new ContentSource(id, caseSensitiveNames: false),
             $"Map source '{id}'",
             ContentProviderCapabilities.Maps,
-            [MapRequiredDirectory]);
+            MapRootProbe);
 
         var probe = descriptor.Probe(directory);
         if (!probe.IsValid)
@@ -424,18 +429,15 @@ public sealed class LauncherStartup
         var rulesProvider = resolution.RulesHostProvider!;
         var rulesId = rulesProvider.Source.Id;
         var independentMap = resolution.MapProvider is { } declaredMap && declaredMap.Provider.Definition is null;
+        var engineHosted = SameId(rulesId, ContentSource.Panopticon.Id);
 
-        // The engine host ships no menu, shell map or control bar, so its session needs an explicit map and no saved state.
-        if (SameId(rulesId, ContentSource.Panopticon.Id))
+        // The engine host ships no menu, shell map or control bar, so its session needs an explicit --map and no saved state.
+        // A map it does not own (no independent provider, or a Generals map) reaches Game.LoadMap's strict load and reports there.
+        if (engineHosted)
         {
             if (options.Map is null)
             {
                 return Refuse(notes, $"The Panopticon engine host is the rules host; pass {MapOption} <map or package path> to start a session on it. Declare the map with {MapSourceOption} <id>=<directory>, or start an installed title with {GameOption}.", selection, resolution);
-            }
-
-            if (!independentMap)
-            {
-                return Refuse(notes, $"The Panopticon engine host has no map of its own. Declare the map with {MapSourceOption} <id>=<directory>, or start an installed title with {GameOption}.", selection, resolution);
             }
 
             if (options.ReplayFile is not null || options.SaveFile is not null)
@@ -459,8 +461,9 @@ public sealed class LauncherStartup
             return Refuse(notes, $"Loading models from {Label(model.Provider)} into a session hosted by {Label(rulesProvider)} is not supported yet. Supported loader ids: {supported}, plus the rules host's own content.", selection, resolution);
         }
 
-        // Independent maps get their route from --players: none means the map's own sides, any token means exactly those players.
-        if (independentMap && options.Map is not null)
+        // The engine host always starts through a direct route. Other hosts use it only for independent maps; installed-title maps keep the map-cache route.
+        // --players decides the route: none means the map's own sides, any token means exactly those players.
+        if ((engineHosted || independentMap) && options.Map is not null)
         {
             var players = ParsePlayers(options.Players);
             var route = players.Count == 0 ? MapStartRoute.SinglePlayer : MapStartRoute.Skirmish;

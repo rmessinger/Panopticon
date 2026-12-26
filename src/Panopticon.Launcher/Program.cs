@@ -229,7 +229,7 @@ public static class Program
             }
             else if (opts.Map != null)
             {
-                game.Restart = StartMap;
+                game.Restart = RestartMap;
                 try
                 {
                     StartMap();
@@ -239,6 +239,21 @@ public static class Program
                     Console.WriteLine(exception.Message);
                     Environment.ExitCode = 2;
                     return;
+                }
+
+                // Restart runs inside the game loop, so a failure there ends the loop rather than returning from Run.
+                void RestartMap()
+                {
+                    try
+                    {
+                        StartMap();
+                    }
+                    catch (MapImportException exception)
+                    {
+                        Console.WriteLine(exception.Message);
+                        Environment.ExitCode = 2;
+                        game.Exit();
+                    }
                 }
 
                 void StartMap()

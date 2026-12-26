@@ -627,6 +627,40 @@ public sealed class LauncherStartupTests : IDisposable
         Assert.Equal(MapStartRoute.SinglePlayer, plan.MapRoute);
     }
 
+    // No independent map provider: the engine host still starts on the direct route, and Game.LoadMap reports a miss.
+    [Fact]
+    public void Plan_EngineHostModelOnlyWithMap_StartsOnDirectSinglePlayerRouteWithoutMapProvider()
+    {
+        var ee2 = Ee2Root("engine-direct-ee2");
+
+        var plan = Plan(
+            new Program.Options { ModelSources = ["ee2"], Map = "Maps/Flat/Flat.map" },
+            EmptyDirectory(),
+            Discovery(values: ("EMPIRE_EARTH_II_PATH", ee2)));
+
+        Assert.True(plan.Resolution!.Succeeded);
+        Assert.True(plan.CanStart);
+        Assert.Equal("panopticon", plan.Resolution.RulesHostProvider!.Source.Id);
+        Assert.Null(plan.Resolution.MapProvider);
+        Assert.Equal(MapStartRoute.SinglePlayer, plan.MapRoute);
+        Assert.Empty(plan.MapPlayers);
+    }
+
+    [Fact]
+    public void Plan_EngineHostModelOnlyWithMapAndPlayers_StartsSkirmishWithExactlyThosePlayers()
+    {
+        var ee2 = Ee2Root("engine-direct-players-ee2");
+
+        var plan = Plan(
+            new Program.Options { ModelSources = ["ee2"], Map = "Maps/Flat/Flat.map", Players = ["faction:FactionAmerica,owner:Player,pos:1,team:0"] },
+            EmptyDirectory(),
+            Discovery(values: ("EMPIRE_EARTH_II_PATH", ee2)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.Skirmish, plan.MapRoute);
+        Assert.Equal(new[] { "FactionAmerica" }, plan.MapPlayers.Select(player => player.SideName).ToArray());
+    }
+
     [Fact]
     public void Plan_EngineHostWithoutMap_StopsBeforeStartNamingMapOption()
     {
