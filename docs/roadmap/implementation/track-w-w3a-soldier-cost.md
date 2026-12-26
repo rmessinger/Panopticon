@@ -765,3 +765,123 @@ MCP run `20261224T151400Z-8a410786` at `8a4107862` (the branch HEAD, which also 
 - Allocation per shot needs a shot counter in the probe.
 - Headless runs still create GPU vertex buffers per particle system.
 - A profile and log-volume measurement after change 3 are not recorded.
+
+## OP #1273 results
+
+Target: index repeated object-kind and object-definition queries without changing simulation outcomes. Status: implementation, equivalence checks and performance evidence recorded. No regression was detected at this noise level. The MCP run for this branch is cited in the pull request. Base: `origin/main` at `d560d3652`. Object-kind buckets are lazy and ordered by object slot index; definition buckets are lazy and use the same ordering. Entries remain indexed while destroyed and are removed on world deletion. The index is not persisted.
+
+Player-owned buckets are updated by the owned-object add and remove methods. An O(1) count guard detects membership-count mismatch, but cannot detect direct replacement with an equal-count set. `GameObject.Definition` is a readonly reference (`GameObject.cs:153`), but the shared `ObjectDefinition` is mutable: `KindOf` has an internal setter and `CommandSetUpgrade` changes its `CommandSet`. No runtime `KindOf` write was found in production code; the production writes are in generated-definition construction and unit materialization.
+
+Six object-index tests pass. A seed 7, 10,000-soldier, 300-frame attack-move-at-frame-150 comparison produced identical base and branch hash files, SHA-256 `23d05e479a00b84907f6933f5582e145cc550afe3ca260ce8e872bdfe3b8af11`.
+
+### AI decision evidence
+
+The natural installed-list fixture remains invalid for this map: both base and branch fail while processing frame 61 with `Panopticon.InvalidStateException: object built outside of map bounds`. The error occurs in `OrderProcessor.Process` on both revisions.
+
+The active synthetic probe uses the installed America build list with its 13 locations deterministically rebased to a 5-column grid, 140 world units apart, beginning at `(150,150)`. The setup sets the AI bank to 100,000 and seeds completed USA command center and barracks, a GLA enemy command center, and three Rangers. Seed 7, rule-based policy and decision cadence are unchanged. No game rules are modified.
+
+Over 600 frames, each revision produced 10 AI decisions. Each returned one `CreateUnit` and nine `ForceAttackObject` orders, with nine `SetSelection` orders; build and gather orders were zero. Base and branch hash files are identical, SHA-256 `e3418dcba9f91c2402a406beb99ef3a36b59561946d6c7cbe3009b067b29f802`. The selected build list, buildable structure query, attack force and offensive target were non-empty. The list's only buildable entry was the already-owned command center, so no `BuildObject` order was expected. Gathering had no harvester or supply point.
+
+The state-buildout order site is covered by `SkirmishAIEconomyBuildoutTests.DecisionTick_WithMatchingBuildList_EmitsBuildObjectOrder`. Gathering is covered by `RuleBasedAIDeterminismTests.IssueGatherOrders_WithPreferredSupplyCenters_AssignsLowestIndexHarvestersToLowestIndexCenter` and `IssueGatherOrders_WithFallbackGatheringCenters_ChoosesLowestIndexCenter`.
+
+### Performance measurements
+
+All timings are milliseconds. Raw files and logs are under `~/log/wp1273`. The stationary probe used seed 7, 40,000 soldiers, 5 warm-up frames and 30 measured frames. AI was disabled and the run had no object creation or death after setup. Runs 1 to 3 had one-minute host load from 5.48 to 18.03. Runs 4 to 8 had load from 2.86 to 7.94; revision launch order alternated.
+
+| Pair | Base mean | Base median | Base max | Branch mean | Branch median | Branch max | Mean delta |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 73.493 | 65.771 | 121.265 | 74.124 | 67.862 | 125.277 | +0.630 |
+| 2 | 74.274 | 71.514 | 120.773 | 73.720 | 67.924 | 122.775 | -0.554 |
+| 3 | 72.118 | 66.253 | 119.983 | 86.077 | 72.830 | 186.522 | +13.960 |
+| 4 | 71.273 | 66.928 | 119.317 | 73.957 | 67.235 | 126.637 | +2.684 |
+| 5 | 69.263 | 64.248 | 116.620 | 71.362 | 66.464 | 119.811 | +2.100 |
+| 6 | 70.125 | 64.817 | 116.241 | 69.544 | 65.268 | 117.004 | -0.580 |
+| 7 | 69.497 | 64.263 | 116.657 | 69.742 | 64.509 | 116.457 | +0.246 |
+| 8 | 71.153 | 66.843 | 115.410 | 71.464 | 65.852 | 121.085 | +0.312 |
+
+Across eight runs, the median of run means is 71.21 ms for base and 72.59 ms for branch. The median of frame medians is 66.012 ms for base and 66.850 ms for branch. The median paired mean difference, branch minus base, is +0.47 ms. The 86.077 ms branch result in pair 3 is retained; its cause is not established. The five later pairs did not repeat that outlier. No regression was detected at this noise level. These measurements do not establish zero cost or an improvement.
+
+The AI scale probe uses seed 7 and a synthetic setup loaded from the installed America build list. Each size has two fresh owners with exactly the listed number of objects: America has a command center, barracks and `N-2` Rangers; China has a GLA command center and `N-1` dozers. A throwaway game warms the actual policy code. Separate fresh fixtures record first production and attack activation, then 200 direct policy calls on a fixed object/world snapshot. Calls are not host-stepped, host frames and AI decision ticks remain zero, and returned orders are not dispatched. The context tick advances per call; object counts, indexes and world state do not churn. No game rules or policy cadence are changed. The setup returns `CreateUnit` and `ForceAttackObject` orders, but does not emit a structure-build order.
+
+Measured policy-call timings are microseconds. Each row reports the 200 measured calls from one CSV. `Allocated bytes/call` is the CSV allocated-byte total divided by 200. P95 is the probe's logged percentile.
+
+| Objects per owner | Pair | Revision | Mean | Median | P95 | Max | Max tick | Allocated bytes/call | Calls with GC |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 400 | 1 | Base | 160.244 | 157.150 | 173.900 | 863.800 | 5 | 45,664 | 0 |
+| 400 | 1 | Branch | 64.493 | 63.300 | 71.600 | 190.400 | 5 | 39,032 | 0 |
+| 400 | 2 | Base | 163.394 | 158.750 | 178.800 | 642.400 | 5 | 45,664 | 0 |
+| 400 | 2 | Branch | 50.854 | 49.100 | 60.200 | 71.700 | 30 | 39,032 | 0 |
+| 400 | 3 | Base | 124.079 | 118.900 | 138.700 | 624.300 | 5 | 45,664 | 0 |
+| 400 | 3 | Branch | 70.120 | 68.950 | 76.300 | 199.100 | 33 | 39,032 | 0 |
+| 2,000 | 1 | Base | 637.126 | 551.250 | 732.000 | 10,658.900 | 54 | 204,688 | 2 |
+| 2,000 | 1 | Branch | 288.628 | 177.750 | 317.600 | 11,194.500 | 63 | 172,456 | 2 |
+| 2,000 | 2 | Base | 677.956 | 611.000 | 688.600 | 5,108.100 | 50 | 204,688 | 2 |
+| 2,000 | 2 | Branch | 280.134 | 179.900 | 325.200 | 12,895.300 | 52 | 172,456 | 2 |
+| 2,000 | 3 | Base | 674.383 | 581.000 | 775.400 | 11,604.000 | 51 | 204,688 | 2 |
+| 2,000 | 3 | Branch | 261.478 | 176.900 | 270.800 | 8,148.400 | 63 | 172,456 | 2 |
+
+At 2,000 objects, each run's maximum measured sample coincides with a gen0/gen1 collection row in the CSV. This was verified in all six CSVs. The second-largest sample does not consistently coincide with a collection. Maxima are retained rather than averaged away. At 400 objects, no measured calls recorded a GC. Direct fixed-snapshot calls measure query behavior, not index maintenance under creation, destruction or ownership churn.
+
+At 2,000 objects, branch means and medians are lower in these fixed-snapshot runs, while branch maxima remain 8.148 to 12.895 ms versus 5.108 to 11.604 ms on base. Every one of those maxima coincides with a gen0/gen1 collection. The isolated query measurements do not characterize GC tails or active-index churn in a live changing game.
+
+First activation is measured separately after code warm-up and on fresh fixtures. Times are microseconds. Base does not contain the derived object index; branch index state changes from uninitialized to activated on the first relevant query.
+
+| Objects per owner | Revision | First production, pairs 1/2/3 | First attack, pairs 1/2/3 |
+|---:|---|---|---|
+| 400 | Base | 476.8, 505.3, 506.5 | 470.6, 487.6, 416.8 |
+| 400 | Branch | 467.2, 347.5, 487.7 | 530.7, 481.5, 510.1 |
+| 2,000 | Base | 1,382.3, 1,438.4, 1,405.0 | 1,330.6, 1,389.3, 1,551.9 |
+| 2,000 | Branch | 691.8, 837.9, 705.9 | 2,838.5, 2,876.5, 2,803.9 |
+
+At 2,000 objects, first attack activation is about 1.4 ms higher on branch in this fixture, once per fresh player/game activation. The owner and enemy indexes activate on that branch call, consistent with first-use bucket construction. Wall time does not isolate bucket construction as the exclusive cause.
+
+The earlier 600-frame host timing probe recorded attack decision tick 2 at 2.1384, 1.9398 and 1.9882 ms on base, and 2.9654, 3.0053 and 2.9930 ms on branch. Its setup ran a production-query preflight before host stepping, so those samples are not clean first-use measurements and do not isolate the cause of the delta. The host/hash fixture adds three Rangers at host frame 60, after the first policy decision activated index buckets. No object deaths are documented in that fixture. The 40,000-soldier probe has AI disabled and no measured object churn. In the scale probe, all objects are seeded before index activation and the measured snapshot is unchanged.
+
+Index maintenance is not covered by these query timings. `ObjectKindIndex.Add` and `Remove` check each active kind bucket, then update an applicable definition bucket. A matching bucket uses binary search followed by list insertion or removal, which can shift O(n) entries. Removal can fall back to an O(n) reference search. Object creation or removal therefore checks O(B) active kind buckets plus affected bucket shifts and the definition bucket. An ownership change performs removal and addition, with the corresponding old-owner and new-owner work. The 40,000-soldier timing does not exercise active player-index churn.
+
+### Validation
+
+| Command or log | Result |
+|---|---|
+| Object index tests | 6 passed, 0 failed |
+| Targeted simulation tests | 18 passed, 0 failed |
+| `Panopticon.Simulation.Tests`, Release | 5681 passed, 11 failed, 18 skipped; 9 known failures |
+| `Panopticon.Tools.ReplaySketch.Tests`, Release | 546 passed, 0 failed |
+| P7 targeted tests | 2 passed, 0 failed |
+| P6b targeted tests | 5 passed, 0 failed |
+| Source builds, base and branch | Passed with 0 errors and 34 warnings each |
+| `dotnet format --verify-no-changes` | Passed |
+| `check_brace_newline` | Passed |
+
+The road-package test fails because package output contains `GEO-PKG-046`, which the test's list of informational codes does not include; the same failure occurs on base and is tracked by OP #1269. The projectile pool test expected 8 model constructions and observed 9 in the full-suite run. `ModelInstance.ConstructionCount` is a static process-wide counter updated with `Interlocked`. The isolated projectile test passes on both revisions. The same one-over failure occurred without this change in MCP runs `20261225T071231Z-6bc993fc` (expected 8, actual 9) and `20261225T095221Z-485487e0` (expected 1000, actual 1001), so it is an existing intermittent failure, tracked by OP #1290. MCP runs skip the road-package test, so they neither confirm nor rule out this failure. It is unrelated to this change. The simulation suite took 14 minutes 43 seconds.
+
+### Scan survey
+
+Classification describes the scan's disposition in this change. Converted means the query now uses an index. Cold means the scan remains and is not treated as a suitable indexed query.
+
+| Location | Classification | Reason |
+|---|---|---|
+| `Game.cs:177` | Cold | First-match world query; not a repeated narrow lookup. |
+| `Game.cs:221,258` | Cold | Rendering and set synchronization paths. |
+| `RuleBasedAIDecisionPolicy.cs:265` | Converted | World supply-source kind query. |
+| `AutoHealBehavior.cs:63`, `CleanupAreaPower.cs:26` | Cold | Broad ownership and kind masks do not map to one suitable bucket. |
+| `GameObject.cs:873` | Cold | Definition name, ownership and world-membership checks have different predicates. |
+| `BattlePlanUpdate.cs:190` | Cold | Multi-kind mask and destroyed world-membership check. |
+| `FireWeaponUpdate.cs:68` | Cold | Damage and death ordering is significant. |
+| `SpecialPowerOrderGenerator.cs:90` | Cold | Reverse last-built ordering is observable. |
+| `Player.cs:391` | Cold | Mutating upgrade scan. |
+| `Player.cs:418` | Cold | World prerequisite existence differs from owned membership. |
+| `Player.cs:106` | Cold | Legacy `GetEnergy` world scan is not a narrow kind query. |
+| `LocalOccupancyWindow.cs:28` | Cold | Negative kind filters do not select one narrow bucket. |
+| `RtsSimulationDomainModel.cs:52` | Cold | Capture is order-sensitive. |
+| `Player.cs:127` | Cold | Energy balance sums heterogeneous owned objects. |
+| `VictoryConditionRule.cs:21,57,96`, `VictorySystem.cs:356` | Cold | Existential and minimum selection remain cold. |
+| `SquadHierarchy.cs:222,232` | Cold | Squad assignment order is significant. |
+| `RuleBasedAirCommanderDecisionPolicy.cs:58,90,91` | Cold | Tie-breaking and first-match behavior. |
+| `NeuralGeneralPolicy.cs:57,61`, `NeuralNetworkAIDecisionPolicy.cs:72-108` | Cold | Existential and count queries remain cold. |
+| `RuleBasedAIDecisionPolicy.cs:176,231,286,295,326,346,416,444,454,464,472,488` | Converted | Owned kind and definition queries now use indexed buckets. `TrySelectAttackForce` is converted because both callers sort the force in `CreateAttackOrders`. |
+| `RuleBasedAIDecisionPolicy.cs:418` | Cold | Queued production still scans queues across all producers. |
+| `SquadHierarchy.cs:118` | Cold | `ToDictionary` enumerates owned objects to build a lookup. |
+| `GameObject.cs:327` | Not a scan | `Owner.OwnedObjects.Contains(this)` is a membership check. |
+
+`CanAttack` is fixed from kind at construction, so the indexed kind bucket is retained as the candidate source and the live predicate remains. No cold scan above is claimed as converted.

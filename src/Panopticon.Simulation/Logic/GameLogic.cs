@@ -18,6 +18,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
 
     private readonly List<GameObject> _objects = new();
     private readonly List<GameObject> _objectsForLogicTick = new();
+    private ObjectKindIndex _objectKindIndex;
 
     private readonly Dictionary<string, GameObject> _nameLookup = new();
 
@@ -180,6 +181,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
         }
 
         SetObject(gameObject.Id, gameObject);
+        gameObject.Owner?.OnOwnedObjectIdChanged(gameObject);
     }
 
     private void SetObject(ObjectId objectId, GameObject gameObject)
@@ -189,7 +191,29 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
             _objects.Add(null);
         }
 
+        var previousObject = _objects[(int)objectId.Index];
+        if (previousObject != null)
+        {
+            _objectKindIndex?.Remove(previousObject);
+        }
+
         _objects[(int)objectId.Index] = gameObject;
+        if (gameObject != null)
+        {
+            _objectKindIndex?.Add(gameObject);
+        }
+    }
+
+    internal IReadOnlyList<GameObject> GetObjectsByKind(ObjectKinds kind)
+    {
+        _objectKindIndex ??= new ObjectKindIndex();
+        return _objectKindIndex.GetObjectsByKind(kind, _objects);
+    }
+
+    internal IReadOnlyList<GameObject> GetObjectsByDefinition(ObjectDefinition definition)
+    {
+        _objectKindIndex ??= new ObjectKindIndex();
+        return _objectKindIndex.GetObjectsByDefinition(definition, _objects);
     }
 
     public GameObject GetObjectById(ObjectId id)
@@ -288,7 +312,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
 
             RemoveToDispose(gameObject);
 
-            _objects[(int)gameObject.Id.Index] = null;
+            SetObject(gameObject.Id, null);
         }
 
         _destroyList.Clear();
