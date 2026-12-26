@@ -6,9 +6,12 @@ using System.IO;
 using System.Linq;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.Units;
+using Panopticon.Content.Loaders;
 using Panopticon.Data;
 using Panopticon.Data.Map;
+using Panopticon.Graphics;
 using Panopticon.IO;
+using Panopticon.Logic;
 using Panopticon.Logic.Object;
 using Panopticon.Terrain;
 using Panopticon.Terrain.Roads;
@@ -36,6 +39,12 @@ internal sealed class ResolvedMapContent : IDisposable
 
     private static readonly string TerrainDirectory = "Art";
 
+    private const string LegacyMacroTextureName = "tsnoiseurb.dds";
+
+    private const string LegacyCloudTextureName = "tscloudmed.dds";
+
+    private const int CausticsFrameCount = 32;
+
     private readonly string _mapPath;
     private readonly ContentProviderDescriptor _rulesHost;
     private readonly IReadOnlyList<ContentProviderDescriptor> _catalog;
@@ -50,6 +59,8 @@ internal sealed class ResolvedMapContent : IDisposable
     private readonly List<ResolvedRoad> _roads = [];
     private readonly List<MapInterchangeDiagnostic> _diagnostics = [];
     private readonly HashSet<string> _diagnosticMessages = new(StringComparer.Ordinal);
+    private readonly List<MapInterchangeDiagnostic> _notes = [];
+    private readonly HashSet<string> _noteMessages = new(StringComparer.Ordinal);
 
     private ResolvedMapContent(
         string mapPath,
@@ -112,6 +123,16 @@ internal sealed class ResolvedMapContent : IDisposable
     /// <summary>The water set for the lighting time; null for dry maps and when lighting or the set is missing.</summary>
     public WaterSet? ActiveWaterSet { get; private set; }
 
+    /// <summary>Terrain visuals the map declares or its source supplies. Each is null when absent; nothing is substituted.</summary>
+    internal TextureAsset? MacroTexture { get; private set; }
+
+    internal TextureAsset? CloudTexture { get; private set; }
+
+    internal IReadOnlyList<TextureAsset>? Caustics { get; private set; }
+
+    /// <summary>Non-blocking findings such as absent optional visuals, each naming the map.</summary>
+    internal IReadOnlyList<MapInterchangeDiagnostic> Notes => _notes;
+
     private bool LegacyHostResident => !ReferenceEquals(_legacySource, NoLegacySource) && !_isIndependent;
 
     /// <summary>
@@ -153,7 +174,7 @@ internal sealed class ResolvedMapContent : IDisposable
             throw new ArgumentException($"Map provider '{mapDiscovery.Provider.Source.Id}' is not available: {mapDiscovery.Describe()}.", nameof(mapDiscovery));
         }
 
-        var installedLegacy = rulesHost.RequiresInstallation && rulesHost.Definition is not null ? rulesHost.Source : NoLegacySource;
+        var installedLegacy = InstalledLegacyOf(rulesHost);
         var legacySource = mapDiscovery is { Provider.ModelsRequireOwnRulesHost: true } ? mapDiscovery.Provider.Source : installedLegacy;
         var mapSource = mapDiscovery?.Provider.Source ?? rulesHost.Source;
         var isIndependent = !IsHostResident(mapSource, rulesHost, catalog, installedLegacy);
@@ -194,6 +215,34 @@ internal sealed class ResolvedMapContent : IDisposable
         return Lookup(source)?.Store.RoadTemplates;
     }
 
+    /// <summary>The road template a segment names by its start or, failing that, its end; null when neither resolved.</summary>
+    internal RoadTemplate? ResolveRoad(string typeName, string? endTypeName)
+    {
+        ArgumentNullException.ThrowIfNull(typeName);
+
+        var road = _roads.FirstOrDefault(r => string.Equals(r.Name, typeName, StringComparison.OrdinalIgnoreCase))
+            ?? _roads.FirstOrDefault(r => string.Equals(r.Name, endTypeName, StringComparison.OrdinalIgnoreCase));
+        return road?.Template;
+    }
+
+    /// <summary>
+    /// The player template for a map faction, with the America, China and GLA normalization of Logic.Player.FromMapData;
+    /// null when the map source has none.
+    /// </summary>
+    internal PlayerTemplate? ResolvePlayerTemplate(string faction)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(faction);
+
+        return Lookup(_mapSource)?.FindPlayerTemplate(PlayerTemplateName(faction));
+    }
+
+    /// <summary>A terrain texture resolved for the palette, or one the map source declares under that name; null when neither.</summary>
+    internal ResolvedTerrain? FindTerrainTexture(string name)
+    {
+        return _terrain.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))
+            ?? BuildTerrain(_mapSource, name);
+    }
+
     /// <summary>
     /// Throws <see cref="MapImportException"/> carrying every collected diagnostic when the load is strict.
     /// Non-strict loads return normally and leave the diagnostics for logging.
@@ -228,6 +277,34 @@ internal sealed class ResolvedMapContent : IDisposable
         return rulesHost.BaseChainContains(catalog, source.Id);
     }
 
+    private static ContentSource InstalledLegacyOf(ContentProviderDescriptor rulesHost)
+    {
+        return rulesHost.RequiresInstallation && rulesHost.Definition is not null ? rulesHost.Source : NoLegacySource;
+    }
+
+    /// <summary>True when a map of the provider is neither the host, its installed legacy title, nor a base title of the host.</summary>
+    internal static bool IsIndependentMap(ContentProviderDescriptor rulesHost, IReadOnlyList<ContentProviderDescriptor> catalog, ContentProviderDiscovery? mapProvider)
+    {
+        ArgumentNullException.ThrowIfNull(rulesHost);
+        ArgumentNullException.ThrowIfNull(catalog);
+
+        if (mapProvider is null)
+        {
+            return false;
+        }
+
+        return !IsHostResident(mapProvider.Provider.Source, rulesHost, catalog, InstalledLegacyOf(rulesHost));
+    }
+
+    /// <summary>True when missing required references fail the load: independent maps and every engine-host load.</summary>
+    internal static bool IsStrictLoad(ContentProviderDescriptor rulesHost, IReadOnlyList<ContentProviderDescriptor> catalog, ContentProviderDiscovery? mapProvider)
+    {
+        ArgumentNullException.ThrowIfNull(rulesHost);
+        ArgumentNullException.ThrowIfNull(catalog);
+
+        return IsIndependentMap(rulesHost, catalog, mapProvider) || !rulesHost.RequiresInstallation;
+    }
+
     private void Preflight(ValidatedMapInterchange map, IReadOnlyList<MapObject> objects, MapFile? mapFile)
     {
         var model = map.Model;
@@ -243,6 +320,7 @@ internal sealed class ResolvedMapContent : IDisposable
         ResolveWater(model, mapFile);
         ResolvePlayers(mapFile);
         ResolveTeams(objects, mapFile);
+        ResolveOptionalVisuals(mapFile);
     }
 
     private void BindIsolatedTextures(MapSourceContent isolated)
@@ -313,22 +391,27 @@ internal sealed class ResolvedMapContent : IDisposable
 
     private void ResolveTerrainTexture(ContentSource source, string name)
     {
+        var terrain = BuildTerrain(source, name);
+        if (terrain is null)
+        {
+            AddMissing("terrain", source, name);
+            return;
+        }
+
+        _terrain.Add(terrain);
+    }
+
+    private ResolvedTerrain? BuildTerrain(ContentSource source, string name)
+    {
         var content = Lookup(source);
         var definition = content?.FindTerrainTexture(name);
         if (content is null || definition is null || string.IsNullOrEmpty(definition.Texture))
         {
-            AddMissing("terrain", source, name);
-            return;
+            return null;
         }
 
         var bytes = content.ReadFile(Path.Combine(TerrainDirectory, "Terrain", definition.Texture));
-        if (bytes is null)
-        {
-            AddMissing("terrain", source, name);
-            return;
-        }
-
-        _terrain.Add(new ResolvedTerrain(name, source, definition, bytes));
+        return bytes is null ? null : new ResolvedTerrain(name, source, definition, bytes);
     }
 
     private void ResolveObjects(IReadOnlyList<MapObject> objects)
@@ -536,6 +619,80 @@ internal sealed class ResolvedMapContent : IDisposable
         }
     }
 
+    private void ResolveOptionalVisuals(MapFile? mapFile)
+    {
+        var content = Lookup(_mapSource);
+
+        var macroName = mapFile?.EnvironmentData?.MacroTexture;
+        if (!string.IsNullOrEmpty(macroName))
+        {
+            MacroTexture = content?.LoadTexture(macroName);
+            if (MacroTexture is null)
+            {
+                AddMissing("terrain macro texture", _mapSource, macroName);
+            }
+        }
+        else
+        {
+            if (LegacyHostResident)
+            {
+                MacroTexture = content?.LoadTexture(LegacyMacroTextureName);
+            }
+
+            if (MacroTexture is null)
+            {
+                AddNote($"Map '{_mapPath}': declares no macro texture; the macro texture effect is off.");
+            }
+        }
+
+        var cloudName = mapFile?.EnvironmentData?.CloudTexture;
+        if (!string.IsNullOrEmpty(cloudName))
+        {
+            CloudTexture = content?.LoadTexture(cloudName, OnDemandTextureLoader.DataRole);
+            if (CloudTexture is null)
+            {
+                AddMissing("terrain cloud texture", _mapSource, cloudName);
+            }
+        }
+        else
+        {
+            if (LegacyHostResident)
+            {
+                CloudTexture = content?.LoadTexture(LegacyCloudTextureName, OnDemandTextureLoader.DataRole);
+            }
+
+            if (CloudTexture is null)
+            {
+                AddNote($"Map '{_mapPath}': declares no cloud texture; cloud shadows are off.");
+            }
+        }
+
+        if (LegacyHostResident)
+        {
+            var frames = new List<TextureAsset>(CausticsFrameCount);
+            var missing = false;
+            for (var i = 0; i < CausticsFrameCount; i++)
+            {
+                var frame = content?.LoadTexture($"causts{i:D2}");
+                if (frame is null)
+                {
+                    missing = true;
+                }
+                else
+                {
+                    frames.Add(frame);
+                }
+            }
+
+            Caustics = missing ? null : frames;
+        }
+
+        if (Caustics is null)
+        {
+            AddNote($"Map '{_mapPath}': declares no caustics textures; caustics are off.");
+        }
+    }
+
     private static string PlayerTemplateName(string faction)
     {
         // Matches Logic.Player.FromMapData: America, China and GLA factions share one template name.
@@ -604,6 +761,14 @@ internal sealed class ResolvedMapContent : IDisposable
         if (_diagnosticMessages.Add(message))
         {
             _diagnostics.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.ContentReference, message));
+        }
+    }
+
+    private void AddNote(string message)
+    {
+        if (_noteMessages.Add(message))
+        {
+            _notes.Add(new MapInterchangeDiagnostic(MapInterchangeDiagnostic.ContentReference, message));
         }
     }
 

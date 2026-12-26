@@ -15,6 +15,7 @@ using Panopticon.Content.Loaders;
 using Panopticon.Data;
 using Panopticon.Data.Ini;
 using Panopticon.Data.Map;
+using Panopticon.FileFormats;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Rendering;
 using Panopticon.Graphics.Shaders;
@@ -892,4 +893,371 @@ public sealed class ResolvedMapContentTests
     private static readonly LatticeGrid Lattice = new(257, 129, 2, 1);
 
     private readonly record struct LatticeGrid(int LatticeWidth, int LatticeHeight, int ChunksX, int ChunksY);
+
+    private static readonly byte[] HostDirtTga = [0x48, 0x44, 0x52, 0x54];
+
+    private static readonly byte[] MapDirtTga = [0x4D, 0x44, 0x52, 0x54];
+
+    [Fact]
+    public void ResolveRoad_ReturnsStartThenEndThenNull()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFs = MapFileSystem(terrain: ("Grass", "Grass.tga"), tga: ("Art/Terrain/Grass.tga", MapTga));
+        AddMapRoad(mapFs);
+
+        var content = Resolve(
+            [Entry(0, "grass", MapSourceId, "Grass")],
+            [
+                RoadObject(MapSourceId, "Road1", RoadType.Start),
+                RoadObject(MapSourceId, "Other", RoadType.End),
+                RoadObject(MapSourceId, "Missing", RoadType.Start),
+                RoadObject(MapSourceId, "Road1", RoadType.End),
+            ],
+            hostFs,
+            store,
+            MapDiscovery(),
+            mapFs,
+            GeneralsCatalog());
+
+        try
+        {
+            var byStart = content.ResolveRoad("Road1", "Other");
+            Assert.NotNull(byStart);
+            Assert.Equal("Road1", byStart.Name);
+            Assert.Same(byStart, content.ResolveRoad("Missing", "Road1"));
+            Assert.Null(content.ResolveRoad("Missing", null));
+            Assert.Null(content.ResolveRoad("Missing", "Other"));
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ResolvePlayerTemplate_NormalizesFactionPrefixesWithinTheMapSource()
+    {
+        var hostFs = HostFileSystem();
+        AddIni(hostFs, "Data/INI/PlayerTemplate.ini", "PlayerTemplate FactionA6Flat\n  Side = HostSide\nEnd\nPlayerTemplate FactionAmerica\n  Side = America\nEnd\n");
+        var store = HostStore(hostFs);
+        var mapFs = new MemoryFileSystem();
+        AddIni(mapFs, "Data/INI/PlayerTemplate.ini", "PlayerTemplate FactionA6Flat\n  Side = MapSide\nEnd\n");
+
+        var independent = Resolve([], [], hostFs, store, MapDiscovery(), mapFs, GeneralsCatalog());
+        try
+        {
+            Assert.Equal("MapSide", independent.ResolvePlayerTemplate("FactionA6Flat")!.Side);
+            Assert.Null(independent.ResolvePlayerTemplate("FactionAmerica"));
+        }
+        finally
+        {
+            independent.Dispose();
+        }
+
+        var legacy = Resolve([], [], hostFs, store, mapDiscovery: null, mapFs: null, host: GeneralsCatalog());
+        try
+        {
+            var hostTemplate = store.PlayerTemplates.GetByName("FactionAmerica");
+            Assert.NotNull(hostTemplate);
+            Assert.Same(hostTemplate, legacy.ResolvePlayerTemplate("FactionAmericaUSA"));
+        }
+        finally
+        {
+            legacy.Dispose();
+        }
+    }
+
+    [Fact]
+    public void FindTerrainTexture_PrefersThePaletteThenTheMapSourceDeclaration()
+    {
+        var hostFs = DirtHostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFs = DirtMapFileSystem();
+
+        var content = Resolve(
+            [Entry(0, "grass", MapSourceId, "Grass")],
+            [],
+            hostFs,
+            store,
+            MapDiscovery(),
+            mapFs,
+            GeneralsCatalog());
+
+        try
+        {
+            Assert.Empty(content.Diagnostics);
+            Assert.Same(content.TerrainTextures[0], content.FindTerrainTexture("grass"));
+
+            var dirt = content.FindTerrainTexture("DirtType1");
+            Assert.NotNull(dirt);
+            Assert.Equal(MapSourceId, dirt.Source.Id);
+            Assert.Equal(MapDirtTga, dirt.TgaBytes);
+
+            Assert.Null(content.FindTerrainTexture("Unknown"));
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void FindTerrainTexture_LegacyHostResidentMapReadsTheHostDeclaration()
+    {
+        var hostFs = DirtHostFileSystem();
+        var store = HostStore(hostFs);
+
+        var independent = Resolve(
+            [],
+            [],
+            hostFs,
+            store,
+            MapDiscovery(),
+            DirtMapFileSystem(),
+            GeneralsCatalog());
+
+        var legacy = Resolve([], [], hostFs, store, mapDiscovery: null, mapFs: null, host: GeneralsCatalog());
+
+        try
+        {
+            var hostDirt = legacy.FindTerrainTexture("DirtType1");
+            var mapDirt = independent.FindTerrainTexture("DirtType1");
+            Assert.NotNull(hostDirt);
+            Assert.NotNull(mapDirt);
+            Assert.Equal(HostDirtTga, hostDirt.TgaBytes);
+            Assert.NotSame(mapDirt, hostDirt);
+        }
+        finally
+        {
+            legacy.Dispose();
+            independent.Dispose();
+        }
+    }
+
+    [Fact]
+    public void LegacyHostResidentMap_LoadsDefaultMacroCloudAndCausticsFromTheHost()
+    {
+        var hostFs = HostFileSystem();
+        hostFs.AddFile("art/textures/tsnoiseurb.dds", Tga());
+        hostFs.AddFile("art/textures/tscloudmed.dds", Tga());
+        for (var i = 0; i < 32; i++)
+        {
+            hostFs.AddFile($"art/textures/causts{i:D2}.dds", Tga());
+        }
+
+        using var graphics = new TestGraphicsContext(hostFs, OnDemandAssetLoadStrategy.CreateTextureOnly(PathResolvers.StandardTexture));
+        var store = graphics.Context.AssetStore;
+
+        var content = Resolve([], [], hostFs, store, mapDiscovery: null, mapFs: null, host: GeneralsCatalog());
+
+        try
+        {
+            var macro = store.Textures.GetByName("tsnoiseurb.dds");
+            var cloud = store.Textures.GetByName("tscloudmed.dds", OnDemandTextureLoader.DataRole);
+            Assert.NotNull(macro);
+            Assert.NotNull(cloud);
+            Assert.Same(macro, content.MacroTexture);
+            Assert.Same(cloud, content.CloudTexture);
+
+            Assert.NotNull(content.Caustics);
+            Assert.Equal(32, content.Caustics.Count);
+            Assert.Same(store.Textures.GetByName("causts00"), content.Caustics[0]);
+            Assert.Same(store.Textures.GetByName("causts31"), content.Caustics[31]);
+            Assert.Empty(content.Notes);
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void IndependentMap_HasNoDefaultMacroCloudOrCaustics_AndNotesEachOnce()
+    {
+        var hostFs = HostFileSystem();
+        hostFs.AddFile("art/textures/tsnoiseurb.dds", Tga());
+        hostFs.AddFile("art/textures/tscloudmed.dds", Tga());
+        for (var i = 0; i < 32; i++)
+        {
+            hostFs.AddFile($"art/textures/causts{i:D2}.dds", Tga());
+        }
+
+        using var graphics = new TestGraphicsContext(hostFs, OnDemandAssetLoadStrategy.CreateTextureOnly(PathResolvers.StandardTexture));
+        var store = graphics.Context.AssetStore;
+
+        var content = Resolve([], [], hostFs, store, MapDiscovery(), new MemoryFileSystem(), GeneralsCatalog());
+
+        try
+        {
+            Assert.Null(content.MacroTexture);
+            Assert.Null(content.CloudTexture);
+            Assert.Null(content.Caustics);
+
+            Assert.Equal(3, content.Notes.Count);
+            Assert.All(content.Notes, note => Assert.Contains(MapPath, note.Message, StringComparison.Ordinal));
+            Assert.Contains("macro", content.Notes[0].Message, StringComparison.Ordinal);
+            Assert.Contains("cloud", content.Notes[1].Message, StringComparison.Ordinal);
+            Assert.Contains("caustics", content.Notes[2].Message, StringComparison.Ordinal);
+
+            Assert.Empty(content.Diagnostics);
+            content.ThrowIfRequiredReferencesMissing();
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void EngineHostMap_HasNoDefaultMacroCloudOrCaustics()
+    {
+        var hostFs = PanopticonEngineContent.CreateFileSystem();
+        var store = HostStore(hostFs);
+        var validated = ValidatedMapInterchange.Create(BuildModel([], true, null, null, null));
+
+        var content = ResolvedMapContent.Resolve(
+            MapPath,
+            validated,
+            [],
+            null,
+            ContentProviderCatalog.PanopticonEngine,
+            ContentProviderCatalog.All.ToArray(),
+            store,
+            hostFs,
+            null,
+            null);
+
+        try
+        {
+            Assert.True(content.IsStrict);
+            Assert.Null(content.MacroTexture);
+            Assert.Null(content.CloudTexture);
+            Assert.Null(content.Caustics);
+            Assert.Equal(3, content.Notes.Count);
+        }
+        finally
+        {
+            content.Dispose();
+        }
+    }
+
+    [Fact]
+    public void IsIndependentAndIsStrictLoad_FollowTheHostAndTheMapProvider()
+    {
+        var catalog = ContentProviderCatalog.All;
+        var generals = GeneralsCatalog();
+        var zeroHour = catalog.Single(p => string.Equals(p.Source.Id, "generals_zh", StringComparison.OrdinalIgnoreCase));
+        var engine = ContentProviderCatalog.PanopticonEngine;
+
+        Assert.False(ResolvedMapContent.IsIndependentMap(generals, catalog, null));
+        Assert.False(ResolvedMapContent.IsStrictLoad(generals, catalog, null));
+
+        Assert.True(ResolvedMapContent.IsIndependentMap(generals, catalog, MapDiscovery()));
+        Assert.True(ResolvedMapContent.IsStrictLoad(generals, catalog, MapDiscovery()));
+
+        Assert.False(ResolvedMapContent.IsIndependentMap(generals, catalog, MapDiscoveryFor(generals)));
+        Assert.False(ResolvedMapContent.IsStrictLoad(generals, catalog, MapDiscoveryFor(generals)));
+
+        Assert.False(ResolvedMapContent.IsIndependentMap(zeroHour, catalog, MapDiscoveryFor(generals)));
+        Assert.False(ResolvedMapContent.IsStrictLoad(zeroHour, catalog, MapDiscoveryFor(generals)));
+
+        Assert.False(ResolvedMapContent.IsIndependentMap(engine, catalog, null));
+        Assert.True(ResolvedMapContent.IsStrictLoad(engine, catalog, null));
+
+        Assert.Throws<ArgumentNullException>(() => ResolvedMapContent.IsIndependentMap(null!, catalog, null));
+        Assert.Throws<ArgumentNullException>(() => ResolvedMapContent.IsStrictLoad(null!, catalog, null));
+    }
+
+    [Fact]
+    public void MapDeclaredMacroTexture_IsRequiredAndCloudTextureIsOptional()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+
+        var missing = Resolve([], [], hostFs, store, MapDiscovery(), new MemoryFileSystem(), GeneralsCatalog(), MacroMapFile());
+        try
+        {
+            var diagnostic = Assert.Single(missing.Diagnostics);
+            Assert.Contains("terrain macro texture", diagnostic.Message, StringComparison.Ordinal);
+            Assert.Contains("mymacro.dds", diagnostic.Message, StringComparison.Ordinal);
+            Assert.Contains(MapSourceId, diagnostic.Message, StringComparison.Ordinal);
+            Assert.Contains(MapPath, diagnostic.Message, StringComparison.Ordinal);
+            Assert.Throws<MapImportException>(() => missing.ThrowIfRequiredReferencesMissing());
+
+            Assert.Equal(2, missing.Notes.Count);
+            Assert.Contains("cloud", missing.Notes[0].Message, StringComparison.Ordinal);
+            Assert.Contains("caustics", missing.Notes[1].Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(missing.Notes, note => note.Message.Contains("macro", StringComparison.Ordinal));
+        }
+        finally
+        {
+            missing.Dispose();
+        }
+
+        using var graphics = new TestGraphicsContext(hostFs);
+        var mapFs = new MemoryFileSystem();
+        mapFs.AddFile("art/textures/mymacro.dds", Tga());
+
+        var present = Resolve([], [], hostFs, graphics.Context.AssetStore, MapDiscovery(), mapFs, GeneralsCatalog(), MacroMapFile());
+        try
+        {
+            Assert.NotNull(present.MacroTexture);
+            Assert.Empty(present.Diagnostics);
+            Assert.Contains(present.Notes, note => note.Message.Contains("cloud", StringComparison.Ordinal));
+            Assert.DoesNotContain(present.Notes, note => note.Message.Contains("macro", StringComparison.Ordinal));
+        }
+        finally
+        {
+            present.Dispose();
+        }
+    }
+
+    private static MemoryFileSystem DirtHostFileSystem()
+    {
+        var fs = HostFileSystem();
+        AddIni(fs, "Data/INI/Terrain.ini", TerrainIni("Grass", "Grass.tga") + TerrainIni("DirtType1", "Dirt.tga"));
+        fs.AddFile("Art/Terrain/Dirt.tga", HostDirtTga);
+        return fs;
+    }
+
+    private static MemoryFileSystem DirtMapFileSystem()
+    {
+        var fs = new MemoryFileSystem();
+        AddIni(fs, "Data/INI/Terrain.ini", TerrainIni("Grass", "Grass.tga") + TerrainIni("DirtType1", "Dirt.tga"));
+        fs.AddFile("Art/Terrain/Grass.tga", MapTga);
+        fs.AddFile("Art/Terrain/Dirt.tga", MapDirtTga);
+        return fs;
+    }
+
+    private static MapFile MacroMapFile()
+    {
+        using var stream = new MemoryStream(MacroEnvironmentBytes("mymacro.dds", string.Empty));
+        using var reader = new BinaryReader(stream);
+        var environment = EnvironmentData.Parse(reader, new MapParseContext(new AssetNameCollection()));
+        return new MapFile { SidesList = SidesList.Create(), EnvironmentData = environment };
+    }
+
+    // Mirrors CreateEnvironmentDataBytes in RetainedBackendMetricTests, with the texture names as parameters.
+    private static byte[] MacroEnvironmentBytes(string macroTexture, string cloudTexture)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write((ushort)3);
+        var sizePos = stream.Position;
+        writer.Write(0u);
+        var startPos = stream.Position;
+
+        writer.Write(18.0f);
+        writer.Write(0.85f);
+        writer.Write(false);
+        writer.WriteUInt16PrefixedAsciiString(macroTexture);
+        writer.WriteUInt16PrefixedAsciiString(cloudTexture);
+
+        var endPos = stream.Position;
+        stream.Position = sizePos;
+        writer.Write((uint)(endPos - startPos));
+        stream.Position = endPos;
+        return stream.ToArray();
+    }
 }
