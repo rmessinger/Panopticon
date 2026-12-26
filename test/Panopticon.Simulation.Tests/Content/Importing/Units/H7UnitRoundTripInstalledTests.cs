@@ -44,7 +44,7 @@ public sealed class H7UnitRoundTripInstalledTests
     public void InstalledGeneralsArchetypeRoster_RoundTrip_ValidatesNonVacuously()
     {
         var installation = InstalledAssetsEnvironment.RequireInstallation(SageGame.CncGenerals);
-        var installPath = installation.Path;
+        var installPath = installation.Path!;
         var executedCount = 0;
         var skippedCount = 0;
         var validatedUnits = new List<string>();

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Panopticon.Tools.ReplaySketch.Services;
 
@@ -16,9 +17,30 @@ public class GeneralsInstallationServiceTests : IDisposable
     private readonly string? _originalEnvValue =
         Environment.GetEnvironmentVariable("CNC_GENERALS_PATH");
 
+    private readonly List<string> _installRoots = [];
+
     public void Dispose()
     {
         Environment.SetEnvironmentVariable("CNC_GENERALS_PATH", _originalEnvValue);
+
+        foreach (var root in _installRoots)
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    // A directory that passes GeneralsDefinition.Probe: empty generals.exe and INI.big, no maps.
+    private string CreateInstallRoot()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ReplaySketchTest_Install_" + Guid.NewGuid());
+        Directory.CreateDirectory(root);
+        File.Create(Path.Combine(root, "generals.exe")).Dispose();
+        File.Create(Path.Combine(root, "INI.big")).Dispose();
+        _installRoots.Add(root);
+        return root;
     }
 
     // ── SetPath ───────────────────────────────────────────────────────────────
@@ -37,8 +59,8 @@ public class GeneralsInstallationServiceTests : IDisposable
     [Fact]
     public void SetPath_ExistingDirectory_MakesInstallationDiscoverable()
     {
-        // Any existing directory satisfies the EnvironmentInstallationLocator check.
-        var path = Path.GetTempPath();
+        // A directory that passes the Generals probe satisfies the EnvironmentInstallationLocator check.
+        var path = CreateInstallRoot();
         var svc = new GeneralsInstallationService();
 
         svc.SetPath(path);
@@ -69,9 +91,9 @@ public class GeneralsInstallationServiceTests : IDisposable
         var svc = new GeneralsInstallationService();
         _ = svc.TryGetInstallation(out _);
 
-        // SetPath to a specific existing directory; EnvironmentInstallationLocator
+        // SetPath to a specific valid install root; EnvironmentInstallationLocator
         // is checked first so this path wins over Steam.
-        var path = Path.GetTempPath();
+        var path = CreateInstallRoot();
         svc.SetPath(path);
         var found = svc.TryGetInstallation(out var installation);
 
@@ -82,32 +104,25 @@ public class GeneralsInstallationServiceTests : IDisposable
     [Fact]
     public void SetPath_CalledTwice_UsesLatestPath()
     {
-        var first = Path.GetTempPath();
-        var second = Path.Combine(Path.GetTempPath(), "ReplaySketchTest_" + Guid.NewGuid());
-        Directory.CreateDirectory(second);
-        try
-        {
-            var svc = new GeneralsInstallationService();
-            svc.SetPath(first);
-            _ = svc.TryGetInstallation(out _); // prime the cache
+        var first = CreateInstallRoot();
+        var second = CreateInstallRoot();
 
-            svc.SetPath(second);
-            svc.TryGetInstallation(out var installation);
+        var svc = new GeneralsInstallationService();
+        svc.SetPath(first);
+        _ = svc.TryGetInstallation(out _); // prime the cache
 
-            Assert.Equal(second, installation?.Path);
-        }
-        finally
-        {
-            Directory.Delete(second);
-        }
+        svc.SetPath(second);
+        svc.TryGetInstallation(out var installation);
+
+        Assert.Equal(second, installation?.Path);
     }
 
     // ── Browse-and-Load fix scenarios ─────────────────────────────────────────
     // These tests cover the specific scenario fixed when the Browse button was
     // changed from a file picker (strip directory) to a folder picker:
     // the installation path must be set and discoverable unconditionally, even
-    // if map loading subsequently fails (e.g. the folder exists but contains
-    // no valid game files).
+    // if map loading subsequently fails (e.g. the folder is a valid install root
+    // that contains no loadable maps).
 
     [Fact]
     public void SetPath_InstallationDiscoverable_BeforeMapLoadAttempt()
@@ -115,7 +130,7 @@ public class GeneralsInstallationServiceTests : IDisposable
         // Simulates the Browse+Load flow: after the user browses to a folder,
         // SetPath is called immediately. Installation must be discoverable right
         // away — before LoadMap runs and regardless of whether it succeeds.
-        var path = Path.GetTempPath();
+        var path = CreateInstallRoot();
         var svc = new GeneralsInstallationService();
 
         svc.SetPath(path);
@@ -127,28 +142,20 @@ public class GeneralsInstallationServiceTests : IDisposable
     }
 
     [Fact]
-    public void SetPath_InstallationDiscoverable_EvenWhenDirectoryHasNoGameFiles()
+    public void SetPath_ValidInstallRootWithoutMaps_IsDiscoverable()
     {
-        // A valid directory with no game files is still "discovered" — the
-        // EnvironmentInstallationLocator only checks that the directory exists.
+        // A valid install root (generals.exe and INI.big) with no maps folder is still
+        // discovered: the probe checks for the game's files, not for loadable maps.
         // This is the state after Browse picks a folder but the folder turns out
         // to not contain a loadable map; the installation path is still set.
-        var emptyDir = Path.Combine(Path.GetTempPath(), "ReplaySketchTest_Empty_" + Guid.NewGuid());
-        Directory.CreateDirectory(emptyDir);
-        try
-        {
-            var svc = new GeneralsInstallationService();
+        var installRoot = CreateInstallRoot();
+        var svc = new GeneralsInstallationService();
 
-            svc.SetPath(emptyDir);
-            var found = svc.TryGetInstallation(out var installation);
+        svc.SetPath(installRoot);
+        var found = svc.TryGetInstallation(out var installation);
 
-            Assert.True(found);
-            Assert.Equal(emptyDir, installation!.Path);
-        }
-        finally
-        {
-            Directory.Delete(emptyDir);
-        }
+        Assert.True(found);
+        Assert.Equal(installRoot, installation!.Path);
     }
 
     [Fact]
@@ -158,7 +165,7 @@ public class GeneralsInstallationServiceTests : IDisposable
         // saved preference and calls SetPath, which sets the process env var.
         // A new GeneralsInstallationService instance (created anywhere in the
         // same process) must see the same path via the env var.
-        var path = Path.GetTempPath();
+        var path = CreateInstallRoot();
         var firstSvc = new GeneralsInstallationService();
         firstSvc.SetPath(path);
 

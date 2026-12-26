@@ -72,8 +72,8 @@ public sealed class H5MigrateConvertIniTests
             // Retained block fidelity: every retained block SHA-256 matches the source INI slice
             var installation = InstalledFilesTestData.GetInstallation(SageGame.CncGenerals);
             using var fileSystem = new CompositeFileSystem(
-                new DiskFileSystem(installation.Path),
-                new BigFileSystem(installation.Path));
+                new DiskFileSystem(installation.Path!),
+                new BigFileSystem(installation.Path!));
             var provider = new IniRetainedPayloadProvider(fileSystem);
 
             var retainedCount = 0;

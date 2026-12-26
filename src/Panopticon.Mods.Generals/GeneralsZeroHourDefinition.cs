@@ -12,6 +12,8 @@ namespace Panopticon.Mods.Generals;
 
 public class GeneralsZeroHourDefinition : IGameDefinition
 {
+    public static readonly string[] RequiredInstallFiles = ["generals.exe", "INIZH.big"];
+
     public SageGame Game => SageGame.CncGeneralsZeroHour;
     public string DisplayName => "Command & Conquer (tm): Generals - Zero Hour";
     public IGameDefinition BaseGame => GeneralsDefinition.Instance;
@@ -52,9 +54,11 @@ public class GeneralsZeroHourDefinition : IGameDefinition
 
     public Scene25D CreateScene25D(IScene3D scene3D, AssetStore assetStore) => new GeneralsScene25D(scene3D, assetStore);
 
+    public SubsystemLegendSource SubsystemLegend => SubsystemLegendSource.FromBuiltInText(Panopticon.Content.SubsystemLoader.GeneralsSubsystemLegendIni);
+
     public bool Probe(string directory)
     {
-        return File.Exists(Path.Combine(directory, LauncherExecutable)) && File.Exists(Path.Combine(directory, "INIZH.big"));
+        return InstallationFileProbe.GetMissingFiles(directory, RequiredInstallFiles).Count == 0;
     }
 
     public static GeneralsZeroHourDefinition Instance { get; } = new GeneralsZeroHourDefinition();

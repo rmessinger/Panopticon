@@ -48,11 +48,15 @@ public sealed class ContentManager : DisposableBase
 
     public string Language { get; }
 
+    /// <summary>Installation the content was read from; null for engine-owned content.</summary>
+    public string? InstallationPath { get; }
+
     public ContentManager(
         IGame game,
         FileSystem fileSystem,
         GraphicsDevice? graphicsDevice,
-        SageGame sageGame)
+        SageGame sageGame,
+        string? installationPath = null)
     {
         using (GameTrace.TraceDurationEvent("ContentManager()"))
         {
@@ -63,6 +67,8 @@ public sealed class ContentManager : DisposableBase
             GraphicsDevice = graphicsDevice;
 
             SageGame = sageGame;
+
+            InstallationPath = installationPath;
 
             Language = LanguageUtility.ReadCurrentLanguage(game.Definition, fileSystem);
 

@@ -320,7 +320,7 @@ public static class BehavioralParityRunner
         var convertIniOut = new StringWriter();
         var convertIniErr = new StringWriter();
         var iniExit = H5MigrateCli.Run(
-            ["convert-ini", "--p6b", "--out", Path.GetFullPath(unitPackageDirectory), "--game-path", installation.Path],
+            ["convert-ini", "--p6b", "--out", Path.GetFullPath(unitPackageDirectory), "--game-path", installation.Path!],
             convertIniOut,
             convertIniErr,
             CancellationToken.None);

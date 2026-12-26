@@ -28,8 +28,8 @@ public static class Program
         [Option("noshellmap", Default = false, Required = false, HelpText = "Disables loading the shell map, speeding up startup time.")]
         public bool NoShellmap { get; set; }
 
-        [Option('g', "game", Default = SageGame.CncGenerals, Required = false, HelpText = "Chooses which game to start.")]
-        public SageGame Game { get; set; }
+        [Option('g', "game", Required = false, HelpText = "Chooses which game to start.")]
+        public SageGame? Game { get; set; }
 
         [Option('m', "map", Required = false, HelpText = "Immediately starts a new skirmish in the specified map. Use with --players to configure opponents.")]
         public string? Map { get; set; }
@@ -68,6 +68,15 @@ public static class Program
 
         [Option('b', "basegamepath", Default = null, Required = false, HelpText = "Force the game's base game to use this gamepath")]
         public string? BaseGamePath { get; set; }
+
+        [Option("map-source", Required = false, HelpText = "Content provider that supplies the map (provider id, see --list-sources).")]
+        public string? MapSource { get; set; }
+
+        [Option("model-source", Required = false, HelpText = "Content provider that supplies models; repeat for a mixed roster (provider id, see --list-sources).")]
+        public IEnumerable<string> ModelSources { get; set; } = Enumerable.Empty<string>();
+
+        [Option("list-sources", Default = false, Required = false, HelpText = "List every content provider with its capabilities and status, then exit.")]
+        public bool ListSources { get; set; }
 
         [Option('u', "uniqueports", Default = false, Required = false, HelpText = "Use a unique port for each client in a multiplayer game. Normally, port 8088 is used, but when we want to run multiple game instances on the same machine (for debugging purposes), each client needs a different port.")]
         public bool UseUniquePorts { get; set; }
@@ -150,59 +159,30 @@ public static class Program
         return new PlayerSetting(pos, faction, color, team, owner, isLocalForMultiplayer: owner == PlayerOwner.Player);
     }
 
-    private static GameInstallation? GameFromPath(Options opts, SageGame game, string? path)
-    {
-        var UseLocators = true;
-
-        path ??= Environment.CurrentDirectory;
-
-        foreach (var gameDef in GameDefinition.All)
-        {
-            if (gameDef.Probe(path))
-            {
-                game = gameDef.Game;
-                UseLocators = false;
-            }
-        }
-
-        var definition = GameDefinition.FromGame(game);
-        if (UseLocators)
-        {
-            return GameInstallation
-                .FindAll(new[] { definition })
-                .FirstOrDefault();
-        }
-
-        var baseGame = definition.BaseGame != null
-            ? GameFromPath(opts, definition.BaseGame.Game, opts.BaseGamePath) // we shouldn't ever have more than one base game
-            : null;
-        return new GameInstallation(definition, path, baseGame);
-    }
-
     public static void Run(Options opts)
     {
-        Logger.Info("Starting...");
-
-        var installation = GameFromPath(opts, opts.Game, opts.GamePath);
-
-        if (installation == null)
+        var startup = new LauncherStartup(InstallationDiscovery.CreateDefault(ContentProviderCatalog.All));
+        if (opts.ListSources)
         {
-            var definition = GameDefinition.FromGame(opts.Game);
-            Console.WriteLine($"Panopticon was unable to find any installations of {definition.DisplayName}.\n");
-
-            Console.WriteLine("You can manually specify the installation path by setting the following environment variable:");
-            Console.WriteLine($"\t{definition.Identifier.ToUpper()}_PATH=<installation path>\n");
-
-            Console.WriteLine("Panopticon doesn't yet detect every released version of every game. Please report undetected versions to our GitHub page:");
-            Console.WriteLine("\thttps://github.com/Panopticon/Panopticon/issues");
-
-            Console.WriteLine("\n\n Press any key to exit.");
-
-            Console.ReadLine();
-
-            Environment.Exit(1);
+            Environment.ExitCode = startup.ListSources(Console.Out);
+            return;
         }
 
+        Logger.Info("Starting...");
+
+        var plan = startup.Plan(opts, Environment.CurrentDirectory);
+        foreach (var message in plan.Messages)
+        {
+            Console.WriteLine(message);
+        }
+
+        if (!plan.CanStart)
+        {
+            Environment.ExitCode = plan.ExitCode;
+            return;
+        }
+
+        var installation = plan.Installation!;
         Logger.Debug($"Have installation of {installation.Game.DisplayName}");
 
         Platform.Start();
