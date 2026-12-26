@@ -127,7 +127,7 @@ human-readable problem/design/approach sections and agent-context file and test 
 | [`agent/MAINTAINING.md`](agent/MAINTAINING.md) | agent | Planning-agent protocol: steps for propagating a plan change across all parallel docs (with a change-type matrix + consistency invariants). |
 | [`seams.md`](seams.md) | human + agent | Definition of a "seam" and the maintained registry of all framework seams (structural + A4 experiment seams). Pending split into a human overview and an agent registry. |
 | [`track-p-playable-baseline.md`](track-p-playable-baseline.md) | human | Prerequisite track: make the reference game (Generals/ZH) a fully playable end-to-end skirmish (setup, AI, economy, production, combat, win/lose). Gates Tracks A/B/C. |
-| [`track-a-foundations.md`](track-a-foundations.md) | human | Shared prerequisites: headless host, statistical validation, sim/presentation seam, experiment framework, scenario authoring & visualization. |
+| [`track-a-foundations.md`](track-a-foundations.md) | human | Shared prerequisites: headless host, statistical validation, sim/presentation seam, experiment framework, scenario authoring & visualization, and model/map source independence (A6). |
 | [`track-b-scale.md`](track-b-scale.md) | human | Scaling work: benchmarks, allocation cleanup, parallelism, spatial/pathing, larger maps, rendering, distributed sim, variable fidelity. |
 | [`track-c-external-assets.md`](track-c-external-assets.md) | human | External model/animation import: abstraction, retargeting, materials, production glTF, EE2 NIF proof, tooling, StarCraft II, BFME-family W3D, Total War: THREE KINGDOMS, AoE3 DE, Rise of Legends. |
 | [`track-d-gameplay-expansion.md`](track-d-gameplay-expansion.md) | human | Gameplay content expansion beyond the built-in SAGE titles: tech-tree/prerequisite-graph generalization, era/age progression, external content ingestion (ModCollector + Track C), a reference non-SAGE scenario. Gated on Track P; D3 onward also gated on Track C/ModCollector. |
@@ -148,6 +148,7 @@ human-readable problem/design/approach sections and agent-context file and test 
 | [`plans/known-test-failures.md`](plans/known-test-failures.md) | human + agent | Remediation sequence and acceptance gates for eight recurring non-interactive test failures. |
 | [`plans/m5-closeout.md`](plans/m5-closeout.md) | human + agent | Execution sequence for the incomplete phases needed to close Track M through M5, including the conditional B2/B3 decision and the A5 completion sequence. |
 | [`plans/macos-battle-artifacts.md`](plans/macos-battle-artifacts.md) | human + agent | G6/P6 corrective follow-ups: global particle-opacity clamping and jet crash lifecycle, with evidence, capture contracts, and card dependencies. |
+| [`plans/a6-generals-dependency-inventory.md`](plans/a6-generals-dependency-inventory.md) | human + agent | Track A phase A6 plan: inventory of Generals-only model and map dependencies, and the work that makes Generals one of many sources with independently selected models and maps. |
 | [`open-questions.md`](open-questions.md) | human | Decision log: every item is now a settled Decision (rationale + affected phase). No questions currently open; add new ones here and convert to a Decision once settled. |
 | [`agent/`](agent/) | agent | Agent-focused companion: how a low-effort automated agent picks up small, bounded slices of the roadmap (task cards + workflow) without re-reasoning the whole design. |
 | [`implementation/`](implementation/) | human | Per-sub-phase plans: problem, design rationale, and approach above the divider; file:line agent-context details below the divider. |
@@ -257,7 +258,7 @@ track document.
   (incl. the Simulation Domain Model seam - RTS, city-builder, transport, … - and the A4-4 domain
   state projection) · A5 scenario
   authoring & visualization (incl. authoring/visualization at scale - the ReplaySketch tooling
-  scales with the sim).
+  scales with the sim) · A6 model and map source independence.
 - [Track B - Scale](track-b-scale.md): B1 profiling & benchmarking utilities · B2 allocation cleanup · B3
   parallel/data-oriented logic · B4 spatial & pathfinding scaling · B4a larger maps (+
   large-population scenario authoring in WorldBuilder) · B5 rendering at scale · B6
