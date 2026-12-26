@@ -145,8 +145,7 @@ public class EnvironmentInstallationLocator : IInstallationLocator
 
     private static string? ReadProcessEnvironmentVariable(string name)
     {
-        return Environment.GetEnvironmentVariable(name) ??
-               Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User);
+        return InstallationDiscovery.ProcessEnvironment(name);
     }
 }
 
