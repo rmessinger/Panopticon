@@ -129,6 +129,10 @@ internal static class UnitBodyMovementMaterializer
     {
         var definition = new ObjectDefinition(record.Id.Name);
 
+        // An INI object without a Scale line takes 1.0 from DefaultThingTemplate through the
+        // parse-time clone; an imported definition has no authored Scale, so it gets the same.
+        definition.Scale = 1f;
+
         if (record.DisplayName.IsPresent)
         {
             definition.DisplayName = record.DisplayName.Value;
