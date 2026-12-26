@@ -109,7 +109,10 @@ internal sealed class RoadNetwork
                 if (connectedEdges == 2)
                 {
                     var incomingRoadData = ComputeRoadAngles(node, edgesPerTemplate, edgeSegments);
-                    CurvedRoadSegment.CreateCurve(incomingRoadData, node.Position, edgesPerTemplate.Key, edgeSegments);
+                    if (incomingRoadData.Count >= 2)
+                    {
+                        CurvedRoadSegment.CreateCurve(incomingRoadData, node.Position, edgesPerTemplate.Key, edgeSegments);
+                    }
                 }
             }
         }
