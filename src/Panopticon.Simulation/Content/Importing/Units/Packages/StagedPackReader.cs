@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using Panopticon.Content.Importing.Units.Generals;
 using Panopticon.Content.Importing.Units.Materialization;
 
 namespace Panopticon.Content.Importing.Units.Packages;
@@ -100,13 +99,14 @@ public sealed class StagedPackReader
     /// </summary>
     public StagedPackLoadResult LoadAndPublish(
         AssetStore store,
-        SageGame game = SageGame.CncGenerals,
-        UnitCapabilityRegistry? registry = null,
+        SageGame game,
+        Func<ContentSource, UnitCapabilityRegistry> registryFactory,
         IUnitVisualInstaller? visualInstaller = null,
         IReadOnlyCollection<ContentId>? overrides = null,
         IReadOnlyCollection<string>? rootNames = null)
     {
         ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(registryFactory);
 
         var diagnostics = new List<ImportDiagnostic>();
 
@@ -132,10 +132,8 @@ public sealed class StagedPackReader
         }
 
         var packOverrides = new HashSet<ContentId>(overrides ?? []);
-        ReadPackJsonOverrides(_packRoot, packOverrides);
 
         var publisher = new UnitContentPublisher(store);
-        var reg = registry ?? GeneralsUnitAdapter.CreateRegistry();
         var initialDepth = store.ScopeDepth;
         var publishedList = new List<PublishedUnitContent>();
 
@@ -143,6 +141,11 @@ public sealed class StagedPackReader
         {
             var reader = new H4UnitPackageReader(packageDir);
             var set = reader.Read(rootNames ?? []);
+            var packageSource = reader.Source;
+            var reg = registryFactory(packageSource);
+            var packageDialect = UnitPackageImportPolicy.Dialect(packageSource, game);
+            var packagePackOverrides = new HashSet<ContentId>(packOverrides);
+            ReadPackJsonOverrides(_packRoot, packageSource, packagePackOverrides);
             diagnostics.AddRange(set.Diagnostics);
 
             if (set.Diagnostics.Any(d => d.IsError))
@@ -161,7 +164,7 @@ public sealed class StagedPackReader
             }
 
             var context = new UnitMaterializationContext(
-                new UnitConversionPolicy(game),
+                new UnitConversionPolicy(packageDialect),
                 publisher.Lookup,
                 reader.Natives,
                 store);
@@ -175,7 +178,7 @@ public sealed class StagedPackReader
                 return new StagedPackLoadResult(false, diagnostics, null);
             }
 
-            var packageOverrides = new HashSet<ContentId>(packOverrides);
+            var packageOverrides = packagePackOverrides;
             ReadManifestOverrides(packageDir, reader.Source, packageOverrides);
 
             // If a wildcard override is declared, include all materialized assets from this package
@@ -224,7 +227,7 @@ public sealed class StagedPackReader
         }
     }
 
-    private static void ReadPackJsonOverrides(string packRoot, HashSet<ContentId> overrides)
+    private static void ReadPackJsonOverrides(string packRoot, ContentSource packageSource, HashSet<ContentId> overrides)
     {
         var packJsonPath = Path.Combine(packRoot, "pack.json");
         if (!File.Exists(packJsonPath))
@@ -240,7 +243,6 @@ public sealed class StagedPackReader
                 return;
             }
 
-            var defaultSource = ContentSource.Generals;
             foreach (var elem in prop.EnumerateArray())
             {
                 if (elem.ValueKind == JsonValueKind.String)
@@ -248,7 +250,7 @@ public sealed class StagedPackReader
                     var name = elem.GetString();
                     if (!string.IsNullOrWhiteSpace(name))
                     {
-                        overrides.Add(new ContentId(defaultSource, ContentKind.Unit, name));
+                        overrides.Add(new ContentId(packageSource, ContentKind.Unit, name));
                     }
                 }
                 else if (elem.ValueKind == JsonValueKind.Object)
@@ -262,7 +264,7 @@ public sealed class StagedPackReader
 
                     if (!string.IsNullOrWhiteSpace(name))
                     {
-                        overrides.Add(new ContentId(defaultSource, kind, name));
+                        overrides.Add(new ContentId(packageSource, kind, name));
                     }
                 }
             }
