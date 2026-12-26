@@ -606,6 +606,12 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.ThreeKingdomsSquadProof)
+        {
+            Environment.ExitCode = ThreeKingdomsSquadProof.Run(installation, config, reporter);
+            return;
+        }
+
         var plan = ScenarioBuilder.BuildReplayRun(installation, config, reporter);
         if (plan == null)
         {

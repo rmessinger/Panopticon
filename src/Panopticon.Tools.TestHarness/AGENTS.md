@@ -178,6 +178,20 @@ manifest land in `/tmp/panopticon_physics_stack/`; `scripts/annotate_capture_gif
 GIF. Reference timings (single-threaded, this repo's dev host): ~0.03/0.1/3.1 ms per `Timestep`
 at 100/1k/10k bodies.
 
+### `ThreeKingdomsSquadProof` scenario
+
+Headless C9d proof: a seeded spearman squad (idle and CHARGE GIFs, scale and soldier stills) and a
+lancer rider and horse pair (CHARGE side and front GIFs, one still), all from the THREE KINGDOMS packs.
+Requires `THREE_KINGDOMS_PATH` and `CNC_GENERALS_PATH` (rendering host and scale reference). Outputs go
+to `/mnt/pit2/Network Storage/temp/` with the prefix `tw3k-c9d-` and a unique run stamp. Exit codes: 0 pass,
+5 a check failed, 6 a determinism mismatch. Details, measured values, and the proof command are in
+[the C9 deep dive](../../docs/roadmap/deep-dives/c9-total-war-3k-models.md#7a-c9d-as-built).
+
+```bash
+THREE_KINGDOMS_PATH="/path/to/Total War THREE KINGDOMS" CNC_GENERALS_PATH="/path/to/Command and Conquer Generals" \
+  dotnet run --project src/Panopticon.Tools.TestHarness --no-build -- --headless --built-in-scenario ThreeKingdomsSquadProof
+```
+
 ---
 
 ## What to observe
