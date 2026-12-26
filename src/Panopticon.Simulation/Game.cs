@@ -896,6 +896,7 @@ public sealed class Game : DisposableBase, IGame
 
     /// <summary>
     /// Resolves every reference of the map at this boundary before sides and scene are built. A strict load (independent map or engine host) throws MapImportException with map, source and key; any other load logs its diagnostics. The game owns the resolved content until the next load, EndGame or Dispose.
+    /// With an independent map provider bound, only maps the provider has, and packages addressed on disk by path, take it as their source.
     /// </summary>
     internal void LoadMap(
         string mapPath,
@@ -904,10 +905,15 @@ public sealed class Game : DisposableBase, IGame
     {
         var rulesHost = Content.RulesHostProvider!;
         var mapProvider = Content.MapProvider;
-        var independent = ResolvedMapContent.IsIndependentMap(rulesHost, Content.Catalog, mapProvider);
-        var strict = ResolvedMapContent.IsStrictLoad(rulesHost, Content.Catalog, mapProvider);
+        var providerIsIndependent = ResolvedMapContent.IsIndependentMap(rulesHost, Content.Catalog, mapProvider);
 
-        var entry = independent ? MapProviderFileSystem(mapProvider!).GetFile(mapPath) : ContentManager.GetMapEntry(mapPath);
+        // An independent map provider claims the maps it has, and packages addressed on disk by path, whose
+        // source it then is. Anything the host's own file systems answer (the shell map, an installed map)
+        // stays host-resident, exactly as when no provider is bound.
+        FileSystemEntry entryFromProvider = providerIsIndependent
+            ? MapProviderFileSystem(mapProvider!).GetFile(mapPath)
+            : null;
+        var entry = entryFromProvider ?? ContentManager.GetMapEntry(mapPath);
 
         if (IsArchiveAddressedPackage(mapPath, entry))
         {
@@ -920,6 +926,8 @@ public sealed class Game : DisposableBase, IGame
         }
 
         var isPackage = IsDirectoryPackage(mapPath, entry, out var packageDirectory);
+        var independent = entryFromProvider is not null || (providerIsIndependent && isPackage);
+        var strict = ResolvedMapContent.IsStrictLoad(rulesHost, Content.Catalog, independent ? mapProvider : null);
 
         MapFile mapFile;
         MapInterchange model;
@@ -973,7 +981,7 @@ public sealed class Game : DisposableBase, IGame
             Content.Catalog,
             AssetStore,
             _fileSystem,
-            mapProvider,
+            independent ? mapProvider : null,
             independent ? MapProviderFileSystem(mapProvider!) : null);
 
         try
