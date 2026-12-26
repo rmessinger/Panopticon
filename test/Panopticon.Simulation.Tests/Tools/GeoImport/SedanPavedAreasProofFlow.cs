@@ -11,7 +11,11 @@ using System.Text.Json;
 using System.Threading;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
+using Panopticon.Geospatial;
+using Panopticon.Geospatial.Features;
+using Panopticon.Geospatial.Generation;
 using Panopticon.Geospatial.Interchange;
+using Panopticon.Geospatial.Payload;
 using Panopticon.Tools.GeoImport;
 using Xunit;
 
@@ -68,7 +72,21 @@ internal static partial class SedanPavedAreasProofFlow
 
         // The frozen baseline predates building structures. Compare only explicitly scoped terrain and vector data.
         var frozenScopedMembers = SelectFrozenScopedMembers(Members(SedanPavedAreasProofFactAttribute.BaselinePackage));
-        AssertScopedBaselineIdentity(frozenScopedMembers, SelectFrozenScopedMembers(baselineMembers), "baseline");
+        var omittedFootprints = DeriveOmittedFootprints(
+            Path.Combine(run, "payload-baseline"),
+            Path.Combine(receipts, "cli.txt"),
+            packages);
+        var normalizedBaselineBytes = SedanOmittedMaskProof.NormalizeMembers(
+            MemberBytes(packages["baseline"]),
+            omittedFootprints.Width,
+            omittedFootprints.Height,
+            omittedFootprints.ChunksX,
+            omittedFootprints.ChunksY,
+            omittedFootprints.FreedCells);
+        var normalizedBaselineHashes = new SortedDictionary<string, string>(
+            normalizedBaselineBytes.ToDictionary(pair => pair.Key, pair => Sha256(pair.Value), StringComparer.Ordinal),
+            StringComparer.Ordinal);
+        AssertScopedBaselineIdentity(frozenScopedMembers, SelectFrozenScopedMembers(normalizedBaselineHashes), "baseline with omitted building footprints normalized in memory");
 
         // Gate 2: the paved rule changes only the manifest and the road vectors.
         var offToOn = AssertPavedDelta(offMembers, onMembers);
@@ -96,6 +114,15 @@ internal static partial class SedanPavedAreasProofFlow
             frozenScopedBaselineIdentical = true,
             frozenScopedBaselineMemberCount = frozenScopedMembers.Count,
             frozenScopedBaselineScope = FrozenBaselineScopeDescription,
+            omittedBuildingMaskNormalization = new
+            {
+                omittedBuildingCount = omittedFootprints.BuildingIds.Length,
+                omittedBuildingIds = omittedFootprints.BuildingIds,
+                rasterizedOmittedFootprintCells = omittedFootprints.FootprintCells.Count,
+                freedCellCount = omittedFootprints.Transitions.FreedCells,
+                transitions = omittedFootprints.Transitions,
+                normalization = "in-memory scratch copies only; validated freed cells set to mask value 3 and BlendTileData impassability bit set",
+            },
             buildingMaterials = BuildingMaterialsReceipt(buildingMaterials),
             packageVersions = new
             {
@@ -546,6 +573,184 @@ internal static partial class SedanPavedAreasProofFlow
             .ToDictionary(path => Path.GetRelativePath(package, path).Replace('\\', '/'), path => Sha256(File.ReadAllBytes(path))),
             StringComparer.Ordinal);
 
+    private static SortedDictionary<string, byte[]> MemberBytes(string package) =>
+        new(Directory.EnumerateFiles(package, "*", SearchOption.AllDirectories)
+            .ToDictionary(path => Path.GetRelativePath(package, path).Replace('\\', '/'), File.ReadAllBytes, StringComparer.Ordinal),
+            StringComparer.Ordinal);
+
+    private static OmittedFootprints DeriveOmittedFootprints(string payload, string cliLog, IReadOnlyDictionary<string, string> packages)
+    {
+        using var reader = GeneratedMapPayloadReader.Open(payload, new GeoDiagnosticBag())
+            ?? throw new InvalidDataException($"Could not open generated payload '{payload}'.");
+        var grid = reader.Metadata.Grid;
+        var omissionInvocations = SedanOmittedMaskProof.ParseOmissionInvocations(
+            File.ReadAllText(cliLog),
+            Variants.Select(variant => packages[variant]).ToArray());
+        var package = packages["baseline"];
+        var omissionIds = omissionInvocations[package];
+
+        var buildingFeatures = reader.Metadata.Features
+            .Where(feature => feature.Geometry is GeoPolygon or GeoMultiGeometry
+                && feature.Attributes.TryGetValue("cleabs", out var cleabs)
+                && !string.IsNullOrEmpty(cleabs))
+            .GroupBy(feature => $"{feature.SourceId}/{feature.FeatureId}", StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
+        var expectedOmissions = buildingFeatures
+            .Where(pair => pair.Value.Any(feature => feature.EdgeCut)
+                && !pair.Value.Any(feature => feature.RetainClipped))
+            .Select(pair => pair.Key)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(expectedOmissions, omissionIds);
+
+        var packageModel = new PackageReader(package).Read();
+        var drawnIds = (packageModel.Buildings?.Buildings ?? [])
+            .Select(building => $"{building.SourceId}/{building.FeatureId}")
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.Empty(omissionIds.Intersect(drawnIds, StringComparer.Ordinal));
+        Assert.Equal(buildingFeatures.Keys.Except(omissionIds, StringComparer.Ordinal).Order(StringComparer.Ordinal), drawnIds.Order(StringComparer.Ordinal));
+
+        var footprintCells = new HashSet<int>();
+        foreach (var id in omissionIds)
+        {
+            foreach (var feature in buildingFeatures[id])
+            {
+                foreach (var polygon in Polygons(feature.Geometry))
+                {
+                    foreach (var (x, y) in TerrainMaskGenerator.FootprintSampleCells(polygon, grid.LatticeWidth, grid.LatticeHeight))
+                    {
+                        footprintCells.Add((y * grid.LatticeWidth) + x);
+                    }
+                }
+            }
+        }
+
+        Assert.NotEmpty(footprintCells);
+        var (oldMasks, payloadBaselineMasks) = PayloadMasks(reader, grid.LatticeWidth, grid.LatticeHeight, grid.ChunksX, grid.ChunksY);
+        var actualMasks = PackageMasks(packageModel, grid.LatticeWidth, grid.LatticeHeight, grid.ChunksX, grid.ChunksY, baseline: false);
+        var baselineMasks = PackageMasks(packageModel, grid.LatticeWidth, grid.LatticeHeight, grid.ChunksX, grid.ChunksY, baseline: true);
+        SedanOmittedMaskProof.AssertBaselineMatches(payloadBaselineMasks, baselineMasks);
+        var drawnClaims = (packageModel.Buildings?.Buildings ?? [])
+            .SelectMany(building => building.ClaimedCells ?? [])
+            .Select(cell => (cell.Y * grid.LatticeWidth) + cell.X)
+            .ToHashSet();
+        var freedCells = SedanOmittedMaskProof.EligibleFreedCells(footprintCells, drawnClaims, oldMasks, baselineMasks);
+        var blend = packageModel.RetainedSections.Single(section => section.SectionName == "BlendTileData").Bytes.ToArray();
+        var transitions = SedanOmittedMaskProof.ValidateTransitions(
+            grid.LatticeWidth,
+            grid.LatticeHeight,
+            freedCells,
+            drawnClaims,
+            oldMasks,
+            actualMasks,
+            baselineMasks,
+            blend,
+            drawnClaims.Where(index => oldMasks[index] == 3).ToHashSet());
+        return new OmittedFootprints(omissionIds, footprintCells, freedCells, grid.LatticeWidth, grid.LatticeHeight, grid.ChunksX, grid.ChunksY, transitions);
+    }
+
+    private static (byte[] Final, byte[] Baseline) PayloadMasks(GeneratedMapPayloadReader reader, int width, int height, int chunksX, int chunksY)
+    {
+        var final = new byte[checked(width * height)];
+        var baseline = new byte[final.Length];
+        var assigned = new bool[final.Length];
+        for (var cy = 0; cy < chunksY; cy++)
+        {
+            for (var cx = 0; cx < chunksX; cx++)
+            {
+                var chunk = reader.ReadMask(cx, cy, new GeoDiagnosticBag())
+                    ?? throw new InvalidDataException($"Payload mask chunk ({cx}, {cy}) could not be read.");
+                CopyChunkMask(chunk.Flags.ToArray(), cx, cy, width, height, final, baseline, assigned, $"payload ({cx}, {cy})");
+            }
+        }
+
+        Assert.All(assigned, Assert.True);
+        return (final, baseline);
+    }
+
+    private static byte[] PackageMasks(MapInterchange model, int width, int height, int chunksX, int chunksY, bool baseline)
+    {
+        var flags = new byte[checked(width * height)];
+        var assigned = new bool[flags.Length];
+        Assert.Equal(chunksX * chunksY, model.Layout.Chunks.Count);
+        foreach (var chunk in model.Layout.Chunks)
+        {
+            var layer = baseline ? chunk.BaselineMasks : chunk.Masks;
+            Assert.NotNull(layer);
+            CopyChunkMask(layer!.Flags.ToArray(), chunk.Key.Cx, chunk.Key.Cy, width, height, flags, null, assigned, $"package ({chunk.Key.Cx}, {chunk.Key.Cy})");
+        }
+
+        Assert.All(assigned, Assert.True);
+        return flags;
+    }
+
+    private static void CopyChunkMask(
+        byte[] chunk,
+        int cx,
+        int cy,
+        int width,
+        int height,
+        byte[] output,
+        byte[]? baselineOutput,
+        bool[] assigned,
+        string label)
+    {
+        var chunkWidth = Math.Min(129, width - (cx * 128));
+        var chunkHeight = Math.Min(129, height - (cy * 128));
+        Assert.Equal(chunkWidth * chunkHeight, chunk.Length);
+        for (var y = 0; y < chunkHeight; y++)
+        {
+            for (var x = 0; x < chunkWidth; x++)
+            {
+                var globalX = (cx * 128) + x;
+                var globalY = (cy * 128) + y;
+                var index = (globalY * width) + globalX;
+                var packed = chunk[(y * chunkWidth) + x];
+                var value = baselineOutput is null ? packed : (byte)(packed & 3);
+                var baseline = (byte)((packed >> 2) & 3);
+                if (assigned[index])
+                {
+                    Assert.True(output[index] == value, $"Duplicate seam mask copies disagree at ({globalX}, {globalY}) in {label}.");
+                    if (baselineOutput is not null)
+                    {
+                        Assert.True(baselineOutput[index] == baseline, $"Duplicate seam baseline mask copies disagree at ({globalX}, {globalY}) in {label}.");
+                    }
+                }
+                else
+                {
+                    output[index] = value;
+                    if (baselineOutput is not null)
+                    {
+                        baselineOutput[index] = baseline;
+                    }
+                    assigned[index] = true;
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<GeoPolygon> Polygons(GeoGeometry geometry)
+    {
+        if (geometry is GeoPolygon polygon)
+        {
+            yield return polygon;
+            yield break;
+        }
+
+        if (geometry is not GeoMultiGeometry multi)
+        {
+            throw new InvalidDataException($"Building footprint geometry '{geometry.GetType().Name}' is not polygonal.");
+        }
+
+        foreach (var child in multi.Geometries)
+        {
+            foreach (var childPolygon in Polygons(child))
+            {
+                yield return childPolygon;
+            }
+        }
+    }
+
     private static string Sha256(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
     private static void WriteJson(string path, object value) =>
@@ -559,4 +764,14 @@ internal static partial class SedanPavedAreasProofFlow
         IReadOnlyList<RoadDecision> Decisions,
         string ParkingTexture,
         string PedestrianTexture);
+
+    private sealed record OmittedFootprints(
+        string[] BuildingIds,
+        HashSet<int> FootprintCells,
+        HashSet<int> FreedCells,
+        int Width,
+        int Height,
+        int ChunksX,
+        int ChunksY,
+        SedanOmittedMaskProof.TransitionResult Transitions);
 }

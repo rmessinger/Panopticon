@@ -226,6 +226,154 @@ public sealed class SedanPavedAreasProofGeometryTests
         Assert.Equal(new[] { false, true, true }, SedanPavedAreasProofFlow.DiffMaskAtLeast(a, b, SedanPavedAreasProofFlow.FillChangedChannelDelta));
     }
 
+    [Fact]
+    public void OmittedMaskProof_ValidatesFreedCellsAndVersion8PassabilityAcrossPartialRows()
+    {
+        const int width = 3;
+        const int height = 2;
+        byte[] actual = [0, 3, 0, 2, 1, 0];
+        byte[] old = [0, 3, 3, 2, 1, 0];
+        byte[] baseline = [0, 3, 0, 2, 1, 0];
+        var freed = new HashSet<int> { 2 };
+        var blend = BlendBytes(width, height);
+        blend[58] = 0b0000_0010;
+        blend[59] = 0b0000_0010;
+
+        var result = SedanOmittedMaskProof.ValidateTransitions(width, height, freed, new HashSet<int> { 1 }, old, actual, baseline, blend, new HashSet<int> { 1 });
+
+        Assert.Equal(1, result.FreedCells);
+        Assert.Equal(1, result.FreedByTransition["3->0"]);
+        Assert.Equal(1, result.DrawnClaims);
+        var originalBlend = BlendBytes(width, height);
+        var normalized = SedanOmittedMaskProof.NormalizeBlendTileData(originalBlend, width, height, new HashSet<int> { 2 });
+        Assert.Equal(4, normalized[58]);
+        Assert.Equal(originalBlend[^115..], normalized[^115..]);
+        Assert.True((blend[59] & 2) != 0, "Mask value 1 must be impassable.");
+        Assert.Equal(0, blend[59] & 1);
+    }
+
+    [Fact]
+    public void OmittedMaskProof_ExcludesUnchangedBaselineAndDrawnOverlapFromFreedSet()
+    {
+        byte[] old = [3, 3, 3, 3];
+        byte[] baseline = [3, 0, 2, 0];
+
+        var freed = SedanOmittedMaskProof.EligibleFreedCells(
+            new HashSet<int> { 0, 1, 2, 3 },
+            new HashSet<int> { 3 },
+            old,
+            baseline);
+
+        Assert.Equal(new HashSet<int> { 1, 2 }, freed);
+    }
+
+    [Fact]
+    public void OmittedMaskProof_RejectsPayloadAndPackageBaselineMismatch()
+    {
+        Assert.Throws<InvalidDataException>(() => SedanOmittedMaskProof.AssertBaselineMatches([0, 3], [0, 2]));
+    }
+
+    [Fact]
+    public void OmittedMaskProof_ValidatesRepeatedSameRunOmissionListsAcrossPackageInvocations()
+    {
+        const string omission = "diagnostic: GEO-PKG-046: Omitted building 'source/feature': 1 of 1 part(s) cross the map edge; structures cut by the map edge are not drawn.";
+        var log = string.Join('\n',
+            "### 2026-12-25T10:00:00-05:00 geoimport package --out /tmp/proof/package-baseline --name map",
+            omission,
+            "### 2026-12-25T10:00:01-05:00 geoimport package --out /tmp/proof/package-paved-off --name map",
+            omission,
+            "### 2026-12-25T10:00:02-05:00 geoimport package --out /tmp/proof/package-paved-on --name map",
+            omission);
+
+        var parsed = SedanOmittedMaskProof.ParseOmissionInvocations(
+            log,
+            ["/tmp/proof/package-baseline", "/tmp/proof/package-paved-off", "/tmp/proof/package-paved-on"]);
+
+        Assert.All(parsed.Values, ids => Assert.Equal(new[] { "source/feature" }, ids));
+    }
+
+    [Fact]
+    public void OmittedMaskProof_RejectsDuplicateOmissionWithinOneInvocation()
+    {
+        const string omission = "diagnostic: GEO-PKG-046: Omitted building 'source/feature': 1 of 1 part(s) cross the map edge; structures cut by the map edge are not drawn.";
+        var log = string.Join('\n',
+            "### 2026-12-25T10:00:00-05:00 geoimport package --out /tmp/proof/package-baseline --name map",
+            omission,
+            omission,
+            "### 2026-12-25T10:00:01-05:00 geoimport package --out /tmp/proof/package-paved-off --name map",
+            omission,
+            "### 2026-12-25T10:00:02-05:00 geoimport package --out /tmp/proof/package-paved-on --name map",
+            omission);
+
+        Assert.Throws<InvalidDataException>(() => SedanOmittedMaskProof.ParseOmissionInvocations(
+            log,
+            ["/tmp/proof/package-baseline", "/tmp/proof/package-paved-off", "/tmp/proof/package-paved-on"]));
+    }
+
+    [Fact]
+    public void OmittedMaskProof_NormalizesBothCopiesOfChunkSeamCells()
+    {
+        var members = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            ["layers/masks_0_0.bin"] = new byte[129],
+            ["layers/masks_1_0.bin"] = new byte[2],
+            ["retained/BlendTileData.bin"] = BlendBytes(130, 1),
+        };
+        members["layers/masks_0_0.bin"][128] = 1;
+
+        var normalized = SedanOmittedMaskProof.NormalizeMembers(members, 130, 1, 2, 1, new HashSet<int> { 128 });
+
+        Assert.Equal((byte)3, normalized["layers/masks_0_0.bin"][128]);
+        Assert.Equal((byte)3, normalized["layers/masks_1_0.bin"][0]);
+        Assert.Equal((byte)1, members["layers/masks_0_0.bin"][128]);
+        Assert.Equal((byte)0, members["layers/masks_1_0.bin"][0]);
+    }
+
+    [Fact]
+    public void OmittedMaskProof_RejectsChangedCellOutsideOmissionAndDrawnFootprints()
+    {
+        byte[] actual = [1, 0];
+        byte[] old = [0, 0];
+        byte[] baseline = [0, 0];
+
+        Assert.Throws<InvalidDataException>(() => SedanOmittedMaskProof.ValidateTransitions(
+            2, 1, new HashSet<int> { 1 }, new HashSet<int>(), old, actual, baseline, BlendBytes(2, 1)));
+    }
+
+    [Fact]
+    public void OmittedMaskProof_RejectsFreedDrawnCell()
+    {
+        byte[] actual = [0, 0];
+        byte[] old = [0, 3];
+        byte[] baseline = [0, 0];
+
+        Assert.Throws<InvalidDataException>(() => SedanOmittedMaskProof.ValidateTransitions(
+            2, 1, new HashSet<int> { 1 }, new HashSet<int> { 1 }, old, actual, baseline, BlendBytes(2, 1)));
+    }
+
+    [Fact]
+    public void OmittedMaskProof_RejectsFreedCellThatDoesNotMatchBaseline()
+    {
+        byte[] actual = [0, 1];
+        byte[] old = [0, 3];
+        byte[] baseline = [0, 0];
+
+        Assert.Throws<InvalidDataException>(() => SedanOmittedMaskProof.ValidateTransitions(
+            2, 1, new HashSet<int> { 1 }, new HashSet<int>(), old, actual, baseline, BlendBytes(2, 1)));
+    }
+
+    [Fact]
+    public void OmittedMaskProof_RejectsBlendPassabilityMismatch()
+    {
+        byte[] actual = [0, 3];
+        byte[] old = [3, 3];
+        byte[] baseline = [0, 3];
+        var blend = BlendBytes(2, 1);
+
+        Assert.Throws<InvalidDataException>(() => SedanOmittedMaskProof.ValidateTransitions(
+            2, 1, new HashSet<int> { 0 }, new HashSet<int>(), old, actual, baseline, blend));
+    }
+
     private static bool[] Filled(int side, Func<int, int, bool> value)
     {
         var mask = new bool[side * side];
@@ -242,6 +390,17 @@ public sealed class SedanPavedAreasProofGeometryTests
 
     private static SortedDictionary<string, string> PackageMembers(params (string Path, string Hash)[] members) =>
         new(members.ToDictionary(member => member.Path, member => member.Hash, StringComparer.Ordinal), StringComparer.Ordinal);
+
+    private static byte[] BlendBytes(int width, int height)
+    {
+        var size = 10 + (width * height * 8) + (((width + 7) / 8) * height) + 115;
+        var bytes = new byte[size];
+        bytes[0] = 8;
+        BitConverter.GetBytes((uint)(size - 6)).CopyTo(bytes, 2);
+        BitConverter.GetBytes((uint)(width * height)).CopyTo(bytes, 6);
+        bytes[^1] = 0x5A;
+        return bytes;
+    }
 
     private static SedanPavedAreasProofFlow.PlanarPolygon Square(double x0, double y0, double x1, double y1, SedanPavedAreasProofFlow.PlanarPolygon? hole = null)
     {
