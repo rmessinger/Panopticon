@@ -5,6 +5,8 @@ using System.Linq;
 using Panopticon.Content.Importing.Units;
 using Panopticon.Content.Providers;
 using Panopticon.Data;
+using Panopticon.Logic;
+using Panopticon.Mathematics;
 using Panopticon.Mods.BuiltIn;
 
 namespace Panopticon.Launcher;
@@ -18,13 +20,20 @@ public sealed class LauncherStartup
     private const string GameOption = "--game";
     private const string GamePathOption = "--gamepath";
     private const string BaseGamePathOption = "--basegamepath";
+    private const string MapOption = "--map";
     private const string MapSourceOption = "--map-source";
     private const string ModelSourceOption = "--model-source";
     private const string ListSourcesOption = "--list-sources";
+    private const string ReplayOption = "--replay";
+    private const string SaveOption = "--save";
+
+    // The directory that every independent map package root must contain.
+    private const string MapRequiredDirectory = "Data/INI";
 
     private static readonly SelectionOptionNames OptionNames = new(GamePathOption, BaseGamePathOption, MapSourceOption, ModelSourceOption, ListSourcesOption);
 
     private readonly InstallationDiscovery _discovery;
+    private readonly IReadOnlyList<ContentProviderDescriptor> _catalog;
     private readonly ContentSelectionResolver _resolver;
 
     public LauncherStartup(InstallationDiscovery discovery)
@@ -32,7 +41,16 @@ public sealed class LauncherStartup
         ArgumentNullException.ThrowIfNull(discovery);
 
         _discovery = discovery;
-        _resolver = new ContentSelectionResolver(discovery, discovery.Catalog, OptionNames);
+        _catalog = discovery.Catalog;
+        _resolver = new ContentSelectionResolver(discovery, _catalog, OptionNames);
+    }
+
+    // Planning with one declared path-only provider. The shared catalog is never changed.
+    private LauncherStartup(InstallationDiscovery discovery, IReadOnlyList<ContentProviderDescriptor> catalog)
+    {
+        _discovery = discovery;
+        _catalog = catalog;
+        _resolver = new ContentSelectionResolver(discovery, catalog, OptionNames);
     }
 
     public int ListSources(TextWriter writer)
@@ -44,7 +62,8 @@ public sealed class LauncherStartup
             writer.WriteLine(SourceLine(discovery));
         }
 
-        writer.WriteLine($"Pass {MapSourceOption} or {ModelSourceOption} with a provider id, or {GameOption} with a title's SageGame name.");
+        writer.WriteLine($"Pass {MapSourceOption} or {ModelSourceOption} with a provider id, or {MapSourceOption} <id>=<directory> to declare an independent map package root.");
+        writer.WriteLine($"Pass {GameOption} with a title's SageGame name to choose the rules host; with {MapSourceOption} <id>=<directory>, the title hosts the session.");
         return 0;
     }
 
@@ -60,6 +79,11 @@ public sealed class LauncherStartup
         if ((hasMap && string.IsNullOrWhiteSpace(options.MapSource)) || models.Any(string.IsNullOrWhiteSpace))
         {
             return Refuse([], $"{MapSourceOption} and {ModelSourceOption} need a provider id; see {ListSourcesOption}.", ContentSelection.Empty);
+        }
+
+        if (hasMap && options.MapSource!.Contains('='))
+        {
+            return PlanInlineMap(options, models);
         }
 
         if (options.Game is not null && hasSources)
@@ -170,6 +194,152 @@ public sealed class LauncherStartup
         return Finish(selection, [], options);
     }
 
+    // <id>=<directory>: an independent map package root. The id is a new provider that only supplies maps.
+    private LauncherPlan PlanInlineMap(Program.Options options, IReadOnlyList<string> models)
+    {
+        var declaration = options.MapSource!;
+        var separator = declaration.IndexOf('=');
+        var id = declaration[..separator].Trim();
+        var directory = declaration[(separator + 1)..].Trim();
+
+        if (id.Length == 0)
+        {
+            return Refuse([], $"{MapSourceOption} '{declaration}' has no provider id before '='. Pass {MapSourceOption} <id>=<directory> with a non-empty id.", ContentSelection.Empty);
+        }
+
+        if (directory.Length == 0)
+        {
+            return Refuse([], $"{MapSourceOption} {id}= has no directory after '='. Pass {MapSourceOption} {id}=<directory> with the map package root.", ContentSelection.Empty);
+        }
+
+        if (_catalog.Any(provider => SameId(provider.Source.Id, id)))
+        {
+            return Refuse([], $"'{id}' is already a content provider id. Pass {MapSourceOption} {id} without '=' to use that provider, or declare the map with another id (see {ListSourcesOption}).", ContentSelection.Empty);
+        }
+
+        if (!Directory.Exists(directory))
+        {
+            return Refuse([], $"{MapSourceOption} {id}: the directory '{directory}' does not exist. Pass {MapSourceOption} {id}=<directory> with an existing map package root.", ContentSelection.Empty);
+        }
+
+        var descriptor = ContentProviderDescriptor.ForDirectorySource(
+            new ContentSource(id, caseSensitiveNames: false),
+            $"Map source '{id}'",
+            ContentProviderCapabilities.Maps,
+            [MapRequiredDirectory]);
+
+        var probe = descriptor.Probe(directory);
+        if (!probe.IsValid)
+        {
+            return Refuse([], $"{MapSourceOption} {id}: '{directory}' is not a map package root; missing {string.Join(", ", probe.Missing)}. Pass {MapSourceOption} {id}=<directory> with a directory that contains {MapRequiredDirectory}.", ContentSelection.Empty);
+        }
+
+        return new LauncherStartup(_discovery, _catalog.Append(descriptor).ToList()).PlanSelectedMap(options, models, descriptor.Source, directory);
+    }
+
+    // The declared map is the map provider at its directory. Without --game the engine host hosts the rules.
+    private LauncherPlan PlanSelectedMap(Program.Options options, IReadOnlyList<string> models, ContentSource map, string directory)
+    {
+        if (options.Game is { } game)
+        {
+            if (models.Count > 0)
+            {
+                return Refuse([], $"{GameOption} cannot be combined with {ModelSourceOption} when {MapSourceOption} declares a directory. Use {GameOption} with {MapSourceOption} <id>=<directory> alone, or drop {GameOption}.", ContentSelection.Empty);
+            }
+
+            if (TitleFor(game) is not { } title)
+            {
+                return Refuse([], $"No installed title has the game {game}. Pass {GameOption} with one of: {TitleGameNames()}.", ContentSelection.Empty);
+            }
+
+            var titleSelection = new ContentSelection(map, rulesHost: title.Source).WithExplicitPath(map, directory);
+            if (!string.IsNullOrWhiteSpace(options.GamePath))
+            {
+                titleSelection = titleSelection.WithExplicitPath(title.Source, options.GamePath);
+            }
+
+            if (!string.IsNullOrWhiteSpace(options.BaseGamePath))
+            {
+                titleSelection = WithBasePath(titleSelection, options.BaseGamePath);
+            }
+
+            return Finish(titleSelection, [], options);
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.GamePath))
+        {
+            return Refuse([], $"{GamePathOption} applies to the {GameOption} title. The map directory is part of {MapSourceOption} <id>=<directory>; pass {GameOption} <SageGame> with {GamePathOption} to choose the rules host's installation.", ContentSelection.Empty);
+        }
+
+        var selection = new ContentSelection(map, models.Select(SourceFor)).WithExplicitPath(map, directory);
+        if (!string.IsNullOrWhiteSpace(options.BaseGamePath))
+        {
+            selection = WithBasePath(selection, options.BaseGamePath);
+        }
+
+        return Finish(selection, [], options);
+    }
+
+    public static IReadOnlyList<PlayerSetting> ParsePlayers(IEnumerable<string> tokens)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+
+        return tokens.Select((token, index) => ParsePlayerSetting(token, index + 1)).ToList();
+    }
+
+    /// <summary>
+    /// Parses a single --players token such as:
+    ///   faction:FactionAmerica,owner:Player,color:255.0.0,pos:1,team:0
+    /// </summary>
+    public static PlayerSetting ParsePlayerSetting(string token, int fallbackPosition)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in token.Split(','))
+        {
+            var idx = part.IndexOf(':');
+            if (idx > 0)
+                dict[part[..idx].Trim()] = part[(idx + 1)..].Trim();
+        }
+
+        var faction = dict.TryGetValue("faction", out var f) ? f : "FactionAmerica";
+
+        var owner = PlayerOwner.EasyAi;
+        if (dict.TryGetValue("owner", out var o))
+        {
+            owner = o.ToLowerInvariant() switch
+            {
+                "player" => PlayerOwner.Player,
+                "easyai" => PlayerOwner.EasyAi,
+                "mediumai" => PlayerOwner.MediumAi,
+                "hardai" => PlayerOwner.HardAi,
+                _ => PlayerOwner.EasyAi,
+            };
+        }
+
+        var color = new ColorRgb(255, 255, 255);
+        if (dict.TryGetValue("color", out var c))
+        {
+            var rgb = c.Split('.');
+            if (rgb.Length == 3
+                && byte.TryParse(rgb[0], out var r)
+                && byte.TryParse(rgb[1], out var g)
+                && byte.TryParse(rgb[2], out var b))
+            {
+                color = new ColorRgb(r, g, b);
+            }
+        }
+
+        int? pos = dict.TryGetValue("pos", out var posStr) && int.TryParse(posStr, out var posVal)
+            ? posVal
+            : fallbackPosition;
+
+        int team = dict.TryGetValue("team", out var teamStr) && int.TryParse(teamStr, out var teamVal)
+            ? teamVal
+            : 0;
+
+        return new PlayerSetting(pos, faction, color, team, owner, isLocalForMultiplayer: owner == PlayerOwner.Player);
+    }
+
     private LauncherPlan PlanMatches(IReadOnlyList<ContentProviderDescriptor> matches, string path, Program.Options options)
     {
         var chosen = matches.Count == 1 ? matches[0] : ExpansionOf(matches);
@@ -253,16 +423,33 @@ public sealed class LauncherStartup
 
         var rulesProvider = resolution.RulesHostProvider!;
         var rulesId = rulesProvider.Source.Id;
+        var independentMap = resolution.MapProvider is { } declaredMap && declaredMap.Provider.Definition is null;
+
+        // The engine host ships no menu, shell map or control bar, so its session needs an explicit map and no saved state.
         if (SameId(rulesId, ContentSource.Panopticon.Id))
         {
-            return Refuse(notes, $"The Panopticon engine host is the rules host, and the Launcher cannot start a session on it yet because it ships no map, menu or scene content (OP #1301). Start an installed title with {GameOption} instead.", selection, resolution);
+            if (options.Map is null)
+            {
+                return Refuse(notes, $"The Panopticon engine host is the rules host; pass {MapOption} <map or package path> to start a session on it. Declare the map with {MapSourceOption} <id>=<directory>, or start an installed title with {GameOption}.", selection, resolution);
+            }
+
+            if (!independentMap)
+            {
+                return Refuse(notes, $"The Panopticon engine host has no map of its own. Declare the map with {MapSourceOption} <id>=<directory>, or start an installed title with {GameOption}.", selection, resolution);
+            }
+
+            if (options.ReplayFile is not null || options.SaveFile is not null)
+            {
+                var option = options.ReplayFile is not null ? ReplayOption : SaveOption;
+                return Refuse(notes, $"{option} is not supported on the Panopticon engine host yet. Start the session on an installed title with {GameOption} <SageGame>, or remove {option}.", selection, resolution);
+            }
         }
 
         foreach (var model in resolution.ModelProviders)
         {
             var modelId = model.Provider.Source.Id;
             if (SameId(modelId, rulesId)
-                || rulesProvider.BaseChainContains(_discovery.Catalog, modelId)
+                || rulesProvider.BaseChainContains(_catalog, modelId)
                 || ModelProviderLoaderRegistry.Default.Find(modelId) is not null)
             {
                 continue;
@@ -272,9 +459,12 @@ public sealed class LauncherStartup
             return Refuse(notes, $"Loading models from {Label(model.Provider)} into a session hosted by {Label(rulesProvider)} is not supported yet. Supported loader ids: {supported}, plus the rules host's own content.", selection, resolution);
         }
 
-        if (resolution.MapProvider is { } map && !SameId(map.Provider.Source.Id, rulesId))
+        // Independent maps get their route from --players: none means the map's own sides, any token means exactly those players.
+        if (independentMap && options.Map is not null)
         {
-            return Refuse(notes, $"Loading a map from {Label(map.Provider)} is not supported yet (OP #1301 maps and scene defaults).", selection, resolution);
+            var players = ParsePlayers(options.Players);
+            var route = players.Count == 0 ? MapStartRoute.SinglePlayer : MapStartRoute.Skirmish;
+            return LauncherPlan.Start(selection, resolution, resolution.RulesHostInstallation!, notes, route, players);
         }
 
         return LauncherPlan.Start(selection, resolution, resolution.RulesHostInstallation!, notes);
@@ -301,14 +491,14 @@ public sealed class LauncherStartup
             return [];
         }
 
-        return _discovery.Catalog.Where(IsTitle).Where(provider => provider.Probe(path).IsValid).ToList();
+        return _catalog.Where(IsTitle).Where(provider => provider.Probe(path).IsValid).ToList();
     }
 
     // The expansion is the one match whose base chain holds every other match, so the result never depends on order.
     private ContentProviderDescriptor? ExpansionOf(IReadOnlyList<ContentProviderDescriptor> matches)
     {
         var expansions = matches
-            .Where(candidate => matches.All(other => ReferenceEquals(other, candidate) || candidate.BaseChainContains(_discovery.Catalog, other.Source.Id)))
+            .Where(candidate => matches.All(other => ReferenceEquals(other, candidate) || candidate.BaseChainContains(_catalog, other.Source.Id)))
             .ToList();
 
         return expansions.Count == 1 ? expansions[0] : null;
@@ -354,12 +544,12 @@ public sealed class LauncherStartup
 
     private ContentProviderDescriptor? TitleFor(SageGame game)
     {
-        return _discovery.Catalog.FirstOrDefault(provider => IsTitle(provider) && provider.Definition?.Game == game);
+        return _catalog.FirstOrDefault(provider => IsTitle(provider) && provider.Definition?.Game == game);
     }
 
     private string TitleGameNames()
     {
-        return string.Join(", ", _discovery.Catalog
+        return string.Join(", ", _catalog
             .Where(IsTitle)
             .Select(provider => provider.Definition!.Game.ToString())
             .OrderBy(name => name, StringComparer.Ordinal));
@@ -367,7 +557,7 @@ public sealed class LauncherStartup
 
     private ContentProviderDescriptor? ProviderFor(string id)
     {
-        return _discovery.Catalog.FirstOrDefault(provider => SameId(provider.Source.Id, id));
+        return _catalog.FirstOrDefault(provider => SameId(provider.Source.Id, id));
     }
 
     private ContentSource SourceFor(string id)
