@@ -40,6 +40,18 @@ public sealed class GameTestDiscoverer : IXunitTestCaseDiscoverer
             yield break;
         }
 
+        if (factAttribute.GetNamedArgument<bool>(nameof(GameFactAttribute.RequiresGraphicsDevice))
+            && !GraphicsFactDiscoverer.HeadlessDeviceSupported)
+        {
+            yield return new SkippedTestCase(
+                _diagnosticMessageSink,
+                discoveryOptions.MethodDisplayOrDefault(),
+                TestMethodDisplayOptions.All,
+                testMethod,
+                GraphicsFactDiscoverer.GraphicsUnavailableReason);
+            yield break;
+        }
+
         yield return new XunitTestCase(
             _diagnosticMessageSink,
             discoveryOptions.MethodDisplayOrDefault(),

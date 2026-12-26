@@ -11,14 +11,9 @@ namespace Panopticon.Tests.Graphics;
 
 public sealed class ModelInstanceTests
 {
-    [Fact]
+    [GraphicsFact]
     public void ScaledParentBone_ExpandsMeshBoundsThroughAbsoluteBoneTransforms()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var model = CreateScaledBoneModel();
         var instance = new ModelInstance(model, context.Context);

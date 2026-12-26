@@ -18,14 +18,9 @@ namespace Panopticon.Tests.Graphics.Animation;
 
 public sealed class ModelPropertyAnimationTests
 {
-    [Fact]
+    [GraphicsFact]
     public void SubObjectVisibilityChannel_StepsIntoStateAndResetsOnReplay()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var instance = CreateModelInstance(context);
 
@@ -53,14 +48,9 @@ public sealed class ModelPropertyAnimationTests
         Assert.False(instance.PropertyState.IsSubObjectVisible(0));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void MaterialSlotChannels_SampleLinearFloatAndVector3Values()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var instance = CreateModelInstance(context);
 
@@ -114,14 +104,9 @@ public sealed class ModelPropertyAnimationTests
         Assert.True((slot.OverrideFlags & (uint)ModelMaterialOverrideFlags.UvTranslate) != 0);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void PlayOfBoneOnlyAnimation_ResetsPropertyStateToDefaults()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var instance = CreateModelInstance(context);
 
@@ -160,14 +145,9 @@ public sealed class ModelPropertyAnimationTests
         Assert.True(instance.PropertyState.IsSubObjectVisible(0));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void TwoInstancesOfTheSameModel_HoldIndependentSamples()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var model = ImportedModelMaterializer.MaterializeModel(CreateImportedModel(), context.Context);
         var first = new ModelInstance(model, context.Context);

@@ -31,15 +31,9 @@ namespace Panopticon.Tests.Content.Importing;
 /// </summary>
 public sealed class W3dImportParityTests
 {
-    [GameFact(SageGame.CncGenerals)]
+    [GameFact(SageGame.CncGenerals, RequiresGraphicsDevice = true)]
     public void ModelDescriptor_Parity()
     {
-        // Models materialize GPU resources; skip silently on hosts without a headless backend.
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         foreach (var modelName in ModelParityAssets)
         {
             using var fileSystem = InstalledFilesTestData.GetInstallation(SageGame.CncGenerals).CreateFileSystem();
@@ -190,16 +184,11 @@ public sealed class W3dImportParityTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void ShaderMaterialModel_DescriptorAndMaterial_Parity()
     {
         // No shipped Generals asset uses named shader materials, so this representative case
         // is synthetic. Both runtime paths receive the same parsed W3D file.
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         var w3dFile = ShaderMaterialTestFile.Create();
 
         var fileSystem = new MemoryFileSystem();

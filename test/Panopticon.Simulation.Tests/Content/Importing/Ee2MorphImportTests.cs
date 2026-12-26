@@ -72,14 +72,9 @@ public sealed class Ee2MorphImportTests
         Assert.InRange(maxLength, 5.4214f - 0.05f, 5.4214f + 0.05f);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void FarmYamAnimationDrivesTarget1WeightsAtRuntime()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         var (context, fileSystem, importer) = OpenArchive(gate: true);
         using var _ = fileSystem;
         using var graphics = new TestGraphicsContext(fileSystem);

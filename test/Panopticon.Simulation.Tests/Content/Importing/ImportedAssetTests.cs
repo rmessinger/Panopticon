@@ -1096,14 +1096,9 @@ public sealed class ImportedAssetTests
         Assert.False(gated.IsFeatureGateEnabled("SomethingElse"));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Materializer_RefusesMorphTargetSets_NamingTheGate()
     {
-        if (!Panopticon.Graphics.GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var graphics = new TestGraphicsContext();
         var skeleton = new ImportedSkeleton(
             "TestSkeleton",

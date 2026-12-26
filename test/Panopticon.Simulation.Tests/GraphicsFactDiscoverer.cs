@@ -7,9 +7,11 @@ namespace Panopticon.Tests;
 
 public sealed class GraphicsFactDiscoverer : IXunitTestCaseDiscoverer
 {
+    internal const string GraphicsUnavailableReason = "No headless-capable graphics backend is available.";
+
     private readonly IMessageSink _diagnosticMessageSink;
 
-    private static readonly bool HeadlessDeviceSupported;
+    internal static readonly bool HeadlessDeviceSupported;
 
     public GraphicsFactDiscoverer(IMessageSink diagnosticMessageSink)
     {
@@ -28,7 +30,7 @@ public sealed class GraphicsFactDiscoverer : IXunitTestCaseDiscoverer
                 discoveryOptions.MethodDisplayOrDefault(),
                 TestMethodDisplayOptions.All,
                 testMethod,
-                "No headless-capable graphics backend is available.");
+                GraphicsUnavailableReason);
             yield break;
         }
 
