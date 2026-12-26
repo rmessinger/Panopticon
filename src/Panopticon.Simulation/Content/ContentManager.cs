@@ -200,7 +200,7 @@ public sealed class ContentManager : DisposableBase
         return reader.LoadAndPublish(
             _game.AssetStore,
             _game.SageGame,
-            null,
+            UnitPackageImportPolicy.Registry,
             visualInstaller,
             overrides,
             rootNames);
