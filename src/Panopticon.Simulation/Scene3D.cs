@@ -512,7 +512,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
             Terrain = AddDisposable(new Terrain.Terrain(mapFile, game.TerrainLogic, game.AssetStore.LoadContext, RenderScene, mapContent));
             Terrain.RoadBoundsRefresh += changed => Roads?.RebuildIntersecting(changed);
             Terrain.ImpassabilityOverride = maskFeed;
-            WaterAreas = AddDisposable(new WaterAreaCollection(mapFile.PolygonTriggers, mapFile.StandingWaterAreas, mapFile.StandingWaveAreas, game.AssetStore.LoadContext));
+            WaterAreas = AddDisposable(new WaterAreaCollection(mapFile.PolygonTriggers, mapFile.StandingWaterAreas, mapFile.StandingWaveAreas, game.AssetStore.LoadContext, mapContent));
             Navigation = maskFeed != null
                 ? new Navigation.Navigation(maskFeed, Terrain.HeightMap)
                 : new Navigation.Navigation(mapFile.BlendTileData, Terrain.HeightMap);

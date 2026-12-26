@@ -5,6 +5,7 @@ using Panopticon.Content;
 using Panopticon.Data.Map;
 using Panopticon.Graphics.Shaders;
 using Panopticon.Mathematics;
+using Panopticon.Terrain;
 using Veldrid;
 
 namespace Panopticon.Graphics.Rendering.Water;
@@ -13,6 +14,9 @@ internal sealed class WaterMapRenderer : DisposableBase
 {
     private ResourceSet _resourceSet;
     private WaterData _waterData;
+    private WaterAreaCollection _waterAreas;
+
+    internal float TransparentWaterDepth => _transparentWaterDepth;
 
     public Texture ReflectionMap => _waterData?.ReflectionMap;
     public Texture ReflectionDepthMap => _waterData?.ReflectionDepthMap;
@@ -24,10 +28,10 @@ internal sealed class WaterMapRenderer : DisposableBase
 
     public ResourceSet ResourceSetForRendering => _resourceSet;
 
-    private readonly Dictionary<TimeOfDay, Texture> _waterTextureSet;
-    private readonly Dictionary<TimeOfDay, Vector2> _waterUvScrollSet;
-    private readonly Dictionary<TimeOfDay, ColorRgba> _waterDiffuseColorSet;
-    private readonly Dictionary<TimeOfDay, ColorRgba> _waterTransparentDiffuseColorSet;
+    private Dictionary<TimeOfDay, Texture> _waterTextureSet;
+    private Dictionary<TimeOfDay, Vector2> _waterUvScrollSet;
+    private Dictionary<TimeOfDay, ColorRgba> _waterDiffuseColorSet;
+    private Dictionary<TimeOfDay, ColorRgba> _waterTransparentDiffuseColorSet;
     private readonly Texture _bumpTexture;
 
     private ConstantBuffer<GlobalShaderResources.WaterConstantsPS> _waterConstantsPSBuffer;
@@ -45,8 +49,8 @@ internal sealed class WaterMapRenderer : DisposableBase
     private bool _isRenderReflection;
     private bool _isRenderRefraction;
 
-    private readonly float _transparentWaterDepth;
-    private readonly float _transparentWaterMinOpacity;
+    private float _transparentWaterDepth;
+    private float _transparentWaterMinOpacity;
     private readonly PixelFormat _colourFormat;
 
     private Sampler _worldSampler;
@@ -65,19 +69,7 @@ internal sealed class WaterMapRenderer : DisposableBase
 
         _worldSampler = graphicsLoadContext.StandardGraphicsResources.WorldAnisoSampler;
 
-        var _waterSets = assetStore.WaterSets;
-        _waterTextureSet = new Dictionary<TimeOfDay, Texture>();
-        _waterUvScrollSet = new Dictionary<TimeOfDay, Vector2>();
-        _waterDiffuseColorSet = new Dictionary<TimeOfDay, ColorRgba>();
-        _waterTransparentDiffuseColorSet = new Dictionary<TimeOfDay, ColorRgba>();
-
-        foreach (var waterSet in _waterSets)
-        {
-            _waterTextureSet.Add(waterSet.TimeOfDay, waterSet.WaterTexture.Value.Texture);
-            _waterUvScrollSet.Add(waterSet.TimeOfDay, new Vector2(waterSet.UScrollPerMS, waterSet.VScrollPerMS));
-            _waterDiffuseColorSet.Add(waterSet.TimeOfDay, waterSet.DiffuseColor);
-            _waterTransparentDiffuseColorSet.Add(waterSet.TimeOfDay, waterSet.TransparentDiffuseColor);
-        }
+        BuildWaterSets(assetStore.WaterSets);
 
         _bumpTexture = graphicsLoadContext.StandardGraphicsResources.SolidWhiteTexture;
 
@@ -89,6 +81,22 @@ internal sealed class WaterMapRenderer : DisposableBase
 
         _transparentWaterDepth = assetStore.WaterTransparency.Current.TransparentWaterDepth;
         _transparentWaterMinOpacity = assetStore.WaterTransparency.Current.TransparentWaterMinOpacity;
+    }
+
+    private void BuildWaterSets(IEnumerable<WaterSet> sets)
+    {
+        _waterTextureSet = new Dictionary<TimeOfDay, Texture>();
+        _waterUvScrollSet = new Dictionary<TimeOfDay, Vector2>();
+        _waterDiffuseColorSet = new Dictionary<TimeOfDay, ColorRgba>();
+        _waterTransparentDiffuseColorSet = new Dictionary<TimeOfDay, ColorRgba>();
+
+        foreach (var waterSet in sets)
+        {
+            _waterTextureSet.Add(waterSet.TimeOfDay, waterSet.WaterTexture.Value.Texture);
+            _waterUvScrollSet.Add(waterSet.TimeOfDay, new Vector2(waterSet.UScrollPerMS, waterSet.VScrollPerMS));
+            _waterDiffuseColorSet.Add(waterSet.TimeOfDay, waterSet.DiffuseColor);
+            _waterTransparentDiffuseColorSet.Add(waterSet.TimeOfDay, waterSet.TransparentDiffuseColor);
+        }
     }
 
     private void UpdateTimer()
@@ -144,6 +152,25 @@ internal sealed class WaterMapRenderer : DisposableBase
         CommandList commandList,
         Action<Framebuffer, Framebuffer> drawSceneCallback)
     {
+        // The scene's water appearance: a host-resident map carries the host's sets, an independent map its own.
+        if (!ReferenceEquals(_waterAreas, scene.WaterAreas) && scene.WaterAreas.WaterSets.Count > 0)
+        {
+            _waterAreas = scene.WaterAreas;
+
+            BuildWaterSets(scene.WaterAreas.WaterSets);
+
+            var transparency = scene.WaterAreas.WaterTransparency;
+            _transparentWaterDepth = transparency?.TransparentWaterDepth ?? 0f;
+            _transparentWaterMinOpacity = transparency?.TransparentWaterMinOpacity ?? 0f;
+
+            if (_waterData != null)
+            {
+                RemoveAndDispose(ref _resourceSet);
+                _currentWaterTexture = _waterTextureSet[scene.Lighting.TimeOfDay];
+                _resourceSet = AddDisposable(CreateResourceSet(_currentWaterTexture));
+            }
+        }
+
         // TODO: Get bump texture from water area somehow
         //_bumpTexture = assetStore.Textures.GetByName(bumpTexName);
 

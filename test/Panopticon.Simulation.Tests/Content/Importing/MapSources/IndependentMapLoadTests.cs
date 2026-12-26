@@ -256,6 +256,37 @@ public class IndependentMapLoadTests
         }
     }
 
+    [Fact]
+    public void EngineHost_WaterAreasCarryTheMapSourcesWaterSet()
+    {
+        var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+        Assert.True(resolution.Succeeded);
+
+        var userRoot = NewSandboxRoot("independent-map-water");
+        try
+        {
+            // Not disposed by a using, matching the first test: EndGame after a bare LoadMap is outside this test.
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+            game.LoadMap(SyntheticFlatMapFixture.PackageDirectory, null, GameType.SinglePlayer);
+
+            var scene = game.Scene3D;
+            Assert.Equal(4, scene.WaterAreas.WaterSets.Count);
+            var set = Assert.Single(scene.WaterAreas.WaterSets, s => s.TimeOfDay.ToString() == "Morning");
+            Assert.NotNull(set.WaterTexture.Value);
+            Assert.Equal("A6Water.tga", set.WaterTexture.Value.Name);
+            Assert.Equal("A6Water.tga", scene.WaterAreas.WaterTransparency.StandingWaterTexture);
+            Assert.True(ReferenceEquals(game.MapContent!.ActiveWaterSet, set));
+            Assert.DoesNotContain(game.AssetStore.WaterSets, hostSet => ReferenceEquals(hostSet, set));
+
+            game.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
     // The catalog and discovery of a session that can reach the fixture provider through its environment variable.
     private static ContentSelectionResolver SessionResolver(out ContentProviderDescriptor provider)
     {

@@ -462,7 +462,7 @@ internal sealed class RenderPipeline : DisposableBase
 
                     var clippingPlaneTop = new Plane(-Vector3.UnitZ, pivot + clippingOffset);
 
-                    var transparentWaterDepth = scene.AssetLoadContext.AssetStore.WaterTransparency.Current.TransparentWaterDepth;
+                    var transparentWaterDepth = _waterMapRenderer.TransparentWaterDepth;
                     var clippingPlaneBottom = new Plane(Vector3.UnitZ, -pivot + transparentWaterDepth);
 
                     // Render normal scene for water refraction shader
