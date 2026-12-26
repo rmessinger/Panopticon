@@ -1,19 +1,25 @@
-using System.Linq;
+using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
-using Panopticon.Mods.Generals;
+using Panopticon.Mods.BuiltIn;
 
 namespace Panopticon.Benchmarks.Simulation;
 
 /// <summary>
-/// Resolves the Generals installation for benchmark runs through the standard locators.
-/// Plan and CLI construction never call this, so argument handling stays install-free.
+/// Resolves the benchmark's required game through the shared content-selection rules.
 /// </summary>
 public static class BenchmarkInstallationResolver
 {
-    public static GameInstallation? Resolve()
+    public const SageGame RequiredGame = SageGame.CncGenerals;
+
+    public static BenchmarkInstallationResolution Resolve(InstallationDiscovery? discovery = null)
     {
-        return InstallationLocators
-            .FindAllInstallations(GeneralsDefinition.Instance)
-            .FirstOrDefault();
+        discovery ??= InstallationDiscovery.CreateDefault(ContentProviderCatalog.All);
+        var result = new ToolContentResolver(discovery, SelectionOptionNames.None)
+            .Resolve(new ToolContentRequest(Game: RequiredGame));
+        return new BenchmarkInstallationResolution(
+            result.Succeeded ? result.Resolution?.RulesHostInstallation : null,
+            result.Succeeded ? null : string.Join(" ", result.Errors));
     }
 }
+
+public sealed record BenchmarkInstallationResolution(GameInstallation? Installation, string? Reason);

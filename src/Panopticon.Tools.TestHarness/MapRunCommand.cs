@@ -172,7 +172,7 @@ internal static class MapRunCommand
 
             return ExitFailure;
         }
-        catch (NullReferenceException exception)
+        catch (NullReferenceException exception) when (!File.Exists(map) && !Directory.Exists(map))
         {
             // The engine dereferences a null entry when neither the map source nor the rules host answers for the map; name the map instead of surfacing that null reference.
             reporter.Error($"Map '{map}' was not found in map source '{mapSourceId}' or on disk; check the map path and the --map-source value. ({exception.Message})");

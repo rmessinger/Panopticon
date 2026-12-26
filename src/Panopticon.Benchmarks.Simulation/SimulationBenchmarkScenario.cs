@@ -74,9 +74,9 @@ public abstract class SimulationBenchmarkScenario
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentException.ThrowIfNullOrWhiteSpace(mapPath);
 
-        var installation = BenchmarkInstallationResolver.Resolve()
-            ?? throw new InvalidOperationException(
-                "No Command & Conquer Generals installation found; set CNC_GENERALS_PATH to the install root.");
+        var resolution = BenchmarkInstallationResolver.Resolve();
+        var installation = resolution.Installation
+            ?? throw new InvalidOperationException($"Benchmark scenario '{Id}' is unavailable: {resolution.Reason}");
 
         var game = new Game(
             installation,
