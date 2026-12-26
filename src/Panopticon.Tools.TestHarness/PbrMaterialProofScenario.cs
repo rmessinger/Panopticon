@@ -13,16 +13,17 @@ namespace Panopticon.Tools.TestHarness;
 
 /// <summary>
 /// Deterministic TestHarness captures of the complete C3 PBR feature matrix through
-/// StandaloneModelCapture. Every model, texture, and skeleton is synthetic; the Generals
-/// installation only supplies the rendering host. Writes one PNG per feature case, a
-/// validation_guide.md naming the expected check per capture, an emissive color-space
-/// round-trip assertion (known sRGB texel within one 8-bit step), and a determinism check.
+/// StandaloneModelCapture. Every model, texture, and skeleton is synthetic; the Panopticon
+/// engine host supplies the rendering session and no game installation is involved. Writes one
+/// PNG per feature case, a validation_guide.md naming the expected check per capture, an
+/// emissive color-space round-trip assertion (known sRGB texel within one 8-bit step), and a
+/// determinism check.
 /// </summary>
 internal static class PbrMaterialProofScenario
 {
     private const int CaptureSize = 256;
 
-    public static int Run(GameInstallation installation, TestHarnessConfig config, ITestHarnessReporter reporter)
+    public static int Run(ContentResolution resolution, TestHarnessConfig config, ITestHarnessReporter reporter)
     {
         var outputDirectory = Path.Combine("artifacts", "proofs", "pbr-material-proof");
         Directory.CreateDirectory(outputDirectory);
@@ -32,10 +33,11 @@ internal static class PbrMaterialProofScenario
         }
 
         using var game = new Game(
-            installation,
+            resolution.RulesHostInstallation!,
             config.Renderer,
             new Configuration { NoAudio = true },
             null);
+        game.UseContentResolution(resolution);
 
         var failures = 0;
         var determinismPath = "";

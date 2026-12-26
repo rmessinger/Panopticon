@@ -57,7 +57,7 @@ internal static class GltfRuntimeProofScenario
         ("animated-skin.glb", 0, [0f, 0.5f, 1f]),
     ];
 
-    public static int Run(GameInstallation installation, TestHarnessConfig config, ITestHarnessReporter reporter)
+    public static int Run(ContentResolution resolution, TestHarnessConfig config, ITestHarnessReporter reporter)
     {
         var fixtureRoot = config.GltfFixtureRoot;
         if (string.IsNullOrEmpty(fixtureRoot))
@@ -77,10 +77,11 @@ internal static class GltfRuntimeProofScenario
         Directory.CreateDirectory(outputDirectory);
 
         using var game = new Game(
-            installation,
+            resolution.RulesHostInstallation!,
             config.Renderer,
             new Configuration { NoAudio = true },
             null);
+        game.UseContentResolution(resolution);
 
         var fixtureFileSystem = new DiskFileSystem(fixtureRoot);
         var importContext = new AssetImportContext(fixtureFileSystem, language: null);

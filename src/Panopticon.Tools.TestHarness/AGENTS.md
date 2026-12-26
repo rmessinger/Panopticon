@@ -26,6 +26,10 @@ for a single run.
 
 `--list-scenarios` writes the versioned scenario and parameter catalog to stdout without resolving a game installation. `--config <path>` loads an alternate JSON/JSONC configuration file; a missing path exits 1 and never creates a default file.
 
+## Content selection
+
+Every run resolves its content once through `ScenarioBuilder.ResolveContent`, which wraps the shared `ToolContentResolver`. With `Game: null`, the scenario's requirement (declared in `ScenarioContentRequirements`) applies: stock scenarios host on `CncGenerals` (the `LegacyDefaultGame` rule, logged once per run), and `GltfRuntimeProof`/`PbrMaterialProof` host on the Panopticon engine, which needs no installation. An explicit `Game` hosts any scenario on that title. `GamePath` pins the title's installation and `BaseGamePath` pins its required base (Zero Hour needs Generals); an invalid `GamePath` is an error, and several discovered installations without a choice are an error. `MapSource` and `ModelSources` do not apply to the built-in scenarios and are rejected with an error.
+
 All windowed scenarios show a performance overlay in the upper-left corner. The `-`/`+`
 button collapses/expands it independently of F1. Values are one-second averages: FPS, frame
 time, CPU update and render-submission time, GPU frame time, process working set, managed
@@ -42,11 +46,10 @@ Headless capture of the complete C3 PBR feature matrix: synthetic static/skinned
 embedded textures render through `StandaloneModelCapture` into `artifacts/proofs/pbr-material-proof/*.png`, plus a
 `validation_guide.md` naming the expected check per capture. Asserts the emissive sRGB round trip
 within one 8-bit step and byte-identical repeat captures (a discarded warm-up frame absorbs
-first-execution engine-global uploads). Requires `CNC_GENERALS_PATH` as the rendering host only.
+first-execution engine-global uploads). Runs on the engine host; no installation is needed.
 
 ```bash
-CNC_GENERALS_PATH="/path/to/Command and Conquer Generals" \
-  dotnet run --project src/Panopticon.Tools.TestHarness -- --headless --built-in-scenario PbrMaterialProof
+dotnet run --project src/Panopticon.Tools.TestHarness -- --headless --built-in-scenario PbrMaterialProof
 ```
 
 ### `GltfRuntimeProof` scenario
@@ -58,12 +61,11 @@ skinned times (including one between STEP keys) into `artifacts/proofs/gltf-runt
 `validation_guide.md`. Captures apply presentation-only framing (uniform magnification 20x and a
 yaw, because glTF front +Z maps to Panopticon +X and unrotated fixtures present vertical walls
 edge-on to the arcball view) and discarded warm-up frames (plain, textured, and animated) absorb
-first-execution instability; repeated runs are byte-identical. Requires `CNC_GENERALS_PATH` as
-the rendering host only.
+first-execution instability; repeated runs are byte-identical. Runs on the engine host; no
+installation is needed.
 
 ```bash
-CNC_GENERALS_PATH="/path/to/Command and Conquer Generals" \
-  dotnet run --project src/Panopticon.Tools.TestHarness -- --headless --built-in-scenario GltfRuntimeProof \
+dotnet run --project src/Panopticon.Tools.TestHarness -- --headless --built-in-scenario GltfRuntimeProof \
   --gltf-fixture-root "$PWD/test/Panopticon.Simulation.Tests/Content/Importing/Gltf/Fixtures"
 ```
 

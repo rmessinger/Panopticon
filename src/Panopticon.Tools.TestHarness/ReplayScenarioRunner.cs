@@ -20,7 +20,7 @@ public static class ReplayScenarioRunner
 {
     public static void Run(GameInstallation installation, TestHarnessConfig config, ReplayRunPlan plan, ITestHarnessReporter reporter)
     {
-        using var results = new ActionResultsWriter(plan.ResultsPath, config.Scenario.ToString(), config.ScenarioPath ?? "(built-in)", config.Game.ToString());
+        using var results = new ActionResultsWriter(plan.ResultsPath, config.Scenario.ToString(), config.ScenarioPath ?? "(built-in)", installation.Game.Game.ToString());
 
         if (config.Headless)
         {

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Panopticon.Data;
 using Panopticon.Graphics.Rendering.Instancing;
+using Panopticon.Mods.BuiltIn;
 using Panopticon.Tools.ReplaySketch.Model.Capture;
 using Panopticon.Tools.ReplaySketch.Model.HarnessLauncher;
 using Panopticon.Tools.ReplaySketch.Services;
@@ -254,15 +255,8 @@ public static class Program
     /// <c>--scenario</c>) holds either a path to a capture profile JSON or the bare filename of an
     /// embedded one (e.g. <c>capture-construction.json</c>).
     /// </summary>
-    private static void RunScenarioCapture(TestHarnessConfig config, ITestHarnessReporter reporter, string? payloadDirectory)
+    private static void RunScenarioCapture(GameInstallation installation, TestHarnessConfig config, ITestHarnessReporter reporter, string? payloadDirectory)
     {
-        var installation = ScenarioBuilder.ResolveInstallation(config, reporter, ConfigFileName);
-        if (installation == null)
-        {
-            Environment.Exit(1);
-            return;
-        }
-
         if (string.IsNullOrWhiteSpace(config.ScenarioPath))
         {
             var embedded = string.Join(", ", CaptureProfileLoader.EmbeddedCaptureProfileNames());
@@ -310,19 +304,20 @@ public static class Program
         }
 
         var gamePath = GetArgValue(args, "--game-path");
-        var installationService = new GeneralsInstallationService();
-        if (!string.IsNullOrEmpty(gamePath))
+        var optionNames = new SelectionOptionNames("--game-path", null, null, null, null);
+        var result = new ToolContentResolver(InstallationDiscovery.CreateDefault(ContentProviderCatalog.All), optionNames)
+            .Resolve(new ToolContentRequest(Game: SageGame.CncGenerals, GamePath: gamePath));
+        if (!result.Succeeded)
         {
-            installationService.SetPath(gamePath);
-        }
+            foreach (var error in result.Errors)
+            {
+                reporter.Error(error);
+            }
 
-        if (!installationService.TryGetInstallation(out var installation) || installation is null)
-        {
-            reporter.Error("Could not locate a Generals installation.");
-            reporter.Error(installationService.GetDiagnostics());
             return 1;
         }
 
+        var installation = result.Resolution!.RulesHostInstallation!;
         var scenario = ScenarioProfileLoader.LoadFromFile(scenarioPath);
         var tempDirectory = Path.Combine(Path.GetTempPath(), $"panopticon_runassert_{Guid.NewGuid():N}");
         try
@@ -412,12 +407,19 @@ public static class Program
     /// </summary>
     private static void Run(TestHarnessConfig config, ITestHarnessReporter reporter, string? payloadDirectory)
     {
-        var installation = ScenarioBuilder.ResolveInstallation(config, reporter, ConfigFileName);
-        if (installation == null)
+        var resolution = ScenarioBuilder.ResolveContent(
+            config,
+            config.Scenario.ToString(),
+            ScenarioContentRequirements.RequiresInstalledGenerals(config.Scenario),
+            reporter,
+            ConfigFileName);
+        if (resolution == null)
         {
             Environment.Exit(1);
             return;
         }
+
+        var installation = resolution.RulesHostInstallation!;
 
         if (config.Scenario == BuiltInScenario.EngagementCapture)
         {
@@ -427,7 +429,7 @@ public static class Program
 
         if (config.Scenario == BuiltInScenario.ScenarioCapture)
         {
-            RunScenarioCapture(config, reporter, payloadDirectory);
+            RunScenarioCapture(installation, config, reporter, payloadDirectory);
             return;
         }
 
@@ -512,13 +514,13 @@ public static class Program
 
         if (config.Scenario == BuiltInScenario.PbrMaterialProof)
         {
-            Environment.ExitCode = PbrMaterialProofScenario.Run(installation, config, reporter);
+            Environment.ExitCode = PbrMaterialProofScenario.Run(resolution, config, reporter);
             return;
         }
 
         if (config.Scenario == BuiltInScenario.GltfRuntimeProof)
         {
-            Environment.ExitCode = GltfRuntimeProofScenario.Run(installation, config, reporter);
+            Environment.ExitCode = GltfRuntimeProofScenario.Run(resolution, config, reporter);
             return;
         }
 
