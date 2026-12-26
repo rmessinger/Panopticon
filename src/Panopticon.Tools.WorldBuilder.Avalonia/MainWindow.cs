@@ -10,7 +10,6 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Panopticon.Data;
 using Panopticon.Data.Map;
-using Panopticon.Mods.Generals;
 using Panopticon.Tools.WorldBuilder.Avalonia.Controls;
 using Panopticon.Tools.WorldBuilder.Avalonia.Services;
 using Panopticon.Tools.WorldBuilder.Avalonia.ViewModels;
@@ -34,6 +33,7 @@ public sealed class MainWindow : Window
     private readonly GameViewportRenderer _viewportRenderer;
     private readonly WorldBuilderViewport _viewport;
     private readonly GameInstallation? _installation;
+    private readonly string? _installationReason;
     private readonly StackPanel _leftPanelStack = new() { Spacing = 0 };
     private readonly ListBox _populationList = new() { MinHeight = 90, MaxHeight = 170 };
     private readonly TextBox _popDefinition = new() { Watermark = "Definition name" };
@@ -64,8 +64,10 @@ public sealed class MainWindow : Window
         Height = DefaultHeight;
         Background = new SolidColorBrush(WbTheme.Background);
 
-        var installation = GameInstallation.FindAll([GeneralsDefinition.Instance]).FirstOrDefault();
+        var resolution = WorldBuilderInstallationResolver.Resolve(WorldBuilderPreferences.SavedGeneralsPath);
+        var installation = resolution.Installation;
         _installation = installation;
+        _installationReason = resolution.Reason;
         _viewportRenderer = new GameViewportRenderer
         {
             Installation = installation,
@@ -91,9 +93,15 @@ public sealed class MainWindow : Window
         _viewportRenderer.LoadStatus += message => _viewModel.StatusMessage = message;
         Closed += OnClosed;
 
+        if (resolution.Notice is { } notice)
+        {
+            Console.Error.WriteLine(notice);
+            _viewModel.StatusMessage = notice;
+        }
+
         if (installation is null)
         {
-            _viewModel.StatusMessage = "No supported SAGE game installation found.";
+            _viewModel.StatusMessage = "Generals not found: the 3D viewport and terrain import are disabled.";
         }
 
         Content = BuildLayout(_viewport);
@@ -108,8 +116,11 @@ public sealed class MainWindow : Window
     /// <summary>Viewport control access for the scripted roundtrip capture.</summary>
     internal WorldBuilderViewport ViewportForCapture => _viewport;
 
+    /// <summary>Why no Generals installation resolved; null when one did.</summary>
+    internal string? InstallationReason => _installationReason;
+
     /// <summary>Opens the import dialog; shared by the menu path and the capture driver.</summary>
-    internal GeospatialImportWindow CreateImportDialog() => new(_installation);
+    internal GeospatialImportWindow CreateImportDialog() => new(_installation, _installationReason);
 
     /// <summary>
     /// Applies an accepted import to the active document: the unsaved-changes prompt,
@@ -261,7 +272,7 @@ public sealed class MainWindow : Window
         var viewportHost = new Border
         {
             Background = new SolidColorBrush(WbTheme.ViewportBack),
-            Child = viewport,
+            Child = _installation is null ? BuildViewportWithoutGenerals(viewport) : viewport,
         };
 
         var workArea = new Grid
@@ -279,6 +290,57 @@ public sealed class MainWindow : Window
         Grid.SetRow(workArea, 1);
         container.Children.Add(workArea);
         return container;
+    }
+
+    /// <summary>
+    /// Layers the reason the 3D scene is unavailable over the viewport. The viewport stays enabled so the
+    /// tool shortcuts still reach the window; the banner ignores pointer input.
+    /// </summary>
+    private Control BuildViewportWithoutGenerals(WorldBuilderViewport viewport)
+    {
+        var banner = new Border
+        {
+            Background = new SolidColorBrush(WbTheme.Panel),
+            BorderBrush = new SolidColorBrush(WbTheme.Border),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(16, 12),
+            Margin = new Thickness(24),
+            MaxWidth = 720,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+            Child = new StackPanel
+            {
+                Spacing = 6,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = "3D viewport disabled: it needs a Generals installation.",
+                        FontWeight = FontWeight.Bold,
+                        FontSize = 14,
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = new SolidColorBrush(WbTheme.Text),
+                    },
+                    new TextBlock
+                    {
+                        Text = _installationReason ?? "No Generals installation was found.",
+                        FontSize = 12,
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = new SolidColorBrush(WbTheme.Text),
+                    },
+                    new TextBlock
+                    {
+                        Text = "Set CNC_GENERALS_PATH, or save the path in Help > Settings and restart.",
+                        FontSize = 12,
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = new SolidColorBrush(WbTheme.TextDim),
+                    },
+                },
+            },
+        };
+
+        return new Grid { Children = { viewport, banner } };
     }
 
     /// <summary>

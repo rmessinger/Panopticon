@@ -58,6 +58,9 @@ public static class WorldBuilderPreferences
         Save(values);
     }
 
+    /// <summary>The Generals path stored in settings, without the environment fallback; empty when unset.</summary>
+    public static string SavedGeneralsPath => Get(KeyGenerals);
+
     public static string GeneralsPath => Get(KeyGenerals, Environment.GetEnvironmentVariable("CNC_GENERALS_PATH") ?? "");
 
     public static string ZeroHourPath => Get(KeyZeroHour, Environment.GetEnvironmentVariable("CNC_GENERALS_ZH_PATH") ?? "");

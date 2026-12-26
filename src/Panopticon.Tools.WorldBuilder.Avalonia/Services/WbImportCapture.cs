@@ -266,7 +266,8 @@ internal static partial class WbImportCapture
             if (window.ViewportRenderer.Installation is not { } installation)
             {
                 throw new InvalidOperationException(
-                    "No game installation was found; the unrelated package cannot be imported.");
+                    "No Generals installation: the unrelated package cannot be imported. "
+                    + (window.InstallationReason ?? "No Generals installation was found."));
             }
 
             var textureDiagnostics = new GeoDiagnosticBag();
