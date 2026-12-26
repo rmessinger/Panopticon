@@ -775,12 +775,14 @@ public class Player : IPersistableObject
         reader.PersistBoolean(ref _unknownBool);
     }
 
+    /// <param name="resolvePlayerTemplate">`resolvePlayerTemplate` supplies the template resolved for the map's own source. When it is supplied it is the only source; otherwise the game's store is read as before.</param>
     public static Player FromMapData(
         uint index,
         Data.Map.Player mapPlayer,
         IGame game,
         bool isSkirmish,
-        AI.AIDecisionPolicyPayload? aiDecisionPolicy = null)
+        AI.AIDecisionPolicyPayload? aiDecisionPolicy = null,
+        Func<string, PlayerTemplate?>? resolvePlayerTemplate = null)
     {
         var side = mapPlayer.Faction ?? throw new InvalidStateException($"Player {mapPlayer.Name} has no faction.");
 
@@ -801,7 +803,7 @@ public class Player : IPersistableObject
         }
 
         // We need the template for default values
-        var template = game.AssetStore.PlayerTemplates.GetByName(side);
+        var template = resolvePlayerTemplate is not null ? resolvePlayerTemplate(side) : game.AssetStore.PlayerTemplates.GetByName(side);
 
         var name = mapPlayer.Name;
         var displayName = mapPlayer.DisplayName;

@@ -407,6 +407,7 @@ public sealed class ConvertedMapLoadTests
                 loaded,
                 [],
                 GameType.Skirmish,
+                allowsImplicitSkirmishScripts: true,
                 out var mapPlayers,
                 out var mapTeams,
                 out var mapScriptLists);

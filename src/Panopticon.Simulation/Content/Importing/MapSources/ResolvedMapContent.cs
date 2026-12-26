@@ -227,13 +227,29 @@ internal sealed class ResolvedMapContent : IDisposable
 
     /// <summary>
     /// The player template for a map faction, with the America, China and GLA normalization of Logic.Player.FromMapData;
-    /// null when the map source has none.
+    /// null when it is not declared. Legacy host-resident loads also read the host for an undeclared faction; strict loads do not.
     /// </summary>
     internal PlayerTemplate? ResolvePlayerTemplate(string faction)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(faction);
+        ArgumentNullException.ThrowIfNull(faction);
 
-        return Lookup(_mapSource)?.FindPlayerTemplate(PlayerTemplateName(faction));
+        // Neutral and the structural civilian have an empty faction and no template.
+        if (faction.Length == 0)
+        {
+            return null;
+        }
+
+        var name = PlayerTemplateName(faction);
+        var template = Lookup(_mapSource)?.FindPlayerTemplate(name);
+
+        // A legacy load keeps reading the host for a faction its map source does not declare (the civilian, for example); a strict load has no fallback.
+        return template ?? (IsStrict ? null : _host.Store.PlayerTemplates.FindLoaded(name));
+    }
+
+    /// <summary>True when the template is the host's own instance, or null as for neutral and observer players. A template from another source is not host content.</summary>
+    internal bool IsHostPlayerTemplate(PlayerTemplate? template)
+    {
+        return template is null || ReferenceEquals(template, _host.Store.PlayerTemplates.FindLoaded(template.Name));
     }
 
     /// <summary>A terrain texture resolved for the palette, or one the map source declares under that name; null when neither.</summary>

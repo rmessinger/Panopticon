@@ -969,6 +969,76 @@ public sealed class ResolvedMapContentTests
     }
 
     [Fact]
+    public void IsHostPlayerTemplate_OnlyTheHostInstanceCounts()
+    {
+        var hostFs = HostFileSystem();
+        AddIni(hostFs, "Data/INI/PlayerTemplate.ini", "PlayerTemplate FactionA6Flat\n  Side = HostSide\nEnd\nPlayerTemplate FactionAmerica\n  Side = America\nEnd\n");
+        var store = HostStore(hostFs);
+        var hostTemplate = store.PlayerTemplates.GetByName("FactionAmerica");
+        Assert.NotNull(hostTemplate);
+
+        var mapFs = new MemoryFileSystem();
+        AddIni(mapFs, "Data/INI/PlayerTemplate.ini", "PlayerTemplate FactionA6Flat\n  Side = MapSide\nEnd\n");
+
+        var independent = Resolve([], [], hostFs, store, MapDiscovery(), mapFs, GeneralsCatalog());
+        try
+        {
+            Assert.False(independent.IsHostPlayerTemplate(independent.ResolvePlayerTemplate("FactionA6Flat")));
+            Assert.True(independent.IsHostPlayerTemplate(hostTemplate));
+            Assert.True(independent.IsHostPlayerTemplate(null));
+        }
+        finally
+        {
+            independent.Dispose();
+        }
+
+        var legacy = Resolve([], [], hostFs, store, mapDiscovery: null, mapFs: null, host: GeneralsCatalog());
+        try
+        {
+            Assert.True(legacy.IsHostPlayerTemplate(legacy.ResolvePlayerTemplate("FactionAmericaUSA")));
+        }
+        finally
+        {
+            legacy.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ResolvePlayerTemplate_StrictLoadNeverReadsTheHostForAnUndeclaredFaction()
+    {
+        var hostFs = HostFileSystem();
+        AddIni(hostFs, "Data/INI/PlayerTemplate.ini", "PlayerTemplate FactionCivilian\n  Side = Civilian\nEnd\nPlayerTemplate FactionAmerica\n  Side = America\nEnd\n");
+        var store = HostStore(hostFs);
+        var hostCivilian = store.PlayerTemplates.GetByName("FactionCivilian");
+        Assert.NotNull(hostCivilian);
+
+        var mapFs = new MemoryFileSystem();
+        AddIni(mapFs, "Data/INI/PlayerTemplate.ini", "PlayerTemplate FactionA6Flat\n  Side = MapSide\nEnd\n");
+
+        var independent = Resolve([], [], hostFs, store, MapDiscovery(), mapFs, GeneralsCatalog());
+        try
+        {
+            Assert.True(independent.IsStrict);
+            Assert.Null(independent.ResolvePlayerTemplate("FactionCivilian"));
+        }
+        finally
+        {
+            independent.Dispose();
+        }
+
+        var legacy = Resolve([], [], hostFs, store, mapDiscovery: null, mapFs: null, host: GeneralsCatalog());
+        try
+        {
+            Assert.False(legacy.IsStrict);
+            Assert.Same(hostCivilian, legacy.ResolvePlayerTemplate("FactionCivilian"));
+        }
+        finally
+        {
+            legacy.Dispose();
+        }
+    }
+
+    [Fact]
     public void FindTerrainTexture_PrefersThePaletteThenTheMapSourceDeclaration()
     {
         var hostFs = DirtHostFileSystem();

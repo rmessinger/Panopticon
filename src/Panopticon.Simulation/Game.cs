@@ -1012,6 +1012,7 @@ public sealed class Game : DisposableBase, IGame
                 mapFile,
                 playerSettings,
                 gameType,
+                mapContent.AllowsImplicitSkirmishScripts,
                 out var mapPlayers,
                 out var mapTeams,
                 out var mapScriptLists);

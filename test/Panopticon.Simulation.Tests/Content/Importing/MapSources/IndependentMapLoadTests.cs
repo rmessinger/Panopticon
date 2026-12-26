@@ -3,6 +3,8 @@ using System.IO;
 using System.Linq;
 using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
+using Panopticon.Logic;
+using Panopticon.Mathematics;
 using Panopticon.Mods.BuiltIn;
 using Panopticon.Mods.Generals;
 using Panopticon.Tests.Data.IndependentMaps;
@@ -94,6 +96,57 @@ public class IndependentMapLoadTests
             Assert.Throws<InvalidOperationException>(() => loaded.UseContentResolution(resolution));
 
             loaded.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EngineHost_SkirmishRoute_AddsNoImplicitScriptsOrCivilianFaction()
+    {
+        var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
+        Assert.True(resolution.Succeeded);
+
+        var userRoot = NewSandboxRoot("independent-map-skirmish");
+        try
+        {
+            // Not disposed by a using, matching the first test: EndGame after a bare LoadMap is outside this test.
+            var game = CreateSessionGame(resolution, userRoot);
+            game.UseContentResolution(resolution);
+            game.LoadMap(
+                SyntheticFlatMapFixture.PackageDirectory,
+                [new PlayerSetting(1, SyntheticFlatMap.SideName, new ColorRgb(64, 128, 224), 0, PlayerOwner.Player, "A6 Flat")],
+                GameType.Skirmish);
+
+            Assert.False(game.MapContent!.AllowsImplicitSkirmishScripts);
+
+            var scene = Assert.IsType<Scene3D>(game.Scene3D);
+            Assert.Equal(4, scene.Players.Count);
+
+            // Slot 0 neutral, slot 1 structural civilian with no faction and no template, slot 2 the human, then the observer.
+            Assert.Equal("", scene.Players[0].Side);
+            Assert.Equal("civilian", scene.Players[1].Name);
+            Assert.Equal("", scene.Players[1].Side);
+            Assert.Null(scene.Players[1].Template);
+
+            Assert.Equal(SyntheticFlatMap.PlayerTemplateName, scene.Players[2].Side);
+            Assert.NotNull(scene.Players[2].Template);
+            Assert.Equal(SyntheticFlatMap.SideName, scene.Players[2].Template!.Side);
+            Assert.Same(game.MapContent.ResolvePlayerTemplate(SyntheticFlatMap.PlayerTemplateName), scene.Players[2].Template);
+            Assert.False(game.MapContent.IsHostPlayerTemplate(scene.Players[2].Template));
+
+            Assert.Equal("FactionObserver", scene.Players[3].Side);
+            Assert.True(ReferenceEquals(scene.LocalPlayer, scene.Players[2]));
+
+            foreach (var list in scene.PlayerScripts.ScriptLists)
+            {
+                Assert.Empty(list.ScriptGroups);
+                Assert.Empty(list.Scripts);
+            }
+
+            game.Dispose();
         }
         finally
         {
