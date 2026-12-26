@@ -76,7 +76,7 @@ public static class Program
         [Value(1, MetaName = "SaveFilePath", HelpText = "Full path to .sav file.", Required = true)]
         public string SaveFilePath { get; set; } = null!;
 
-        [Option("game-path", Required = false, HelpText = "Path to the game installation. Defaults to the CNC_GENERALS_PATH environment variable, then to a single discovered install.")]
+        [Option("game-path", Required = false, HelpText = "Path to the game installation. Defaults to the title's environment variable, then to a single discovered install.")]
         public string? GamePath { get; set; }
     }
 }
