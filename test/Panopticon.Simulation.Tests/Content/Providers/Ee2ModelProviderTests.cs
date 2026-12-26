@@ -195,7 +195,7 @@ public class Ee2ModelProviderTests
         DamageEffects: new Dictionary<string, string>(),
         ImpactEffectDamageTypes: new Dictionary<string, string>(),
         GameUnitsPerSourceDistance: 12,
-        GameUnitsPerSourceModelUnit: 0.36501);
+        GameUnitsPerSourceModelUnit: null);
 
     [Fact]
     public void Synthetic_ee2_source_publishes_into_its_source_collections_with_a_model()
