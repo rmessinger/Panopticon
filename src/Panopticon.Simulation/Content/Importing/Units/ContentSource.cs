@@ -14,6 +14,9 @@ public sealed class ContentSource : IEquatable<ContentSource>
 
     public static readonly ContentSource Ee2 = new("ee2", caseSensitiveNames: true);
 
+    /// <summary>Engine-owned content with no installation behind it.</summary>
+    public static readonly ContentSource Panopticon = new("panopticon", caseSensitiveNames: false);
+
     public string Id { get; }
 
     public bool CaseSensitiveNames { get; }

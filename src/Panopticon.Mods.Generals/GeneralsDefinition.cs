@@ -50,6 +50,8 @@ public class GeneralsDefinition : IGameDefinition
 
     public Scene25D CreateScene25D(IScene3D scene3D, AssetStore assetStore) => new GeneralsScene25D(scene3D, assetStore);
 
+    public SubsystemLegendSource SubsystemLegend => SubsystemLegendSource.FromBuiltInText(Panopticon.Content.SubsystemLoader.GeneralsSubsystemLegendIni);
+
     public bool Probe(string directory)
     {
         return InstallationFileProbe.GetMissingFiles(directory, RequiredInstallFiles).Count == 0;
