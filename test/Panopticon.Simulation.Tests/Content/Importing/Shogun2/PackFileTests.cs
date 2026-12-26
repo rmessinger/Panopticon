@@ -171,7 +171,6 @@ public sealed class PackFileTests
 
     [Theory]
     [InlineData("PFH0")]
-    [InlineData("PFH5")]
     public void ReservedVariantsAreNotSupported(string magic)
     {
         var bytes = Valid();

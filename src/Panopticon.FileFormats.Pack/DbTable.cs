@@ -190,6 +190,7 @@ public sealed class DbTable
             {
                 DbColumnType.Boolean => ReadBoolean(stream, path, row, column, offset),
                 DbColumnType.Int32 => BinaryPrimitives.ReadInt32LittleEndian(ReadBytes(stream, 4)),
+                DbColumnType.Int64 => BinaryPrimitives.ReadInt64LittleEndian(ReadBytes(stream, 8)),
                 DbColumnType.Single => BinaryPrimitives.ReadSingleLittleEndian(ReadBytes(stream, 4)),
                 DbColumnType.StringU8 or DbColumnType.StringU16 => ReadString(stream, column.Type),
                 DbColumnType.OptionalStringU8 or DbColumnType.OptionalStringU16 => ReadOptionalString(stream, path, row, column, offset),
@@ -241,7 +242,7 @@ public sealed class DbTable
     {
         if (type == DbColumnType.StringU8)
         {
-            var byteCount = ReadBytes(stream, 1)[0];
+            var byteCount = BinaryPrimitives.ReadUInt16LittleEndian(ReadBytes(stream, 2));
             return StrictUtf8.GetString(ReadBytes(stream, byteCount));
         }
 
