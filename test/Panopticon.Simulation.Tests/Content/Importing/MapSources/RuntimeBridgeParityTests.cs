@@ -406,6 +406,29 @@ public sealed class RuntimeBridgeParityTests
     }
 
     [Fact]
+    public void MaterializedLegacyPositionObjectsCarryTypeScope()
+    {
+        var placed = new PlacedObject(
+            "object-legacy",
+            new MapQuantity(0.5, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineXy),
+            new MapQuantity(20, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineXy),
+            new MapQuantity(0, MapQuantityUnit.GameUnit, MapQuantityFrame.LegacyEngineZ),
+            0.25,
+            new AssetReference("ee2", "AmericaInfantryRanger"),
+            0u,
+            new Dictionary<string, MapPropertyValue> { ["health"] = new MapPropertyValue.IntegerValue(100) });
+        var model = BuildSingleChunkModel(objects: new PlacedObjectSet([placed]));
+
+        var legacy = Assert.Single(RuntimeBridge.MaterializeMapObjects(model));
+
+        Assert.Equal("ee2", legacy.TypeScope);
+        Assert.Equal("AmericaInfantryRanger", legacy.TypeName);
+        Assert.Equal(new Vector3(0.5f, 20f, 0f) * (float)UnitConversionPolicy.GeneralsFeetToMeters, legacy.Position);
+        Assert.Equal(0.25f, legacy.Angle);
+        Assert.Equal(new MapPropertyValue.IntegerValue(100), PropertyValue(legacy, "health"));
+    }
+
+    [Fact]
     public void RejectedImportsPublishNoPartialResidents()
     {
         var validModel = BuildSingleChunkModel();

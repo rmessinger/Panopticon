@@ -176,7 +176,7 @@ public static class RuntimeBridge
 
             var angle = ToRepresentableFloat(source.OrientationRadians, $"{subject} Angle", diagnostics);
 
-            // TypeName accepts any AssetReference scope: scope resolution happens downstream of
+            // TypeName and TypeScope accept any AssetReference scope: scope resolution happens downstream of
             // this bridge, so the scope is not checked here.
             MapObject mapObject;
 
@@ -189,6 +189,8 @@ public static class RuntimeBridge
             {
                 mapObject = new MapObject(new Vector3(posX, posY, posZ), angle, (RoadType)source.RoadType, source.Type.Name);
             }
+
+            mapObject.TypeScope = source.Type.Scope;
 
             foreach (var (name, value) in source.LegacyProperties)
             {
