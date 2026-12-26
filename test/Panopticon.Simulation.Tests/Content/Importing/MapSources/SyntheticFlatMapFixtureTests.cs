@@ -141,6 +141,13 @@ public sealed class SyntheticFlatMapFixtureTests
 
         var mapFile = MapFile.FromInterchange(validated);
 
+        Assert.NotNull(mapFile.BlendTileData);
+        var blendTexture = Assert.Single(mapFile.BlendTileData.Textures);
+        Assert.Equal(palette.Name, blendTexture.Name);
+
+        Assert.NotNull(mapFile.WaypointsList);
+        Assert.Empty(mapFile.WaypointsList.WaypointPaths);
+
         Assert.Equal(2, mapFile.SidesList.Players.Count);
         Assert.Equal(string.Empty, mapFile.SidesList.Players[0].Name);
 

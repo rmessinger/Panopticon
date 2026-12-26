@@ -127,7 +127,9 @@ internal static class SyntheticFlatMap
             provenance,
             report,
             [CreateSidesSection(options)],
+            blendTileData: BuildBlendTileData(options.TerrainTexture.Name),
             globalLighting: BuildLighting(),
+            waypointPaths: new MapWaypointPathsRecord(0, []),
             polygonTriggers: BuildWater());
     }
 
@@ -272,6 +274,28 @@ internal static class SyntheticFlatMap
 
     private static MapQuantity GameUnit(double value, MapQuantityFrame frame) =>
         new(value, MapQuantityUnit.GameUnit, frame);
+
+    // Every lattice cell is tile 0 and passable; the single texture record spans the whole 16-cell texture.
+    private static MapBlendTileData BuildBlendTileData(string textureName)
+    {
+        const int lattice = CoreExtent;
+
+        return new MapBlendTileData(
+            Version: 8,
+            NumTiles: (uint)(lattice * lattice),
+            Tiles: new ushort[lattice, lattice],
+            Blends: new uint[lattice, lattice],
+            ThreeWayBlends: new uint[lattice, lattice],
+            CliffTextures: new uint[lattice, lattice],
+            Impassability: new bool[lattice, lattice],
+            TextureCellCount: 16,
+            Textures: [new MapBlendTextureRecord(textureName, 0, 16, 4, 0)],
+            MagicValue1: 0,
+            MagicValue2: 0,
+            BlendDescriptions: [],
+            ParsedCliffTextureMappingsCount: 0,
+            CliffTextureMappings: []);
+    }
 
     private static MapGlobalLightingRecord BuildLighting()
     {

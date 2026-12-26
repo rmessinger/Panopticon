@@ -278,11 +278,25 @@
       "sha256": "a06639f61843cd55073f6011235a963cce86d042138b6a28f0f34eed4d170bea"
     },
     {
+      "sectionName": "BlendTileData",
+      "sectionVersion": 8,
+      "path": "retained/BlendTileData.bin",
+      "byteLength": 135381,
+      "sha256": "dda33c6e3bd34877e0de85b6129a9eb88fd46089eb4904fcff557cef32392d8f"
+    },
+    {
       "sectionName": "GlobalLighting",
       "sectionVersion": 6,
       "path": "retained/GlobalLighting.bin",
       "byteLength": 878,
       "sha256": "07eaca7b2a54a9e1fdfbddea32d63f39070a49e272500ad4bce3f21ac79eeebe"
+    },
+    {
+      "sectionName": "WaypointsList",
+      "sectionVersion": 0,
+      "path": "retained/WaypointsList.bin",
+      "byteLength": 10,
+      "sha256": "bd758ffecc24f7f14c730ce84954e1f78ccdaec07ba7758ff7309df92377b302"
     },
     {
       "sectionName": "PolygonTriggers",
