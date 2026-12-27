@@ -289,6 +289,7 @@ public sealed class ThreeKingdomsRmv2FileTests
         {
             expected = new(expected.Z, expected.Y, expected.X);
         }
+
         Assert.Equal(expected, actual);
     }
 }

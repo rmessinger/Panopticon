@@ -127,6 +127,7 @@ public sealed class B4aWorkerSetupTests
         using var scratch = new Scratch();
         var dll = Path.Combine(scratch.Root, WorkerDllRelativePath);
         var logPath = Path.Combine(scratch.Root, B4aWorkerSetup.BuildLogFileName);
+        var childPidPath = Path.Combine(scratch.Root, "leaked-child.pid");
         var elapsed = Stopwatch.StartNew();
         try
         {
@@ -140,7 +141,7 @@ public sealed class B4aWorkerSetupTests
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(dll)!);
                     File.WriteAllText(dll, string.Empty);
-                    return LeakingShell();
+                    return LeakingShell(childPidPath);
                 });
             elapsed.Stop();
 
@@ -150,13 +151,13 @@ public sealed class B4aWorkerSetupTests
             Assert.True(elapsed.Elapsed < PromptReturn, $"Setup returned after {elapsed.Elapsed}, expected under {PromptReturn}.");
             Assert.Contains("this log may be truncated", File.ReadAllText(logPath), StringComparison.Ordinal);
 
-            var leakedPid = LeakedChildPid(logPath);
+            var leakedPid = LeakedChildPid(childPidPath);
             Assert.True(leakedPid is not null, "The build did not report the leaked child pid.");
             Assert.False(Process.GetProcessById(leakedPid!.Value).HasExited, "The leaked child should still be running during setup.");
         }
         finally
         {
-            KillLeakedChild(logPath);
+            KillLeakedChild(childPidPath);
         }
     }
 
@@ -208,23 +209,27 @@ public sealed class B4aWorkerSetupTests
     }
 
     // The shell exits at once while its background sleep inherits stdout, so the pipes never reach EOF.
-    private static ProcessStartInfo LeakingShell()
+    // It writes the child pid to a file before it exits, because the build log is read on thread pool threads and other
+    // tests can block those for longer than the drain.
+    private static ProcessStartInfo LeakingShell(string childPidPath)
     {
         var start = new ProcessStartInfo("/bin/sh") { UseShellExecute = false };
         start.ArgumentList.Add("-c");
-        start.ArgumentList.Add("sleep 60 & echo $!; exit 0");
+        start.ArgumentList.Add("sleep 60 & echo $! > \"$1\"; exit 0");
+        start.ArgumentList.Add("sh");
+        start.ArgumentList.Add(childPidPath);
         return start;
     }
 
-    private static int? LeakedChildPid(string logPath)
+    private static int? LeakedChildPid(string childPidPath)
     {
-        var firstLine = File.ReadLines(logPath).FirstOrDefault();
+        var firstLine = File.ReadLines(childPidPath).FirstOrDefault();
         return int.TryParse(firstLine, NumberStyles.None, CultureInfo.InvariantCulture, out var pid) ? pid : null;
     }
 
-    private static void KillLeakedChild(string logPath)
+    private static void KillLeakedChild(string childPidPath)
     {
-        if (!File.Exists(logPath) || LeakedChildPid(logPath) is not { } pid)
+        if (!File.Exists(childPidPath) || LeakedChildPid(childPidPath) is not { } pid)
         {
             return;
         }
