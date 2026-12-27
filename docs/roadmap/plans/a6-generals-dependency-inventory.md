@@ -171,7 +171,7 @@ Rows group behavior by cause. A row with several call sites lists the representa
 
 | File and symbol | Behavior | Consumer | Reproduction | Classification | Owner |
 |---|---|---|---|---|---|
-| `README.md`, opening section and OpenSAGE attribution | Project name and attribution statement | Readers and contributors | Unexecuted | project identity | #1295 |
+| `README.md`, opening section and OpenSAGE attribution | Project name and attribution statement. Resolved: the opening section, developer guide and agent guidance describe a multi-source simulation framework and separate the no-installation path from installed titles. The OpenSAGE attribution and the Electronic Arts notice are unchanged. | Readers and contributors | Unexecuted | project identity | #1295 |
 | `src/Panopticon.Mods.BuiltIn/GameDefinition.cs`, `GameDefinition` static dictionary keyed by `SageGame`, `FromGame`, `TryGetByName` | Closed set of five SAGE games. `All` and `FromGame` are the only lookup paths. Non-SAGE content has no registration point, and model and map capabilities are not separate from the SAGE identity. Resolved: provider registration and capabilities moved to `ContentProviderCatalog` and `ContentProviderDescriptor` (`ContentSource`, `ContentProviderCapabilities`), and `ContentSelection` separates the rules host, map provider and model providers. Under `src`, no code outside `GameDefinition.cs` references `GameDefinition`; test code still calls `GameDefinition.FromGame` and `GameDefinition.All`. | Launcher, ScenarioBuilder, GeoImport catalog | M1 (`ScenarioBuilder` resolved the definition before the gate) | accidental assumption | #1298 |
 | `src/Panopticon.Mods.Generals/GeneralsDefinition.cs`, `Game`, `Identifier`, `DisplayName`, `RegistryKeys`, `Steam`, `LauncherExecutable`, `LauncherImagePath`, `MainMenu` | Source identity: `SageGame.CncGenerals`, identifier `cnc_generals`, registry key, Steam app 2229870, `generals.exe`, `Install_Final.bmp`, `Menus\MainMenu.wnd`. Justified exception: these members are title identity declared on `GeneralsDefinition` in `Panopticon.Mods.Generals`. | Discovery, launcher, main menu | M1 (identifier and display name in the gate message and Steam path) | project identity | #1298 |
 | `src/Panopticon.Mods.Generals/GeneralsDefinition.cs`, `Probe` lines 51 to 54 | Requires `generals.exe` and `INI.big` at the root. Justified exception: `GeneralsDefinition` declares `RequiredInstallFiles` (`generals.exe`, `INI.big`), matched case-insensitively by `InstallationFileProbe`. Discovery, which the Launcher uses, probes through `ContentProviderDescriptor.Probe`, and `GameFromPath` is gone. | Launcher `GameFromPath` (`src/Panopticon.Launcher/Program.cs` line 161) | Unexecuted (`EnvironmentInstallationLocator` does not call `Probe`) | project identity | #1298 |
@@ -362,3 +362,39 @@ Existing points: `ScenarioBuilder.ResolveInstallation`, `GeneralsInstallationSer
 Smallest change: adapt entry points to the #1298 selection service and keep named stock scenarios explicit.
 
 Main risks: process-wide `CNC_GENERALS_PATH` mutation, cached installations and preferences, and existing command-line compatibility.
+
+## 6. Identity wording review (#1295)
+
+Searches ran with `git grep` at `2a21f3a55`, the base of the review. `<terms>` is `generals|original game|SAGE game|C&C|Command (&|and) Conquer|retail|stock`. Hits are matching lines and files; most are correct uses.
+
+```sh
+# a, source comments, source strings, documentation
+git grep -n -i -E '^\s*//.*(<terms>)' 2a21f3a55 -- 'src/*.cs'
+git grep -n -i -E '"[^"]*(<terms>|the game|game files|game install|CNC_GENERALS_PATH)[^"]*"' 2a21f3a55 -- 'src/*.cs'
+git grep -n -i -E 'generals|SAGE|game files|game install|real game' 2a21f3a55 -- README.md 'docs/*.md' '*AGENTS.md' .github .vscode
+# b
+git grep -n -E 'SupportedGeneralsIniDialect|GeneralsIniLoader|GeneralsFeetToMeters|SageGame\.CncGenerals\b|ContentSource\.Generals' 2a21f3a55 -- 'src/*.cs'
+# c
+git grep -n -E 'GeneralsMapDefaults|DefaultSkirmishFactionTemplateNames|Generals Ranger|AIRNGR' 2a21f3a55 -- 'src/*.cs'
+# d
+git grep -n -i -E 'OpenSAGE|Electronic Arts' 2a21f3a55
+# e
+git grep -n -E 'CNC_GENERALS(_ZH)?_PATH|cnc_generals|GamePath_Generals|"generals(_zh)?"' 2a21f3a55 -- src test scripts
+# f
+git grep -n -i -E 'generals|original game|SAGE game' 2a21f3a55 -- docs/roadmap
+```
+
+| Category | Hits (lines / files) | Changed | Kept example |
+|---|---|---|---|
+| a. Engine or generic content described as Generals: comments | 294 / 162 | 7 comments | `SimulationBenchmarkCommandLine.cs`: "Scenarios require an installed Generals title." (true requirement) |
+| a. Same: source strings | 167 / 66 | none found | `GeneralsInstallationService`: resolves only Generals, name kept |
+| a. Same: documentation | 110 / 14 | README, developer guide, five guidance and requirements files, release text, editor launch labels | `docs/maps.md`: "Generals Maps" lists Generals maps |
+| b. Format, dialect, importer, INI, W3D terms | 229 / 110 | none | `UnitPackageFormat.SupportedGeneralsIniDialect` |
+| c. Game-specific diagnostics and scenarios | 51 / 18 | none | `HarnessScenarioCatalog`: "Generals Ranger model missing" |
+| d. History, licenses, attribution, notices | 25 / 9 | none | `README.md` OpenSAGE origin line; license files untouched |
+| e. Persisted ids, keys, option names, environment variables, serialized values | 397 / 100 | none | preference key `cnc_generals_path` |
+| f. Historical roadmap, investigation and proof records | 485 / 85 | none, apart from the row 2.1 outcome and this section | this document's title |
+
+Wrong or incomplete defaults corrected in the same review: Launcher `--game`, `--gamepath` and `--basegamepath` help; `TestHarnessConfig.MaxCameraZoomMultiplier`; `CameraControlScheme` default; `Sav2Json` game argument; `h5migrate validate` `--game-path`; the soldier cost probe's Generals requirement. Messages corrected: the content resolution "required for" wording and the repeated `CNC_GENERALS_PATH` instruction in WorldBuilder.
+
+No symbol was renamed. `GeneralsFeetToMeters` also scales non-Generals titles, but it is a public constant with many call sites.
