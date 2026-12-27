@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
-using System.Threading;
 using ImGuiNET;
 using Panopticon.Content.Loaders;
 using Panopticon.Graphics.Animation;
@@ -17,9 +16,6 @@ namespace Panopticon.Graphics;
 
 public sealed class ModelInstance : DisposableBase
 {
-    private static int ConstructionCountValue;
-    /// <summary>Number of ModelInstance objects constructed in this process.</summary>
-    public static int ConstructionCount => Volatile.Read(ref ConstructionCountValue);
     private readonly GraphicsDevice _graphicsDevice;
     internal bool IsDisposedForReuseTests => IsDisposed;
 
@@ -91,7 +87,6 @@ public sealed class ModelInstance : DisposableBase
 
     internal ModelInstance(Model model, AssetLoadContext loadContext)
     {
-        Interlocked.Increment(ref ConstructionCountValue);
         Model = model;
 
         _graphicsDevice = loadContext.GraphicsDevice;
