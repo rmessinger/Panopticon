@@ -40,6 +40,13 @@ public static class ImportedChannelRemapApplier
                 }
 
                 return;
+            case ImportedChannelRemap.MetallicFromRed:
+                for (var i = 0; i < rgba.Length; i += 4)
+                {
+                    rgba[i + 2] = rgba[i];
+                }
+
+                return;
             default:
                 throw new ArgumentOutOfRangeException(nameof(remap), remap, "Unknown channel remap.");
         }

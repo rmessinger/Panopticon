@@ -19,4 +19,7 @@ public enum ImportedChannelRemap
 
     /// <summary>Occlusion stored in alpha; copied into red for a shader that reads occlusion from R.</summary>
     OcclusionFromAlpha,
+
+    /// <summary>Metalness stored in red; copied into blue for the metallic-roughness shader.</summary>
+    MetallicFromRed,
 }
