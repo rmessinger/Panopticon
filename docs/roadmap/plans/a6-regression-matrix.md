@@ -10,7 +10,7 @@
 | b | Generals unit on a Generals map. |
 | c | Foreign unit on a Generals map: glTF, or EE2 `HeavyInfantry1`. |
 | d | Generals unit on an independent map, on the Generals host. |
-| e | Provider registration in both orders. Applies to a, c, d, and to the f and g resolution. |
+| e | Provider registration in both orders. Applies to a, c (EE2 case), d, and g. |
 | f | Missing dependency: the provider is not installed. |
 | g | Same-name collision: one map reference offered by two providers. |
 | h | Zero Hour as an explicit dependency. |
@@ -120,6 +120,7 @@ Folder: `/mnt/pit2/Network Storage/temp/a6-g6-regression-matrix-v1/`.
 | Units on the stock Alpine Assault map | Spawned through the object API, not placed by the map file. Stock maps are not edited. |
 | EE2 unit size on a Generals host | Known scale bug #1303. Not measured. |
 | Foreign units through the Launcher or TestHarness `--run-map` | Neither publishes them. |
+| Registration order for cells f and h, and for cell c with only the glTF unit | Each of these runs one order: f and the glTF-only c are single Facts, and h is a Theory over roles, not over order. Cell e is required for a, c (EE2 case), and d, which run both orders. |
 | Map-level Zero Hour diagnostic | Names the map, the reference, and the source, but no environment variable. The selection-level error names `CNC_GENERALS_ZH_PATH`. |
 
 ## 5. Guard
