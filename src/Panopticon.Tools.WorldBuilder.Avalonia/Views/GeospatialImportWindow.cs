@@ -366,7 +366,7 @@ public sealed class GeospatialImportWindow : WbDialog
         {
             error = "The terrain texture catalog needs a Generals installation. " +
                 (_installationReason ?? "No Generals installation was found.") +
-                " Set CNC_GENERALS_PATH, or save the path in Help > Settings and restart.";
+                " The path can also be saved in Help > Settings (restart required).";
             return false;
         }
 

@@ -6,12 +6,12 @@ namespace Panopticon.Graphics.Cameras;
 public enum CameraControlScheme
 {
     /// <summary>
-    /// The default Generals-style scheme: right-drag to pan, middle-drag to rotate.
+    /// Generals-style scheme: right-drag to pan, middle-drag to rotate.
     /// </summary>
     Generals,
 
     /// <summary>
-    /// Total War-style scheme: right-drag to rotate (yaw + pitch), middle-drag to pan,
+    /// Default. Total War-style scheme: right-drag to rotate (yaw + pitch), middle-drag to pan,
     /// Q/E to rotate, arrow keys/WASD to pan.
     /// </summary>
     TotalWar,

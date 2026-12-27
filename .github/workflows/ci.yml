@@ -153,7 +153,7 @@ jobs:
       with:
         tag_name: ${{ github.ref }}
         release_name: ${{ github.ref }}
-        body: "## Instructions\n1. Download the correct .zip file for your operating system\n2. Linux/Mac: export the path to your game path as an environment variable e.g.: `export CNC_GENERALS_PATH=~/generals/`\n3. Start the `Panopticon.Launcher` executable\n\n## Launcher\nThis executable will start Panopticon with the C&C Generals game files. To specify a different SAGE game, or see what other command line options are available, run `Panopticon.Launcher.exe --help`."
+        body: "## Instructions\n1. Download the .zip file for the operating system.\n2. Set the environment variable of each installed game, e.g. `export CNC_GENERALS_PATH=~/generals/`. Windows also reads the registry.\n3. Start the `Panopticon.Launcher` executable.\n\n## Launcher\nNo default game: with exactly one installed title the Launcher starts it; with several it lists them and exits. `--game <value>` chooses a title, and `--help` lists all options."
         draft: false
         prerelease: true
 

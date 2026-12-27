@@ -70,7 +70,7 @@ public static class Program
 
     public sealed class Options
     {
-        [Value(0, MetaName = "SageGame", HelpText = "The SAGE game that this .sav file is from.")]
+        [Value(0, MetaName = "SageGame", HelpText = "Required. The SAGE game that this .sav file is from, for example CncGenerals.")]
         public SageGame SageGame { get; set; }
 
         [Value(1, MetaName = "SaveFilePath", HelpText = "Full path to .sav file.", Required = true)]

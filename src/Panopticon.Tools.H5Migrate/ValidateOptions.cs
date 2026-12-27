@@ -18,7 +18,7 @@ public sealed class ValidateOptions
     [Option('p', "package", Required = true, HelpText = "Absolute converted package directory.")]
     public string PackageDirectory { get; set; } = string.Empty;
 
-    [Option('g', "game-path", Required = false, HelpText = "Generals installation directory (units mode).")]
+    [Option('g', "game-path", Required = false, HelpText = "Generals installation directory (units mode). Defaults to the CNC_GENERALS_PATH environment variable.")]
     public string? GamePath { get; set; }
 
     [Option("install", Required = false, HelpText = "Alias of --game-path.")]

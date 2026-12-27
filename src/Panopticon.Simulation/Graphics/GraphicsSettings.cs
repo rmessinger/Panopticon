@@ -204,7 +204,7 @@ public sealed class GraphicsSettings
 /// </summary>
 public enum CursorMappingPolicy
 {
-    /// <summary>Original Generals cursor art from <c>Data/Cursors</c>; the cursor pack is never read.</summary>
+    /// <summary>Original title cursor art from <c>Data/Cursors</c>; the cursor pack is never read.</summary>
     Legacy,
 
     /// <summary>Cursor pack, then built-in enhanced source, then original art, per cursor.</summary>

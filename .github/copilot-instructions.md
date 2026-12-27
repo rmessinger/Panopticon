@@ -1,6 +1,6 @@
 # Panopticon Copilot Instructions
 
-Panopticon is a C# (.NET 8) simulation framework built on the SAGE game engine (Command & Conquer: Generals, Battle for Middle-earth, etc.). See `docs/roadmap/README.md` for the project vision and roadmap.
+Panopticon is a C# (.NET 10) multi-source simulation framework whose runtime is a reimplementation of the SAGE engine. Content comes from the Panopticon engine host (no installed game), Command & Conquer: Generals and Zero Hour, the Battle for Middle-earth titles, and Empire Earth II (models only). See `docs/roadmap/README.md` for the project vision and roadmap.
 
 ## Response Style
 
@@ -24,7 +24,7 @@ dotnet format src --verify-no-changes
 # Fix formatting
 dotnet format src
 
-# Run the game (requires game files)
+# Run the Launcher (needs an installed title, or --map-source <id>=<directory> with --map)
 # Set env vars: CNC_GENERALS_PATH, CNC_GENERALS_ZH_PATH, BFME_PATH, BFME2_PATH, BFME2_ROTWK_PATH
 dotnet run --project src/Panopticon.Launcher
 ```
@@ -49,7 +49,7 @@ CI (`CI`, `Debug Build`, `Format`) only runs on pushes to `main`, not on branche
 | `Panopticon.Mods.*` | Per-game definitions (Generals, ZeroHour, BFME, BFME2, BuiltIn) |
 | `Panopticon.Launcher` | Entry point / launcher |
 | `Panopticon.Tools.ReplaySketch.*` | Primary scenario-scripting tool: author and replay ordered command sequences against the engine |
-| `Panopticon.Tools.TestHarness` | Windowed visual-validation tool: renders a scripted scenario against a real game installation |
+| `Panopticon.Tools.TestHarness` | Windowed and headless visual-validation tool; most scenarios need a Generals install, the glTF and PBR proofs and `--run-map` on the engine host need none |
 | `Panopticon.Tools.WorldBuilder.*` | Map/scenario editor |
 | `Panopticon.Tools.BigEditor` | Inspector for `.big` archive files |
 | `Panopticon.Tools.Sav2Json` | Converts `.sav` save files to JSON |
@@ -87,7 +87,7 @@ Game files may be loose on disk or inside `.big` archives. `Panopticon.IO` provi
 
 ## Coding Style
 
-Follows the [dotnet/corefx style](docs/coding-style.md):
+Follows the [dotnet/corefx style](../docs/coding-style.md):
 
 - Allman braces (each brace on its own line)
 - 4 spaces, no tabs
@@ -105,7 +105,7 @@ Follows the [dotnet/corefx style](docs/coding-style.md):
 
 `Panopticon.Tools.ReplaySketch` is the primary tool for scripting and replaying ordered command sequences against the engine. Prefer it for testing game logic over one-off harnesses.
 
-`Panopticon.Tools.TestHarness` is the primary tool for visual validation of the renderer. It opens a real game window (Metal on macOS, Direct3D 11 on Windows, Vulkan on Linux) and requires a game installation.
+`Panopticon.Tools.TestHarness` is the primary tool for visual validation of the renderer. Windowed scenarios open a game window (Metal on macOS, Direct3D 11 on Windows, Vulkan on Linux). Most scenarios require a Generals installation; `GltfRuntimeProof`, `PbrMaterialProof`, and `--run-map` on the engine host require none.
 
 ```sh
 dotnet run --project src/Panopticon.Tools.TestHarness

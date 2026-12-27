@@ -7,9 +7,10 @@ using Panopticon.Logic.Object;
 namespace Panopticon.Content;
 
 /// <summary>
-/// Unit content published by one non-Generals source (decision D2). Each source owns its own
-/// scoped collections, so its names cannot collide with Generals built-ins or other sources;
-/// the collections join the store's scope stack like every other collection.
+/// Unit content published by one source other than the store's root unit source (decision D2).
+/// Each source owns its own scoped collections, so its names cannot collide with the root
+/// source's built-ins or other sources; the collections join the store's scope stack like every
+/// other collection.
 /// </summary>
 public sealed class SourceContentCollections
 {
