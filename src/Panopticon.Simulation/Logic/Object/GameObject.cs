@@ -301,6 +301,11 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
     public float VerticalOffset;
 
+    // Slot in the attack grid. AttackLayer is null while the object is not indexed.
+    internal AttackAwarenessGrid.Layer AttackLayer;
+    internal int AttackCell = AttackAwarenessGrid.Unindexed;
+    internal int AttackSlot;
+
     private Player _owner;
     private bool _raisedDestroyedLifecycleEvent;
     private bool _raisedDiedLifecycleEvent;
@@ -331,6 +336,7 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
             if (_gameEngine?.Quadtree is HordeNeighbourQuadtree indexed)
             {
                 indexed.Index.SetOwner(this);
+                indexed.AttackGrid.SetOwner(this);
             }
 
             // Nationalism is read from the owner, so the horde decal can change with the owner.

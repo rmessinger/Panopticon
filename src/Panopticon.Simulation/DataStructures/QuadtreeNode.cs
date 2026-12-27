@@ -112,7 +112,7 @@ public class QuadtreeNode<T> where T : class, ICollidable
         }
     }
 
-    private static bool IsMatch(T data, Collider collider, T? searcher, bool twoDimensional, bool hasToCollideWithSearcher, Predicate<T>? candidateFilter)
+    internal static bool IsMatch(T data, Collider collider, T? searcher, bool twoDimensional, bool hasToCollideWithSearcher, Predicate<T>? candidateFilter)
     {
         if (candidateFilter != null && !candidateFilter(data))
         {
