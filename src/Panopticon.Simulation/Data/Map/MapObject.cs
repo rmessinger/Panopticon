@@ -29,6 +29,12 @@ public sealed class MapObject : Asset
 
     public string TypeName { get; private set; }
 
+    /// <summary>
+    /// Scope of the placed type's asset reference, carried for runtime resolution. Empty when unset.
+    /// Not part of the legacy .map format: <see cref="WriteTo"/> does not serialize it.
+    /// </summary>
+    internal string TypeScope { get; set; } = string.Empty;
+
     public AssetPropertyCollection Properties { get; private set; }
 
     public MapObject(Vector3 position, float angle, RoadType roadType, string typeName)

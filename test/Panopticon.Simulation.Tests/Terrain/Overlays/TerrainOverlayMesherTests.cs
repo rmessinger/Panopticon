@@ -5,6 +5,7 @@ using System.Numerics;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Data.Map;
 using Panopticon.Graphics.Shaders;
+using Panopticon.Mods.Generals;
 using Panopticon.Terrain;
 using Panopticon.Terrain.Overlays;
 using Xunit;
@@ -223,7 +224,7 @@ public sealed class TerrainOverlayMesherTests
 
     private static HeightMap HeightsFrom(uint playableSize, Func<int, int, int> elevation)
     {
-        var map = MapFile.CreateEmpty(playableSize, playableSize, 0, 0);
+        var map = MapFile.CreateEmpty(playableSize, playableSize, 0, 0, GeneralsMapDefaults.DefaultTextureName);
         var elevations = map.HeightMapData.Elevations;
         for (var x = 0; x < elevations.GetLength(0); x++)
         {

@@ -5,6 +5,7 @@ using System.Linq;
 using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Launcher;
+using Panopticon.Logic;
 using Panopticon.Mods.BuiltIn;
 using Panopticon.Mods.Generals;
 using Xunit;
@@ -318,7 +319,7 @@ public sealed class LauncherStartupTests : IDisposable
         Assert.False(plan.CanStart);
         var text = Text(plan);
         Assert.Contains("engine host", text);
-        Assert.Contains("#1301", text);
+        Assert.Contains("--map <map or package path>", text);
     }
 
     [Fact]
@@ -414,6 +415,365 @@ public sealed class LauncherStartupTests : IDisposable
         Assert.Contains("none of the selected providers requires a base game", Text(plan));
     }
 
+    [Fact]
+    public void ListSources_FooterDescribesDeclaredMapRootAndGameRulesHost()
+    {
+        var writer = new StringWriter();
+
+        new LauncherStartup(Discovery()).ListSources(writer);
+
+        var text = writer.ToString();
+        Assert.Contains("--map-source <id>=<directory>", text);
+        Assert.Contains("--game", text);
+    }
+
+    [Fact]
+    public void Plan_InlineMapOnEngineHost_StartsSinglePlayerWithoutPlayersAndNoGeneralsFactions()
+    {
+        var map = MapRoot("inline-single");
+
+        var plan = Plan(new Program.Options { MapSource = "pack=" + map, Map = "Flat" }, EmptyDirectory(), Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal("panopticon", plan.Resolution!.RulesHostProvider!.Source.Id);
+        Assert.Equal("pack", plan.Resolution.MapProvider!.Provider.Source.Id);
+        Assert.Equal(map, plan.Resolution.MapProvider.Path);
+        Assert.Equal(MapStartRoute.SinglePlayer, plan.MapRoute);
+        Assert.Empty(plan.MapPlayers);
+    }
+
+    [Fact]
+    public void Plan_InlineMapWithPlayers_StartsSkirmishWithExactlyTheParsedPlayers()
+    {
+        var map = MapRoot("inline-players");
+        var options = new Program.Options
+        {
+            MapSource = "pack=" + map,
+            Map = "Flat",
+            Players = ["faction:FactionAmerica,owner:Player,pos:1,team:0", "faction:FactionChina,owner:EasyAi,pos:2,team:1"],
+        };
+
+        var plan = Plan(options, EmptyDirectory(), Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.Skirmish, plan.MapRoute);
+        Assert.Equal(new[] { "FactionAmerica", "FactionChina" }, plan.MapPlayers.Select(player => player.SideName).ToArray());
+        Assert.Equal(new[] { PlayerOwner.Player, PlayerOwner.EasyAi }, plan.MapPlayers.Select(player => player.Owner).ToArray());
+    }
+
+    [Theory]
+    [InlineData(false, "owner:Player")]
+    [InlineData(true, "owner:Player")]
+    [InlineData(false, "faction:")]
+    [InlineData(true, "faction:")]
+    public void Plan_DirectMapWithoutPlayerFaction_RefusesWithCorrection(bool titleHost, string token)
+    {
+        var map = MapRoot(titleHost ? "title-missing-player-faction" : "engine-missing-player-faction");
+        var options = new Program.Options
+        {
+            Game = titleHost ? SageGame.CncGenerals : null,
+            MapSource = "pack=" + map,
+            Map = "Flat",
+            Players = [token],
+        };
+        var discovery = titleHost
+            ? Discovery(values: ("CNC_GENERALS_PATH", GeneralsRoot("missing-player-faction-generals")))
+            : Discovery();
+
+        var plan = Plan(options, EmptyDirectory(), discovery);
+
+        Assert.False(plan.CanStart);
+        Assert.Contains(token, Text(plan));
+        Assert.Contains("faction:<name>", Text(plan));
+        Assert.Contains("drop --players", Text(plan));
+    }
+
+    [Fact]
+    public void ParsePlayerSetting_WithoutFaction_KeepsInstalledTitleDefault()
+    {
+        var player = LauncherStartup.ParsePlayerSetting("owner:Player", 1);
+
+        Assert.Equal("FactionAmerica", player.SideName);
+    }
+
+    [Fact]
+    public void Plan_InstalledTitleInlineMapSourceWithoutMap_RefusesWithMapOption()
+    {
+        var map = MapRoot("title-inline-source-no-map");
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGenerals, MapSource = "pack=" + map },
+            EmptyDirectory(),
+            Discovery(values: ("CNC_GENERALS_PATH", GeneralsRoot("title-inline-source-no-map-generals"))));
+
+        Assert.False(plan.CanStart);
+        Assert.Contains("--map <map or package path>", Text(plan));
+    }
+
+    [Fact]
+    public void Plan_InlineMapId_IsCaseInsensitiveAndKeepsItsSpelling()
+    {
+        var map = MapRoot("inline-case");
+
+        var plan = Plan(new Program.Options { MapSource = "MyPack=" + map, Map = "Flat" }, EmptyDirectory(), Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal("MyPack", plan.Resolution!.MapProvider!.Provider.Source.Id);
+        Assert.False(plan.Selection.MapProvider!.CaseSensitiveNames);
+    }
+
+    [Fact]
+    public void Plan_InlineMapWithGame_UsesTheTitleAsRulesHostAndTheDirectoryAsMap()
+    {
+        var generals = GeneralsRoot("inline-game-generals");
+        var map = MapRoot("inline-game-map");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGenerals, MapSource = "pack=" + map, Map = "Flat" },
+            EmptyDirectory(),
+            Discovery(values: ("CNC_GENERALS_PATH", generals)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal("generals", plan.Selection.RulesHost?.Id);
+        Assert.Equal(generals, plan.Installation!.Path);
+        Assert.Equal(map, plan.Resolution!.MapProvider!.Path);
+        Assert.Equal(MapStartRoute.SinglePlayer, plan.MapRoute);
+    }
+
+    [Fact]
+    public void Plan_InlineMapWithGameGamePath_GamePathNamesTheTitleNotTheMap()
+    {
+        var generals = GeneralsRoot("inline-gamepath-generals");
+        var map = MapRoot("inline-gamepath-map");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGenerals, MapSource = "pack=" + map, GamePath = generals, Map = "Flat" },
+            EmptyDirectory(),
+            Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(generals, plan.Installation!.Path);
+        Assert.Equal(map, plan.Resolution!.MapProvider!.Path);
+    }
+
+    [Fact]
+    public void Plan_InlineMapWithGamePathAndNoGame_RefusesNamingGameOption()
+    {
+        var map = MapRoot("inline-gamepath-nogame-map");
+        var generals = GeneralsRoot("inline-gamepath-nogame-generals");
+
+        var plan = Plan(new Program.Options { MapSource = "pack=" + map, GamePath = generals, Map = "Flat" }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains("--gamepath", text);
+        Assert.Contains("--game", text);
+    }
+
+    [Fact]
+    public void Plan_InlineMapWithGameAndModelSource_StopsNamingGameAndModelSource()
+    {
+        var map = MapRoot("inline-game-models-map");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGenerals, MapSource = "pack=" + map, ModelSources = ["ee2"] },
+            EmptyDirectory(),
+            Discovery());
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains("--game", text);
+        Assert.Contains("--model-source", text);
+    }
+
+    [Fact]
+    public void Plan_InlineMapWithEmptyIdOrPath_RefusesWithCorrectiveAction()
+    {
+        var emptyId = Plan(new Program.Options { MapSource = "=" + MapRoot("empty-id-map") }, EmptyDirectory(), Discovery());
+        var emptyPath = Plan(new Program.Options { MapSource = "pack=" }, EmptyDirectory(), Discovery());
+
+        foreach (var plan in new[] { emptyId, emptyPath })
+        {
+            Assert.False(plan.CanStart);
+            var text = Text(plan);
+            Assert.Contains("--map-source", text);
+            Assert.Contains("<directory>", text);
+        }
+    }
+
+    [Fact]
+    public void Plan_InlineMapMissingDirectory_RefusesNamingPathAndCorrectiveAction()
+    {
+        var missing = Path.Combine(_root, "no-such-map-root");
+
+        var plan = Plan(new Program.Options { MapSource = "pack=" + missing }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains(missing, text);
+        Assert.Contains("does not exist", text);
+        Assert.Contains("Pass --map-source pack=<directory>", text);
+    }
+
+    [Theory]
+    [InlineData("generals")]
+    [InlineData("GENERALS")]
+    [InlineData("panopticon")]
+    public void Plan_InlineMapIdAlreadyInCatalog_RefusesCaseInsensitively(string id)
+    {
+        var map = MapRoot("collision-" + id);
+
+        var plan = Plan(new Program.Options { MapSource = id + "=" + map }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        var text = Text(plan);
+        Assert.Contains("already a content provider id", text);
+        Assert.Contains("without '='", text);
+    }
+
+    [Fact]
+    public void Plan_InlineMapWithoutDataIni_RefusesNamingTheMissingDirectory()
+    {
+        var withoutIni = CreateRoot("map-without-ini", "Data/readme.txt");
+        var withoutData = EmptyDirectory();
+        var iniIsFile = CreateRoot("map-ini-is-file", "Data/INI");
+
+        foreach (var root in new[] { withoutIni, withoutData, iniIsFile })
+        {
+            var plan = Plan(new Program.Options { MapSource = "pack=" + root }, EmptyDirectory(), Discovery());
+
+            Assert.False(plan.CanStart);
+            var text = Text(plan);
+            Assert.Contains("Data/INI", text);
+            Assert.Contains("Pass --map-source pack=<directory>", text);
+        }
+    }
+
+    // The route is decided from the plan, not a MapCache entry: a Generals-style name and a package path both
+    // take the independent route, so Game.LoadMap's strict load (and its MapImportException) is what reports a miss.
+    [Fact]
+    public void Plan_EngineHostGeneralsStyleMapName_RoutesToIndependentSinglePlayerWithoutCacheLookup()
+    {
+        var map = MapRoot("engine-generals-name");
+
+        var plan = Plan(new Program.Options { MapSource = "pack=" + map, Map = "Maps/Flat/Flat.map" }, EmptyDirectory(), Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal("panopticon", plan.Resolution!.RulesHostProvider!.Source.Id);
+        Assert.Equal(MapStartRoute.SinglePlayer, plan.MapRoute);
+        Assert.Empty(plan.MapPlayers);
+    }
+
+    [Fact]
+    public void Plan_EngineHostPackagePath_RoutesToIndependentMapAddressedByItsDirectory()
+    {
+        var map = MapRoot("engine-package-path");
+
+        var plan = Plan(new Program.Options { MapSource = "pack=" + map, Map = map }, EmptyDirectory(), Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(map, plan.Resolution!.MapProvider!.Path);
+        Assert.Equal(MapStartRoute.SinglePlayer, plan.MapRoute);
+    }
+
+    // No independent map provider: the engine host still starts on the direct route, and Game.LoadMap reports a miss.
+    [Fact]
+    public void Plan_EngineHostModelOnlyWithMap_StartsOnDirectSinglePlayerRouteWithoutMapProvider()
+    {
+        var ee2 = Ee2Root("engine-direct-ee2");
+
+        var plan = Plan(
+            new Program.Options { ModelSources = ["ee2"], Map = "Maps/Flat/Flat.map" },
+            EmptyDirectory(),
+            Discovery(values: ("EMPIRE_EARTH_II_PATH", ee2)));
+
+        Assert.True(plan.Resolution!.Succeeded);
+        Assert.True(plan.CanStart);
+        Assert.Equal("panopticon", plan.Resolution.RulesHostProvider!.Source.Id);
+        Assert.Null(plan.Resolution.MapProvider);
+        Assert.Equal(MapStartRoute.SinglePlayer, plan.MapRoute);
+        Assert.Empty(plan.MapPlayers);
+    }
+
+    [Fact]
+    public void Plan_EngineHostModelOnlyWithMapAndPlayers_StartsSkirmishWithExactlyThosePlayers()
+    {
+        var ee2 = Ee2Root("engine-direct-players-ee2");
+
+        var plan = Plan(
+            new Program.Options { ModelSources = ["ee2"], Map = "Maps/Flat/Flat.map", Players = ["faction:FactionAmerica,owner:Player,pos:1,team:0"] },
+            EmptyDirectory(),
+            Discovery(values: ("EMPIRE_EARTH_II_PATH", ee2)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.Skirmish, plan.MapRoute);
+        Assert.Equal(new[] { "FactionAmerica" }, plan.MapPlayers.Select(player => player.SideName).ToArray());
+    }
+
+    [Fact]
+    public void Plan_EngineHostWithoutMap_StopsBeforeStartNamingMapOption()
+    {
+        var map = MapRoot("engine-no-map");
+
+        var plan = Plan(new Program.Options { MapSource = "pack=" + map }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        Assert.Null(plan.Installation);
+        Assert.Contains("--map <map or package path>", Text(plan));
+    }
+
+    [Fact]
+    public void Plan_EngineHostWithReplay_RefusesAsUnsupported()
+    {
+        var map = MapRoot("engine-replay");
+
+        var plan = Plan(new Program.Options { MapSource = "pack=" + map, Map = "Flat", ReplayFile = "match.rep" }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        Assert.Null(plan.Installation);
+        Assert.Contains("--replay", Text(plan));
+    }
+
+    [Fact]
+    public void Plan_EngineHostWithSave_RefusesAsUnsupported()
+    {
+        var map = MapRoot("engine-save");
+
+        var plan = Plan(new Program.Options { MapSource = "pack=" + map, Map = "Flat", SaveFile = "game.sav" }, EmptyDirectory(), Discovery());
+
+        Assert.False(plan.CanStart);
+        Assert.Null(plan.Installation);
+        Assert.Contains("--save", Text(plan));
+    }
+
+    [Fact]
+    public void Plan_TitleHostWithReplayAndIndependentMap_IsNotRefused()
+    {
+        var generals = GeneralsRoot("replay-title");
+        var map = MapRoot("replay-title-map");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGenerals, MapSource = "pack=" + map, ReplayFile = "match.rep" },
+            EmptyDirectory(),
+            Discovery(values: ("CNC_GENERALS_PATH", generals)));
+
+        Assert.True(plan.CanStart);
+    }
+
+    [Fact]
+    public void Plan_InstalledTitleMap_HasNoIndependentRoute()
+    {
+        var generals = GeneralsRoot("installed-route");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGenerals, Map = "Flat", Players = ["faction:FactionAmerica,owner:Player"] },
+            EmptyDirectory(),
+            Discovery(values: ("CNC_GENERALS_PATH", generals)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
+        Assert.Empty(plan.MapPlayers);
+    }
+
     private static LauncherPlan Plan(Program.Options options, string currentDirectory, InstallationDiscovery discovery)
     {
         return new LauncherStartup(discovery).Plan(options, currentDirectory);
@@ -454,6 +814,12 @@ public sealed class LauncherStartupTests : IDisposable
     private string BfmeRoot(string name)
     {
         return CreateRoot(name, "lotrbfme.exe");
+    }
+
+    // A map package root: a directory that contains Data/INI.
+    private string MapRoot(string name)
+    {
+        return CreateRoot(name, "Data/INI/flat.ini");
     }
 
     private string Ee2Root(string name)

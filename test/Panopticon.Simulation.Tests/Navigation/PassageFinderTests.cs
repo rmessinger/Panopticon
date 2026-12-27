@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Terrain;
 using Xunit;
 using NavigationClass = Panopticon.Navigation.Navigation;
@@ -25,7 +26,7 @@ public class PassageFinderTests
 
     private static NavigationClass CreateNavigation(Action<BlendTileData>? markImpassable = null)
     {
-        var tileData = BlendTileData.Create(Size, Size);
+        var tileData = BlendTileData.Create(Size, Size, GeneralsMapDefaults.DefaultTextureName);
         markImpassable?.Invoke(tileData);
         var heightMap = new HeightMap(HeightMapData.Create(0, new ushort[Size, Size]));
         return new NavigationClass(tileData, heightMap);

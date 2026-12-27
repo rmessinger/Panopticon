@@ -19,6 +19,7 @@ public sealed class RoadCollection : DisposableBase, IReadOnlyList<Road>
 
     internal RoadCollection(
         RoadTopology topology,
+        IEnumerable<RoadTemplate> templates,
         AssetLoadContext loadContext,
         HeightMap heightMap,
         RenderScene scene)
@@ -40,7 +41,7 @@ public sealed class RoadCollection : DisposableBase, IReadOnlyList<Road>
 
         // An edge can only exist in one network.
 
-        var roadTemplateList = new RoadTemplateList(loadContext.AssetStore.RoadTemplates.Concat(topology.DerivedTemplates));
+        var roadTemplateList = new RoadTemplateList(templates.Concat(topology.DerivedTemplates));
 
         var networks = RoadNetwork.BuildNetworks(topology, roadTemplateList);
 

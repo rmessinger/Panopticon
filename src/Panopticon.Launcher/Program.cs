@@ -6,6 +6,7 @@ using System.Text;
 using CommandLine;
 using NLog;
 using NLog.Targets;
+using Panopticon.Content.Importing.MapSources;
 using Panopticon.Data;
 using Panopticon.Diagnostics;
 using Panopticon.Graphics;
@@ -31,7 +32,7 @@ public static class Program
         [Option('g', "game", Required = false, HelpText = "Chooses which game to start.")]
         public SageGame? Game { get; set; }
 
-        [Option('m', "map", Required = false, HelpText = "Immediately starts a new skirmish in the specified map. Use with --players to configure opponents.")]
+        [Option('m', "map", Required = false, HelpText = "Immediately starts a new skirmish in the specified map. With --map-source <id>=<directory>, the map is a name or package path inside that directory. Use with --players to configure opponents. The engine host requires it.")]
         public string? Map { get; set; }
 
         [Option("players", Required = false, Separator = '|',
@@ -69,13 +70,13 @@ public static class Program
         [Option('b', "basegamepath", Default = null, Required = false, HelpText = "Force the game's base game to use this gamepath")]
         public string? BaseGamePath { get; set; }
 
-        [Option("map-source", Required = false, HelpText = "Content provider that supplies the map (provider id, see --list-sources).")]
+        [Option("map-source", Required = false, HelpText = "Content provider that supplies the map. Either a provider id (see --list-sources), or <id>=<directory> to declare an independent map package root that contains Data/INI. Add --game <SageGame> to choose an installed title as the rules host; without it the engine host hosts the session.")]
         public string? MapSource { get; set; }
 
         [Option("model-source", Required = false, HelpText = "Content provider that supplies models; repeat for a mixed roster (provider id, see --list-sources).")]
         public IEnumerable<string> ModelSources { get; set; } = Enumerable.Empty<string>();
 
-        [Option("list-sources", Default = false, Required = false, HelpText = "List every content provider with its capabilities and status, then exit.")]
+        [Option("list-sources", Default = false, Required = false, HelpText = "List every content provider with its capabilities and status, then exit. Declared --map-source <id>=<directory> maps are not listed.")]
         public bool ListSources { get; set; }
 
         [Option('u', "uniqueports", Default = false, Required = false, HelpText = "Use a unique port for each client in a multiplayer game. Normally, port 8088 is used, but when we want to run multiple game instances on the same machine (for debugging purposes), each client needs a different port.")]
@@ -106,57 +107,21 @@ public static class Program
         new(2, "FactionGLA",     new ColorRgb(0, 255, 0), 0, PlayerOwner.EasyAi),
     ];
 
-    /// <summary>
-    /// Parses a single --players token such as:
-    ///   faction:FactionAmerica,owner:Player,color:255.0.0,pos:1,team:0
-    /// </summary>
-    private static PlayerSetting ParsePlayerSetting(string token, int fallbackPosition)
+    // Binds the resolved content before anything else touches the session: model providers and maps come after.
+    private static Game CreateGame(GameInstallation installation, ContentResolution resolution, Options opts, Configuration config, GameWindow window)
     {
-        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var part in token.Split(','))
+        var game = new Game(installation, opts.Renderer, config, window);
+        try
         {
-            var idx = part.IndexOf(':');
-            if (idx > 0)
-                dict[part[..idx].Trim()] = part[(idx + 1)..].Trim();
+            game.UseContentResolution(resolution);
+        }
+        catch
+        {
+            game.Dispose();
+            throw;
         }
 
-        var faction = dict.TryGetValue("faction", out var f) ? f : "FactionAmerica";
-
-        var owner = PlayerOwner.EasyAi;
-        if (dict.TryGetValue("owner", out var o))
-        {
-            owner = o.ToLowerInvariant() switch
-            {
-                "player" => PlayerOwner.Player,
-                "easyai" => PlayerOwner.EasyAi,
-                "mediumai" => PlayerOwner.MediumAi,
-                "hardai" => PlayerOwner.HardAi,
-                _ => PlayerOwner.EasyAi,
-            };
-        }
-
-        var color = new ColorRgb(255, 255, 255);
-        if (dict.TryGetValue("color", out var c))
-        {
-            var rgb = c.Split('.');
-            if (rgb.Length == 3
-                && byte.TryParse(rgb[0], out var r)
-                && byte.TryParse(rgb[1], out var g)
-                && byte.TryParse(rgb[2], out var b))
-            {
-                color = new ColorRgb(r, g, b);
-            }
-        }
-
-        int? pos = dict.TryGetValue("pos", out var posStr) && int.TryParse(posStr, out var posVal)
-            ? posVal
-            : fallbackPosition;
-
-        int team = dict.TryGetValue("team", out var teamStr) && int.TryParse(teamStr, out var teamVal)
-            ? teamVal
-            : 0;
-
-        return new PlayerSetting(pos, faction, color, team, owner, isLocalForMultiplayer: owner == PlayerOwner.Player);
+        return game;
     }
 
     public static void Run(Options opts)
@@ -209,7 +174,7 @@ public static class Program
         Logger.Debug($"Have configuration");
 
         using (var window = new GameWindow($"Panopticon - {installation.Game.DisplayName} - master", 100, 100, 1024, 768, opts.Fullscreen))
-        using (var game = new Game(installation, opts.Renderer, config, window))
+        using (var game = CreateGame(installation, plan.Resolution!, opts, config, window))
         using (var textureCopier = new TextureCopier(game, window.Swapchain.Framebuffer.OutputDescription))
         using (var developerModeView = new DeveloperModeView(game, window))
         {
@@ -264,11 +229,56 @@ public static class Program
             }
             else if (opts.Map != null)
             {
-                game.Restart = StartMap;
-                StartMap();
+                game.Restart = RestartMap;
+                try
+                {
+                    StartMap();
+                }
+                catch (MapImportException exception)
+                {
+                    Console.WriteLine(exception.Message);
+                    Environment.ExitCode = 2;
+                    return;
+                }
+
+                // Restart runs inside the game loop, so a failure there ends the loop rather than returning from Run.
+                void RestartMap()
+                {
+                    try
+                    {
+                        StartMap();
+                    }
+                    catch (MapImportException exception)
+                    {
+                        Console.WriteLine(exception.Message);
+                        Environment.ExitCode = 2;
+                        game.Exit();
+                    }
+                }
 
                 void StartMap()
                 {
+                    // Independent maps are not in the rules host's map caches, so their route comes from the plan.
+                    if (plan.MapRoute == MapStartRoute.SinglePlayer)
+                    {
+                        Logger.Debug("Starting singleplayer game on independent map " + opts.Map);
+
+                        game.StartSinglePlayerGame(opts.Map);
+                        return;
+                    }
+
+                    if (plan.MapRoute == MapStartRoute.Skirmish)
+                    {
+                        Logger.Debug($"Starting skirmish on independent map {opts.Map} with {plan.MapPlayers.Count} players");
+
+                        game.StartSkirmishOrMultiPlayerGame(opts.Map,
+                            new EchoConnection(),
+                            plan.MapPlayers.ToArray(),
+                            Environment.TickCount,
+                            false);
+                        return;
+                    }
+
                     var mapCache = game.AssetStore.MapCaches.GetByName(opts.Map);
                     if (mapCache == null)
                     {
@@ -279,7 +289,7 @@ public static class Program
                     {
                         var playerTokens = opts.Players.ToList();
                         var pSettings = playerTokens.Count > 0
-                            ? playerTokens.Select((t, i) => ParsePlayerSetting(t, i + 1)).ToArray()
+                            ? playerTokens.Select((t, i) => LauncherStartup.ParsePlayerSetting(t, i + 1)).ToArray()
                             : DefaultSkirmishPlayers;
 
                         Logger.Debug($"Starting skirmish on {opts.Map} with {pSettings.Length} players");

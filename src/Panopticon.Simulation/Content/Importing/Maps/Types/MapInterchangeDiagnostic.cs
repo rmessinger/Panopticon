@@ -71,5 +71,7 @@ public sealed record MapInterchangeDiagnostic(string Code, string Message)
 
     public const string TerrainOverlays = "terrain-overlay";
 
+    public const string ContentReference = "content-reference";
+
     public override string ToString() => $"{Code}: {Message}";
 }

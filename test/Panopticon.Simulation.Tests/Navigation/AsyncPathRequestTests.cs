@@ -19,6 +19,7 @@ using Panopticon.Data.Map;
 using Panopticon.IO;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
+using Panopticon.Mods.Generals;
 using Panopticon.Navigation;
 using Panopticon.Terrain;
 using Xunit;
@@ -597,7 +598,7 @@ public class AsyncPathRequestTests : MockedGameTest
     internal static NavigationClass BuildCorpusNavigation()
     {
         var fixture = PathEqualityCorpus.Load(CorpusFixturePath);
-        var tileData = BlendTileData.Create((uint)fixture.Width, (uint)fixture.Height);
+        var tileData = BlendTileData.Create((uint)fixture.Width, (uint)fixture.Height, GeneralsMapDefaults.DefaultTextureName);
         var bits = Convert.FromBase64String(fixture.PassabilityBits);
 
         for (var y = 0; y < fixture.Height; y++)

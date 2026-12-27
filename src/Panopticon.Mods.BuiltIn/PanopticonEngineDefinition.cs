@@ -21,6 +21,7 @@ public sealed class PanopticonEngineDefinition : IGameDefinition
 
     public SageGame Game => SageGame.CncGenerals;
     public ContentSource UnitSource { get; } = ContentSource.Panopticon;
+    public string UserDataLeafName => "Panopticon Data";
     public string DisplayName => "Panopticon engine";
     public IGameDefinition? BaseGame => null;
 
@@ -44,7 +45,8 @@ public sealed class PanopticonEngineDefinition : IGameDefinition
 
     public string GetLocalizedStringsPath(string language) => "Strings/panopticon";
 
-    public OnDemandAssetLoadStrategy CreateAssetLoadStrategy() => OnDemandAssetLoadStrategy.None;
+    // Textures only: the engine content ships no W3D models or audio, so those loaders stay absent.
+    public OnDemandAssetLoadStrategy CreateAssetLoadStrategy() => OnDemandAssetLoadStrategy.CreateTextureOnly(PathResolvers.StandardTexture);
 
     public Scene25D CreateScene25D(IScene3D scene3D, AssetStore assetStore) => new Scene25D(scene3D, assetStore);
 
@@ -52,4 +54,6 @@ public sealed class PanopticonEngineDefinition : IGameDefinition
 
     // Never an installation on disk.
     public bool Probe(string directory) => false;
+
+    public bool RequiresInstallation => false;
 }

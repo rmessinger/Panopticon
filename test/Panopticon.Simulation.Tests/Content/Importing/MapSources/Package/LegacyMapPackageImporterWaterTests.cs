@@ -9,6 +9,7 @@ using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Xunit;
 
 namespace Panopticon.Tests.Content.Importing.MapSources.Package;
@@ -18,7 +19,7 @@ public sealed class LegacyMapPackageImporterWaterTests
     [Fact]
     public void TypedPolygonTriggers_AreRetainedAndRestoreSignedWaterElevation()
     {
-        var map = MapFile.CreateFromHeights(new ushort[2, 2], 0);
+        var map = MapFile.CreateFromHeights(new ushort[2, 2], 0, GeneralsMapDefaults.DefaultTextureName, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
         var interchange = new LegacyMapReader(map).Read() with
         {
             PolygonTriggers = new MapPolygonTriggersRecord(4,

@@ -14,6 +14,7 @@ using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Rendering.Instancing;
+using Panopticon.Mods.Generals;
 using Panopticon.Terrain;
 using Panopticon.Tests.Data;
 using Panopticon.Tools.WorldBuilder.Core;
@@ -326,7 +327,7 @@ public sealed class EditorInstancingInstalledTests
             }
         }
 
-        var mapFile = MapFile.CreateFromHeights(heights, borderWidth: BorderWidth);
+        var mapFile = MapFile.CreateFromHeights(heights, borderWidth: BorderWidth, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
         Assert.Equal(2, mapFile.ObjectsList.Objects.Length);
 
         var worldWidth = PlayableSize * HeightMap.HorizontalScale;

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Tools.WorldBuilder.Core;
 using Xunit;
 
@@ -102,7 +103,7 @@ public sealed class NewMapWizardPresetTests
     [Fact]
     public void EightBitMap_TruncatesElevationAboveByteRangeThroughLegacySave()
     {
-        var mapFile = MapFile.CreateEmpty(32, 32, BorderWidth, 1000);
+        var mapFile = MapFile.CreateEmpty(32, 32, BorderWidth, 1000, GeneralsMapDefaults.DefaultTextureName);
         var path = TempMapPath();
 
         try

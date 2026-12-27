@@ -10,9 +10,6 @@ public sealed class BlendTileData : Asset
 {
     public const string AssetName = "BlendTileData";
 
-    /// <summary>Default texture: a Terrain.ini block name, not an arbitrary texture file name.</summary>
-    public const string DefaultTextureName = "GrassType1";
-
     public uint NumTiles { get; private set; }
 
     public ushort[,] Tiles { get; private set; }
@@ -71,7 +68,7 @@ public sealed class BlendTileData : Asset
 
     private List<BlendTileTextureIndex> _textureIndices;
 
-    public static BlendTileData Create(uint width, uint height) => CreateUniform(width, height, DefaultTextureName);
+    public static BlendTileData Create(uint width, uint height, string textureName) => CreateUniform(width, height, textureName);
 
     /// <summary>
     /// Zero-filled tile data sized to a height map (WI-A5-27, WI-A5-28): tile, blend, and cliff
@@ -85,7 +82,7 @@ public sealed class BlendTileData : Asset
     /// texture id and an empty list makes every tile access out of range. textureName must be
     /// a Terrain.ini block name in the installed game.
     /// </summary>
-    public static BlendTileData CreateUniform(uint width, uint height, string textureName = DefaultTextureName)
+    public static BlendTileData CreateUniform(uint width, uint height, string textureName)
     {
         Ensure.NotNullOrEmpty(textureName, "Terrain texture name must be a Terrain.ini block name.");
 

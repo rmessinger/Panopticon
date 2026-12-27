@@ -12,6 +12,7 @@ using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Rendering.Instancing;
+using Panopticon.Mods.Generals;
 using Panopticon.Terrain;
 using Panopticon.Tests.Data;
 using Panopticon.Tools.WorldBuilder.Core;
@@ -189,7 +190,7 @@ public sealed class EditorInstancingDisposeTests
     private static string CreatePopulationPackage(string tempDir, int objectCount)
     {
         var packagePath = Path.Combine(tempDir, $"dispose-{objectCount}-package");
-        var mapFile = MapFile.CreateFromHeights(CreateHeights(), borderWidth: BorderWidth);
+        var mapFile = MapFile.CreateFromHeights(CreateHeights(), borderWidth: BorderWidth, textureName: GeneralsMapDefaults.DefaultTextureName, factionTemplateNames: GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
 
         var worldWidth = PlayableSize * HeightMap.HorizontalScale;
         var columns = Math.Min(Columns, objectCount);

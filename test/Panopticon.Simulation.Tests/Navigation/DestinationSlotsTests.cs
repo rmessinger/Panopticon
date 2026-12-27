@@ -12,6 +12,7 @@ using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
 using Panopticon.Logic.Object;
 using Panopticon.Logic.Orders;
+using Panopticon.Mods.Generals;
 using Panopticon.Navigation;
 using Panopticon.Terrain;
 using Xunit;
@@ -27,7 +28,7 @@ public class DestinationSlotsTests : MockedGameTest
 {
     private NavigationClass CreateNavigation()
     {
-        var blendTileData = BlendTileData.Create(16, 16);
+        var blendTileData = BlendTileData.Create(16, 16, GeneralsMapDefaults.DefaultTextureName);
         var heightMapData = HeightMapData.Create(0, new ushort[16, 16]);
         var heightMap = new HeightMap(heightMapData);
         return new NavigationClass(blendTileData, heightMap);

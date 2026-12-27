@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Tools.WorldBuilder.Core;
 using Xunit;
 
@@ -20,7 +21,7 @@ public sealed class RegionObjectEditTests
 
     private static EditorMap CreateTestMap()
     {
-        var mapFile = MapFile.CreateEmpty(64, 64, 6, 10, false);
+        var mapFile = MapFile.CreateEmpty(64, 64, 6, 10, GeneralsMapDefaults.DefaultTextureName, false);
         return EditorMap.Open(mapFile, "test_region_edit.map");
     }
 

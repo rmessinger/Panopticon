@@ -8,7 +8,9 @@ namespace Panopticon.Content;
 
 public sealed class OnDemandAssetLoadStrategy
 {
-    private readonly bool _allowOnDemandLoading;
+    private readonly bool _allowTextureLoading;
+    private readonly bool _allowW3dLoading;
+    private readonly bool _allowAudioLoading;
     private readonly IPathResolver _texturePathResolver;
     private readonly IModelImporter _modelImporter;
     private readonly IAnimationImporter _animationImporter;
@@ -27,11 +29,22 @@ public sealed class OnDemandAssetLoadStrategy
             texturePathResolver);
     }
 
+    /// <summary>
+    /// Enables texture and GUI texture loading only. Model, animation, and audio collections have no
+    /// loader and return null for every name. Mod assemblies use this for content that ships no W3D
+    /// models or audio.
+    /// </summary>
+    public static OnDemandAssetLoadStrategy CreateTextureOnly(IPathResolver texturePathResolver)
+    {
+        ArgumentNullException.ThrowIfNull(texturePathResolver);
+        return new OnDemandAssetLoadStrategy(texturePathResolver);
+    }
+
     internal OnDemandAssetLoadStrategy(
         IModelImporter modelImporter,
         IAnimationImporter animationImporter,
         IPathResolver texturePathResolver)
-        : this(true)
+        : this(true, true, true)
     {
         _modelImporter = modelImporter ?? throw new ArgumentNullException(nameof(modelImporter));
         _animationImporter = animationImporter ?? throw new ArgumentNullException(nameof(animationImporter));
@@ -39,8 +52,21 @@ public sealed class OnDemandAssetLoadStrategy
     }
 
     private OnDemandAssetLoadStrategy(bool allowOnDemandLoading)
+        : this(allowOnDemandLoading, allowOnDemandLoading, allowOnDemandLoading)
     {
-        _allowOnDemandLoading = allowOnDemandLoading;
+    }
+
+    private OnDemandAssetLoadStrategy(IPathResolver texturePathResolver)
+        : this(true, false, false)
+    {
+        _texturePathResolver = texturePathResolver;
+    }
+
+    private OnDemandAssetLoadStrategy(bool allowTextureLoading, bool allowW3dLoading, bool allowAudioLoading)
+    {
+        _allowTextureLoading = allowTextureLoading;
+        _allowW3dLoading = allowW3dLoading;
+        _allowAudioLoading = allowAudioLoading;
     }
 
     /// <summary>
@@ -55,42 +81,42 @@ public sealed class OnDemandAssetLoadStrategy
 
     internal OnDemandAnimationLoader CreateAnimationLoader()
     {
-        return _allowOnDemandLoading
+        return _allowW3dLoading
             ? new OnDemandAnimationLoader(_animationImporter)
             : null;
     }
 
     internal OnDemandModelLoader CreateModelLoader()
     {
-        return _allowOnDemandLoading
+        return _allowW3dLoading
             ? new OnDemandModelLoader(_modelImporter)
             : null;
     }
 
     internal OnDemandModelBoneHierarchyLoader CreateModelBoneHierarchyLoader()
     {
-        return _allowOnDemandLoading
+        return _allowW3dLoading
             ? new OnDemandModelBoneHierarchyLoader(_modelImporter)
             : null;
     }
 
     internal OnDemandGuiTextureLoader CreateGuiTextureLoader()
     {
-        return _allowOnDemandLoading
+        return _allowTextureLoading
             ? new OnDemandGuiTextureLoader(false, _texturePathResolver, ColourSpace)
             : null;
     }
 
     internal OnDemandTextureLoader CreateTextureLoader()
     {
-        return _allowOnDemandLoading
+        return _allowTextureLoading
             ? new OnDemandTextureLoader(true, _texturePathResolver, ColourSpace)
             : null;
     }
 
     internal OnDemandAudioFileLoader CreateAudioFileLoader()
     {
-        return _allowOnDemandLoading
+        return _allowAudioLoading
             ? new OnDemandAudioFileLoader()
             : null;
     }

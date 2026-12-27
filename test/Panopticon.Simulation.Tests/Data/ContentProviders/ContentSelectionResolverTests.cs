@@ -465,6 +465,39 @@ public sealed class ContentSelectionResolverTests : IDisposable
         Assert.Throws<ArgumentException>(() => new ContentSelectionResolver(new InstallationDiscovery(catalog, [], _ => null), catalog));
     }
 
+    [Fact]
+    public void Resolve_Success_CarriesTheCatalogGivenToTheResolver()
+    {
+        var generals = GeneralsRoot("catalog-generals");
+        var catalog = Catalog();
+        var resolver = CreateResolver(catalog);
+
+        var result = resolver.Resolve(new ContentSelection(
+            ContentSource.Generals,
+            [ContentSource.Generals],
+            explicitPaths: Paths(("generals", generals))));
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(catalog.Count, result.Catalog.Count);
+        for (var i = 0; i < catalog.Count; i++)
+        {
+            Assert.Same(catalog[i], result.Catalog[i]);
+        }
+    }
+
+    [Fact]
+    public void Resolve_Failure_HasEmptyCatalog()
+    {
+        var resolver = CreateResolver(Catalog());
+
+        var result = resolver.Resolve(new ContentSelection(
+            ContentSource.Generals,
+            rulesHost: new ContentSource("nowhere", caseSensitiveNames: false)));
+
+        Assert.False(result.Succeeded);
+        Assert.Empty(result.Catalog);
+    }
+
     private static string Describe(ContentResolution resolution)
     {
         if (!resolution.Succeeded)

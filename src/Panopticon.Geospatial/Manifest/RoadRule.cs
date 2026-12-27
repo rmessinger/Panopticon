@@ -11,11 +11,12 @@ namespace Panopticon.Geospatial.Manifest;
 /// <param name="SourceId">Exact source id whose line features become roads.</param>
 /// <param name="RoadTemplate">
 /// Engine road template name (a <c>Road</c> block of the installed game's Roads.ini); must
-/// be one of <see cref="VerifiedTemplateNames"/>.
+/// be one of <see cref="VerifiedGeneralsTemplateNames"/>.
 /// </param>
 /// <param name="TemplateAttribute">
 /// Optional feature attribute whose value, when present, names the road template for that
-/// feature instead of <paramref name="RoadTemplate"/>; the value must also be verified.
+/// feature instead of <paramref name="RoadTemplate"/>; the value must also be one of
+/// <see cref="VerifiedGeneralsTemplateNames"/>.
 /// </param>
 /// <param name="WidthScaleAttribute">
 /// Optional feature attribute whose value, when present, scales the template's road width for
@@ -28,17 +29,21 @@ public sealed record RoadRule(
     string? TemplateAttribute = null,
     string? WidthScaleAttribute = null)
 {
-    public const string DefaultRoadTemplate = "TwoLane";
+    /// <summary>
+    /// Generals road template used when a road rule omits its template. The name is one of
+    /// <see cref="VerifiedGeneralsTemplateNames"/>, which are read from the installed Generals Roads.ini.
+    /// </summary>
+    public const string DefaultGeneralsRoadTemplate = "TwoLane";
 
     public const double MinimumWidthScale = 0.1;
 
     public const double MaximumWidthScale = 4.0;
 
     /// <summary>
-    /// Road template names read from the installed Generals INI.big Data/INI/Roads.ini;
+    /// Generals road template names read from the installed Generals INI.big Data/INI/Roads.ini;
     /// every other name is rejected.
     /// </summary>
-    public static readonly IReadOnlyList<string> VerifiedTemplateNames =
+    public static readonly IReadOnlyList<string> VerifiedGeneralsTemplateNames =
     [
         "Cobblestone",
         "DirtPath1",

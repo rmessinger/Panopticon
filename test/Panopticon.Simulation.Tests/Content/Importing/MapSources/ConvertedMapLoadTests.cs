@@ -18,6 +18,7 @@ using Panopticon.FileFormats;
 using Panopticon.IO;
 using Panopticon.Logic.Map;
 using Panopticon.Mathematics;
+using Panopticon.Mods.Generals;
 using Panopticon.Tests.Data;
 using Panopticon.Tests.InstalledAssets;
 using Panopticon.Tools.H5Migrate;
@@ -175,7 +176,7 @@ public sealed class ConvertedMapLoadTests
 
         try
         {
-            var mapFile = MapFile.CreateEmpty(16, 16, 1, 10);
+            var mapFile = MapFile.CreateEmpty(16, 16, 1, 10, GeneralsMapDefaults.DefaultTextureName);
             var interchange = new LegacyMapReader(mapFile).Read();
 
             var dummyBytes = new byte[] { 1, 2, 3, 4 };
@@ -201,7 +202,7 @@ public sealed class ConvertedMapLoadTests
 
         try
         {
-            var mapFile = MapFile.CreateEmpty(16, 16, 1, 10);
+            var mapFile = MapFile.CreateEmpty(16, 16, 1, 10, GeneralsMapDefaults.DefaultTextureName);
             var interchange = new LegacyMapReader(mapFile).Read();
 
             var dummyBytes = new byte[] { 1, 2, 3, 4 };
@@ -227,7 +228,7 @@ public sealed class ConvertedMapLoadTests
 
         try
         {
-            var mapFile = MapFile.CreateEmpty(16, 16, 1, 10);
+            var mapFile = MapFile.CreateEmpty(16, 16, 1, 10, GeneralsMapDefaults.DefaultTextureName);
             var interchange = new LegacyMapReader(mapFile).Read();
 
             var sidesSec = Assert.Single(interchange.RetainedSections, s => s.SectionName == "SidesList");
@@ -377,7 +378,7 @@ public sealed class ConvertedMapLoadTests
                 return;
             }
 
-            var mapFile = MapFile.CreateEmpty(16, 16, 1, 10);
+            var mapFile = MapFile.CreateEmpty(16, 16, 1, 10, GeneralsMapDefaults.DefaultTextureName);
             var interchange = new LegacyMapReader(mapFile).Read();
             Assert.Contains(interchange.RetainedSections, s => s.SectionName == SidesList.AssetName);
 
@@ -407,6 +408,7 @@ public sealed class ConvertedMapLoadTests
                 loaded,
                 [],
                 GameType.Skirmish,
+                allowsImplicitSkirmishScripts: true,
                 out var mapPlayers,
                 out var mapTeams,
                 out var mapScriptLists);
@@ -438,7 +440,7 @@ public sealed class ConvertedMapLoadTests
             }
         }
 
-        var originalMap = MapFile.CreateFromHeights(heights, 6);
+        var originalMap = MapFile.CreateFromHeights(heights, 6, GeneralsMapDefaults.DefaultTextureName, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
         var interchange = new LegacyMapReader(originalMap).Read();
 
         var loaded = MapFile.FromInterchange(interchange);
@@ -454,7 +456,7 @@ public sealed class ConvertedMapLoadTests
     [Fact]
     public void CorruptSidesListSection_StillFailsWithoutSilentDefault()
     {
-        var mapFile = MapFile.CreateEmpty(16, 16, 1, 10);
+        var mapFile = MapFile.CreateEmpty(16, 16, 1, 10, GeneralsMapDefaults.DefaultTextureName);
         var interchange = new LegacyMapReader(mapFile).Read();
 
         // Valid header (version 3, data size 4) but a payload too short for the players
@@ -533,7 +535,7 @@ public sealed class ConvertedMapLoadTests
             }
         }
 
-        var mapFile = MapFile.CreateFromHeights(heights, border);
+        var mapFile = MapFile.CreateFromHeights(heights, border, GeneralsMapDefaults.DefaultTextureName, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
 
         // Add additional sections to verify full disposition coverage
         mapFile.NamedCameras = ParseSection<NamedCameras>(

@@ -161,7 +161,7 @@ public sealed class ContentSelectionResolver
             .Select(provider => discoveries[provider])
             .ToList();
 
-        return new ContentResolution(InstallationOf(discoveries[rulesProvider]), rulesProvider, mapDiscovery, modelDiscoveries);
+        return new ContentResolution(InstallationOf(discoveries[rulesProvider]), rulesProvider, mapDiscovery, modelDiscoveries, _catalog);
     }
 
     private static ContentResolutionFailure NoGameDefinitionFailure(ContentProviderDescriptor provider, string requesting)

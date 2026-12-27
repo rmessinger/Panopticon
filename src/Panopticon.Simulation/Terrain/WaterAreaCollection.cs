@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Loaders;
 using Panopticon.Data.Map;
 using Panopticon.Graphics.Rendering;
@@ -14,12 +16,17 @@ public sealed class WaterAreaCollection : DisposableBase
     public WaterAreaCollection()
     {
         _waterAreas = new List<WaterArea>();
+        WaterSets = Array.Empty<WaterSet>();
     }
 
     internal WaterAreaCollection(PolygonTriggers polygonTriggers, StandingWaterAreas standingWaterAreas,
-                                StandingWaveAreas standingWaveAreas, AssetLoadContext loadContext)
+                                StandingWaveAreas standingWaveAreas, AssetLoadContext loadContext,
+                                ResolvedMapContent mapContent)
         : this()
     {
+        WaterSets = mapContent.WaterSets;
+        WaterTransparency = mapContent.WaterTransparency;
+
         if (polygonTriggers != null)
         {
             // TODO: Handle rivers differently. Water texture should be animated "downstream".
@@ -54,6 +61,12 @@ public sealed class WaterAreaCollection : DisposableBase
             }
         }
     }
+
+    /// <summary>Water sets and transparency of the loaded map's source: the host's own for a host-resident map, the map's own for an independent one. Empty and null without a map.</summary>
+    internal IReadOnlyList<WaterSet> WaterSets { get; }
+
+    /// <summary>Water sets and transparency of the loaded map's source: the host's own for a host-resident map, the map's own for an independent one. Empty and null without a map.</summary>
+    internal WaterTransparency WaterTransparency { get; }
 
     internal IEnumerable<RectangleF> Bounds => _waterAreas.Select(waterArea => waterArea.Bounds);
 

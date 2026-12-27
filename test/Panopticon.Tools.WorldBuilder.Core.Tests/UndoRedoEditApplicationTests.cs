@@ -1,5 +1,6 @@
 using System.Numerics;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Tools.WorldBuilder.Core;
 
 namespace Panopticon.Tests.Tools.WorldBuilder.Core;
@@ -66,7 +67,7 @@ public sealed class UndoRedoEditApplicationTests
     [Fact]
     public void BlendEditPushAppliesOnce_AndReverts()
     {
-        var blendTileData = BlendTileData.Create(4, 4);
+        var blendTileData = BlendTileData.Create(4, 4, GeneralsMapDefaults.DefaultTextureName);
         var stack = new UndoRedoStack<IMapEdit>();
 
         stack.Push(BlendTileEdit.CreateSingle(blendTileData, 2, 2, 55));

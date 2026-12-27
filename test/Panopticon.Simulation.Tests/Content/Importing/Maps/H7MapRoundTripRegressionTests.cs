@@ -12,6 +12,7 @@ using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Data;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Tests.InstalledAssets;
 using Panopticon.Tools.H5Migrate;
 using Xunit;
@@ -312,7 +313,7 @@ public sealed class H7MapRoundTripRegressionTests
             }
         }
 
-        var mapFile = MapFile.CreateFromHeights(heights, border);
+        var mapFile = MapFile.CreateFromHeights(heights, border, GeneralsMapDefaults.DefaultTextureName, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
 
         var customObject = new MapObject(new Vector3(120, 140, 25), 0.75f, RoadType.None, "SyntheticStructure");
         customObject.Properties.AddReal("AuthoredElevationOffset", 12.5f);

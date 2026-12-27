@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Panopticon.Content;
+using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Loaders;
 using Panopticon.Data.Map;
 using Panopticon.Data.Tga;
@@ -126,13 +127,15 @@ public sealed class Terrain : DisposableBase
 
     private float _causticsIndex;
 
+    private readonly bool _hasCaustics;
+
     private const uint NumOfCausticsAnimation = 32;
 
     internal readonly Texture CloudTexture;
 
     internal RadiusCursorDecals RadiusCursorDecals => _loadContext.ShaderResources.Global.RadiusCursorDecals;
 
-    internal Terrain(MapFile mapFile, TerrainLogic terrainLogic, AssetLoadContext loadContext, RenderScene scene)
+    internal Terrain(MapFile mapFile, TerrainLogic terrainLogic, AssetLoadContext loadContext, RenderScene scene, ResolvedMapContent mapContent)
     {
         Map = mapFile;
         AddDisposeAction(Decals.Clear);
@@ -168,6 +171,7 @@ public sealed class Terrain : DisposableBase
         CreateTextures(
             loadContext,
             mapFile.BlendTileData,
+            mapContent,
             out var textureArray,
             out var textureDetails,
             out var dirtTextureIndex);
@@ -188,9 +192,10 @@ public sealed class Terrain : DisposableBase
         };
         _materialConstantsBuffer.Update(loadContext.GraphicsDevice);
 
-        var macroTexture = loadContext.AssetStore.Textures.GetByName(mapFile.EnvironmentData?.MacroTexture ?? "tsnoiseurb.dds");
+        var macroTexture = mapContent.MacroTexture?.Texture ?? loadContext.StandardGraphicsResources.SolidWhiteTexture;
 
-        var casuticsTextures = BuildCausticsTextureArray(loadContext.AssetStore);
+        var causticsTextures = mapContent.Caustics is { } caustics ? BuildCausticsTextureArray(caustics) : CreateEmptyCausticsArray();
+        _hasCaustics = mapContent.Caustics is not null;
 
         var cliffDetailsSetBuffer = cliffDetailsBuffer
             ?? loadContext.StandardGraphicsResources.GetNullStructuredBuffer(TerrainShaderResources.CliffInfo.Size);
@@ -202,7 +207,7 @@ public sealed class Terrain : DisposableBase
             textureDetailsBuffer,
             textureArray,
             macroTexture,
-            casuticsTextures,
+            causticsTextures,
             loadContext.StandardGraphicsResources.WorldAnisoSampler,
             _exposureMask));
 
@@ -213,7 +218,7 @@ public sealed class Terrain : DisposableBase
             textureDetailsBuffer,
             textureArray,
             macroTexture,
-            casuticsTextures,
+            causticsTextures,
             _exposureMask);
 
         _material = AddDisposable(
@@ -223,9 +228,7 @@ public sealed class Terrain : DisposableBase
                 materialResourceSet,
                 SurfaceType.Opaque));
 
-        CloudTexture = loadContext.AssetStore.Textures.GetByName(
-            mapFile.EnvironmentData?.CloudTexture ?? "tscloudmed.dds",
-            OnDemandTextureLoader.DataRole);
+        CloudTexture = mapContent.CloudTexture?.Texture ?? loadContext.StandardGraphicsResources.SolidWhiteTexture;
 
         _decalRenderer = AddDisposable(new TerrainDecalRenderer(loadContext, HeightMap, Decals, scene));
         _overlayRenderer = AddDisposable(new TerrainOverlayRenderer(
@@ -348,18 +351,9 @@ public sealed class Terrain : DisposableBase
         return (int)_causticsIndex;
     }
 
-    private Texture BuildCausticsTextureArray(AssetStore assetStore)
+    private Texture BuildCausticsTextureArray(IReadOnlyList<TextureAsset> textures)
     {
-        var textures = new List<Texture>();
-
-        for (var i = 0; i < NumOfCausticsAnimation; i++)
-        {
-            var name = $"causts{i:D2}";
-            var texture = assetStore.Textures.GetByName(name);
-            textures.Add(texture);
-        }
-
-        var texture0 = textures[0];
+        var texture0 = textures[0].Texture;
 
         var result = AddDisposable(_graphicsDevice.ResourceFactory.CreateTexture(
             TextureDescription.Texture2D(
@@ -380,7 +374,7 @@ public sealed class Terrain : DisposableBase
                 var mipSize = TextureMipMapData.CalculateMipSize(mipLevel, texture0.Width);
 
                 commandList.CopyTexture(
-                    textures[i],
+                    textures[i].Texture,
                     0, 0, 0,
                     mipLevel,
                     0,
@@ -401,6 +395,15 @@ public sealed class Terrain : DisposableBase
         _graphicsDevice.DisposeWhenIdle(commandList);
         _graphicsDevice.WaitForIdle();
 
+        return result;
+    }
+
+    // Bound when a map has no caustics; the shader never samples it because CausticTextureIndex stays -1.
+    private Texture CreateEmptyCausticsArray()
+    {
+        var result = AddDisposable(_graphicsDevice.ResourceFactory.CreateTexture(
+            TextureDescription.Texture2D(1, 1, 1, 1, PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Sampled)));
+        result.Name = "No caustics";
         return result;
     }
 
@@ -927,6 +930,7 @@ public sealed class Terrain : DisposableBase
     private void CreateTextures(
         AssetLoadContext loadContext,
         BlendTileData blendTileData,
+        ResolvedMapContent mapContent,
         out Texture textureArray,
         out TerrainShaderResources.TextureInfo[] textureDetails,
         out int dirtTextureIndex)
@@ -948,12 +952,12 @@ public sealed class Terrain : DisposableBase
         }
         else if (blendTileData.Textures.Length > 0)
         {
-            var fallback = loadContext.AssetStore.TerrainTextures.GetByName(FallbackDirtTextureName);
-            if (fallback != null)
+            var fallback = mapContent.FindTerrainTexture(FallbackDirtTextureName);
+            if (fallback is not null)
             {
                 dirtTextureIndex = combinedTextures.Count;
                 combinedTextures.Add((FallbackDirtTextureName, blendTileData.Textures[0].CellSize));
-                Logger.Info($"Terrain dirt: fallback {FallbackDirtTextureName} ({fallback.Texture}).");
+                Logger.Info($"Terrain dirt: fallback {FallbackDirtTextureName} ({fallback.Definition.Texture}).");
             }
             else
             {
@@ -975,9 +979,23 @@ public sealed class Terrain : DisposableBase
 
         for (var i = 0; i < numTextures; i++)
         {
-            var terrainType = loadContext.AssetStore.TerrainTextures.GetByName(combinedTextures[i].Name);
-            var texturePath = Path.Combine("Art", "Terrain", terrainType.Texture);
-            var entry = loadContext.FileSystem.GetFile(texturePath);
+            var resolved = mapContent.FindTerrainTexture(combinedTextures[i].Name);
+            FileSystemEntry entry;
+            if (resolved is not null)
+            {
+                var bytes = resolved.TgaBytes;
+                entry = new FileSystemEntry(
+                    loadContext.FileSystem,
+                    Path.Combine("Art", "Terrain", resolved.Definition.Texture),
+                    (uint)bytes.Length,
+                    () => new MemoryStream(bytes, writable: false));
+            }
+            else
+            {
+                var terrainType = loadContext.AssetStore.TerrainTextures.GetByName(combinedTextures[i].Name);
+                var texturePath = Path.Combine("Art", "Terrain", terrainType.Texture);
+                entry = loadContext.FileSystem.GetFile(texturePath);
+            }
 
             var size = (uint)TgaFile.GetSquareTextureSize(entry);
 
@@ -1209,7 +1227,7 @@ public sealed class Terrain : DisposableBase
         _shadowDecalRenderer.Update(settings, gameDataShadowDecals);
         RadiusCursorDecals.Update(time);
 
-        _materialConstantsBuffer.Value.CausticTextureIndex = waterSettings.IsRenderCaustics
+        _materialConstantsBuffer.Value.CausticTextureIndex = waterSettings.IsRenderCaustics && _hasCaustics
             ? GetCausticsTextureIndex(time)
             : -1;
 

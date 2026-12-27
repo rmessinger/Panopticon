@@ -12,11 +12,13 @@ using Team = Data.Map.Team;
 
 internal static class SidesListUtility
 {
+    /// <param name="allowsImplicitSkirmishScripts">`allowsImplicitSkirmishScripts` is false for independent maps and engine-host loads, which add no installed skirmish or multiplayer scripts.</param>
     public static void SetupGameSides(
         IGame game,
         MapFile mapFile,
         PlayerSetting[] playerSettings,
         GameType gameType,
+        bool allowsImplicitSkirmishScripts,
         out Player[] mapPlayers,
         out Team[] mapTeams,
         out ScriptList[] mapScriptLists)
@@ -40,6 +42,7 @@ internal static class SidesListUtility
                 mapFile,
                 playerSettings,
                 gameType,
+                allowsImplicitSkirmishScripts,
                 tempMapPlayers,
                 tempMapTeams,
                 tempMapScriptLists);
@@ -83,6 +86,7 @@ internal static class SidesListUtility
         MapFile mapFile,
         PlayerSetting[] playerSettings,
         GameType gameType,
+        bool allowsImplicitSkirmishScripts,
         List<Player> mapPlayers,
         List<Team> mapTeams,
         List<ScriptList> mapScriptLists)
@@ -92,9 +96,11 @@ internal static class SidesListUtility
         // Neutral player.
         mapPlayers.Add(originalMapPlayers[0]);
 
-        // Civilian player. It isn't necessarily the second player.
+        // Slot 1 is the map's civilian when it declares one. A load that may not use installed content gets a
+        // player with no faction and no template instead; a legacy load is unchanged and keeps null.
         // TODO: There might be more than one civilian player.
-        mapPlayers.Add(originalMapPlayers.FirstOrDefault(x => x.Faction == "FactionCivilian"));
+        mapPlayers.Add(originalMapPlayers.FirstOrDefault(x => x.Faction == "FactionCivilian")
+            ?? (allowsImplicitSkirmishScripts ? null : CreateFactionlessCivilian()));
 
         //var hasAIPlayer = false;
         for (var i = 0; i < playerSettings.Length; i++)
@@ -209,7 +215,7 @@ internal static class SidesListUtility
         {
             case SageGame.CncGenerals:
             case SageGame.CncGeneralsZeroHour:
-                CreateTeamsFromScbFile(game, originalMapScriptLists, playerNames, mapPlayers, mapTeams, mapScriptLists, playerSettings, neutralPlayerName, civilianPlayerName, out hadScripts);
+                CreateTeamsFromScbFile(game, allowsImplicitSkirmishScripts, originalMapScriptLists, playerNames, mapPlayers, mapTeams, mapScriptLists, playerSettings, neutralPlayerName, civilianPlayerName, out hadScripts);
                 break;
             case SageGame.Bfme:
             case SageGame.Bfme2:
@@ -218,7 +224,7 @@ internal static class SidesListUtility
                 break;
         }
 
-        if (!hadScripts && playerSettings.Length > 1)
+        if (!hadScripts && allowsImplicitSkirmishScripts && playerSettings.Length > 1)
         {
             var multiplayerScriptsEntry = game.ContentManager.GetScriptEntry(@"Data\Scripts\MultiplayerScripts.scb");
 
@@ -271,6 +277,19 @@ internal static class SidesListUtility
         }
     }
 
+    private static Player CreateFactionlessCivilian()
+    {
+        return new Player
+        {
+            Faction = "",
+            Name = "civilian",
+            DisplayName = "",
+            IsHuman = false,
+            Allies = "",
+            Enemies = "",
+        };
+    }
+
     private static void SetupSinglePlayerGameSides(
         MapFile mapFile,
         List<Player> mapPlayers,
@@ -287,6 +306,7 @@ internal static class SidesListUtility
     // TODO(Port): SidesList.PrepareForMpOrSkirmish contains a ported near-equivalent of this function
     private static void CreateTeamsFromScbFile(
         IGame game,
+        bool allowsImplicitSkirmishScripts,
         ScriptList[] originalMapScriptLists,
         string[] originalMapPlayerNames,
         List<Player> mapPlayers,
@@ -300,21 +320,24 @@ internal static class SidesListUtility
     {
         // If we already have scripts defined in World Builder for this map, don't overwrite them.
         hadScripts = originalMapScriptLists.Any(x => x != null && (x.ScriptGroups.Length > 0 || x.Scripts.Length > 0));
-        if (hadScripts)
+        if (hadScripts || !allowsImplicitSkirmishScripts)
         {
-            // ... but we still need to create teams.
+            // ... but we still need to create teams. Without implicit scripts, teams are created and no scripts are copied.
             for (var i = 2; i < mapPlayers.Count; i++)
             {
                 if (mapPlayers[i].IsHuman)
                 {
-                    // Copy the scripts from the civilian player to all human players.
-                    CopyScripts(
-                        originalMapScriptLists,
-                        originalMapPlayerNames,
-                        civilianPlayerName,
-                        mapScriptLists,
-                        i,
-                        appendIndex: true);
+                    if (hadScripts)
+                    {
+                        // Copy the scripts from the civilian player to all human players.
+                        CopyScripts(
+                            originalMapScriptLists,
+                            originalMapPlayerNames,
+                            civilianPlayerName,
+                            mapScriptLists,
+                            i,
+                            appendIndex: true);
+                    }
 
                     mapTeams.Add(CreateDefaultTeam(mapPlayers[i].Name));
                 }
@@ -329,17 +352,20 @@ internal static class SidesListUtility
             {
                 if (!mapPlayers[i].IsHuman)
                 {
-                    var playerSide = game.AssetStore.PlayerTemplates.GetByName(playerSettings[i - 2].SideName).Side;
-                    var sourcePlayerName = $"Faction{playerSide}";
+                    if (hadScripts)
+                    {
+                        var playerSide = game.AssetStore.PlayerTemplates.GetByName(playerSettings[i - 2].SideName).Side;
+                        var sourcePlayerName = $"Faction{playerSide}";
 
-                    // Copy the scripts from the according skirmish player for all AI players.
-                    CopyScripts(
-                        originalMapScriptLists,
-                        originalMapPlayerNames,
-                        sourcePlayerName,
-                        mapScriptLists,
-                        i,
-                        appendIndex: true);
+                        // Copy the scripts from the according skirmish player for all AI players.
+                        CopyScripts(
+                            originalMapScriptLists,
+                            originalMapPlayerNames,
+                            sourcePlayerName,
+                            mapScriptLists,
+                            i,
+                            appendIndex: true);
+                    }
 
                     mapTeams.Add(CreateDefaultTeam(mapPlayers[i].Name));
                 }

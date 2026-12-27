@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Audio;
 using Panopticon.Client;
+using Panopticon.Content.Importing.MapSources;
 using Panopticon.Content.Loaders;
 using Panopticon.Content.Util;
 using Panopticon.Data.Map;
@@ -140,6 +141,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
         IGame game,
         MapFile mapFile,
         string mapPath,
+        ResolvedMapContent mapContent,
         Data.Map.Player[] mapPlayers,
         Data.Map.Team[] mapTeams,
         ScriptList[] mapScriptLists,
@@ -147,11 +149,11 @@ public sealed class Scene3D : DisposableBase, IScene3D
         PlayerSetting[] playerSettings = null,
         MapObject[] materializedObjects = null,
         bool[,] maskFeed = null)
-        : this(game, () => game.Viewport, game.InputMessageBuffer, false, mapFile, mapPath, maskFeed)
+        : this(game, () => game.Viewport, game.InputMessageBuffer, false, mapFile, mapPath, maskFeed, mapContent)
     {
         game.Scene3D = this;
 
-        game.PlayerManager.OnNewGame(mapPlayers, gameType, playerSettings);
+        game.PlayerManager.OnNewGame(mapPlayers, gameType, playerSettings, mapContent.ResolvePlayerTemplate, mapContent.LegacyHostResident);
 
         game.TeamFactory.Initialize(mapTeams);
 
@@ -164,6 +166,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
             game.AssetStore.LoadContext,
             Terrain.HeightMap,
             materializedObjects ?? mapFile.ObjectsList.Objects,
+            mapContent,
             MapFile.NamedCameras,
             out var waypoints,
             out var roads,
@@ -217,6 +220,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
         AssetLoadContext loadContext,
         HeightMap heightMap,
         MapObject[] mapObjects,
+        ResolvedMapContent mapContent,
         NamedCameras namedCameras,
         out WaypointCollection waypointCollection,
         out RoadCollection roads,
@@ -248,7 +252,11 @@ public sealed class Scene3D : DisposableBase, IScene3D
                             break;
 
                         default:
-                            GameObject.FromMapObject(mapObject, GameEngine, overwriteAngle: null);
+                            GameObject.FromMapObject(
+                                mapObject,
+                                GameEngine,
+                                mapContent.ResolveObject(new Panopticon.Content.Importing.Maps.AssetReference(mapObject.TypeScope ?? string.Empty, mapObject.TypeName)),
+                                overwriteAngle: null);
                             break;
                     }
 
@@ -300,9 +308,11 @@ public sealed class Scene3D : DisposableBase, IScene3D
 
                     // Note that we're searching with the type of either end.
                     // This is because of weirdly corrupted roads with unmatched ends in USA04, which work fine in WB and SAGE.
-                    var roadTemplate =
-                        loadContext.AssetStore.RoadTemplates.GetByName(mapObject.TypeName)
-                        ?? loadContext.AssetStore.RoadTemplates.GetByName(roadEnd.TypeName);
+                    // A legacy load that reported a missing road keeps the host lookup it always had; a strict load has no fallback.
+                    var roadTemplate = mapContent.ResolveRoad(mapObject.TypeName, roadEnd.TypeName)
+                        ?? (mapContent.IsStrict
+                            ? null
+                            : loadContext.AssetStore.RoadTemplates.GetByName(mapObject.TypeName) ?? loadContext.AssetStore.RoadTemplates.GetByName(roadEnd.TypeName));
 
                     if (roadTemplate == null)
                     {
@@ -368,8 +378,12 @@ public sealed class Scene3D : DisposableBase, IScene3D
             Terrain.FlushDirtyRegions();
         }
 
-        roads = AddDisposable(new RoadCollection(roadTopology, loadContext, heightMap, RenderScene));
-        waypointCollection = new WaypointCollection(waypoints, MapFile.WaypointsList.WaypointPaths);
+        // An independent map's roads order by its own source's templates; a host-resident map keeps the host collection it always used.
+        IEnumerable<RoadTemplate> roadTemplates = mapContent.IsIndependent
+            ? ((IEnumerable<RoadTemplate>)mapContent.RoadTemplateCollection(mapContent.MapSource)) ?? Array.Empty<RoadTemplate>()
+            : loadContext.AssetStore.RoadTemplates;
+        roads = AddDisposable(new RoadCollection(roadTopology, roadTemplates, loadContext, heightMap, RenderScene));
+        waypointCollection = new WaypointCollection(waypoints, MapFile.WaypointsList?.WaypointPaths ?? []);
         bridges = bridgesList.ToArray();
     }
 
@@ -465,7 +479,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
         IEditorCameraController cameraController,
         WorldLighting lighting,
         bool isDiagnosticScene = false)
-        : this(game, getViewport, inputMessageBuffer, isDiagnosticScene, null, null, null)
+        : this(game, getViewport, inputMessageBuffer, isDiagnosticScene, null, null, null, null)
     {
         WaterAreas = AddDisposable(new WaterAreaCollection());
         Lighting = lighting;
@@ -478,7 +492,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
         EditorCameraController = cameraController;
     }
 
-    private Scene3D(IGame game, Func<Viewport> getViewport, InputMessageBuffer inputMessageBuffer, bool isDiagnosticScene, MapFile mapFile, string mapPath, bool[,] maskFeed)
+    private Scene3D(IGame game, Func<Viewport> getViewport, InputMessageBuffer inputMessageBuffer, bool isDiagnosticScene, MapFile mapFile, string mapPath, bool[,] maskFeed, ResolvedMapContent mapContent)
     {
         Game = game;
 
@@ -495,10 +509,10 @@ public sealed class Scene3D : DisposableBase, IScene3D
         if (mapFile != null)
         {
             MapFile = mapFile;
-            Terrain = AddDisposable(new Terrain.Terrain(mapFile, game.TerrainLogic, game.AssetStore.LoadContext, RenderScene));
+            Terrain = AddDisposable(new Terrain.Terrain(mapFile, game.TerrainLogic, game.AssetStore.LoadContext, RenderScene, mapContent));
             Terrain.RoadBoundsRefresh += changed => Roads?.RebuildIntersecting(changed);
             Terrain.ImpassabilityOverride = maskFeed;
-            WaterAreas = AddDisposable(new WaterAreaCollection(mapFile.PolygonTriggers, mapFile.StandingWaterAreas, mapFile.StandingWaveAreas, game.AssetStore.LoadContext));
+            WaterAreas = AddDisposable(new WaterAreaCollection(mapFile.PolygonTriggers, mapFile.StandingWaterAreas, mapFile.StandingWaveAreas, game.AssetStore.LoadContext, mapContent));
             Navigation = maskFeed != null
                 ? new Navigation.Navigation(maskFeed, Terrain.HeightMap)
                 : new Navigation.Navigation(mapFile.BlendTileData, Terrain.HeightMap);

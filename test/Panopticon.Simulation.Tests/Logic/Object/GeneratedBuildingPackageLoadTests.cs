@@ -46,8 +46,10 @@ public sealed class GeneratedBuildingPackageLoadTests
             Assert.NotEmpty(layer.Buildings);
 
             using var game = LoadGame(package, scratch);
-            var bodies = game.Scene3D.GameObjects.Objects
+            var buildingObjects = game.Scene3D.GameObjects.Objects
                 .Where(o => o.BodyModule is GeneratedBuildingBody)
+                .ToArray();
+            var bodies = buildingObjects
                 .Select(o => ((GeneratedBuildingBody)o.BodyModule).SourceId)
                 .OrderBy(id => id, StringComparer.Ordinal)
                 .ToArray();
@@ -57,6 +59,11 @@ public sealed class GeneratedBuildingPackageLoadTests
                 .ToArray();
 
             Assert.Equal(expected, bodies);
+            Assert.All(buildingObjects, gameObject =>
+            {
+                Assert.Equal(1f, gameObject.Definition.Scale);
+                Assert.Equal(1f, gameObject.Transform.Scale);
+            });
         }
         finally
         {

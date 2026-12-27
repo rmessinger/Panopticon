@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Tools.WorldBuilder.Avalonia.ViewModels;
 using Panopticon.Tools.WorldBuilder.Core;
 using Panopticon.Tools.WorldBuilder.GeospatialImport;
@@ -217,7 +218,7 @@ public sealed class EditorViewModelReloadTests : IDisposable
         var vm = new EditorViewModel();
         Assert.Null(vm.PlanPackageReload());
 
-        var newMap = EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10));
+        var newMap = EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10, GeneralsMapDefaults.DefaultTextureName));
         vm.CurrentMap = newMap;
         var handle = vm.PlanPackageReload();
         Assert.NotNull(handle);

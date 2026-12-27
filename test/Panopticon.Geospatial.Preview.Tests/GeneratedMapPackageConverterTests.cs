@@ -1733,8 +1733,8 @@ public sealed class GeneratedMapPackageConverterTests
         Assert.Equal("ConcreteFourLane", valid.BridgeRules[1].BridgeTemplate);
         Assert.Equal("type", valid.BridgeRules[1].FeatureAttribute);
         Assert.Equal("bridge", valid.BridgeRules[1].FeatureValue);
-        Assert.Contains("Concrete", BridgeRule.VerifiedTemplateNames);
-        Assert.Equal(24, BridgeRule.VerifiedTemplateNames.Distinct().Count());
+        Assert.Contains("Concrete", BridgeRule.VerifiedGeneralsTemplateNames);
+        Assert.Equal(24, BridgeRule.VerifiedGeneralsTemplateNames.Distinct().Count());
 
         Assert.Null(Load(scratch.Root, head + """
                 { "sourceId": "missing" }

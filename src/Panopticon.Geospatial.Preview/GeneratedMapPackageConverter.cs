@@ -16,6 +16,7 @@ using Panopticon.Geospatial.Interchange;
 using Panopticon.Geospatial.Manifest;
 using Panopticon.Geospatial.Payload;
 using Panopticon.Geospatial.Payload.Models;
+using Panopticon.Mods.Generals;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.PixelFormats;
@@ -1761,7 +1762,7 @@ public static class GeneratedMapPackageConverter
     {
         foreach (var rule in rules)
         {
-            if (!RoadRule.VerifiedTemplateNames.Contains(rule.RoadTemplate, StringComparer.Ordinal))
+            if (!RoadRule.VerifiedGeneralsTemplateNames.Contains(rule.RoadTemplate, StringComparer.Ordinal))
             {
                 diagnostics.Add(Notice(
                     GeneratedMapPackageDiagnosticCodes.RoadTemplateInvalid,
@@ -1787,7 +1788,7 @@ public static class GeneratedMapPackageConverter
 
             if (rule.TemplateAttribute is { } attribute && feature.Attributes.TryGetValue(attribute, out var named))
             {
-                if (!RoadRule.VerifiedTemplateNames.Contains(named, StringComparer.Ordinal))
+                if (!RoadRule.VerifiedGeneralsTemplateNames.Contains(named, StringComparer.Ordinal))
                 {
                     diagnostics.Add(new GeneratedMapPackageNotice(
                         GeneratedMapPackageDiagnosticCodes.RoadTemplateInvalid,
@@ -1961,11 +1962,11 @@ public static class GeneratedMapPackageConverter
             var slot = slots[index];
             var faction = slot.FactionTemplateName;
 
-            if (!GeneratedMapSkirmishConfiguration.FactionTemplateNames.Contains(faction))
+            if (!GeneralsGeneratedMapSkirmishConfiguration.GeneralsFactionTemplateNames.Contains(faction))
             {
                 diagnostics.Add(Notice(
                     GeneratedMapPackageDiagnosticCodes.SkirmishConfiguration,
-                    $"Skirmish slot {index + 1} declares faction '{faction}', which is not a known player template; known factions: {string.Join(", ", GeneratedMapSkirmishConfiguration.FactionTemplateNames)}; no package was written."));
+                    $"Skirmish slot {index + 1} declares faction '{faction}', which is not a known player template; known factions: {string.Join(", ", GeneralsGeneratedMapSkirmishConfiguration.GeneralsFactionTemplateNames)}; no package was written."));
                 return false;
             }
 
@@ -2186,20 +2187,27 @@ public static class GeneratedMapPackageConverter
         new(false, notices.Select(NoticeText).ToArray(), null, null, 0, [], notices);
 }
 
-/// <summary>One operator-declared skirmish slot: the faction player template name and the map-local start position in game units.</summary>
+/// <summary>
+/// One operator-declared skirmish slot: the faction name of a Generals PlayerTemplate (for example
+/// <c>FactionAmerica</c>) and the map-local start position in game units. The slot record is generic;
+/// <see cref="GeneralsGeneratedMapSkirmishConfiguration"/> parses and validates the Generals names.
+/// </summary>
 public sealed record GeneratedMapSkirmishSlot(string FactionTemplateName, double X, double Y);
 
 /// <summary>
-/// Parser for the package verb's skirmish opt-in (<c>"FactionAmerica:100,100;FactionGLA:300,300"</c>).
+/// Parser for the package verb's Generals skirmish opt-in (<c>"FactionAmerica:100,100;FactionGLA:300,300"</c>).
 /// Slots are 1-based by declaration order: slot N becomes the player start waypoint
 /// <c>Player_{N}_Start</c> for the Nth listed faction. Syntax, faction names, coordinate
 /// signs, and duplicate start positions fail here with one actionable message; the
 /// beyond-map bound is enforced by the converter, which owns the terrain extent.
 /// </summary>
-public static class GeneratedMapSkirmishConfiguration
+public static class GeneralsGeneratedMapSkirmishConfiguration
 {
-    /// <summary>The base-faction PlayerTemplate block names of C&amp;C Generals; skirmish players are looked up by these names.</summary>
-    public static readonly IReadOnlyList<string> FactionTemplateNames = ["FactionAmerica", "FactionChina", "FactionGLA"];
+    /// <summary>
+    /// The Generals PlayerTemplate names accepted for skirmish slots, from
+    /// <see cref="GeneralsMapDefaults.SupportedSkirmishFactionTemplateNames"/>; skirmish players are looked up by these names.
+    /// </summary>
+    public static readonly IReadOnlyList<string> GeneralsFactionTemplateNames = GeneralsMapDefaults.SupportedSkirmishFactionTemplateNames;
 
     public static bool TryParse(string? text, out IReadOnlyList<GeneratedMapSkirmishSlot> slots, [NotNullWhen(false)] out string? error)
     {
@@ -2227,9 +2235,9 @@ public static class GeneratedMapSkirmishConfiguration
 
             var faction = rawSlot[..separator].Trim();
 
-            if (!FactionTemplateNames.Contains(faction))
+            if (!GeneralsFactionTemplateNames.Contains(faction))
             {
-                error = $"the skirmish slot '{rawSlot}' declares faction '{faction}', which is not a known player template; known factions: {string.Join(", ", FactionTemplateNames)}";
+                error = $"the skirmish slot '{rawSlot}' declares faction '{faction}', which is not a known player template; known factions: {string.Join(", ", GeneralsFactionTemplateNames)}";
                 return false;
             }
 

@@ -2,6 +2,7 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Terrain;
 using Panopticon.Terrain.Decals;
 using Xunit;
@@ -16,7 +17,7 @@ public sealed class TerrainDecalMesherTests
     [Fact]
     public void ShadowMesh_UsesFullTextureCoordinatesAndDrapesToTerrain()
     {
-        var map = MapFile.CreateEmpty(8, 8, 1, 0);
+        var map = MapFile.CreateEmpty(8, 8, 1, 0, GeneralsMapDefaults.DefaultTextureName);
         map.HeightMapData.Elevations[4, 4] = 3;
         var heights = new HeightMap(map.HeightMapData);
         var center = new Vector2(30 * Scale, 30 * Scale);
@@ -38,7 +39,7 @@ public sealed class TerrainDecalMesherTests
     [Fact]
     public void GridAndAtlasUv_MatchOriginalGeometry()
     {
-        var map = MapFile.CreateEmpty(8, 8, 0, 12);
+        var map = MapFile.CreateEmpty(8, 8, 0, 12, GeneralsMapDefaults.DefaultTextureName);
         var heights = new HeightMap(map.HeightMapData);
         var decal = new TerrainDecal(TerrainDecalTemplate.Scorch, new Vector3(30 * Scale, 30 * Scale, 900 * Scale), 10 * Scale, 4);
         var mesh = TerrainDecalMesher.Build(heights, [decal]);
@@ -54,7 +55,7 @@ public sealed class TerrainDecalMesherTests
     [Fact]
     public void TileAlignedRadius_CoversSameTilesAsBaseLayout()
     {
-        var heights = new HeightMap(MapFile.CreateEmpty(16, 16, 0, 0).HeightMapData);
+        var heights = new HeightMap(MapFile.CreateEmpty(16, 16, 0, 0, GeneralsMapDefaults.DefaultTextureName).HeightMapData);
         var decal = new TerrainDecal(TerrainDecalTemplate.Scorch, new Vector3(100 * Scale, 100 * Scale, 0), 30 * Scale, 0);
         var mesh = TerrainDecalMesher.Build(heights, [decal]);
         const int minTile = 7;
@@ -71,7 +72,7 @@ public sealed class TerrainDecalMesherTests
     [Fact]
     public void UnflippedTriangles_UseOppositeDiagonal()
     {
-        var heights = new HeightMap(MapFile.CreateEmpty(8, 8, 0, 0).HeightMapData);
+        var heights = new HeightMap(MapFile.CreateEmpty(8, 8, 0, 0, GeneralsMapDefaults.DefaultTextureName).HeightMapData);
         var decal = new TerrainDecal(TerrainDecalTemplate.Scorch, new Vector3(25, 25, 0), 5, 0);
         var mesh = TerrainDecalMesher.Build(heights, [decal], (_, _) => false);
         Assert.Equal(4, mesh.Vertices.Length);
@@ -81,7 +82,7 @@ public sealed class TerrainDecalMesherTests
     [Fact]
     public void BorderClippingSlopeAndNewestFirst_ArePreserved()
     {
-        var map = MapFile.CreateEmpty(8, 8, 1, 0);
+        var map = MapFile.CreateEmpty(8, 8, 1, 0, GeneralsMapDefaults.DefaultTextureName);
         map.HeightMapData.Elevations[0, 0] = 10;
         var heights = new HeightMap(map.HeightMapData);
         var older = new TerrainDecal(TerrainDecalTemplate.Scorch, new Vector3(-10 * Scale, -10 * Scale, 0), 10 * Scale, 0);

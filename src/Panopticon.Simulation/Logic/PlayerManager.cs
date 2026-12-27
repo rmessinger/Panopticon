@@ -24,9 +24,14 @@ public sealed class PlayerManager : IPersistableObject
     internal void OnNewGame(Data.Map.Player[] mapPlayers, GameType gameType)
         => OnNewGame(mapPlayers, gameType, null);
 
-    internal void OnNewGame(Data.Map.Player[] mapPlayers, GameType gameType, PlayerSetting[] playerSettings)
+    internal void OnNewGame(
+        Data.Map.Player[] mapPlayers,
+        GameType gameType,
+        PlayerSetting[] playerSettings,
+        Func<string, PlayerTemplate> resolvePlayerTemplate = null,
+        bool normalizeFactionPrefixes = true)
     {
-        _players = CreatePlayers(mapPlayers, gameType, BuildAIDecisionPolicies(mapPlayers, playerSettings)).ToArray();
+        _players = CreatePlayers(mapPlayers, gameType, BuildAIDecisionPolicies(mapPlayers, playerSettings), resolvePlayerTemplate, normalizeFactionPrefixes).ToArray();
 
         if (playerSettings != null)
         {
@@ -124,7 +129,11 @@ public sealed class PlayerManager : IPersistableObject
     // This needs to operate on the entire player list, because players have references to each other
     // (allies and enemies).
     private IEnumerable<Player> CreatePlayers(
-        Data.Map.Player[] mapPlayers, GameType gameType, AI.AIDecisionPolicyPayload[] aiDecisionPolicies = null)
+        Data.Map.Player[] mapPlayers,
+        GameType gameType,
+        AI.AIDecisionPolicyPayload[] aiDecisionPolicies = null,
+        Func<string, PlayerTemplate> resolvePlayerTemplate = null,
+        bool normalizeFactionPrefixes = true)
     {
         var players = new Dictionary<string, Player>();
         var allies = new Dictionary<string, string[]>();
@@ -136,7 +145,7 @@ public sealed class PlayerManager : IPersistableObject
             var aiDecisionPolicy = aiDecisionPolicies != null && id < aiDecisionPolicies.Length
                 ? aiDecisionPolicies[id]
                 : null;
-            var player = Player.FromMapData(id++, mapPlayer, _game, gameType != GameType.SinglePlayer, aiDecisionPolicy);
+            var player = Player.FromMapData(id++, mapPlayer, _game, gameType != GameType.SinglePlayer, aiDecisionPolicy, resolvePlayerTemplate, normalizeFactionPrefixes);
             players[player.Name] = player;
             allies[player.Name] =
                 mapPlayer.Allies?.Split(' ')

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Panopticon.Data.Map;
 using Panopticon.Mathematics;
+using Panopticon.Mods.Generals;
 using Panopticon.Navigation;
 using Panopticon.Terrain;
 using Xunit;
@@ -176,7 +177,7 @@ public class GraphDiagonalStepTests
     [Fact]
     public void CalculatePath_RoutesAroundABlockedChordCell()
     {
-        var tiles = BlendTileData.Create(16, 16);
+        var tiles = BlendTileData.Create(16, 16, GeneralsMapDefaults.DefaultTextureName);
         var heightMap = new HeightMap(HeightMapData.Create(0, new ushort[16, 16]));
         var navigation = new NavigationClass(tiles, heightMap);
         navigation.Graph.GetNode(9, 4).Passability = Passability.Impassable;

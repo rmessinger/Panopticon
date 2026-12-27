@@ -1,6 +1,7 @@
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Data.Map;
 using Panopticon.Geospatial.Preview;
+using Panopticon.Mods.Generals;
 using Panopticon.Tools.WorldBuilder.Core;
 using Panopticon.Tools.WorldBuilder.GeospatialImport;
 
@@ -115,7 +116,7 @@ public sealed class GeospatialImportReportTests : IDisposable
 
         Assert.Throws<ArgumentException>(() => GeospatialImportReport.FromResult(cancelled, document));
         Assert.Throws<ArgumentException>(() => GeospatialImportReport.FromResult(failed, document));
-        Assert.Throws<ArgumentException>(() => GeospatialImportReport.FromResult(result, EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10))));
+        Assert.Throws<ArgumentException>(() => GeospatialImportReport.FromResult(result, EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10, GeneralsMapDefaults.DefaultTextureName))));
     }
 
     /// <summary>
@@ -223,7 +224,7 @@ public sealed class GeospatialImportReportTests : IDisposable
     {
         var result = RunImport();
         var document = result.Document!;
-        var otherDocument = EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10));
+        var otherDocument = EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10, GeneralsMapDefaults.DefaultTextureName));
 
         using var cancellationSource = new CancellationTokenSource();
         cancellationSource.Cancel();

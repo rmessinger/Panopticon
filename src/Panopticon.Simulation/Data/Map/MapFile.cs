@@ -205,7 +205,7 @@ public class MapFile
         return FromInterchange(ValidatedMapInterchange.Create(interchange));
     }
 
-    internal static MapFile FromInterchange(ValidatedMapInterchange validated)
+    internal static MapFile FromInterchange(ValidatedMapInterchange validated, bool synthesizeSkirmishDefaults = true)
     {
         var interchange = validated.Model;
 
@@ -251,9 +251,10 @@ public class MapFile
         // new-map default (neutral player plus the civilian entry the skirmish loader
         // resolves second). A present section keeps its parsed content, and a corrupt
         // one still fails through the reader above.
+        // A strict load (independent map or engine host) synthesizes only the neutral player, because the skirmish default names installed factions.
         SidesList? sidesList = retainedLookup.TryGetValue(SidesList.AssetName, out var sidesSec)
             ? MapBackendReaders.ReadSidesList(sidesSec, mapHasAssetList)
-            : SidesList.CreateSkirmish([]);
+            : synthesizeSkirmishDefaults ? SidesList.CreateSkirmish([]) : SidesList.Create();
 
         Teams? teams = retainedLookup.TryGetValue(Teams.AssetName, out var teamsSec)
             ? MapBackendReaders.ReadTeams(teamsSec)
@@ -356,9 +357,10 @@ public class MapFile
     /// Creates a new empty map with flat terrain suitable for the WorldBuilder editor.
     /// WI-A5-28: initializes every chunk WriteTo requires, so a new map saves and reloads
     /// without null chunks. Engine-playable defaults (sides, lighting values, waypoints,
-    /// start positions) are WI-A5-35 scope.
+    /// start positions) are WI-A5-35 scope. textureName is the Terrain.ini block name
+    /// painted on every tile.
     /// </summary>
-    public static MapFile CreateEmpty(uint playableWidth, uint playableHeight, uint borderWidth, ushort initialHeight, bool use16BitElevation = false)
+    public static MapFile CreateEmpty(uint playableWidth, uint playableHeight, uint borderWidth, ushort initialHeight, string textureName, bool use16BitElevation = false)
     {
         var totalWidth = playableWidth + borderWidth * 2 + 1;
         var totalHeight = playableHeight + borderWidth * 2 + 1;
@@ -379,7 +381,7 @@ public class MapFile
                 : HeightMapData.Create(borderWidth, elevations),
             // Parse sizes the blend grid from the height-map dimensions (the elevation grid,
             // playable + border*2 + 1 per side), so the factory gets the same dims.
-            BlendTileData = BlendTileData.Create(totalWidth, totalHeight),
+            BlendTileData = BlendTileData.Create(totalWidth, totalHeight, textureName),
             WorldInfo = WorldInfo.Create(),
             SidesList = SidesList.Create(),
             ObjectsList = new ObjectsList(),
@@ -391,14 +393,15 @@ public class MapFile
     /// <summary>
     /// Builds a complete playable map from an elevation grid (border included: playable
     /// + 2*borderWidth + 1 samples per side). Heights serialize 16-bit, sides are the
-    /// two-slot America/GLA skirmish set, each slot gets a start waypoint inside the
-    /// playable bounds, and lighting is neutral daylight visible in the engine under
-    /// every time of day (WI-B4b-22).
+    /// skirmish slots named by factionTemplateNames (one player slot each), each slot gets a
+    /// start waypoint inside the playable bounds, and lighting is neutral daylight visible in
+    /// the engine under every time of day (WI-B4b-22). textureName is painted on every tile.
     /// </summary>
-    public static MapFile CreateFromHeights(ushort[,] heights, uint borderWidth, string textureName = BlendTileData.DefaultTextureName)
+    public static MapFile CreateFromHeights(ushort[,] heights, uint borderWidth, string textureName, IReadOnlyList<string> factionTemplateNames)
     {
         ArgumentNullException.ThrowIfNull(heights);
         Ensure.NotNullOrEmpty(textureName, "Terrain texture name must be a Terrain.ini block name.");
+        ArgumentNullException.ThrowIfNull(factionTemplateNames);
 
         var width = (uint)heights.GetLength(0);
         var height = (uint)heights.GetLength(1);
@@ -412,31 +415,30 @@ public class MapFile
             HeightMapData = HeightMapData.Create16Bit(borderWidth, heights),
             BlendTileData = BlendTileData.CreateUniform(width, height, textureName),
             WorldInfo = WorldInfo.Create(),
-            SidesList = SidesList.CreateSkirmish(SkirmishFactions),
+            SidesList = SidesList.CreateSkirmish(factionTemplateNames),
             ObjectsList = new ObjectsList(),
             GlobalLighting = GlobalLighting.CreateForGeneratedMap(),
             WaypointsList = WaypointsList.Create(),
         };
 
-        AddPlayerStartWaypoints(result);
+        AddPlayerStartWaypoints(result, factionTemplateNames);
         return result;
     }
 
-    private static readonly string[] SkirmishFactions = ["FactionAmerica", "FactionGLA"];
-
-    private static void AddPlayerStartWaypoints(MapFile mapFile)
+    private static void AddPlayerStartWaypoints(MapFile mapFile, IReadOnlyList<string> factionTemplateNames)
     {
         // Start markers are (east, north, 0): Scene3D adds the terrain height to Z itself
         // when spawning the starting building. World coordinates are playable-relative per
         // HeightMap.GetPosition ((sample - border) * HorizontalScale); 25% / 75% along the
         // diagonal keeps slots apart and clear of the hardcoded (80, 80, 0) fallback.
+        // A single slot is centered, matching NewMapFactory.
         var borderWidth = mapFile.HeightMapData.BorderWidth;
         var playableWidth = mapFile.HeightMapData.Width - borderWidth * 2 - 1;
         var playableHeight = mapFile.HeightMapData.Height - borderWidth * 2 - 1;
-        var slotCount = SkirmishFactions.Length;
+        var slotCount = factionTemplateNames.Count;
         for (var slot = 1; slot <= slotCount; slot++)
         {
-            var fraction = 0.25 + 0.5 * (slot - 1) / (slotCount - 1);
+            var fraction = slotCount == 1 ? 0.5 : 0.25 + 0.5 * (slot - 1) / (slotCount - 1);
             var east = (uint)Math.Round(fraction * playableWidth) * HeightMap.HorizontalScale;
             var north = (uint)Math.Round(fraction * playableHeight) * HeightMap.HorizontalScale;
             mapFile.ObjectsList.AddObject(

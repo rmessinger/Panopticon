@@ -28,7 +28,19 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
         MapObject mapObject,
         IGameEngine gameEngine,
         bool useRotationAnchorOffset = true,
+        in float? overwriteAngle = 0.0f) =>
+        FromMapObject(mapObject, gameEngine, null, useRotationAnchorOffset, overwriteAngle);
+
+#nullable enable
+    // A null definition resolves the placed type from the game's object store. The overload without a
+    // definition stays for positional callers, whose bool argument cannot bind to the definition.
+    internal static GameObject FromMapObject(
+        MapObject mapObject,
+        IGameEngine gameEngine,
+        ObjectDefinition? definition,
+        bool useRotationAnchorOffset = true,
         in float? overwriteAngle = 0.0f)
+#nullable restore
     {
         TeamTemplate teamTemplate = null;
         if (mapObject.Properties.TryGetValue("originalOwner", out var teamName))
@@ -42,7 +54,7 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
             teamTemplate = gameEngine.Game.TeamFactory.FindTeamTemplateByName(name);
         }
 
-        var gameObjectDefinition = gameEngine.AssetLoadContext.AssetStore.ObjectDefinitions.GetByName(mapObject.TypeName);
+        var gameObjectDefinition = definition ?? gameEngine.AssetLoadContext.AssetStore.ObjectDefinitions.GetByName(mapObject.TypeName);
 
         // TODO: Is there any valid case where we'd want to allow a game object to be null?
         if (gameObjectDefinition is null)

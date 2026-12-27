@@ -10,6 +10,7 @@ using Panopticon.Geospatial.Generation;
 using Panopticon.Geospatial.Grid;
 using Panopticon.Geospatial.Payload;
 using Panopticon.Geospatial.Payload.Models;
+using Panopticon.Mods.Generals;
 using Panopticon.Scripting;
 
 namespace Panopticon.Geospatial.Preview;
@@ -118,7 +119,7 @@ public static class GeneratedMapPreviewBuilder
 
         GeneratedPaletteBlend.ExtendBorderPadding(stored, border, coreWidth, coreHeight);
 
-        var mapFile = MapFile.CreateFromHeights(stored, border, textureTable.Textures[0]);
+        var mapFile = MapFile.CreateFromHeights(stored, border, textureTable.Textures[0], GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames);
         mapFile.BlendTileData.ReplaceTextures(textureTable.Textures);
         GeneratedPaletteBlend.PaintTiles(
             mapFile.BlendTileData.Tiles,

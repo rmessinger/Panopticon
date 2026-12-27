@@ -1,0 +1,309 @@
+{
+  "format": "panopticon-map-package",
+  "packageVersion": 1,
+  "schemaVersion": 1,
+  "identity": {
+    "name": "PanopticonFlatGltf",
+    "sourceKind": "Generated"
+  },
+  "layout": {
+    "sampleSpacing": {
+      "value": 10,
+      "unit": "GameUnit",
+      "frame": "MapLocalXy"
+    },
+    "latticeWidth": 129,
+    "latticeHeight": 129,
+    "chunksX": 1,
+    "chunksY": 1,
+    "border": 0,
+    "geospatialTransform": {
+      "metersPerGameUnit": 1
+    },
+    "nodataPolicy": "Fail",
+    "heightSectionVersion": 3,
+    "mapArea": 16641,
+    "terrainBorders": [
+      {
+        "corner1X": 0,
+        "corner1Y": 0,
+        "x": 128,
+        "y": 128
+      }
+    ]
+  },
+  "blend": {
+    "palette": [
+      {
+        "index": 0,
+        "name": "A6Ground",
+        "texture": {
+          "scope": "a6flat",
+          "name": "A6Ground"
+        }
+      }
+    ]
+  },
+  "objects": [
+    {
+      "stableId": "road-start",
+      "x": {
+        "value": 160,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "y": {
+        "value": 640,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "z": {
+        "value": 0,
+        "unit": "GameUnit",
+        "frame": "MapLocalZ"
+      },
+      "orientationRadians": 0,
+      "type": {
+        "scope": "a6flat",
+        "name": "A6Road"
+      },
+      "roadType": 2,
+      "legacyProperties": {}
+    },
+    {
+      "stableId": "road-end",
+      "x": {
+        "value": 1120,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "y": {
+        "value": 640,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "z": {
+        "value": 0,
+        "unit": "GameUnit",
+        "frame": "MapLocalZ"
+      },
+      "orientationRadians": 0,
+      "type": {
+        "scope": "a6flat",
+        "name": "A6Road"
+      },
+      "roadType": 4,
+      "legacyProperties": {}
+    },
+    {
+      "stableId": "waypoint-player-1-start",
+      "x": {
+        "value": 320,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "y": {
+        "value": 900,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "z": {
+        "value": 0,
+        "unit": "GameUnit",
+        "frame": "MapLocalZ"
+      },
+      "orientationRadians": 0,
+      "type": {
+        "scope": "",
+        "name": "*Waypoints/Waypoint"
+      },
+      "roadType": 0,
+      "legacyProperties": {
+        "waypointID": {
+          "type": "integer",
+          "value": 1
+        },
+        "waypointName": {
+          "type": "asciiString",
+          "value": "Player_1_Start"
+        }
+      }
+    },
+    {
+      "stableId": "waypoint-initial-camera",
+      "x": {
+        "value": 640,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "y": {
+        "value": 640,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "z": {
+        "value": 0,
+        "unit": "GameUnit",
+        "frame": "MapLocalZ"
+      },
+      "orientationRadians": 0,
+      "type": {
+        "scope": "",
+        "name": "*Waypoints/Waypoint"
+      },
+      "roadType": 0,
+      "legacyProperties": {
+        "waypointID": {
+          "type": "integer",
+          "value": 2
+        },
+        "waypointName": {
+          "type": "asciiString",
+          "value": "InitialCameraPosition"
+        }
+      }
+    },
+    {
+      "stableId": "marker",
+      "x": {
+        "value": 320,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "y": {
+        "value": 420,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "z": {
+        "value": 0,
+        "unit": "GameUnit",
+        "frame": "MapLocalZ"
+      },
+      "orientationRadians": 0,
+      "type": {
+        "scope": "a6flat",
+        "name": "A6Marker"
+      },
+      "roadType": 0,
+      "legacyProperties": {
+        "originalOwner": {
+          "type": "asciiString",
+          "value": "PlyrA6Flat/teamPlyrA6Flat"
+        }
+      }
+    },
+    {
+      "stableId": "gltf-unit",
+      "x": {
+        "value": 480,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "y": {
+        "value": 420,
+        "unit": "GameUnit",
+        "frame": "MapLocalXy"
+      },
+      "z": {
+        "value": 0,
+        "unit": "GameUnit",
+        "frame": "MapLocalZ"
+      },
+      "orientationRadians": -1.5707963705062866,
+      "type": {
+        "scope": "gltfproof",
+        "name": "AnimatedSoldier"
+      },
+      "roadType": 0,
+      "legacyProperties": {
+        "originalOwner": {
+          "type": "asciiString",
+          "value": "PlyrA6Flat/teamPlyrA6Flat"
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "sources": [],
+    "generatedFeatures": [
+      {
+        "stableId": "a6-lake",
+        "kind": "lake",
+        "attributes": {}
+      }
+    ]
+  },
+  "layers": [
+    {
+      "chunkX": 0,
+      "chunkY": 0,
+      "layerKind": "heights",
+      "path": "layers/heights_0_0.bin",
+      "encoding": "float32-le",
+      "width": 131,
+      "height": 131,
+      "byteLength": 68644,
+      "sha256": "0059a76a8db556c3b8539797125a79e10db5966100184072e180c62d74ba1da5"
+    },
+    {
+      "chunkX": 0,
+      "chunkY": 0,
+      "layerKind": "materials",
+      "path": "layers/materials_0_0.bin",
+      "encoding": "uint8",
+      "width": 129,
+      "height": 129,
+      "byteLength": 16641,
+      "sha256": "4cca5cd8fbb1f32707c9c4e1c79bdc45f6d06003831e888b5b3fb15c9e88ca4e"
+    },
+    {
+      "chunkX": 0,
+      "chunkY": 0,
+      "layerKind": "masks",
+      "path": "layers/masks_0_0.bin",
+      "encoding": "uint8",
+      "width": 129,
+      "height": 129,
+      "byteLength": 16641,
+      "sha256": "4cca5cd8fbb1f32707c9c4e1c79bdc45f6d06003831e888b5b3fb15c9e88ca4e"
+    }
+  ],
+  "retainedSections": [
+    {
+      "sectionName": "SidesList",
+      "sectionVersion": 3,
+      "path": "retained/SidesList.bin",
+      "byteLength": 361,
+      "sha256": "a06639f61843cd55073f6011235a963cce86d042138b6a28f0f34eed4d170bea"
+    },
+    {
+      "sectionName": "BlendTileData",
+      "sectionVersion": 8,
+      "path": "retained/BlendTileData.bin",
+      "byteLength": 135381,
+      "sha256": "dda33c6e3bd34877e0de85b6129a9eb88fd46089eb4904fcff557cef32392d8f"
+    },
+    {
+      "sectionName": "GlobalLighting",
+      "sectionVersion": 6,
+      "path": "retained/GlobalLighting.bin",
+      "byteLength": 878,
+      "sha256": "07eaca7b2a54a9e1fdfbddea32d63f39070a49e272500ad4bce3f21ac79eeebe"
+    },
+    {
+      "sectionName": "WaypointsList",
+      "sectionVersion": 0,
+      "path": "retained/WaypointsList.bin",
+      "byteLength": 10,
+      "sha256": "bd758ffecc24f7f14c730ce84954e1f78ccdaec07ba7758ff7309df92377b302"
+    },
+    {
+      "sectionName": "PolygonTriggers",
+      "sectionVersion": 4,
+      "path": "retained/PolygonTriggers.bin",
+      "byteLength": 80,
+      "sha256": "7eba0dfb60dcf88031cad7cf468fbb84e2047bc0ead980768e9e8d316815a077"
+    }
+  ]
+}

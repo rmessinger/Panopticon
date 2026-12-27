@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Numerics;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Tools.WorldBuilder.Core;
 using Xunit;
 
@@ -170,7 +171,7 @@ public sealed class BulkObjectPlacementTests
         Assert.Same(initialArray, objectsList.Objects);
 
         // Tool with real EditorMap
-        var mapFile = MapFile.CreateEmpty(32, 32, 6, 10, false);
+        var mapFile = MapFile.CreateEmpty(32, 32, 6, 10, GeneralsMapDefaults.DefaultTextureName, false);
         var map = EditorMap.Open(mapFile, "test_empty_batch.map");
 
         Assert.False(map.IsDirty);

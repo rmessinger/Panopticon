@@ -310,7 +310,7 @@ public sealed class WbImportRoundtripProofTests : IDisposable
         // (a) the import lands through the view model the way MainWindow applies it; a prior
         // document holding one real edit must not bleed into the imported document.
         var vm = new EditorViewModel();
-        var prior = EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10));
+        var prior = EditorMap.CreateNew(MapFile.CreateEmpty(30, 30, 0, 10, GeneralsMapDefaults.DefaultTextureName));
         vm.CurrentMap = prior;
         PushPriorEdit(prior);
         Assert.True(vm.CanUndo, "the prior document's edit did not raise CanUndo.");

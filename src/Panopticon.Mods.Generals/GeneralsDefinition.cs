@@ -18,6 +18,7 @@ public class GeneralsDefinition : IGameDefinition
 
     public SageGame Game => SageGame.CncGenerals;
     public ContentSource UnitSource { get; } = ContentSource.Generals;
+    public string UserDataLeafName => "Command and Conquer Generals Data";
     public IBootUnitImport CreateBootUnitImport() => new GeneralsBootUnitImport(Game, new UnitContentStaging());
     public string DisplayName => "Command & Conquer (tm): Generals";
     public IGameDefinition BaseGame => null;

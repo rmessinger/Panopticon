@@ -1,6 +1,7 @@
 using System.Numerics;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Data.Map;
+using Panopticon.Mods.Generals;
 using Panopticon.Tools.WorldBuilder.Core;
 
 namespace Panopticon.Tests.Tools.WorldBuilder.Core;
@@ -29,7 +30,7 @@ public sealed class LayerRegionDeltaTests
     [InlineData(BlendLayer.Buildability, -2, 3, 5, 4)]
     public void BlendLayerEdit_PushUndoRedoAreExactOverRectangle(BlendLayer layer, int startX, int startY, int width, int height)
     {
-        var blendTileData = BlendTileData.Create(6, 5);
+        var blendTileData = BlendTileData.Create(6, 5, GeneralsMapDefaults.DefaultTextureName);
         var rectangle = new Rect(startX, startY, width, height);
         WriteCells(blendTileData, layer, new Rect(0, 0, 6, 5), mutated: false);
 

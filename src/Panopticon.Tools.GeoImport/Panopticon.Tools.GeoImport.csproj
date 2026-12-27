@@ -17,6 +17,7 @@
     <ProjectReference Include="..\Panopticon.Geospatial\Panopticon.Geospatial.csproj" />
     <ProjectReference Include="..\Panopticon.Geospatial.Preview\Panopticon.Geospatial.Preview.csproj" />
     <ProjectReference Include="..\Panopticon.Mods.BuiltIn\Panopticon.Mods.BuiltIn.csproj" />
+    <ProjectReference Include="..\Panopticon.Mods.Generals\Panopticon.Mods.Generals.csproj" />
   </ItemGroup>
 
 </Project>

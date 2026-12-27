@@ -1,0 +1,4 @@
+cnc_generals|singleplayer|maps/alpine assault/alpine assault.map|2dc3bcc34299afbf6b3cf9fced7c64d670a845618c9e8df2ca8087348e917087|skirmish=false|multiplayer=false
+cnc_generals_zh|singleplayer|maps/death valley/death valley.map|d95af2566373468bf082f78d047a51fd2250815d029e0888822f1cd7f458a817|skirmish=false|multiplayer=false
+cnc_generals_zh|skirmish|maps/death valley/death valley.map|4463b41bcbedcce55978d1ddaaca0f1ad4adb6f37c26b2c853676863e4963713|skirmish=true|multiplayer=true
+cnc_generals|skirmish|maps/alpine assault/alpine assault.map|13249dde54bbb9faf323c541f1220d49484b8197ea3383ac6edc09d56380c3ce|skirmish=true|multiplayer=true
