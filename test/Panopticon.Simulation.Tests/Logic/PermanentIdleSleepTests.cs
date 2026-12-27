@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using Panopticon.DataStructures;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
 using Panopticon.Logic.Object.Helpers;
@@ -213,13 +214,16 @@ public sealed class PermanentIdleSleepTests
         // Creation at frame F: the AI is due on F and the command is issued before any pass runs.
         Assert.Equal(frame, ai.NextCallFrame);
         var aiWakeBefore = ai.NextCallFrame;
+        ai.SetTargetPoint(ai.ParentGameObject.Translation + new Vector3(0f, 400f, 0f));
         ai.ConfigureAttackMove(true);
         Assert.Equal(aiWakeBefore, ai.NextCallFrame);
-        Assert.Equal(0u, GetField<uint>(ai, "_nextAttackMoveSearchFrame"));
+        Assert.True(GetField<bool>(ai, "_attackMoveCommandSearchPending"));
 
-        // The pass on F performs the search immediately, while the static modules of the same unit go to sleep.
+        // The pass on F performs the command search immediately, while the static modules of the same unit go to sleep.
+        var commandBefore = ((HordeNeighbourQuadtree)game.GameEngine.Quadtree).AttackGrid.TriggerCounts[(int)AttackSearchTrigger.Command];
         game.GameLogic.Update();
-        Assert.True(GetField<uint>(ai, "_nextAttackMoveSearchFrame") > frame.Value);
+        Assert.False(GetField<bool>(ai, "_attackMoveCommandSearchPending"));
+        Assert.Equal(commandBefore + 1, ((HordeNeighbourQuadtree)game.GameEngine.Quadtree).AttackGrid.TriggerCounts[(int)AttackSearchTrigger.Command]);
         var statics = unit.BehaviorModules.OfType<UpdateModule>().Where(IsStaticCategory).ToList();
         Assert.NotEmpty(statics);
         Assert.All(statics, m => Assert.Equal(UpdateSleepTime.SleepForever, m.NextCallFrame.Value));

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using Panopticon.Benchmarks.Simulation;
+using Panopticon.DataStructures;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
@@ -50,12 +51,11 @@ public sealed class DistanceBandedAttackMoveTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void FarTarget_IsAcquiredAtObjectIdPhase_NoLaterThanSixtyFramesAfterCommand()
+    public void FarTarget_IsAcquiredAfterReactionTime_FromTheTickAfterOrder()
     {
         using var game = StartGame();
-        var interval = AIUpdate.AttackMoveFarIntervalFrames;
 
-        // Units spread across the 60-frame cycle so the far-only acquisition is checked for several phases at once.
+        // Units spread across the reaction phases so the acquisition is checked for several phases at once.
         var units = new List<(GameObject Unit, GameObject Enemy)>();
         for (var i = 0; i < 6; i++)
         {
@@ -65,110 +65,86 @@ public sealed class DistanceBandedAttackMoveTests
             units.Add((unit, enemy));
         }
 
-        var commandFrame = CurrentFrame(game);
         foreach (var (unit, _) in units)
         {
+            Settle(game, unit);
             StartAttackMove(unit.AIUpdate!);
         }
 
+        // The command pass searches within 300 m, so the 500 m enemies are not found on the command frame.
+        var commandFrame = Step(game);
+        Assert.All(units, pair => Assert.False(pair.Unit.CurrentWeapon!.HasValidTarget));
+
         var acquiredAt = new Dictionary<uint, uint>();
-        for (var step = 0; step < interval && acquiredAt.Count < units.Count; step++)
+        for (var step = 0; step < 12 && acquiredAt.Count < units.Count; step++)
         {
-            var frame = CurrentFrame(game);
+            var frame = Step(game);
             foreach (var (unit, enemy) in units)
             {
-                unit.AIUpdate!.Update();
                 if (!acquiredAt.ContainsKey(unit.Id.Index) && unit.CurrentWeapon!.HasValidTarget)
                 {
                     acquiredAt[unit.Id.Index] = frame;
                     Assert.Equal(enemy.Id, unit.CurrentWeapon.CurrentTarget!.TargetObjectId);
                 }
             }
-
-            game.Update([]);
         }
 
         Assert.Equal(units.Count, acquiredAt.Count);
         foreach (var (unit, _) in units)
         {
-            var phase = unit.Id.Index % interval;
-            var expectedFrame = commandFrame + (phase + interval - commandFrame % interval) % interval;
-            Assert.True(expectedFrame - commandFrame <= interval - 1);
-            Assert.Equal(expectedFrame, acquiredAt[unit.Id.Index]);
+            // The first poll sees the enemy on commandFrame + 1, then the reaction waits ObjectId % 10 frames.
+            var phase = unit.Id.Index % AIUpdate.AttackMoveSearchIntervalFrames;
+            Assert.Equal(commandFrame + 1 + phase, acquiredAt[unit.Id.Index]);
         }
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void NearRepeatCadence_RemainsTenFrames()
+    public void NoEnemy_HasNoTenFrameScanCadence()
     {
         using var game = StartGame();
         var unit = CreateUnit(game, UnitPosition, playerIndex: 0);
-        var ai = unit.AIUpdate!;
-        var phase = unit.Id.Index % AIUpdate.AttackMoveSearchIntervalFrames;
-        var commandFrame = CurrentFrame(game);
+        Settle(game, unit);
+        StartAttackMove(unit.AIUpdate!);
+        Step(game);
 
-        StartAttackMove(ai);
-        var changes = new List<(uint Frame, uint Next)>();
-        var previous = GetField<uint>(ai, "_nextAttackMoveSearchFrame");
+        var reactionBefore = Count(game, AttackSearchTrigger.Reaction);
+        var fallbackBefore = Count(game, AttackSearchTrigger.Fallback);
         for (var step = 0; step < 2 * AIUpdate.AttackMoveFarIntervalFrames; step++)
         {
-            var frame = CurrentFrame(game);
-            ai.Update();
-            var next = GetField<uint>(ai, "_nextAttackMoveSearchFrame");
-            if (next != previous)
-            {
-                changes.Add((frame, next));
-            }
-
-            previous = next;
-            game.Update([]);
+            Step(game);
         }
 
-        // Frame F is the command frame, so its scan schedules the first phase frame instead of a 10-frame step.
-        Assert.Equal(commandFrame, changes[0].Frame);
-        Assert.True(changes.Count >= 10, $"Expected at least 10 near scans in 120 frames; found {changes.Count}.");
-        foreach (var (frame, next) in changes.Skip(1))
-        {
-            Assert.Equal(phase, frame % AIUpdate.AttackMoveSearchIntervalFrames);
-            Assert.Equal(frame + AIUpdate.AttackMoveSearchIntervalFrames, next);
-        }
+        // With no enemy in range there is no reaction and no ten-frame scan. The only repeat is the 60-frame fallback.
+        Assert.Equal(reactionBefore, Count(game, AttackSearchTrigger.Reaction));
+        Assert.Equal(fallbackBefore + 2, Count(game, AttackSearchTrigger.Fallback));
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void SteadyState_HasSixScansPerSixtyFrames_OneFullRange_AndNoDoubleScan()
+    public void SteadyState_OneFullRangeScanPerSixtyFrames_NoEnemy()
     {
         using var game = StartGame();
         var unit = CreateUnit(game, UnitPosition, playerIndex: 0);
-        var ai = unit.AIUpdate!;
         var interval = AIUpdate.AttackMoveFarIntervalFrames;
         var fullPhase = unit.Id.Index % interval;
 
-        StartAttackMove(ai);
-        ai.Update();
-        game.Update([]);
+        Settle(game, unit);
+        StartAttackMove(unit.AIUpdate!);
+        Step(game);
 
-        // Any 60 consecutive frames hold exactly six phase-10 frames and exactly one full-range frame.
+        // Any 60 consecutive frames hold exactly one fallback scan, on the unit's phase frame. Each frame runs one pass.
+        var fallbackBefore = Count(game, AttackSearchTrigger.Fallback);
         var scanFrames = new List<uint>();
         for (var step = 0; step < interval; step++)
         {
-            var frame = CurrentFrame(game);
-            var before = GetField<uint>(ai, "_nextAttackMoveSearchFrame");
-            ai.Update();
-            var afterFirst = GetField<uint>(ai, "_nextAttackMoveSearchFrame");
-            ai.Update();
-            var afterSecond = GetField<uint>(ai, "_nextAttackMoveSearchFrame");
-
-            // A second pass in the same frame must not run another scan.
-            Assert.Equal(afterFirst, afterSecond);
-            if (afterFirst != before)
+            var seen = Count(game, AttackSearchTrigger.Fallback);
+            var frame = Step(game);
+            if (Count(game, AttackSearchTrigger.Fallback) > seen)
             {
                 scanFrames.Add(frame);
             }
-
-            game.Update([]);
         }
 
-        Assert.Equal(interval / AIUpdate.AttackMoveSearchIntervalFrames, (uint)scanFrames.Count);
+        Assert.Equal(fallbackBefore + 1, Count(game, AttackSearchTrigger.Fallback));
         Assert.Single(scanFrames, frame => frame % interval == fullPhase);
     }
 
@@ -332,6 +308,26 @@ public sealed class DistanceBandedAttackMoveTests
     }
 
     private static uint CurrentFrame(Game game) => game.GameEngine.GameLogic.CurrentFrame.Value;
+
+    /// <summary>Advances one frame through the engine only, so each unit's pass runs once and returns the frame it ran on.</summary>
+    private static uint Step(Game game)
+    {
+        var frame = CurrentFrame(game);
+        game.Update([]);
+        return frame;
+    }
+
+    /// <summary>Steps until the unit's next AI pass is due on the current frame, so the following order's command tick is the next Step.</summary>
+    private static void Settle(Game game, GameObject unit)
+    {
+        while (unit.AIUpdate!.NextCallFrame.Value > CurrentFrame(game))
+        {
+            Step(game);
+        }
+    }
+
+    private static long Count(Game game, AttackSearchTrigger trigger) =>
+        ((HordeNeighbourQuadtree)game.GameEngine.Quadtree).AttackGrid.TriggerCounts[(int)trigger];
 
     private static GameObject CreateUnit(Game game, Vector3 position, int playerIndex)
     {

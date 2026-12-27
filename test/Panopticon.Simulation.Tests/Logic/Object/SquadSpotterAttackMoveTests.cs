@@ -174,7 +174,7 @@ public sealed class SquadSpotterAttackMoveTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void ReassignedSpotter_PerformsWideScansOnItsFullRangePhase()
+    public void ReassignedSpotter_AcquiresUnderItsOwnReaction()
     {
         using var game = StartGame();
         var a = CreateUnit(game, SpotterPosition, playerIndex: 0);
@@ -184,14 +184,12 @@ public sealed class SquadSpotterAttackMoveTests
         FormSquads(game, [a, b, c]);
         a.Kill();
 
-        // 500 m is beyond the 300 m near band, so only the new spotter's full-range scan can acquire it.
+        // 500 m is beyond the 300 m command search. The new spotter's first poll is the frame after the command, and its reaction follows.
         var commandFrame = CurrentFrame(game);
-        var fullPhase = b.Id.Index % AIUpdate.AttackMoveFarIntervalFrames;
-        var expectedFrame = commandFrame + (fullPhase + AIUpdate.AttackMoveFarIntervalFrames - commandFrame % AIUpdate.AttackMoveFarIntervalFrames)
-            % AIUpdate.AttackMoveFarIntervalFrames;
+        var expectedFrame = commandFrame + 1 + b.Id.Index % AIUpdate.AttackMoveSearchIntervalFrames;
 
         uint? acquiredAt = null;
-        for (var step = 0; step <= AIUpdate.AttackMoveFarIntervalFrames && acquiredAt is null; step++)
+        for (var step = 0; step <= AIUpdate.AttackMoveSearchIntervalFrames + 2 && acquiredAt is null; step++)
         {
             var frame = CurrentFrame(game);
             b.AIUpdate!.Update();
@@ -243,25 +241,33 @@ public sealed class SquadSpotterAttackMoveTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void Member_DoesNotAcquireAt200m_ByOwnScan_BeforeSpotterFullScan()
+    public void Member_DoesNotAcquireBeyondItsScan_BeforeSpotterReaction()
     {
         using var game = StartGame();
         var spotter = CreateUnit(game, SpotterPosition, playerIndex: 0);
         var member = CreateUnit(game, MemberPosition, playerIndex: 0);
         CreateUnit(game, FarEnemyPosition, playerIndex: 1);
-        AlignCommandForSpotterFullScan(game, spotter);
         var commandFrame = CurrentFrame(game);
         FormSquads(game, [spotter, member]);
 
-        // Up to the spotter's full-range frame, neither the member's 100 m scan nor the spotter's 300 m scan reaches the enemy.
-        for (var step = 0; step < ScanLeadFrames; step++)
+        // The enemy is 220 m from the member, beyond its 100 m scan. Only the spotter's contact can bring it in, so the
+        // member must hold no target until the spotter has acquired. Member passes run through the engine only.
+        uint? spotterFrame = null;
+        for (var step = 0; step < ScanLeadFrames && spotterFrame is null; step++)
         {
+            var frame = CurrentFrame(game);
             spotter.AIUpdate!.Update();
-            member.AIUpdate!.Update();
-            Assert.False(member.CurrentWeapon!.HasValidTarget, $"Member acquired at frame {CurrentFrame(game)} (command {commandFrame}).");
-            Assert.False(spotter.CurrentWeapon!.HasValidTarget);
+            if (spotter.CurrentWeapon!.HasValidTarget)
+            {
+                spotterFrame = frame;
+            }
+
+            Assert.False(member.CurrentWeapon!.HasValidTarget, $"Member acquired before spotter contact (frame {frame}, command {commandFrame}).");
             game.Update([]);
         }
+
+        Assert.NotNull(spotterFrame);
+        Assert.Equal(commandFrame + 1 + spotter.Id.Index % AIUpdate.AttackMoveSearchIntervalFrames, spotterFrame.Value);
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -283,16 +289,18 @@ public sealed class SquadSpotterAttackMoveTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void Member_AcquiresSpottedEnemy_ThroughContactRadius_AfterSpotterFullScan()
+    public void Member_AcquiresSpottedEnemy_ThroughContactRadius_AfterSpotterReaction()
     {
         using var game = StartGame();
         var spotter = CreateUnit(game, SpotterPosition, playerIndex: 0);
         var member = CreateUnit(game, MemberPosition, playerIndex: 0);
         var enemy = CreateUnit(game, FarEnemyPosition, playerIndex: 1);
-        AlignCommandForSpotterFullScan(game, spotter);
+        var commandFrame = CurrentFrame(game);
         FormSquads(game, [spotter, member]);
         var squad = SquadOf(spotter)!;
-        var fullScanFrame = CurrentFrame(game) + ScanLeadFrames;
+
+        // The enemy is 318 m from the spotter, beyond the 300 m command search, so the spotter's reaction finds it.
+        var spotterFrameExpected = commandFrame + 1 + spotter.Id.Index % AIUpdate.AttackMoveSearchIntervalFrames;
 
         uint? spotterFrame = null;
         uint? memberFrame = null;
@@ -316,12 +324,12 @@ public sealed class SquadSpotterAttackMoveTests
             game.Update([]);
         }
 
-        Assert.Equal(fullScanFrame, spotterFrame);
-        Assert.Equal(fullScanFrame, squad.LastContactFrame);
+        Assert.Equal(spotterFrameExpected, spotterFrame);
+        Assert.Equal(spotterFrameExpected, squad.LastContactFrame);
         Assert.Equal(enemy.Id, squad.LastContactEnemyId);
 
         // Contact is due at contactFrame + ObjectId % 10 and fires on the member's first gate at or after that frame.
-        var due = fullScanFrame + member.Id.Index % AIUpdate.AttackMoveSearchIntervalFrames;
+        var due = spotterFrameExpected + member.Id.Index % AIUpdate.AttackMoveSearchIntervalFrames;
         Assert.NotNull(memberFrame);
         Assert.True(memberFrame >= due, $"Member acquired at {memberFrame}, before due frame {due}.");
         Assert.True(memberFrame < due + AIUpdate.AttackMoveSearchIntervalFrames, $"Member acquired at {memberFrame}, more than one gate after due {due}.");
@@ -339,15 +347,21 @@ public sealed class SquadSpotterAttackMoveTests
         }
 
         CreateUnit(game, FarEnemyPosition, playerIndex: 1);
-        AlignCommandForSpotterFullScan(game, spotter);
+        var commandFrame = CurrentFrame(game);
         FormSquads(game, [spotter, .. members]);
-        var fullScanFrame = CurrentFrame(game) + ScanLeadFrames;
 
+        // The spotter's reaction makes the contact; the members respond from that frame.
+        uint? contactFrame = null;
         var acquiredAt = new Dictionary<uint, uint>();
         for (var step = 0; step < ScanLeadFrames + 20; step++)
         {
             var frame = CurrentFrame(game);
             spotter.AIUpdate!.Update();
+            if (contactFrame is null && spotter.CurrentWeapon!.HasValidTarget)
+            {
+                contactFrame = frame;
+            }
+
             foreach (var member in members)
             {
                 member.AIUpdate!.Update();
@@ -360,13 +374,15 @@ public sealed class SquadSpotterAttackMoveTests
             game.Update([]);
         }
 
+        Assert.NotNull(contactFrame);
+        Assert.Equal(commandFrame + 1 + spotter.Id.Index % AIUpdate.AttackMoveSearchIntervalFrames, contactFrame.Value);
         Assert.Equal(members.Count, acquiredAt.Count);
         foreach (var member in members)
         {
             var delay = member.Id.Index % AIUpdate.AttackMoveSearchIntervalFrames;
             var frame = acquiredAt[member.Id.Index];
-            Assert.True(frame >= fullScanFrame + delay, $"Member {member.Id.Index} acquired at {frame}, before {fullScanFrame + delay}.");
-            Assert.True(frame < fullScanFrame + delay + AIUpdate.AttackMoveSearchIntervalFrames);
+            Assert.True(frame >= contactFrame.Value + delay, $"Member {member.Id.Index} acquired at {frame}, before {contactFrame.Value + delay}.");
+            Assert.True(frame < contactFrame.Value + delay + AIUpdate.AttackMoveSearchIntervalFrames);
         }
 
         var distinctDelays = members.Select(member => member.Id.Index % AIUpdate.AttackMoveSearchIntervalFrames).Distinct().Count();
