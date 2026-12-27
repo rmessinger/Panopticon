@@ -103,10 +103,12 @@ Search frequency and cost, not the stationary frame, bound combat at scale.
 The 160,000-soldier run stays 6.4 times over budget. Combat cost is not in these figures;
 attack-move frames at 10k already cost 40 to 80 times the stationary frame.
 
+These rows predate the later result sections. After OP #1293 the 160,000-soldier stationary mean is 157.9727 ms, 11.85 days per seed, within the budget; see OP #1293 results.
+
 ## Remaining bottlenecks and follow-ups
 
-- `HordeUpdate` pass: every Red Guard on one frame every 31 frames, about 45% of long-run frame time at 160k after the changes. The cost is per-candidate collider tests and `FindBehavior` lookups. OP #1237 spreads the passes by position tile; see OP #1237 results.
-- Update loop body: about 15 no-op update modules per infantry object wake every frame, about 45% of long-run frame time at 160k. Longer sleeps or merging helper modules change update timing and need a decision.
+- `HordeUpdate` pass: answered from a value grid since OP #1293, about 23 ms per frame at 160k against 560 ms before; see OP #1293 results.
+- Update loop body: about 96.5 ms per frame at 160k for the `AIUpdate` wakes after OP #1293 slept the two idle modules that woke every frame. Longer sleeps for `AIUpdate` or merging helper modules change update timing and need a decision.
 - Attack-move acquisition: one search visits every object in the touched quadtree nodes, 1.9 ms at 10k and 50 ms at 160k, every 10 frames per searching unit. `FindNearbyInto` can replace the iterator path; a range-bounded index or early-exit nearest search needs a design.
 - Quadtree stale entries: `GameLogic.CreateObject` inserts each object before it is positioned and `Quadtree.Update` removes by current bounds, so every object keeps a second entry near the map origin. Entries are exactly twice the object count (21,086 against 10,553 at 10k). A fix changes query results; tracked as OP #1228.
 - Spawn and teardown at scale: 160,000 soldiers take about 185 s to spawn and two minutes to dispose. `GameLogic` calls `_objects.Contains` on every `SetWakeFrame`, a linear scan.
@@ -885,3 +887,132 @@ Classification describes the scan's disposition in this change. Converted means 
 | `GameObject.cs:327` | Not a scan | `Owner.OwnedObjects.Contains(this)` is a membership check. |
 
 `CanAttack` is fixed from kind at construction, so the indexed kind bucket is retained as the candidate source and the live predicate remains. No cold scan above is claimed as converted.
+
+## OP #1293 results
+
+Target: mean frame time at 160,000 stationary soldiers at or below 186.67 ms (14 days per seed at 6.48 million frames) without changing battle outcomes. Status: frame budget met at `f46522015`. Change 1 is state-identical. Change 2 is a wake-schedule change that alters combat outcomes in the probe scenario and was approved by the operator on 2026-12-26. Base: `4e8ee04f9` (origin/main). Commits: `7230b08c3` (horde neighbour index) and `f46522015` (idle module sleep). Raw JSON, logs, hash files and profiles: `~/log/wp1293/final`.
+
+### Change
+
+Change 1 (`7230b08c3`). `HordeUpdate` reads both of its queries (Radius and RubOffRadius) from `HordeNeighbourIndex` instead of the quadtree. The index is a derived grid over the objects that own a HordeUpdate: cells of 8 world units, a per-cell maximum radius, one overflow list for radii above 32. Each entry is a copy of the collider values the quadtree predicate reads (world sphere, AABB, world box for box and cylinder colliders) plus owner, definition and module references, so a query tests cell entries as values and touches no GameObject per candidate. Objects with several colliders or a non-standard rough collider are tested through their live colliders. `HordeNeighbourQuadtree`, a decorator over the scene quadtree, maintains the index at every quadtree insert, remove and update, so AddObject, DestroyObject, UpdateColliders, ShowCollider, HideCollider, RebuildColliders and the AIUpdate quadtree update all keep it in step without call-site changes; an owner change updates the stored owner. The query reproduces the quadtree predicate (query circle against the candidate AABB, then the 3D and the 2D rough test) with the same float operations: `SphereCollider.RoughCirclesTouch` and `SphereCollider.QueryBounds` are shared with the collider code, and a differential test compares the index with the quadtree over random spawn, move, teleport, death, owner, alliance and collider-shape changes. Alliance and type filters use a per-query owner table. `AddToHorde` on a neighbour is skipped while the horde flag, the weapon-bonus bit and the terrain decal are current; each writer invalidates explicitly: `GameObject.RemoveWeaponBonusType`, `GameObject.Owner`, `Drawable.SetTerrainDecal`, `ArmorUpgrade.OnUpgrade`, `Player.AddUpgrade` and `HordeUpdate.Load`. A ChemSuit decal is still overwritten by the horde decal on the next matching pass. The index is not persisted and is rebuilt on load. Tile phasing and `NextDelay` are unchanged.
+
+Change 2 (`f46522015`). An idle `ProductionUpdate` (empty queue, closed door, no ActivelyConstructing flag) sleeps Forever. It is woken for the frame its turn falls on by the queue additions (`QueueProduction`, `Spawn`, `SpawnPayload`, `QueueUpgrade`), by `CloseDoor(int)` from outside its own update, and by the ActivelyConstructing writes in `DozerAndWorkerState` and the inspector toggle. `AutoFindHealingUpdate` sleeps until its countdown's next reset and derives the persisted countdown, also across disabled periods and load. The allowed difference is the persisted wake frames in `CHUNK_GameLogic`; the measured consequence is below.
+
+A per-module horde query cache keyed on quadtree and owner revisions was rejected: it helps only when nothing nearby moves, so it gives nothing to marching or fighting crowds.
+
+### Final measurement
+
+Method conditions (Release, seed 1, 5 warm-up frames, 30 measured frames), pinned to cores 2 to 7 of the host (`taskset`), interleaved in one session. Three builds: base `4e8ee04f9`, change 1 only `7230b08c3`, both changes `f46522015`. The 160,000-soldier rows interleave base against both changes in two pairs; the change-1-only runs at 160,000 followed in the same session and were not interleaved. The other rows cycle base, change 1, both changes three times.
+
+160,000 soldiers, stationary (two runs per build):
+
+| Build | Per-run mean ms | Mean ms | Mean of medians ms | Mean frame SD ms | Per-run max ms | Mean of per-run max ms |
+|---|---|---|---|---|---|---|
+| base | 649.7081, 712.4774 | 681.0927 | 537.7038 | 508.609 | 1734.2, 2353.2 | 2043.6602 |
+| change 1 only | 242.8809, 259.3081 | 251.0945 | 249.7401 | 32.6498 | 325.7, 323.8 | 324.7484 |
+| both changes | 156.4347, 159.5108 | 157.9727 | 150.0098 | 30.8220 | 236.3, 243.8 | 240.0662 |
+
+40,000 soldiers, stationary (three runs per build):
+
+| Build | Per-run mean ms | Mean ms | Mean of medians ms | Mean frame SD ms | Per-run max ms | Mean of per-run max ms |
+|---|---|---|---|---|---|---|
+| base | 68.8542, 68.3455, 68.4336 | 68.5445 | 63.7948 | 18.7228 | 115.4, 115.6, 110.5 | 113.8311 |
+| change 1 only | 55.4402, 55.0770, 57.9989 | 56.1720 | 54.1861 | 8.2726 | 84.6, 84.8, 109.7 | 93.0541 |
+| both changes | 35.9817, 35.6266, 35.0843 | 35.5642 | 33.9180 | 7.7734 | 74.2, 72.5, 71.7 | 72.7886 |
+
+10,000 soldiers, attack-move, 30 measured frames (three runs per build):
+
+| Build | Per-run mean ms | Mean ms | Mean of medians ms | Mean frame SD ms | Per-run max ms | Mean of per-run max ms |
+|---|---|---|---|---|---|---|
+| base | 61.7393, 62.3671, 61.8581 | 61.9882 | 61.4607 | 9.8544 | 79.5, 81.9, 92.4 | 84.5960 |
+| change 1 only | 72.2181, 61.3336, 63.4524 | 65.6680 | 64.8101 | 10.2281 | 102.0, 78.0, 86.3 | 88.7893 |
+| both changes | 59.6174, 58.0848, 57.8585 | 58.5202 | 58.4261 | 9.8058 | 74.4, 84.1, 91.5 | 83.3423 |
+
+10,000 soldiers, attack-move, 300 measured frames (one run per build, direction only):
+
+| Build | Mean ms | Median ms | Max frame ms |
+|---|---|---|---|
+| base | 43.9033 | 34.7211 | 172.8838 |
+| change 1 only | 43.5574 | 34.6863 | 136.9640 |
+| both changes | 41.2559 | 30.7279 | 128.8501 |
+
+- The 160,000-soldier mean falls 76.8% against base (681.0927 to 157.9727 ms) and is 15.4% below the 186.67 ms budget. Change 1 alone removes 430.0 ms and stays 34.5% over budget; change 2 removes a further 93.1 ms.
+- Lowest frames at 160,000: 206.5 and 208.1 ms on base, 207.5 and 207.6 ms with change 1 only, 124.9 and 126.2 ms with both changes. Peak RSS is 29.32 GiB on base and 29.04 GiB with both changes. Allocation is 1411.7 KiB per frame on base and 612.5 KiB with either change; measured GC is 1 gen0 and 1 gen1 collection with both changes and 3 gen0 on base.
+- 40,000 stationary: the mean is 48.1% below base with both changes. 10,000 attack-move: change 1 alone is neutral within about 2% (its 72.2181 ms run was uniformly slow, median 68.6629 ms, which points to host contention; without it the mean is 62.39 ms), so index upkeep for moving units costs about what the query saves there; both changes are 5.6% below base.
+- Host load average before the runs was at most 4 (1-minute) except as noted for the contended run.
+
+### Profile
+
+Sampled thread-time profiles of `GameLogic.Update`, ms per frame over the last 30 measured calls. Caveat: the before profile was taken on `7ecec6c1e` (the base before the rebase of this branch) and the after profile on `f46522015` on a quiet host, with profiling overhead (profiled mean 164.8 ms against 157.9727 ms unprofiled). The two are indicative, not a controlled pair.
+
+| Component | Before | After |
+|---|---|---|
+| `HordeUpdate.Update` | 560.0 | 23.0 |
+| of which `AddToHorde` | 32.8 | 0.0 |
+| update loop body (scheduler cost of the remaining wakes) | 199.3 | 96.5 |
+| `SleepyUpdateList.RebalanceChild` | 23.1 | 9.1 |
+| `AIUpdate.Update` | 17.0 | 12.0 |
+| `GameLogic.Update` total | 799.4 | 140.6 |
+
+The largest remaining item is the loop body of the 160,000 `AIUpdate` wakes.
+
+### Divergence and outcome evidence
+
+Probe: seed 7, 10,000 soldiers, 300 measured frames, attack-move at frame 150, logic frame 305 at the end. Canonical comparison excludes `skirmishSettings`.
+
+| Comparison | Result |
+|---|---|
+| base against change 1 | 0 raw and 0 canonical differences over 300 lines; identical outcomes; same hash file, SHA-256 `23d05e479a00b84907f6933f5582e145cc550afe3ca260ce8e872bdfe3b8af11` |
+| both changes, run 1 against run 2 | 0 differences over 300 lines; identical target map; SHA-256 `1e915fd53e2cb1745b814950b56f52e7f91a2a60603c77dd00edbf39c3eb8d16` |
+| base against both changes | `CHUNK_GameLogic` differs on all 300 lines, first at frame 6 (persisted wake frames). `random` differs on 113 lines, first at frame 157. Every other section is identical on all 300 lines |
+
+Outcome at frame 305:
+
+| Metric | Base | Both changes |
+|---|---|---|
+| Casualties | 749 | 755 |
+| Survivors | 9251 | 9245 |
+| Engaged survivors | 8922 | 8919 |
+| Distinct targets | 789 | 792 |
+| Units with a target | 8922 | 8919 |
+| Target map changes | 0 | 2257 (219 acquired, 222 lost, 1816 retargeted) |
+
+A temporary uncommitted build kept all of change 2 but made both modules re-arm for the next frame as the base code does (`IdleWakeDelay` None, `UpdateSleepTime.None`). Its hash run is identical to base in every section on all 300 lines, with identical outcomes and the same hash file. Restoring per-frame wakes restores base-identical results, so the module code of change 2 is outcome-neutral frame for frame, and the divergence comes from the wake schedule changing the heap contents and the pop order of the remaining equal-key modules. The first differing section is `random` at frame 157; the order change itself leaves no trace in the artifacts and was not instrumented.
+
+### Operator approval
+
+The operator approved change 2 with this measured combat divergence on 2026-12-26; determinism across wake-schedule changes is not a hard requirement. Same-build determinism holds (run 1 equals run 2).
+
+### Projection
+
+Extrapolated, not measured: 6.48 million frames at the 160,000-soldier stationary mean. Budget: 14 days per seed, 186.67 ms per frame. Combat cost is not included.
+
+| Build | 160,000 ms per frame | Days per seed | Against budget |
+|---|---|---|---|
+| base `4e8ee04f9` | 681.0927 | 51.08 | 3.6 times over |
+| change 1 only | 251.0945 | 18.83 | 1.3 times over |
+| both changes `f46522015` | 157.9727 | 11.85 | within |
+
+At 40,000 soldiers the stationary mean projects to 5.14 days per seed on base and 2.67 days with both changes.
+
+### Remaining cost and limits
+
+- The loop body of the 160,000 `AIUpdate` wakes costs about 96.5 ms per frame at 160,000. `AIUpdate` does not sleep, and the sleepy heap is unchanged.
+- The change-1-only 160,000-soldier runs were not interleaved with the base pairs.
+- The 300-frame attack-move rows are single runs.
+- The persisted `AutoFindHealingUpdate` countdown can be off by one when an object is disabled in a frame after the old module's turn had passed. It has no gameplay effect.
+- The dozer wake is tested at module level, not through a real dozer. `ArmorUpgrade.OnUpgrade` is not driven by a test; the ChemSuit test drives the decal call it makes.
+- Two limits of the base quadtree were found and not fixed: `Quadtree.Update` removes by current bounds, so `ShowCollider`, `HideCollider` and `RebuildColliders` can leave a duplicate entry (only generated buildings reach this today), and the save format rejects objects with more than one geometry shape.
+
+### Validation at `f46522015`
+
+| Command or log | Result |
+|---|---|
+| `Panopticon.Simulation.Tests`, Release, `Category!=Interactive` | 5793 passed, 9 failed, 20 skipped |
+| Failing tests | Exactly TF-01 to TF-09 in `test/known-failures.json`, none new |
+| Horde, Quadtree, idle sleep, squad spotter and GameObject quadtree tests (change 1) | 93 passed, 0 failed |
+| Idle sleep, healing countdown, idle elision, slow-death and no-op scheduling tests (change 2) | 109 passed, 0 failed |
+| `dotnet format --verify-no-changes` on `Panopticon.Simulation` and `Panopticon.Simulation.Tests` | Exit 0 for each |
+| `python3 scripts/check_brace_newline.py .` | 7 findings, the same 7 as at `4e8ee04f9`, none new |
+
+The MCP run for this branch is cited in the pull request.

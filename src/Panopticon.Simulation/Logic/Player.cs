@@ -508,6 +508,11 @@ public class Player : IPersistableObject
             case UpgradeStatus.Completed:
                 _upgradesInProgress.Remove(template);
                 UpgradesCompleted.Add(template);
+                foreach (var ownedObject in OwnedObjects)
+                {
+                    ownedObject.HordeUpdate?.InvalidateHordeEffects();
+                }
+
                 // TODO: Iterate all game objects owned by this player and call their UpdateUpgradeableModules methods.
                 break;
         }

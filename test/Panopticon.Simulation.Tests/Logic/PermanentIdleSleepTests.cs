@@ -67,7 +67,7 @@ public sealed class PermanentIdleSleepTests
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void DynamicMarkers_Production_WakeEveryFrame()
+    public void DynamicMarkers_Production_SleepsForeverWhenIdle()
     {
         using var game = StartGame();
         var logic = game.GameLogic;
@@ -84,7 +84,7 @@ public sealed class PermanentIdleSleepTests
             foreach (var module in dynamic)
             {
                 Assert.True(module.IsPureIdleNoOp);
-                Assert.Equal(logic.CurrentFrame, module.NextCallFrame);
+                Assert.Equal(UpdateSleepTime.SleepForever, module.NextCallFrame.Value);
             }
         }
     }

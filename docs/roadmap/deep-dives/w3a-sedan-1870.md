@@ -570,3 +570,5 @@ population would imply 353 days at 320,000, but the observed cost per soldier va
 density. The probe stopped before 320,000 to limit memory use after the budget breach.
 Full-scale runtime, movement, combat and historical terrain remain unmeasured.
 Reference runs await an operator decision on the budget or execution strategy.
+
+Later work brings the 160,000-soldier stationary mean to 157.9727 ms, 11.85 days per 6.48M frames; see OP #1293 results in [track-w-w3a-soldier-cost.md](../implementation/track-w-w3a-soldier-cost.md).

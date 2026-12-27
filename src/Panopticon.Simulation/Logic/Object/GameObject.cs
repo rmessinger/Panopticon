@@ -328,6 +328,14 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
             _owner = value;
 
+            if (_gameEngine?.Quadtree is HordeNeighbourQuadtree indexed)
+            {
+                indexed.Index.SetOwner(this);
+            }
+
+            // Nationalism is read from the owner, so the horde decal can change with the owner.
+            HordeUpdate?.InvalidateHordeEffects();
+
             if (wasTracked)
             {
                 oldOwner.RemoveOwnedObject(this);
@@ -412,6 +420,7 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
     public AIUpdate AIUpdate { get; }
     public ProductionUpdate ProductionUpdate { get; }
+    public HordeUpdate HordeUpdate { get; }
 
     private readonly UpgradeSet _upgrades = new();
 
@@ -619,6 +628,10 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
                     case ProductionUpdate productionUpdate:
                         ProductionUpdate = productionUpdate;
+                        break;
+
+                    case HordeUpdate horde when HordeUpdate == null:
+                        HordeUpdate = horde;
                         break;
 
                     case PhysicsBehavior physics:
@@ -1572,14 +1585,24 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
 
     public void Disable(DisabledType type, LogicFrame frame)
     {
+        var changed = !_disabledTypes.Get(type);
         _disabledTypes.Set(type, true);
         _disabledTypesFrames[(int)type] = frame;
+        if (changed)
+        {
+            FindBehavior<AutoFindHealingUpdate>()?.OnDisabledStateChanged(disabled: true);
+        }
     }
 
     public void UnDisable(DisabledType type)
     {
+        var changed = _disabledTypes.Get(type);
         _disabledTypes.Set(type, false);
         _disabledTypesFrames[(int)type] = LogicFrame.Zero;
+        if (changed)
+        {
+            FindBehavior<AutoFindHealingUpdate>()?.OnDisabledStateChanged(disabled: false);
+        }
     }
 
     private void CheckDisabledStates()
@@ -1690,6 +1713,7 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
     public void RemoveWeaponBonusType(WeaponBonusType bonusType)
     {
         _weaponBonusTypes.Set(bonusType, false);
+        HordeUpdate?.InvalidateHordeEffects();
     }
 
     public bool IsUndetectedDefector => _privateStatus.HasFlag(ObjectPrivateStatusFlags.UndetectedDefector);
@@ -2038,6 +2062,10 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
                     if (ImGui.Selectable(flag.ToString(), ModelConditionFlags.Get(flag)))
                     {
                         ModelConditionFlags.Set(flag, !ModelConditionFlags.Get(flag));
+                        if (flag == ModelConditionFlag.ActivelyConstructing && ModelConditionFlags.Get(flag))
+                        {
+                            ProductionUpdate?.WakeForInputChange();
+                        }
                     }
                 }
 

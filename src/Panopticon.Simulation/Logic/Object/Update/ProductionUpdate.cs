@@ -56,12 +56,24 @@ public sealed class ProductionUpdate : UpdateModule
         // _currentDoorState = DoorState.WaitingOpen;
     }
 
-    // With an empty queue, a Closed door and no ActivelyConstructing bit, Update() only re-clears an already-clear bit.
+    // Idle state: empty queue, Closed door, no ActivelyConstructing bit. Update() is a no-op there, so the module
+    // sleeps Forever. Every input that can leave the idle state calls WakeForInputChange: the queue additions,
+    // CloseDoor(int) and the ActivelyConstructing writers in DozerAndWorkerState.
     internal override bool IsPureIdleNoOp =>
         GetType() == typeof(ProductionUpdate)
         && _productionQueue.Count == 0
         && GetDoorStatus().DoorState == DoorState.Closed
         && !GameObject.ModelConditionFlags.Get(ModelConditionFlag.ActivelyConstructing);
+
+    internal override UpdateSleepTime IdleWakeDelay => UpdateSleepTime.Forever;
+
+    // Frame of the latest idle pass. A module that slept on the current frame has had its turn for it.
+    internal LogicFrame LastIdleSleepFrame { get; set; } = NoFrame;
+
+    internal override void OnIdleSleep(LogicFrame frame)
+    {
+        LastIdleSleepFrame = frame;
+    }
 
     public override UpdateSleepTime Update()
     {
@@ -182,6 +194,26 @@ public sealed class ProductionUpdate : UpdateModule
         Logger.Info($"Door closing for {_moduleData.DoorCloseTime}");
         SetDoorStateEndFrame(DoorState.Closing, GameEngine.GameLogic.CurrentFrame + _moduleData.DoorCloseTime);
         // TODO: What is ModelConditionFlag.Door1WaitingToClose?
+
+        // Update() calls this for its own door, and a module must not awaken itself from inside Update.
+        if (GameEngine.GameLogic.CurrentUpdateModule != this)
+        {
+            WakeForInputChange();
+        }
+    }
+
+    // Wakes a module asleep on the idle pass for the frame its pending turn falls on. That is this frame when the
+    // turn has not run yet, and the next frame when the module already slept on this frame.
+    internal void WakeForInputChange()
+    {
+        if (NextCallFrame.Value != UpdateSleepTime.SleepForever)
+        {
+            return;
+        }
+
+        var logic = GameEngine.GameLogic;
+        var now = logic.CurrentFrame;
+        logic.AwakenUpdateModule(GameObject, this, LastIdleSleepFrame == now ? now + LogicFrameSpan.One : now);
     }
 
     private void SetDoorStateEndFrame(DoorState doorState, LogicFrame frame)
@@ -509,18 +541,22 @@ public sealed class ProductionUpdate : UpdateModule
         }
 
         // TODO: Set ModelConditionFlag.ActivelyConstructing.
+
+        WakeForInputChange();
     }
 
     internal void Spawn(ObjectDefinition objectDefinition)
     {
         var job = new ProductionJob(objectDefinition, LogicFrameSpan.Zero, _nextJobId++);
         _productionQueue.Insert(0, job);
+        WakeForInputChange();
     }
 
     internal void SpawnPayload(ObjectDefinition objectDefinition, LogicFrameSpan buildTime)
     {
         var job = new ProductionJob(objectDefinition, buildTime / GameObject.ProductionModifier, _nextJobId++);
         _productionQueue.Insert(1, job);
+        WakeForInputChange();
     }
 
     public void CancelProduction(int index)
@@ -551,6 +587,8 @@ public sealed class ProductionUpdate : UpdateModule
         {
             GameObject.Owner.AddUpgrade(upgradeDefinition, UpgradeStatus.Queued);
         }
+
+        WakeForInputChange();
     }
 
     internal void CancelUpgrade(UpgradeTemplate upgradeDefinition)
@@ -593,6 +631,12 @@ public sealed class ProductionUpdate : UpdateModule
         reader.BeginObject("Base");
         base.Load(reader);
         reader.EndObject();
+
+        if (reader.Mode == StatePersistMode.Read)
+        {
+            // A load sits between frames, so no idle pass of the current frame is on record.
+            LastIdleSleepFrame = NoFrame;
+        }
 
         reader.PersistList(_productionQueue, static (StatePersister persister, ref ProductionJob item) =>
         {
