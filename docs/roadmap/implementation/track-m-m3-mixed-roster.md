@@ -20,10 +20,11 @@ after prerequisite names and runtime contracts are reconciled with landed code.
 
 Measured from the operator installs (asserted by `Ee2ModelScaleTests`):
 
-- EE2 NIF models are authored in decimeters: the epoch-15 heavy-infantry standing mesh is 20.08
-  units tall and the late-era light-tank hull 100.94 units long.
-- One EE2 tile spans 50 model units: infantry `SizeX` 0.125 tile = 6.25 units against the 5.50
-  unit mesh width, tank `SizeX` 0.7 tile = 35 against 39.30, artillery `SizeX` 1 tile = 50
+- The measurements are pre-cutover importer units (NIF units times 3.28084): the epoch-15
+  heavy-infantry standing mesh is 20.08 units tall (6.12 NIF units) and the late-era light-tank
+  hull 100.94 units long.
+- One EE2 tile spans 50 pre-cutover units: infantry `SizeX` 0.125 tile = 6.25 units against the
+  5.50 unit mesh width, tank `SizeX` 0.7 tile = 35 against 39.30, artillery `SizeX` 1 tile = 50
   against 37.57. The bomber and helicopter meshes overflow their cells (bomber width 59.34
   units, helicopter width 66.56 against 35); recorded as a stock-data deviation.
 - Generals scale is 3.6501 game units per meter (G10 Crusader hull anchor,
@@ -31,9 +32,10 @@ Measured from the operator installs (asserted by `Ee2ModelScaleTests`):
 
 Authored constants: `GameUnitsPerSourceDistance` 18.2505 (one tile = 5 m) and
 `GameUnitsPerSourceModelUnit` 0.36501 (a plain ratio on importer meters), satisfying
-18.2505 = 50 x 0.36501 with 50 pre-cutover model units (0.1 m each) per tile. One tile is
-15.24 importer units, so 15.24 x 0.36501 = 5.5627524 m. The M2-era value 12 was an unformalized profile constant; M3 replaces
-it in the reference-roster profiles only. The maceman bounded profile keeps its recorded values.
+18.2505 = 50 x 0.36501 with 50 pre-cutover units (0.1 m each by the derivation's assumption)
+per tile. One tile is 15.24 importer units, so 15.24 x 0.36501 = 5.5627524 m. The M2-era
+value 12 was an unformalized profile constant; M3 replaces it in the reference-roster
+profiles only. The maceman bounded profile keeps its recorded values.
 
 Scaled model heights land at 0.77 to 1.23 of the Generals vehicle references; infantry and
 fixed-wing land near 0.50, mirroring Generals' own oversized-infantry and undersized-aircraft

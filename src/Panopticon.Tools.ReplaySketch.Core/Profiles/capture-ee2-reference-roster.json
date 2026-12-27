@@ -5,10 +5,10 @@
   // Track C animation import (0x25 controller flags / legacy skinned clips) and is deliberately
   // absent: including it would fail visual verification and publish nothing.
   // Row keys are exact upgrade_unittypes.csv keys; each row's UNIT cell names the UnitType.
-  // WI-M3-01 normalization (same derivation as ee2-reference-validation.json): EE2 NIF models
-  // are authored in decimeters and one tile spans 50 pre-cutover model units; against Generals'
-  // audited 3.6501 game units per meter (G10 Crusader hull anchor) one tile is 5 m = 18.2505
-  // legacy game units and one pre-cutover model unit is 0.1 m = 0.36501 game units. Replaces
+  // WI-M3-01 normalization (same derivation as ee2-reference-validation.json): the derivation
+  // measured pre-cutover importer units and treats one as 0.1 m, so one tile of 50 units is
+  // 5 m. Against Generals' audited 3.6501 game units per meter (G10 Crusader hull anchor) one
+  // tile is 18.2505 legacy game units and one pre-cutover unit is 0.36501 game units. Replaces
   // the M2-era constant 12. The model scale is a plain ratio on current importer meters, where
   // one tile is 15.24 importer units (OP #1303).
   // Run with:

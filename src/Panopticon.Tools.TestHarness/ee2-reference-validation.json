@@ -26,11 +26,11 @@
       "LightMounted2UpgradeEpoch13"
     ],
     "Region": "we",
-    // WI-M3-01 normalization: one EE2 tile is 50 pre-cutover model units (decimeter-scale NIF
-    // units, 15.24 current importer units) = 5 m physical = 18.2505 legacy game units
+    // WI-M3-01 normalization: one EE2 tile is 50 pre-cutover importer units (15.24 current
+    // importer units), which the derivation treats as 5 m = 18.2505 legacy game units
     // (3.6501 units/m, G10 Crusader hull anchor). GameUnitsPerSourceModelUnit is a plain ratio
-    // applied once to importer meters. Replaces the M2-era constant 12; see Ee2ReferenceScale for
-    // the derivation asserted by Ee2ModelScaleTests.
+    // applied once to importer meters. Replaces the M2-era constant 12; see Ee2ReferenceScale
+    // for the derivation asserted by Ee2ModelScaleTests.
     "GameUnitsPerSourceDistance": 18.2505,
     "GameUnitsPerSourceModelUnit": 0.36501,
     // WI-M3-02 rps -> Generals damage types: distinct engine-known types no native
