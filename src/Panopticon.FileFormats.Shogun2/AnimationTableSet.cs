@@ -25,8 +25,14 @@ public sealed class AnimationTableSet
     /// <summary>Tables by name. Names compare case-insensitively.</summary>
     public IReadOnlyDictionary<string, AnimationTable> Tables { get; }
 
-    /// <summary>Parses a tables file. Any malformed or unknown content throws <see cref="InvalidDataException"/> naming the path and line.</summary>
+    /// <summary>Parses a SHOGUN 2 tables file. Equivalent to <see cref="Parse(string, string, AnimationTextDialect)"/> with <see cref="AnimationTextDialect.Shogun2"/>.</summary>
     public static AnimationTableSet Parse(string text, string path)
+    {
+        return Parse(text, path, AnimationTextDialect.Shogun2);
+    }
+
+    /// <summary>Parses a tables file in the given dialect. Any malformed or unknown content throws <see cref="InvalidDataException"/> naming the path and line.</summary>
+    public static AnimationTableSet Parse(string text, string path, AnimationTextDialect dialect)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentException.ThrowIfNullOrEmpty(path);
@@ -42,7 +48,7 @@ public sealed class AnimationTableSet
                 throw cursor.Error(keyword, $"unknown keyword {AnimationTextSyntax.Describe(keyword)}; expected animation_table");
             }
 
-            var table = ParseTable(cursor, keyword);
+            var table = ParseTable(cursor, keyword, dialect);
             if (!tables.TryAdd(table.Name, table))
             {
                 throw cursor.Error(keyword, $"duplicate animation_table '{table.Name}'");
@@ -52,7 +58,7 @@ public sealed class AnimationTableSet
         return new AnimationTableSet(path, tables);
     }
 
-    private static AnimationTable ParseTable(AnimationTextSyntax.Cursor cursor, AnimationTextSyntax.Token keyword)
+    private static AnimationTable ParseTable(AnimationTextSyntax.Cursor cursor, AnimationTextSyntax.Token keyword, AnimationTextDialect dialect)
     {
         var name = cursor.Identifier(cursor.Next(), "animation_table name");
         var open = cursor.ExpectSymbol("{");
@@ -91,7 +97,7 @@ public sealed class AnimationTableSet
                     mountTable = cursor.Identifier(cursor.Next(), "mount table name");
                     break;
                 case "fragment":
-                    fragments.Add(ParseFragment(cursor));
+                    fragments.Add(ParseFragment(cursor, dialect));
                     break;
                 default:
                     throw cursor.Error(member, $"unknown keyword '{member.Text}' in animation_table '{name}'");
@@ -106,18 +112,30 @@ public sealed class AnimationTableSet
         return new AnimationTable(name, skeletonType, fragments, mountTable);
     }
 
-    private static AnimationTableFragment ParseFragment(AnimationTextSyntax.Cursor cursor)
+    private static AnimationTableFragment ParseFragment(AnimationTextSyntax.Cursor cursor, AnimationTextDialect dialect)
     {
         var name = cursor.Identifier(cursor.Next(), "fragment name");
         var equipment = new List<string>();
         if (cursor.NextIs("default_equipment_display", AnimationTextSyntax.TokenKind.Word))
         {
             cursor.Next();
-            cursor.ExpectSymbol("=");
-            equipment.Add(cursor.Identifier(cursor.Next(), "equipment display value"));
-            while (cursor.TryTake(","))
+            var equals = cursor.ExpectSymbol("=");
+            if (dialect == AnimationTextDialect.Empire)
+            {
+                // The Empire data may leave the list empty, so values are read only while they stay on the '=' line.
+                while (cursor.NextIsWordOnLine(equals.Line))
+                {
+                    equipment.Add(cursor.Identifier(cursor.Next(), "equipment display value"));
+                    cursor.TryTake(",");
+                }
+            }
+            else
             {
                 equipment.Add(cursor.Identifier(cursor.Next(), "equipment display value"));
+                while (cursor.TryTake(","))
+                {
+                    equipment.Add(cursor.Identifier(cursor.Next(), "equipment display value"));
+                }
             }
         }
 
