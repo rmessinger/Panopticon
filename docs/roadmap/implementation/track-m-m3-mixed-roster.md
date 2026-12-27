@@ -30,8 +30,9 @@ Measured from the operator installs (asserted by `Ee2ModelScaleTests`):
   `reference-scale-manifest.json`).
 
 Authored constants: `GameUnitsPerSourceDistance` 18.2505 (one tile = 5 m) and
-`GameUnitsPerSourceModelUnit` 0.36501 (one model unit = 0.1 m), satisfying
-18.2505 = 50 x 0.36501. The M2-era value 12 was an unformalized profile constant; M3 replaces
+`GameUnitsPerSourceModelUnit` 0.36501 (a plain ratio on importer meters), satisfying
+18.2505 = 50 x 0.36501 with 50 pre-cutover model units (0.1 m each) per tile. One tile is
+15.24 importer units, so 15.24 x 0.36501 = 5.5627524 m. The M2-era value 12 was an unformalized profile constant; M3 replaces
 it in the reference-roster profiles only. The maceman bounded profile keeps its recorded values.
 
 Scaled model heights land at 0.77 to 1.23 of the Generals vehicle references; infantry and

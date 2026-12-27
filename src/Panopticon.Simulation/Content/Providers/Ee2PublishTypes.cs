@@ -12,8 +12,8 @@ namespace Panopticon.Content.Providers;
 /// type onto this one so Simulation never references tooling.
 /// </summary>
 /// <param name="RowKeys">Exact tech-tree rows. When set, the full db/Units inventory is read and <paramref name="UnitTypes"/> and <paramref name="DdfPaths"/> are ignored.</param>
-/// <param name="GameUnitsPerSourceDistance">Declared scale from one EE2 tile to game units; 0 keeps source distances.</param>
-/// <param name="GameUnitsPerSourceModelUnit">Declared scale from one EE2 NIF decimeter to game units; null applies no model scale.</param>
+/// <param name="GameUnitsPerSourceDistance">Legacy game units (0.3048 m each) per EE2 tile, converted to meters once; 0 keeps source distances.</param>
+/// <param name="GameUnitsPerSourceModelUnit">Plain ratio applied once to importer output (meters); output meters; null applies no scale.</param>
 public sealed record Ee2PublishRequest(
     IReadOnlyList<string> UnitTypes,
     IReadOnlyList<string> RowKeys,

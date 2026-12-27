@@ -2,8 +2,8 @@
   // A6 group 3 mixed-source proof beside a USA unit (OP #1297): a real EE2 maceman, published
   // through the shared unit-content layer, walks to a USA AmericaInfantryRanger and strikes it
   // (5 authored damage per hit); the ranger then returns fire until the maceman dies. Same shape
-  // and EE2 import as capture-mixed-source-ee2.json (the unit has no declared model scale and
-  // appears about a third taller than the Ranger; see #1303) with the GLA rebel replaced by the
+  // and EE2 import as capture-mixed-source-ee2.json, plus the calibrated model scale 0.36501
+  // declared here (see #1303), with the GLA rebel replaced by the
   // ranger and the players re-sided so the two units stay hostile. Requires CNC_GENERALS_PATH and
   // EMPIRE_EARTH_II_PATH.
   // Run with:
@@ -27,6 +27,7 @@
       "Epoch": 1,
       "Region": "we",
       "GameUnitsPerSourceDistance": 12,
+      "GameUnitsPerSourceModelUnit": 0.36501,
       "DdfPaths": [ "db/Units/human.ddf", "db/Units/heavy_infantry1.ddf" ],
       "ExcludedMechanics": [
         "ownertype", "rps", "FootprintType", "SizeY", "mass", "popCount", "attributes", "stance",
