@@ -49,8 +49,8 @@ public sealed class Ee2ModelScaleTests
     [Fact]
     public void AuthoredConstantsSatisfyTheTileInvariant()
     {
-        // One tile is 50 pre-cutover model units, so the distance factor must be exactly the
-        // model-unit factor times 50; the two profiles carry the same pair.
+        // One tile is 50 pre-cutover importer units (feet), so the distance factor must be exactly
+        // the model-unit factor times 50; the two profiles carry the same pair.
         Assert.Equal(
             Ee2ReferenceScale.GameUnitsPerSourceDistance,
             Ee2ReferenceScale.GameUnitsPerSourceModelUnit * Ee2ReferenceScale.SourceModelUnitsPerSourceDistance,
