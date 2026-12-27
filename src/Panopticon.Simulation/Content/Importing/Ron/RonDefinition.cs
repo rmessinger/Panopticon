@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Panopticon.Content.Importing;
+using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Gui;
 using Panopticon.Gui.CommandListOverlay;
@@ -32,6 +33,7 @@ internal sealed class RonDefinition : IGameDefinition
     public static RonDefinition Instance { get; } = new RonDefinition();
 
     public SageGame Game => SageGame.RiseOfNations;
+    public ContentSource UnitSource { get; } = new("ron", caseSensitiveNames: false);
     public string DisplayName => "Rise of Nations";
     public IGameDefinition? BaseGame => null;
 

@@ -14,6 +14,7 @@ public enum ContentResolutionFailureReason
     Ambiguous,
     MissingBaseDependency,
     Error,
+    RulesHostMismatch,
 }
 
 public sealed record ContentResolutionFailure(ContentProviderDescriptor? Provider, string RequestingContent, ContentResolutionFailureReason Reason, string Message, string CorrectiveAction)

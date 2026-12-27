@@ -955,7 +955,10 @@ public class ObjectDefinition : BaseAsset
     public bool HijackGuard { get; private set; }
 
     public ColorRgb DisplayColor { get; private set; }
-    public float Scale { get; private set; }
+
+    // INI objects take this from DefaultThingTemplate (Scale = 1.0) through the parse-time clone;
+    // definitions created outside the parser set it explicitly.
+    public float Scale { get; internal set; }
 
     public Vector2 RotationAnchorOffset { get; set; }
 

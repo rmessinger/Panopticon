@@ -43,8 +43,8 @@ public sealed class ContentManager : DisposableBase
 
     public FontManager FontManager { get; }
 
-    /// <summary>Shared-pipeline result for Generals unit content; null for other games.</summary>
-    public GeneralsUnitImportReport? UnitImport { get; }
+    /// <summary>Boot unit import result, or null when the game definition supplies no boot import.</summary>
+    public BootUnitImportReport? UnitImport { get; }
 
     public string Language { get; }
 
@@ -86,11 +86,8 @@ public sealed class ContentManager : DisposableBase
 
             IniDataContext = new IniDataContext();
 
-            // Card WI-H2a-19: Generals/ZH unit blocks parse into staging and reach the store only
-            // through publication below; other games keep direct parse-time registration.
-            _unitStaging = sageGame is SageGame.CncGenerals or SageGame.CncGeneralsZeroHour
-                ? new UnitContentStaging()
-                : null;
+            var bootUnitImport = game.Definition.CreateBootUnitImport();
+            _unitStaging = bootUnitImport?.Staging;
 
             SubsystemLoader = new SubsystemLoader(game.Definition, FileSystem, game, this);
 
@@ -138,9 +135,9 @@ public sealed class ContentManager : DisposableBase
 
             // Unit content flows through the shared import seam (H2a): the adapter describes what the
             // INI parser staged, and the pipeline validates and publishes it before anything uses it.
-            if (sageGame is SageGame.CncGenerals or SageGame.CncGeneralsZeroHour)
+            if (bootUnitImport is not null)
             {
-                UnitImport = GeneralsUnitImport.Run(_game.AssetStore, sageGame, _unitStaging!);
+                UnitImport = bootUnitImport.Run(_game.AssetStore);
                 UnitImport.ThrowIfFailed();
                 _unitStaging = null;
             }
@@ -203,7 +200,7 @@ public sealed class ContentManager : DisposableBase
         return reader.LoadAndPublish(
             _game.AssetStore,
             _game.SageGame,
-            null,
+            UnitPackageImportPolicy.Registry,
             visualInstaller,
             overrides,
             rootNames);

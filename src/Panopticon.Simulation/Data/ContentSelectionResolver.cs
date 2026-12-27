@@ -121,6 +121,33 @@ public sealed class ContentSelectionResolver
             failures.Add(NoGameDefinitionFailure(rulesCandidate, string.Join(", ", rolesByProvider[rulesCandidate])));
         }
 
+        // A model provider that needs its own title's rules must be the rules host or one of its bases.
+        // Providers that already failed above are not reported twice, and the check runs in source-id
+        // order so the failures never depend on the selection or catalog order.
+        if (_byId.TryGetValue(rulesSource.Id, out var resolvedRulesHost))
+        {
+            var failedProviders = failures
+                .Select(failure => failure.Provider)
+                .Where(provider => provider is not null)
+                .ToHashSet();
+
+            foreach (var provider in neededProviders
+                .Where(provider => rolesByProvider[provider].Contains(ModelRole) && provider.ModelsRequireOwnRulesHost)
+                .OrderBy(provider => provider.Source.Id, StringComparer.Ordinal))
+            {
+                if (failedProviders.Contains(provider))
+                {
+                    continue;
+                }
+
+                if (!SameId(provider.Source.Id, resolvedRulesHost.Source.Id)
+                    && !resolvedRulesHost.BaseChainContains(_catalog, provider.Source.Id))
+                {
+                    failures.Add(RulesHostRequirementFailure(provider, resolvedRulesHost));
+                }
+            }
+        }
+
         if (failures.Count > 0)
         {
             return new ContentResolution(failures);
@@ -145,6 +172,28 @@ public sealed class ContentSelectionResolver
             ContentResolutionFailureReason.Error,
             $"{Label(provider)} has no game definition, so it cannot host rules for {requesting}.",
             "Choose a rules host that has a game definition.");
+    }
+
+    private ContentResolutionFailure RulesHostRequirementFailure(ContentProviderDescriptor provider, ContentProviderDescriptor rulesHost)
+    {
+        var hostOption = IsPresent(_optionNames.MapSourceOption)
+            ? $" with {_optionNames.MapSourceOption} {provider.Source.Id}"
+            : string.Empty;
+        var dropModels = IsPresent(_optionNames.ModelSourceOption)
+            ? $"pass {_optionNames.ModelSourceOption} without it"
+            : "remove it from the model providers";
+
+        return new ContentResolutionFailure(
+            provider,
+            ModelRole,
+            ContentResolutionFailureReason.RulesHostMismatch,
+            $"{Label(provider)} models need their own title as the rules host, but the session is hosted by {Label(rulesHost)}.",
+            $"Host the session on it{hostOption}, or {dropModels}.");
+    }
+
+    private static bool SameId(string left, string right)
+    {
+        return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
     }
 
     private static GameInstallation InstallationOf(ContentProviderDiscovery discovery)

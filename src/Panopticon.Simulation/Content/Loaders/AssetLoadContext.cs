@@ -22,6 +22,13 @@ internal sealed class AssetLoadContext
     public ShaderSetStore? ShaderSetStore { get; }
     public AssetStore AssetStore { get; }
 
+    /// <summary>
+    /// Source id that namespaces fixed-function texture names for imported content. When set, a
+    /// texture name resolves only as <c>{TextureNamespace}:{name}</c> inside the scopes already
+    /// loaded; the bare name and the host's files are never consulted. Null keeps the host's names.
+    /// </summary>
+    public string? TextureNamespace { get; }
+
     public AssetLoadContext(
         FileSystem fileSystem,
         string? language,
@@ -29,7 +36,8 @@ internal sealed class AssetLoadContext
         StandardGraphicsResources? standardGraphicsResources,
         ShaderResourceManager? shaderResources,
         ShaderSetStore? shaderSetStore,
-        AssetStore assetStore)
+        AssetStore assetStore,
+        string? textureNamespace = null)
     {
         FileSystem = fileSystem;
         Language = language;
@@ -38,5 +46,9 @@ internal sealed class AssetLoadContext
         ShaderResources = shaderResources;
         ShaderSetStore = shaderSetStore;
         AssetStore = assetStore;
+        TextureNamespace = textureNamespace;
     }
+
+    /// <summary>The store name of a namespaced texture, e.g. <c>ee2:Tank.dds</c>.</summary>
+    internal static string QualifyTextureName(string textureNamespace, string name) => $"{textureNamespace}:{name}";
 }

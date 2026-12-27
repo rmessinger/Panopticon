@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Panopticon.Content;
+using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Gui;
 using Panopticon.Gui.CommandListOverlay;
@@ -19,6 +20,7 @@ public sealed class PanopticonEngineDefinition : IGameDefinition
     public static PanopticonEngineDefinition Instance { get; } = new();
 
     public SageGame Game => SageGame.CncGenerals;
+    public ContentSource UnitSource { get; } = ContentSource.Panopticon;
     public string DisplayName => "Panopticon engine";
     public IGameDefinition? BaseGame => null;
 

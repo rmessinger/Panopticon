@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using Panopticon.Content;
+using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Gui;
 using Panopticon.Gui.Apt;
@@ -12,6 +13,7 @@ namespace Panopticon.Mods.Bfme2;
 public class Bfme2RotwkDefinition : IGameDefinition
 {
     public SageGame Game => SageGame.Bfme2Rotwk;
+    public ContentSource UnitSource { get; } = new("bfme2_rotwk", caseSensitiveNames: false);
     public string DisplayName => "The Lord of the Rings (tm): The Battle for Middle-earth (tm) II: The Rise of the Witch-king";
     public IGameDefinition BaseGame => Bfme2Definition.Instance;
 

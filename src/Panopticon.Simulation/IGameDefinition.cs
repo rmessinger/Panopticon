@@ -2,6 +2,7 @@
 
 using System.Collections.Generic;
 using Panopticon.Content;
+using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Gui;
 using Panopticon.Gui.CommandListOverlay;
@@ -12,6 +13,8 @@ namespace Panopticon;
 public interface IGameDefinition
 {
     SageGame Game { get; }
+    ContentSource UnitSource { get; }
+    IBootUnitImport? CreateBootUnitImport() => null;
     string DisplayName { get; }
     IGameDefinition? BaseGame { get; }
 
