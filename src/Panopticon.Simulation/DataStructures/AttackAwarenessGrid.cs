@@ -18,6 +18,14 @@ public enum AttackSearchSource
     Contact,
 }
 
+/// <summary>Why a spotter or solo soldier searched: its command, an enemy entering weapon range, or the missed-event fallback.</summary>
+public enum AttackSearchTrigger
+{
+    Command,
+    Reaction,
+    Fallback,
+}
+
 /// <summary>
 /// Per-owner grid over the objects held by <see cref="HordeNeighbourQuadtree"/>. Attack-move target searches read this
 /// grid instead of the quadtree, so friendly units are never visited. Each entry copies the rough collider centre and
@@ -35,6 +43,7 @@ public sealed class AttackAwarenessGrid
     private const int OutOfTreeCell = -3;
     private const int InitialCellCapacity = 4;
     private const int SourceCount = 4;
+    private const int TriggerCount = 3;
 
     private readonly RectangleF _bounds;
     private readonly float _cellSize;
@@ -60,6 +69,12 @@ public sealed class AttackAwarenessGrid
     public static bool TimingEnabled { get; set; }
 
     public long[] SearchCounts { get; } = new long[SourceCount];
+
+    public long[] TriggerCounts { get; } = new long[TriggerCount];
+
+    public long PollCount { get; private set; }
+
+    public long PollTicks { get; private set; }
 
     public long QuadtreeFallbacks { get; private set; }
 
@@ -131,6 +146,99 @@ public sealed class AttackAwarenessGrid
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// Reports whether <see cref="TryFindNearest"/> would accept an object for this query. Visits the same entries with
+    /// the same tests and stops at the first accepted one, so it holds only when the search would find something.
+    /// </summary>
+    internal bool AnyInRange<TQuery>(HashSet<Player> owners, in BoundingSphere query, ref TQuery filter)
+        where TQuery : struct, IQuery
+    {
+        PollCount++;
+        if (!TimingEnabled)
+        {
+            return AnyInRangeEntry(owners, query, ref filter);
+        }
+
+        var start = Stopwatch.GetTimestamp();
+        var any = AnyInRangeEntry(owners, query, ref filter);
+        PollTicks += Stopwatch.GetTimestamp() - start;
+        return any;
+    }
+
+    private bool AnyInRangeEntry<TQuery>(HashSet<Player> owners, in BoundingSphere query, ref TQuery filter)
+        where TQuery : struct, IQuery
+    {
+        if (!query.Intersects(_bounds))
+        {
+            return false;
+        }
+
+        var reach = query.Radius + MaximumGridRadius + Slack;
+        foreach (var owner in owners)
+        {
+            if (_layers.TryGetValue(owner, out var layer) && layer.Count > 0 && AnyInLayer(layer, query, reach, ref filter))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool AnyInLayer<TQuery>(Layer layer, in BoundingSphere query, float reach, ref TQuery filter)
+        where TQuery : struct, IQuery
+    {
+        if (AnyAccepted(ref layer.OutOfTree, query, ref filter))
+        {
+            return true;
+        }
+
+        var center = new Vector2(query.Center.X, query.Center.Y);
+        var minColumn = ColumnOf(center.X - reach);
+        var maxColumn = ColumnOf(center.X + reach);
+        var minRow = RowOf(center.Y - reach);
+        var maxRow = RowOf(center.Y + reach);
+
+        for (var row = minRow; row <= maxRow; row++)
+        {
+            for (var column = minColumn; column <= maxColumn; column++)
+            {
+                ref var cell = ref layer.Cells[row * _columns + column];
+                if (cell.Count == 0 || !CellWithin(column, row, center, reach))
+                {
+                    continue;
+                }
+
+                if (AnyAccepted(ref cell, query, ref filter))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return AnyAccepted(ref layer.Overflow, query, ref filter);
+    }
+
+    private static bool AnyAccepted<TQuery>(ref AttackGridCell cell, in BoundingSphere query, ref TQuery filter)
+        where TQuery : struct, IQuery
+    {
+        if (cell.Count == 0)
+        {
+            return false;
+        }
+
+        var entries = cell.Entries!;
+        for (var i = 0; i < cell.Count; i++)
+        {
+            if (MayTouch(in entries[i], query) && filter.Accept(entries[i].Object))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private bool TryFindNearestEntry<TQuery>(HashSet<Player> owners, in BoundingSphere query, Vector3 centre, ref TQuery filter, out GameObject? nearest)

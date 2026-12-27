@@ -191,4 +191,14 @@ public sealed class SoldierCostProbeReport
     public double? AttackGridMaintenanceCallsPerFrame { get; set; }
 
     public double? AttackGridMaintenanceMsPerFrame { get; set; }
+
+    public double? AttackGridPollsPerFrame { get; set; }
+
+    public double? AttackGridTriggerCommandPerFrame { get; set; }
+
+    public double? AttackGridTriggerReactionPerFrame { get; set; }
+
+    public double? AttackGridTriggerFallbackPerFrame { get; set; }
+
+    public double? AttackGridPollMsPerFrame { get; set; }
 }

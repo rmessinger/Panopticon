@@ -833,7 +833,12 @@ public static class SoldierCostProbe
         long Fallbacks,
         long SearchTicks,
         long MaintenanceTicks,
-        long MaintenanceCount);
+        long MaintenanceCount,
+        long Polls,
+        long PollTicks,
+        long TriggerCommand,
+        long TriggerReaction,
+        long TriggerFallback);
 
     private static AttackGridCounters CaptureAttackGrid(AttackAwarenessGrid grid)
     {
@@ -845,7 +850,12 @@ public static class SoldierCostProbe
             grid.QuadtreeFallbacks,
             grid.SearchTicks,
             grid.MaintenanceTicks,
-            grid.MaintenanceCount);
+            grid.MaintenanceCount,
+            grid.PollCount,
+            grid.PollTicks,
+            grid.TriggerCounts[(int)AttackSearchTrigger.Command],
+            grid.TriggerCounts[(int)AttackSearchTrigger.Reaction],
+            grid.TriggerCounts[(int)AttackSearchTrigger.Fallback]);
     }
 
     private static void ReportAttackGrid(
@@ -861,10 +871,16 @@ public static class SoldierCostProbe
         report.AttackGridMemberPerFrame = (after.Member - before.Member) / frames;
         report.AttackGridContactPerFrame = (after.Contact - before.Contact) / frames;
         report.AttackGridQuadtreeFallbacksPerFrame = (after.Fallbacks - before.Fallbacks) / frames;
+        report.AttackGridPollsPerFrame = (after.Polls - before.Polls) / frames;
+        report.AttackGridTriggerCommandPerFrame = (after.TriggerCommand - before.TriggerCommand) / frames;
+        report.AttackGridTriggerReactionPerFrame = (after.TriggerReaction - before.TriggerReaction) / frames;
+        report.AttackGridTriggerFallbackPerFrame = (after.TriggerFallback - before.TriggerFallback) / frames;
         Line(
             $"attack-grid counts cell={report.AwarenessCellSize:F1} spotterPerFrame={report.AttackGridSpotterPerFrame:F3} "
             + $"soloPerFrame={report.AttackGridSoloPerFrame:F3} memberPerFrame={report.AttackGridMemberPerFrame:F3} "
-            + $"contactPerFrame={report.AttackGridContactPerFrame:F3} quadtreeFallbacksPerFrame={report.AttackGridQuadtreeFallbacksPerFrame:F3}");
+            + $"contactPerFrame={report.AttackGridContactPerFrame:F3} quadtreeFallbacksPerFrame={report.AttackGridQuadtreeFallbacksPerFrame:F3} "
+            + $"pollsPerFrame={report.AttackGridPollsPerFrame:F3} triggerCommandPerFrame={report.AttackGridTriggerCommandPerFrame:F3} "
+            + $"triggerReactionPerFrame={report.AttackGridTriggerReactionPerFrame:F3} triggerFallbackPerFrame={report.AttackGridTriggerFallbackPerFrame:F3}");
 
         if (!timing)
         {
@@ -874,10 +890,12 @@ public static class SoldierCostProbe
         report.AttackGridSearchMsPerFrame = TicksToMilliseconds(after.SearchTicks - before.SearchTicks) / frames;
         report.AttackGridMaintenanceCallsPerFrame = (after.MaintenanceCount - before.MaintenanceCount) / frames;
         report.AttackGridMaintenanceMsPerFrame = TicksToMilliseconds(after.MaintenanceTicks - before.MaintenanceTicks) / frames;
+        report.AttackGridPollMsPerFrame = TicksToMilliseconds(after.PollTicks - before.PollTicks) / frames;
         Line(
             $"attack-grid timing searchMsPerFrame={report.AttackGridSearchMsPerFrame:F4} "
             + $"maintenanceCallsPerFrame={report.AttackGridMaintenanceCallsPerFrame:F3} "
-            + $"maintenanceMsPerFrame={report.AttackGridMaintenanceMsPerFrame:F4}");
+            + $"maintenanceMsPerFrame={report.AttackGridMaintenanceMsPerFrame:F4} "
+            + $"pollMsPerFrame={report.AttackGridPollMsPerFrame:F4}");
     }
 
     private static double TicksToMilliseconds(long ticks) => ticks * 1000d / Stopwatch.Frequency;
