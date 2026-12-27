@@ -23,6 +23,9 @@ public static class RunBundle
     public const string EventsFileName = "events.json";
     public const int CurrentEventsSchemaVersion = 1;
 
+    // Neither run.json nor state.bin records the SAGE title. Bundles are read with this fixed dialect.
+    public const SageGame LegacyStateDialect = SageGame.CncGenerals;
+
     private static readonly JsonSerializerOptions EventsJsonOptions = new()
     {
         WriteIndented = true,

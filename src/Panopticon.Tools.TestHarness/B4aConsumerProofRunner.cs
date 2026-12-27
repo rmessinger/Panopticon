@@ -75,12 +75,18 @@ internal static class B4aConsumerProofRunner
             return ExitSetupFailed;
         }
 
-        var installation = ScenarioBuilder.ResolveInstallation(config, reporter, TestHarnessConfigFileName);
-        if (installation is null)
+        var resolution = ScenarioBuilder.ResolveContent(
+            config,
+            "B4a consumer proof",
+            needsInstalledGenerals: true,
+            reporter,
+            TestHarnessConfigFileName);
+        if (resolution is null)
         {
-            reporter.Error("B4a consumer proof aborted: no Generals installation was found.");
             return ExitSetupFailed;
         }
+
+        var installation = resolution.RulesHostInstallation!;
 
         var artifactRoot = Path.GetFullPath(ReadOption(args, "--artifact-root") ?? Path.GetTempPath());
         var stamp = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);

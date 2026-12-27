@@ -14,7 +14,6 @@ using Panopticon.Geospatial;
 using Panopticon.Geospatial.Grid;
 using Panopticon.Graphics;
 using Panopticon.Input;
-using Panopticon.Mods.Generals;
 using Panopticon.Terrain;
 using Panopticon.Tools.WorldBuilder.Core;
 using Panopticon.Tools.WorldBuilder.GeospatialImport;
@@ -86,11 +85,17 @@ internal static class WbImportRoundtripWorkflow
 
     internal static int Run(string manifestPath, string outputDirectory, string? texturesPath)
     {
-        var installation = GameInstallation.FindAll([GeneralsDefinition.Instance]).FirstOrDefault();
-        if (installation is null)
+        var resolution = WorldBuilderInstallationResolver.Resolve(WorldBuilderPreferences.SavedGeneralsPath);
+        if (resolution.Notice is { } notice)
+        {
+            Console.Error.WriteLine(notice);
+        }
+
+        if (resolution.Installation is not { } installation)
         {
             Console.Error.WriteLine(
-                "No Generals installation found; set CNC_GENERALS_PATH for headless captures.");
+                $"No Generals installation: {resolution.Reason} " +
+                "Set CNC_GENERALS_PATH for headless captures, or save the path in Help > Settings.");
             return 1;
         }
 

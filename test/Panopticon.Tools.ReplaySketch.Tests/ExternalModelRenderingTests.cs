@@ -103,11 +103,6 @@ public sealed class ExternalModelRenderingTests : IDisposable
             .RunRequest(request);
     }
 
-    private static bool InstallationAvailable()
-    {
-        return new GeneralsInstallationService().TryGetInstallation(out _);
-    }
-
     [Fact]
     public void WorldMatrix_CombinesYawPitchRollTranslationInFixedOrder()
     {
@@ -170,11 +165,6 @@ public sealed class ExternalModelRenderingTests : IDisposable
     [Fact]
     public void ReportOnly_CompletesWithoutImage()
     {
-        if (!InstallationAvailable())
-        {
-            return;
-        }
-
         var result = Render(CreateRequest(_outputA, image: null));
 
         Assert.Equal(0, result.ExitCode);
@@ -185,11 +175,6 @@ public sealed class ExternalModelRenderingTests : IDisposable
     [Fact]
     public void SuccessfulRender_PublishesBothArtifactsAtomically()
     {
-        if (!InstallationAvailable())
-        {
-            return;
-        }
-
         var request = CreateRequest(_outputA, preview: ExternalModelPreviewOptions.Default with
         {
             CameraOrbit = 0.6f,
@@ -225,11 +210,6 @@ public sealed class ExternalModelRenderingTests : IDisposable
     [Fact]
     public void RepeatedIdenticalRequests_ProduceIdenticalPngHashes()
     {
-        if (!InstallationAvailable())
-        {
-            return;
-        }
-
         var preview = ExternalModelPreviewOptions.Default with
         {
             CameraOrbit = 0.9f,
@@ -248,11 +228,6 @@ public sealed class ExternalModelRenderingTests : IDisposable
     [Fact]
     public void AnimatedRequest_RecordsFixedSampleTime()
     {
-        if (!InstallationAvailable())
-        {
-            return;
-        }
-
         var result = Render(CreateRequest(
             _outputA,
             virtualKey: "rigid-scene.gltf",
@@ -276,11 +251,6 @@ public sealed class ExternalModelRenderingTests : IDisposable
     [Fact]
     public void RenderStageThrow_ProducesFailureReportAndNoImage()
     {
-        if (!InstallationAvailable())
-        {
-            return;
-        }
-
         var result = new ExternalModelHost(
             new CollectingReporter(),
             new ThrowingStage()).RunRequest(CreateRequest(_outputA));

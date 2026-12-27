@@ -103,6 +103,14 @@ internal static class HarnessScenarioCatalog
             BuiltInScenario.RiseOfLegendsBhaProof => "Capture installed Rise of Legends idle and walk BHA clips as textured frame sequences and GIFs through RiseOfLegendsUnitCatalog, RiseOfLegendsAnimationImporter.ImportStance, and ModelInstance playback, plus posed idle-frame-0 scale stills beside a Generals Ranger.",
             _ => $"Capture and validate {id.Replace("Proof", string.Empty, StringComparison.Ordinal)} rendering features.",
         };
-        return new HarnessScenarioDescriptor(id, category, summary, headlessOnly ? HarnessRunModes.Headless : HarnessRunModes.Headless | HarnessRunModes.Windowed, input, profiles, codes, index);
+        return new HarnessScenarioDescriptor(
+            id,
+            category,
+            summary + ScenarioContentRequirements.CatalogSummary(scenario),
+            headlessOnly ? HarnessRunModes.Headless : HarnessRunModes.Headless | HarnessRunModes.Windowed,
+            input,
+            profiles,
+            codes,
+            index);
     }
 }

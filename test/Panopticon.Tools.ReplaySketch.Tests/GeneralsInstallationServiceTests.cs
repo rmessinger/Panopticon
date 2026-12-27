@@ -1,28 +1,27 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using Panopticon.Data;
+using Panopticon.Mods.BuiltIn;
 using Panopticon.Tools.ReplaySketch.Services;
 
 namespace Panopticon.Tests.Tools.ReplaySketch;
 
 /// <summary>
-/// Tests for <see cref="GeneralsInstallationService"/> — specifically the
-/// <see cref="GeneralsInstallationService.SetPath"/> override that lets the app
-/// work without a shell-inherited CNC_GENERALS_PATH environment variable
-/// (which MAUI Mac Catalyst apps cannot see).
+/// Tests for <see cref="GeneralsInstallationService"/>. Every service here gets an injected
+/// <see cref="InstallationDiscovery"/> with a fake locator and a fake environment, so the tests do not
+/// depend on the host's installs and never write the process environment.
 /// </summary>
 public class GeneralsInstallationServiceTests : IDisposable
 {
-    // Save and restore CNC_GENERALS_PATH so tests don't pollute each other.
-    private readonly string? _originalEnvValue =
-        Environment.GetEnvironmentVariable("CNC_GENERALS_PATH");
+    private const string PathVariable = "CNC_GENERALS_PATH";
 
     private readonly List<string> _installRoots = [];
 
     public void Dispose()
     {
-        Environment.SetEnvironmentVariable("CNC_GENERALS_PATH", _originalEnvValue);
-
         foreach (var root in _installRoots)
         {
             if (Directory.Exists(root))
@@ -32,7 +31,7 @@ public class GeneralsInstallationServiceTests : IDisposable
         }
     }
 
-    // A directory that passes GeneralsDefinition.Probe: empty generals.exe and INI.big, no maps.
+    // A directory that passes the Generals probe: generals.exe and INI.big.
     private string CreateInstallRoot()
     {
         var root = Path.Combine(Path.GetTempPath(), "ReplaySketchTest_Install_" + Guid.NewGuid());
@@ -43,136 +42,238 @@ public class GeneralsInstallationServiceTests : IDisposable
         return root;
     }
 
-    // ── SetPath ───────────────────────────────────────────────────────────────
-
-    [Fact]
-    public void SetPath_SetsEnvironmentVariable()
+    private string MissingPath()
     {
-        var svc = new GeneralsInstallationService();
-        var path = Path.GetTempPath();
-
-        svc.SetPath(path);
-
-        Assert.Equal(path, Environment.GetEnvironmentVariable("CNC_GENERALS_PATH"));
+        return Path.Combine(Path.GetTempPath(), "ReplaySketchTest_Missing_" + Guid.NewGuid());
     }
 
-    [Fact]
-    public void SetPath_ExistingDirectory_MakesInstallationDiscoverable()
+    private static InstallationDiscovery Discovery(IEnumerable<string> autoPaths, IReadOnlyDictionary<string, string?>? environment = null)
     {
-        // A directory that passes the Generals probe satisfies the EnvironmentInstallationLocator check.
-        var path = CreateInstallRoot();
-        var svc = new GeneralsInstallationService();
-
-        svc.SetPath(path);
-        var found = svc.TryGetInstallation(out var installation);
-
-        Assert.True(found);
-        Assert.NotNull(installation);
-        Assert.Equal(path, installation!.Path);
+        return new InstallationDiscovery(
+            ContentProviderCatalog.All,
+            new IInstallationLocator[] { new FakeLocator(autoPaths) },
+            name => environment is not null && environment.TryGetValue(name, out var value) ? value : null);
     }
 
-    [Fact]
-    public void SetPath_NonExistentDirectory_EnvVarIsStillUpdated()
+    private static IReadOnlyDictionary<string, string?> EnvironmentWith(string? pathValue)
     {
-        // Even with a non-existent path, the env var should be set (other locators
-        // like Steam may still find an installation, so we don't assert on discovery).
-        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-        var svc = new GeneralsInstallationService();
-
-        svc.SetPath(path);
-
-        Assert.Equal(path, Environment.GetEnvironmentVariable("CNC_GENERALS_PATH"));
+        return new Dictionary<string, string?> { [PathVariable] = pathValue };
     }
 
-    [Fact]
-    public void SetPath_AfterCachedResult_RetriesDiscoveryAndReturnsNewPath()
+    private static string? ChildPathValue(ProcessStartInfo startInfo)
     {
-        // Prime the cache with whatever the current env finds.
-        var svc = new GeneralsInstallationService();
-        _ = svc.TryGetInstallation(out _);
-
-        // SetPath to a specific valid install root; EnvironmentInstallationLocator
-        // is checked first so this path wins over Steam.
-        var path = CreateInstallRoot();
-        svc.SetPath(path);
-        var found = svc.TryGetInstallation(out var installation);
-
-        Assert.True(found);
-        Assert.Equal(path, installation!.Path);
+        return startInfo.Environment.TryGetValue(PathVariable, out var value) ? value : null;
     }
 
+    // ── Explicit path (SetPath) ───────────────────────────────────────────────
+
     [Fact]
-    public void SetPath_CalledTwice_UsesLatestPath()
+    public void SetPath_ValidThenInvalidThenValid_ResolvesEachInOneInstance()
     {
         var first = CreateInstallRoot();
         var second = CreateInstallRoot();
+        var missing = MissingPath();
+        var processValueBefore = System.Environment.GetEnvironmentVariable(PathVariable);
+        var service = new GeneralsInstallationService(Discovery(Array.Empty<string>()));
 
-        var svc = new GeneralsInstallationService();
-        svc.SetPath(first);
-        _ = svc.TryGetInstallation(out _); // prime the cache
+        service.SetPath(first);
+        Assert.True(service.TryGetInstallation(out var found));
+        Assert.Equal(first, found!.Path);
+        Assert.Null(service.UnavailableReason);
 
-        svc.SetPath(second);
-        svc.TryGetInstallation(out var installation);
+        service.SetPath(missing);
+        Assert.False(service.TryGetInstallation(out var notFound));
+        Assert.Null(notFound);
+        Assert.Contains(missing, service.UnavailableReason ?? string.Empty);
 
-        Assert.Equal(second, installation?.Path);
-    }
+        service.SetPath(second);
+        Assert.True(service.TryGetInstallation(out var again));
+        Assert.Equal(second, again!.Path);
 
-    // ── Browse-and-Load fix scenarios ─────────────────────────────────────────
-    // These tests cover the specific scenario fixed when the Browse button was
-    // changed from a file picker (strip directory) to a folder picker:
-    // the installation path must be set and discoverable unconditionally, even
-    // if map loading subsequently fails (e.g. the folder is a valid install root
-    // that contains no loadable maps).
-
-    [Fact]
-    public void SetPath_InstallationDiscoverable_BeforeMapLoadAttempt()
-    {
-        // Simulates the Browse+Load flow: after the user browses to a folder,
-        // SetPath is called immediately. Installation must be discoverable right
-        // away — before LoadMap runs and regardless of whether it succeeds.
-        var path = CreateInstallRoot();
-        var svc = new GeneralsInstallationService();
-
-        svc.SetPath(path);
-
-        var found = svc.TryGetInstallation(out var installation);
-
-        Assert.True(found);
-        Assert.Equal(path, installation!.Path);
+        Assert.Equal(processValueBefore, System.Environment.GetEnvironmentVariable(PathVariable));
     }
 
     [Fact]
-    public void SetPath_ValidInstallRootWithoutMaps_IsDiscoverable()
+    public void SetPath_InvalidExplicitPath_DoesNotFallBackToEnvironmentOrAutoDiscovery()
     {
-        // A valid install root (generals.exe and INI.big) with no maps folder is still
-        // discovered: the probe checks for the game's files, not for loadable maps.
-        // This is the state after Browse picks a folder but the folder turns out
-        // to not contain a loadable map; the installation path is still set.
-        var installRoot = CreateInstallRoot();
-        var svc = new GeneralsInstallationService();
+        var envRoot = CreateInstallRoot();
+        var autoRoot = CreateInstallRoot();
+        var missing = MissingPath();
+        var nonInstall = Path.Combine(Path.GetTempPath(), "ReplaySketchTest_Empty_" + Guid.NewGuid());
+        Directory.CreateDirectory(nonInstall);
+        _installRoots.Add(nonInstall);
 
-        svc.SetPath(installRoot);
-        var found = svc.TryGetInstallation(out var installation);
+        var service = new GeneralsInstallationService(Discovery([autoRoot], EnvironmentWith(envRoot)));
 
-        Assert.True(found);
-        Assert.Equal(installRoot, installation!.Path);
+        service.SetPath(missing);
+        Assert.False(service.TryGetInstallation(out var installation));
+        Assert.Null(installation);
+        Assert.Contains(missing, service.UnavailableReason ?? string.Empty);
+
+        service.SetPath(nonInstall);
+        Assert.False(service.TryGetInstallation(out installation));
+        Assert.Null(installation);
+        Assert.Contains(nonInstall, service.UnavailableReason ?? string.Empty);
     }
 
     [Fact]
-    public void SetPath_EnvVarVisibleToNewServiceInstance()
+    public void SetPath_Blank_ClearsExplicitPath()
     {
-        // Simulates the app-restart restore path: on startup the VM reads the
-        // saved preference and calls SetPath, which sets the process env var.
-        // A new GeneralsInstallationService instance (created anywhere in the
-        // same process) must see the same path via the env var.
-        var path = CreateInstallRoot();
-        var firstSvc = new GeneralsInstallationService();
-        firstSvc.SetPath(path);
+        var envRoot = CreateInstallRoot();
+        var service = new GeneralsInstallationService(Discovery(Array.Empty<string>(), EnvironmentWith(envRoot)));
 
-        var secondSvc = new GeneralsInstallationService();
-        var found = secondSvc.TryGetInstallation(out var installation);
+        service.SetPath(MissingPath());
+        Assert.False(service.TryGetInstallation(out _));
 
-        Assert.True(found);
-        Assert.Equal(path, installation!.Path);
+        service.SetPath("   ");
+        Assert.True(service.TryGetInstallation(out var installation));
+        Assert.Equal(envRoot, installation!.Path);
+    }
+
+    // ── Precedence: explicit, then environment, then auto-discovery ───────────
+
+    [Fact]
+    public void Precedence_ExplicitPathWinsOverEnvironment()
+    {
+        var explicitRoot = CreateInstallRoot();
+        var envRoot = CreateInstallRoot();
+        var service = new GeneralsInstallationService(Discovery(Array.Empty<string>(), EnvironmentWith(envRoot)));
+
+        service.SetPath(explicitRoot);
+
+        Assert.True(service.TryGetInstallation(out var installation));
+        Assert.Equal(explicitRoot, installation!.Path);
+    }
+
+    [Fact]
+    public void Precedence_EnvironmentWinsOverAutoDiscovery()
+    {
+        var envRoot = CreateInstallRoot();
+        var autoRoot = CreateInstallRoot();
+        var service = new GeneralsInstallationService(Discovery([autoRoot], EnvironmentWith(envRoot)));
+
+        Assert.True(service.TryGetInstallation(out var installation));
+        Assert.Equal(envRoot, installation!.Path);
+    }
+
+    [Fact]
+    public void Precedence_SingleAutoDiscoveredInstallIsFound()
+    {
+        var autoRoot = CreateInstallRoot();
+        var service = new GeneralsInstallationService(Discovery([autoRoot], EnvironmentWith(null)));
+
+        Assert.True(service.TryGetInstallation(out var installation));
+        Assert.Equal(autoRoot, installation!.Path);
+    }
+
+    [Fact]
+    public void Precedence_EnvironmentOnlyResolvesEnvironmentPath()
+    {
+        var envRoot = CreateInstallRoot();
+        var service = new GeneralsInstallationService(Discovery(Array.Empty<string>(), EnvironmentWith(envRoot)));
+
+        Assert.True(service.TryGetInstallation(out var installation));
+        Assert.Equal(envRoot, installation!.Path);
+    }
+
+    // ── Ambiguity ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void AutoDiscovery_TwoInstalls_ReportsSeveralAndListsBoth()
+    {
+        var first = CreateInstallRoot();
+        var second = CreateInstallRoot();
+        var service = new GeneralsInstallationService(Discovery([first, second], EnvironmentWith(null)));
+
+        Assert.False(service.TryGetInstallation(out var installation));
+        Assert.Null(installation);
+        var reason = service.UnavailableReason ?? string.Empty;
+        Assert.Contains("Several", reason);
+        Assert.Contains(first, reason);
+        Assert.Contains(second, reason);
+    }
+
+    // ── Caching ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Cache_SuccessWhoseFolderWasDeleted_IsNotReturned()
+    {
+        var root = CreateInstallRoot();
+        var discovery = Discovery(Array.Empty<string>());
+        var service = new GeneralsInstallationService(discovery);
+        service.SetPath(root);
+        Assert.True(service.TryGetInstallation(out _));
+
+        Directory.Delete(root, recursive: true);
+
+        Assert.False(service.TryGetInstallation(out var installation));
+        Assert.Null(installation);
+    }
+
+    [Fact]
+    public void Cache_SecondInstanceDoesNotSeeFirstInstancesSetPath()
+    {
+        var root = CreateInstallRoot();
+        var discovery = Discovery(Array.Empty<string>());
+        var first = new GeneralsInstallationService(discovery);
+        first.SetPath(root);
+        Assert.True(first.TryGetInstallation(out _));
+
+        var second = new GeneralsInstallationService(discovery);
+
+        Assert.False(second.TryGetInstallation(out var installation));
+        Assert.Null(installation);
+    }
+
+    // ── ApplyTo ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void ApplyTo_WithExplicitPath_SetsChildVariableOnly()
+    {
+        var root = CreateInstallRoot();
+        var processValueBefore = System.Environment.GetEnvironmentVariable(PathVariable);
+        var service = new GeneralsInstallationService(Discovery(Array.Empty<string>()));
+        service.SetPath(root);
+        var startInfo = new ProcessStartInfo("launcher");
+
+        service.ApplyTo(startInfo);
+
+        Assert.Equal(root, startInfo.Environment[PathVariable]);
+        Assert.Equal(processValueBefore, System.Environment.GetEnvironmentVariable(PathVariable));
+    }
+
+    [Fact]
+    public void ApplyTo_WithoutExplicitPath_LeavesChildEnvironmentUnchanged()
+    {
+        var expected = ChildPathValue(new ProcessStartInfo("launcher"));
+        var service = new GeneralsInstallationService(Discovery(Array.Empty<string>(), EnvironmentWith(CreateInstallRoot())));
+        var startInfo = new ProcessStartInfo("launcher");
+
+        service.ApplyTo(startInfo);
+
+        Assert.Equal(expected, ChildPathValue(startInfo));
+    }
+
+    [Fact]
+    public void ApplyTo_NeverChangesProcessEnvironment()
+    {
+        var root = CreateInstallRoot();
+        var processValueBefore = System.Environment.GetEnvironmentVariable(PathVariable);
+        var service = new GeneralsInstallationService(Discovery(Array.Empty<string>()));
+        service.SetPath(root);
+
+        service.ApplyTo(new ProcessStartInfo("launcher"));
+
+        Assert.Equal(processValueBefore, System.Environment.GetEnvironmentVariable(PathVariable));
+    }
+
+    // Fake locator: candidate roots only. Probing and the environment go through InstallationDiscovery.
+    private sealed class FakeLocator(IEnumerable<string> paths) : IInstallationLocator
+    {
+        private readonly string[] _paths = paths.ToArray();
+
+        public IEnumerable<GameInstallation> FindInstallations(IGameDefinition game) => [];
+
+        public IEnumerable<string> FindInstallationPaths(IGameDefinition game) => _paths;
     }
 }

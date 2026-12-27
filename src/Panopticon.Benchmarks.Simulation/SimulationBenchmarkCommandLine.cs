@@ -20,6 +20,7 @@ public static class SimulationBenchmarkCommandLine
 
     public static string Usage => """
         Usage: Panopticon.Benchmarks.Simulation [options]
+        Scenarios require an installed Generals title.
 
         Options:
           --scenario <id>         Scenario id (default b1.empty-host)

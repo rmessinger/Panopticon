@@ -1,116 +1,120 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
-using System.Runtime.InteropServices;
+using System.Text;
 using Panopticon.Data;
-using Panopticon.Mods.Generals;
+using Panopticon.Mods.BuiltIn;
+using Panopticon.Tools.ReplaySketch.Model;
 
 namespace Panopticon.Tools.ReplaySketch.Services;
 
+/// <summary>
+/// Resolves the Generals installation for one ReplaySketch session through the shared tool content
+/// resolver. Precedence is the resolver's: explicit path (<see cref="SetPath"/>), then the
+/// CNC_GENERALS_PATH environment variable, then auto-discovery. The process environment is never written.
+/// </summary>
 public sealed class GeneralsInstallationService
 {
+    private readonly InstallationDiscovery _discovery;
+    private string? _explicitPath;
     private GameInstallation? _cachedInstallation;
-    private bool _searchDone;
+    private string? _unavailableReason;
+
+    public GeneralsInstallationService(InstallationDiscovery? discovery = null)
+    {
+        _discovery = discovery ?? InstallationDiscovery.CreateDefault(ContentProviderCatalog.All);
+    }
 
     /// <summary>
-    /// Overrides the install path for this session: sets the CNC_GENERALS_PATH
-    /// environment variable and clears the cached result so the next
-    /// <see cref="TryGetInstallation"/> call re-discovers using the new path.
+    /// Sets the explicit install path for this instance only. A blank value clears it. The cached result is dropped.
     /// </summary>
     public void SetPath(string folderPath)
     {
         ReplaySketchLog.Write($"GeneralsInstallationService.SetPath path='{folderPath}'");
-        Environment.SetEnvironmentVariable("CNC_GENERALS_PATH", folderPath);
+        _explicitPath = string.IsNullOrWhiteSpace(folderPath) ? null : folderPath;
         _cachedInstallation = null;
-        _searchDone = false;
+        _unavailableReason = null;
     }
 
     /// <summary>
-    /// Tries to locate a Generals installation via the registry, Steam, or the
-    /// <c>CNC_GENERALS_PATH</c> environment variable.
-    /// Returns <c>false</c> and a null <paramref name="installation"/> if none is found.
+    /// Reason the last <see cref="TryGetInstallation"/> call failed: the resolver's failure messages joined.
+    /// Null when the last call resolved, or when no call has run.
+    /// </summary>
+    public string? UnavailableReason => _unavailableReason;
+
+    /// <summary>
+    /// Resolves the Generals installation. Returns <c>false</c> and a null <paramref name="installation"/>
+    /// when the resolver fails; the failure is available from <see cref="UnavailableReason"/>.
+    /// Only successes are cached, and a cached folder that no longer exists is resolved again.
     /// </summary>
     public bool TryGetInstallation(out GameInstallation? installation)
     {
-        if (!_searchDone)
+        if (_cachedInstallation is { Path: { } cachedPath } cached)
         {
-            ReplaySketchLog.Write("GeneralsInstallationService.TryGetInstallation probing locators");
-            var stopwatch = Stopwatch.StartNew();
-            _cachedInstallation = InstallationLocators
-                .FindAllInstallations(GeneralsDefinition.Instance)
-                .FirstOrDefault();
-            _searchDone = true;
+            if (Directory.Exists(cachedPath))
+            {
+                ReplaySketchLog.Write($"GeneralsInstallationService.TryGetInstallation using cached result '{cachedPath}'");
+                installation = cached;
+                return true;
+            }
 
-            if (_cachedInstallation is null)
-            {
-                ReplaySketchLog.Write(
-                    $"GeneralsInstallationService.TryGetInstallation no installation found after {stopwatch.ElapsedMilliseconds} ms; diagnostics: {GetDiagnostics().Replace(Environment.NewLine, " | ")}");
-            }
-            else
-            {
-                ReplaySketchLog.Write(
-                    $"GeneralsInstallationService.TryGetInstallation found '{_cachedInstallation.Path}' after {stopwatch.ElapsedMilliseconds} ms");
-            }
+            ReplaySketchLog.Write($"GeneralsInstallationService.TryGetInstallation cached folder '{cachedPath}' is gone; resolving again");
+            _cachedInstallation = null;
         }
-        else
+
+        ReplaySketchLog.Write("GeneralsInstallationService.TryGetInstallation resolving");
+        var stopwatch = Stopwatch.StartNew();
+        var result = new ToolContentResolver(_discovery, SelectionOptionNames.None)
+            .Resolve(new ToolContentRequest(Game: StockContentRequirements.Game, GamePath: _explicitPath));
+
+        if (result.Succeeded && result.Resolution?.RulesHostInstallation is { } resolved)
         {
+            _cachedInstallation = resolved;
+            _unavailableReason = null;
+            installation = resolved;
             ReplaySketchLog.Write(
-                $"GeneralsInstallationService.TryGetInstallation using cached result '{_cachedInstallation?.Path ?? "(null)"}'");
+                $"GeneralsInstallationService.TryGetInstallation found '{resolved.Path}' after {stopwatch.ElapsedMilliseconds} ms");
+            return true;
         }
 
-        installation = _cachedInstallation;
-        return installation is not null;
+        _unavailableReason = result.Errors.Count > 0
+            ? string.Join(" ", result.Errors)
+            : "Generals installation not found.";
+        installation = null;
+        ReplaySketchLog.Write(
+            $"GeneralsInstallationService.TryGetInstallation no installation after {stopwatch.ElapsedMilliseconds} ms; reason: {_unavailableReason}");
+        return false;
     }
 
     /// <summary>
-    /// Returns a multi-line diagnostic string describing what paths were probed and why
-    /// discovery succeeded or failed. Intended for display in the UI when no installation
-    /// is found, to help pinpoint the root cause without requiring a debugger.
+    /// Sets <c>CNC_GENERALS_PATH</c> on a child process to the explicit path. Does nothing when no explicit path is set,
+    /// so the child inherits the same environment-or-discovery resolution as this process.
+    /// </summary>
+    public void ApplyTo(ProcessStartInfo startInfo)
+    {
+        ArgumentNullException.ThrowIfNull(startInfo);
+
+        if (_explicitPath is null || PathVariable is null)
+        {
+            return;
+        }
+
+        startInfo.Environment[PathVariable] = _explicitPath;
+    }
+
+    /// <summary>
+    /// Multi-line diagnostic text: the resolver reason first, then the explicit path and the environment value.
     /// </summary>
     public string GetDiagnostics()
     {
-        var lines = new System.Text.StringBuilder();
+        var lines = new StringBuilder();
+        lines.AppendLine($"Reason: {_unavailableReason ?? "(none; last resolution succeeded or none ran)"}");
+        lines.AppendLine($"Explicit path: {(_explicitPath ?? "(not set)")}");
 
-        var envPath = Environment.GetEnvironmentVariable("CNC_GENERALS_PATH");
-        lines.AppendLine($"CNC_GENERALS_PATH: {(string.IsNullOrEmpty(envPath) ? "(not set)" : envPath)}");
-
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX) || OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst() || RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
-        {
-            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var homeEnv = Environment.GetEnvironmentVariable("HOME");
-            lines.AppendLine($"UserProfile: '{userProfile}'");
-            lines.AppendLine($"HOME env: '{homeEnv}'");
-
-            var homeDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (string.IsNullOrEmpty(homeDir))
-                homeDir = Environment.GetEnvironmentVariable("HOME") ?? string.Empty;
-            lines.AppendLine($"GetHomeDirectory: '{homeDir}'");
-
-            string vdfPath;
-            if (OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst() || RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-            {
-                vdfPath = Path.Combine(homeDir, "Library", "Application Support", "Steam", "steamapps", "libraryfolders.vdf");
-            }
-            else
-            {
-                vdfPath = Path.Combine(homeDir, ".local", "share", "Steam", "steamapps", "libraryfolders.vdf");
-            }
-
-            lines.AppendLine($"VDF path: {vdfPath}");
-            lines.AppendLine($"VDF exists: {File.Exists(vdfPath)}");
-
-            if (File.Exists(vdfPath))
-            {
-                var gameDir = Path.Combine(
-                    Path.GetDirectoryName(Path.GetDirectoryName(vdfPath))!,
-                    "common",
-                    "Command and Conquer Generals");
-                lines.AppendLine($"Game dir: {gameDir}");
-                lines.AppendLine($"Game dir exists: {Directory.Exists(gameDir)}");
-            }
-        }
-
-        return lines.ToString().TrimEnd();
+        var envValue = PathVariable is { } variable ? Environment.GetEnvironmentVariable(variable) : null;
+        lines.Append($"{PathVariable ?? "Environment variable"}: {(string.IsNullOrEmpty(envValue) ? "(not set)" : envValue)}");
+        return lines.ToString();
     }
+
+    private static string? PathVariable => ContentProviderCatalog.FromGame(StockContentRequirements.Game)?.EnvironmentVariable;
 }

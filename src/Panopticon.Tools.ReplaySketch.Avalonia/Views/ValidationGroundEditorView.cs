@@ -52,6 +52,7 @@ public sealed class ValidationGroundEditorView : UserControl
     private readonly Button _moveToolBtn = new() { Content = "Move" };
     private readonly Button _panToolBtn = new() { Content = "Pan" };
     private readonly TextBlock _hintLabel = new();
+    private readonly TextBlock _noMapLabel = new();
     private readonly TextBox _clusterXEntry = new();
     private readonly TextBox _clusterYEntry = new();
     private readonly TextBox _unitSpacingEntry = new();
@@ -69,6 +70,13 @@ public sealed class ValidationGroundEditorView : UserControl
 
         var canvasArea = new Grid();
         canvasArea.Children.Add(_canvas);
+        _noMapLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        _noMapLabel.VerticalAlignment = VerticalAlignment.Center;
+        _noMapLabel.TextWrapping = TextWrapping.Wrap;
+        _noMapLabel.MaxWidth = 520;
+        _noMapLabel.Foreground = new SolidColorBrush(Color.Parse("#CCC"));
+        _noMapLabel.IsVisible = false;
+        canvasArea.Children.Add(_noMapLabel);
 
         var tools = new StackPanel
         {
@@ -183,11 +191,25 @@ public sealed class ValidationGroundEditorView : UserControl
                 RebuildPreviewBitmap();
             }
 
+            if (e.PropertyName is nameof(MainViewModel.Map) or nameof(MainViewModel.MapLoadError) or nameof(MainViewModel.ContentUnavailableReason))
+            {
+                SyncNoMapLabel();
+            }
+
             _canvas.InvalidateCanvas();
         };
         AttachVmMap();
         RebuildPreviewBitmap();
+        SyncNoMapLabel();
         SyncToolButtons();
+    }
+
+    // Without a map the canvas paints nothing, so the reason is shown in its place.
+    private void SyncNoMapLabel()
+    {
+        var reason = _vm?.ContentUnavailableReason;
+        _noMapLabel.Text = reason ?? "No map loaded";
+        _noMapLabel.IsVisible = _vm?.Map == null;
     }
 
     private void AttachVmMap()

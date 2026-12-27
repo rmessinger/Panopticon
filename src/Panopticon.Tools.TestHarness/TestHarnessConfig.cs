@@ -25,11 +25,13 @@ public sealed class TestHarnessConfig
     public string? ScenarioPath { get; set; } = null;
 
     /// <summary>
-    /// The SAGE game installation to run against.
+    /// The SAGE game title that hosts the run. Null applies the scenario's content requirement
+    /// (<see cref="ScenarioContentRequirements"/>): stock scenarios host on the legacy default,
+    /// the glTF and PBR proofs on the engine host.
     /// </summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]
     [HarnessParameter("Install", "Game.")]
-    public SageGame Game { get; set; } = SageGame.CncGenerals;
+    public SageGame? Game { get; set; } = null;
 
     /// <summary>
     /// Graphics backend override. Null selects the platform default.
@@ -91,6 +93,18 @@ public sealed class TestHarnessConfig
     /// </summary>
     [HarnessParameter("Install", "GamePath.")]
     public string? GamePath { get; set; } = null;
+
+    /// <summary>Path to the title's required base installation (Zero Hour needs Generals). Null discovers it.</summary>
+    [HarnessParameter("Install", "BaseGamePath.")]
+    public string? BaseGamePath { get; set; } = null;
+
+    /// <summary>Content provider that supplies the map. Rejected by the built-in scenarios.</summary>
+    [HarnessParameter("Install", "MapSource.")]
+    public string? MapSource { get; set; } = null;
+
+    /// <summary>Content providers that supply models. Rejected by the built-in scenarios.</summary>
+    [HarnessParameter("Install", "ModelSources.")]
+    public string[]? ModelSources { get; set; } = null;
 
     [HarnessParameter("Install", "GltfFixtureRoot.")]
     public string? GltfFixtureRoot { get; set; } = null;

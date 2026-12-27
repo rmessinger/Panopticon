@@ -38,6 +38,8 @@ public static class A5ThroughputBenchmark
     private const string ScenarioId = "a5.throughput";
     private const string FixtureScenarioId = "a5.throughput-fixture";
     private const string GridDefinitionName = "AmericaInfantryRanger";
+    // Synthetic artifact bytes use the benchmark's own stock dialect.
+    private const SageGame StockDialect = SageGame.CncGenerals;
 
     public static BenchmarkRunRecord Run(A5ThroughputPlan? plan = null)
     {
@@ -52,7 +54,7 @@ public static class A5ThroughputBenchmark
 
         try
         {
-            using var seekReader = new WorldStateArtifactReader(stateArtifactPath, SageGame.CncGenerals);
+            using var seekReader = new WorldStateArtifactReader(stateArtifactPath, StockDialect);
             var seekRandom = new Random(1);
             using var recorder = new BenchmarkMetricRecorder();
             var totalStopwatch = Stopwatch.StartNew();
@@ -70,7 +72,7 @@ public static class A5ThroughputBenchmark
                 Measure(recorder, "a5.bundleOpen", () =>
                 {
                     var contents = RunBundle.Load(bundleDirectory);
-                    using var reader = new WorldStateArtifactReader(contents.StateArtifactPath, SageGame.CncGenerals);
+                    using var reader = new WorldStateArtifactReader(contents.StateArtifactPath, StockDialect);
                     return reader.RecordCount;
                 });
                 Measure(recorder, "a5.randomSeek", () =>
@@ -164,7 +166,7 @@ public static class A5ThroughputBenchmark
         Directory.CreateDirectory(bundleDirectory);
         var statePath = Path.Combine(bundleDirectory, RunBundle.StateFileName);
 
-        using (var writer = new WorldStateArtifactWriter(statePath, SageGame.CncGenerals))
+        using (var writer = new WorldStateArtifactWriter(statePath, StockDialect))
         {
             var previous = BuildSummary(0, plan.EntityCount);
             writer.WriteSnapshot(previous);

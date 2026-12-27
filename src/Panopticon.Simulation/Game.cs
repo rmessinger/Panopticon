@@ -896,7 +896,7 @@ public sealed class Game : DisposableBase, IGame
 
     /// <summary>
     /// Resolves every reference of the map at this boundary before sides and scene are built. A strict load (independent map or engine host) throws MapImportException with map, source and key; any other load logs its diagnostics. The game owns the resolved content until the next load, EndGame or Dispose.
-    /// With an independent map provider bound, only maps the provider has, and packages addressed on disk by path, take it as their source.
+    /// With an independent map provider bound, only maps the provider has, and packages addressed on disk by path or by a path inside the source, take it as their source.
     /// </summary>
     internal void LoadMap(
         string mapPath,
@@ -907,11 +907,13 @@ public sealed class Game : DisposableBase, IGame
         var mapProvider = Content.MapProvider;
         var providerIsIndependent = ResolvedMapContent.IsIndependentMap(rulesHost, Content.Catalog, mapProvider);
 
-        // An independent map provider claims the maps it has, and packages addressed on disk by path, whose
-        // source it then is. Anything the host's own file systems answer (the shell map, an installed map)
-        // stays host-resident, exactly as when no provider is bound.
+        // An independent map provider claims the maps it has, packages addressed on disk by path, and
+        // packages named by a path inside it, whose source it then is. A relative name whose resolution
+        // leaves the source root is not claimed; it may still resolve as an on-disk or host path.
+        // Anything the host's own file systems answer (the shell map, an installed map) stays
+        // host-resident, exactly as when no provider is bound.
         FileSystemEntry entryFromProvider = providerIsIndependent
-            ? MapProviderFileSystem(mapProvider!).GetFile(mapPath)
+            ? MapProviderEntry(MapProviderFileSystem(mapProvider!), mapPath)
             : null;
         var entry = entryFromProvider ?? ContentManager.GetMapEntry(mapPath);
 
@@ -939,6 +941,16 @@ public sealed class Game : DisposableBase, IGame
 
         if (!isPackage)
         {
+            if (providerIsIndependent && entry is null)
+            {
+                throw new MapImportException(
+                [
+                    new MapInterchangeDiagnostic(
+                        MapPackageChunkDiagnostic.FileMissing,
+                        $"Map '{mapPath}' does not exist in map source '{mapProvider!.Provider.Source.Id}' or on disk."),
+                ]);
+            }
+
             mapFile = MapFile.FromFileSystemEntry(entry!);
             model = MapReaderFactory(entry!, mapFile).Read();
             validatedModel = ValidatedMapInterchange.Create(model);
@@ -950,7 +962,10 @@ public sealed class Game : DisposableBase, IGame
         }
         else
         {
-            var packageEntry = entry ?? new FileSystemEntry(
+            // The reader always receives the resolved package directory: a provider entry carries a
+            // path relative to the source root, which the factory would probe against the working
+            // directory and append the manifest name to a second time.
+            var packageEntry = new FileSystemEntry(
                 new DiskFileSystem(packageDirectory),
                 packageDirectory,
                 0,
@@ -1071,7 +1086,7 @@ public sealed class Game : DisposableBase, IGame
         return _mapProviderFileSystem;
     }
 
-    // Both helpers use nullable entry parameters; scope the annotations to these members
+    // These helpers use nullable entry parameters; scope the annotations to these members
     // so the legacy file's disabled annotations context stays unchanged.
 #nullable enable
 
@@ -1099,23 +1114,8 @@ public sealed class Game : DisposableBase, IGame
 
     private static bool IsDirectoryPackage(string mapPath, FileSystemEntry? entry, out string packageDirectory)
     {
-        if (Directory.Exists(mapPath))
-        {
-            var manifest = Path.Combine(mapPath, MapPackageFormat.ManifestFileName);
-            if (File.Exists(manifest))
-            {
-                packageDirectory = Path.GetFullPath(mapPath);
-                return true;
-            }
-        }
-
-        if (File.Exists(mapPath) &&
-            Path.GetFileName(mapPath).Equals(MapPackageFormat.ManifestFileName, StringComparison.OrdinalIgnoreCase))
-        {
-            packageDirectory = Path.GetDirectoryName(Path.GetFullPath(mapPath)) ?? mapPath;
-            return true;
-        }
-
+        // The entry answers first: it already encodes provider-before-host precedence, and a name the
+        // source holds must not be shadowed by a same-named path under the working directory.
         if (entry != null && entry.FileSystem is DiskFileSystem diskFs)
         {
             var fullPath = Path.Combine(diskFs.RootDirectory, entry.FilePath);
@@ -1131,6 +1131,23 @@ public sealed class Game : DisposableBase, IGame
                 packageDirectory = Path.GetDirectoryName(fullPath) ?? fullPath;
                 return true;
             }
+        }
+
+        if (Directory.Exists(mapPath))
+        {
+            var manifest = Path.Combine(mapPath, MapPackageFormat.ManifestFileName);
+            if (File.Exists(manifest))
+            {
+                packageDirectory = Path.GetFullPath(mapPath);
+                return true;
+            }
+        }
+
+        if (File.Exists(mapPath) &&
+            Path.GetFileName(mapPath).Equals(MapPackageFormat.ManifestFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            packageDirectory = Path.GetDirectoryName(Path.GetFullPath(mapPath)) ?? mapPath;
+            return true;
         }
 
         packageDirectory = string.Empty;
@@ -1156,6 +1173,31 @@ public sealed class Game : DisposableBase, IGame
     public static bool IsDirectoryPackagePath(string? mapPath, FileSystemEntry? entry)
     {
         return !string.IsNullOrEmpty(mapPath) && IsDirectoryPackage(mapPath, entry, out _);
+    }
+
+    // The provider claims a file its own root answers, probing <path>/manifest.json for a package named
+    // by its directory, which GetFile cannot answer because a directory is not a file. A relative path
+    // whose resolution leaves the root is not claimed: it may still resolve as an on-disk or host path.
+    private static FileSystemEntry? MapProviderEntry(FileSystem fileSystem, string mapPath)
+    {
+        var entry = fileSystem.GetFile(mapPath) ??
+            fileSystem.GetFile(Path.Combine(mapPath, MapPackageFormat.ManifestFileName));
+        if (entry is null)
+        {
+            return null;
+        }
+
+        if (!Path.IsPathRooted(mapPath) && entry.FileSystem is DiskFileSystem disk)
+        {
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(disk.RootDirectory));
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(disk.RootDirectory, entry.FilePath)));
+            if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+
+        return entry;
     }
 
 #nullable restore

@@ -96,7 +96,21 @@ public static class Program
         LogManager.Setup().SetupExtensions(b => b.RegisterTarget<Core.InternalLogger>("Panopticon"));
 
         Parser.Default.ParseArguments<Options>(args)
-          .WithParsed(opts => Run(opts));
+          .WithParsed(opts => Run(opts))
+          .WithNotParsed(errors => Environment.ExitCode = ExitCodeForParseErrors(errors));
+    }
+
+    /// <summary>
+    /// Exit code for a command line the parser did not accept. Help and version are requested through the same
+    /// error channel, and they succeed.
+    /// </summary>
+    public static int ExitCodeForParseErrors(IEnumerable<CommandLine.Error> errors)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+
+        return errors.All(error => error is CommandLine.HelpRequestedError or CommandLine.HelpVerbRequestedError or CommandLine.VersionRequestedError)
+            ? 0
+            : 2;
     }
 
     private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();

@@ -17,11 +17,12 @@ using Panopticon.Tools.ReplaySketch.Model;
 namespace Panopticon.Tools.TestHarness.ExternalModels;
 
 /// <summary>
-/// TestHarness external-model mode: parses and validates the request, resolves the game
-/// installation only afterwards, mounts isolated model and optional animation sources,
-/// imports CPU graphs, materializes through an external AssetLoadContext whose filesystem
-/// is the model mount, binds the optional animation through C2, runs the injectable render
-/// stage, and disposes every owned resource in reverse order on all paths.
+/// TestHarness external-model mode: parses and validates the request, resolves the session's
+/// content only afterwards (the engine host; no installation), mounts isolated model and
+/// optional animation sources, imports CPU graphs, materializes through an external
+/// AssetLoadContext whose filesystem is the model mount, binds the optional animation through
+/// C2, runs the injectable render stage, and disposes every owned resource in reverse order on
+/// all paths.
 /// </summary>
 internal sealed class ExternalModelHost
 {
@@ -157,14 +158,14 @@ internal sealed class ExternalModelHost
 
         var diagnostics = new List<ExternalModelDiagnostic>();
 
-        var config = new TestHarnessConfig();
-        var definition = GameDefinition.FromGame(config.Game);
-        var installation = GameInstallation.FindAll(new[] { definition }).FirstOrDefault();
-        if (installation is null)
+        // Every supported external format reads only from its mount, so the engine host supplies
+        // the rendering session and no installation is involved.
+        var content = new ToolContentResolver(
+            InstallationDiscovery.CreateDefault(ContentProviderCatalog.All),
+            SelectionOptionNames.None).Resolve(new ToolContentRequest());
+        if (!content.Succeeded)
         {
-            diagnostics.Add(Error(
-                "EXT020",
-                $"Could not find an installation of {definition.DisplayName}; set {definition.Identifier.ToUpper()}_PATH."));
+            diagnostics.Add(Error("EXT020", $"Content resolution failed: {string.Join(" ", content.Errors)}"));
             foreach (var diagnostic in diagnostics)
             {
                 _reporter.Error(diagnostic.Message);
@@ -195,10 +196,11 @@ internal sealed class ExternalModelHost
             try
             {
                 game = new Game(
-                    installation,
-                    config.Renderer,
+                    content.Resolution!.RulesHostInstallation!,
+                    null,
                     new Configuration { NoAudio = true },
                     null);
+                game.UseContentResolution(content.Resolution);
 
                 if (!ExternalFormatFactory.TryCreateModelImporter(
                         request.ModelSource.FormatId,

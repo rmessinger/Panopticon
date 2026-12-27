@@ -8,7 +8,15 @@
   //                (ignored when Scenario is UnitValidationGround;
   //                 for ScenarioCapture it selects the capture profile JSON, or an embedded
   //                 profile name such as "capture-construction.json" / "capture-impulse.json")
-  // Game         : SAGE game to run (CncGenerals, CncGeneralsZeroHour, Bfme, Bfme2, Bfme2Rotwk)
+  // Game         : SAGE game title that hosts the run, or null to apply the scenario's content
+  //                requirement: stock scenarios use CncGenerals (the LegacyDefaultGame rule,
+  //                logged once per run), and the GltfRuntimeProof/PbrMaterialProof proofs run on
+  //                the engine host; an explicit title hosts both
+  //                (CncGenerals, CncGeneralsZeroHour, Bfme, Bfme2, Bfme2Rotwk)
+  // BaseGamePath : path to the title's required base installation (Zero Hour needs Generals);
+  //                null discovers it from the environment
+  // MapSource    : content provider that supplies the map; rejected by the built-in scenarios
+  // ModelSources : content providers that supply models; rejected by the built-in scenarios
   // Renderer     : graphics backend override, or null for platform default
   //                accepted values: Direct3D11, Vulkan, OpenGL, Metal, OpenGLES
   //                GPU frame timing in the overlay needs Vulkan or Direct3D11
@@ -54,7 +62,7 @@
 
   "Scenario": "MassBattleCapacityProbe",
   "ScenarioPath": null,
-  "Game": "CncGenerals",
+  "Game": null,
   "Renderer": null,
   // PANOPTICON_NOVSYNC=true (environment, not this file) disables vsync for profiling runs
   "Fullscreen": false,

@@ -11,7 +11,6 @@ using Panopticon.Data.Map;
 using Panopticon.Graphics;
 using Panopticon.Input;
 using Panopticon.Mathematics;
-using Panopticon.Mods.Generals;
 using Panopticon.Terrain;
 using Panopticon.Tools.WorldBuilder.Core;
 using Environment = System.Environment;
@@ -309,15 +308,21 @@ internal static class Program
 
     private static GameInstallation FindInstallationOrExit()
     {
-        var installation = GameInstallation.FindAll([GeneralsDefinition.Instance]).FirstOrDefault();
-        if (installation is null)
+        var resolution = WorldBuilderInstallationResolver.Resolve(Services.WorldBuilderPreferences.SavedGeneralsPath);
+        if (resolution.Notice is { } notice)
+        {
+            Console.Error.WriteLine(notice);
+        }
+
+        if (resolution.Installation is null)
         {
             Console.Error.WriteLine(
-                "No Generals installation found; set CNC_GENERALS_PATH for headless captures.");
+                $"No Generals installation: {resolution.Reason} " +
+                "Set CNC_GENERALS_PATH for headless captures, or save the path in Help > Settings.");
             Environment.Exit(1);
         }
 
-        return installation!;
+        return resolution.Installation!;
     }
 
     private static bool IsPackageAddressed(string path)

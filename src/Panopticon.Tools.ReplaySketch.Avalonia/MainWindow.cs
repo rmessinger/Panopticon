@@ -44,7 +44,7 @@ public sealed class MainWindow : Window
     private readonly ExternalModelView _externalModelView = new();
     private bool _productionModelViewModelBound;
     private bool _harnessLoaded;
-    private readonly HarnessView _harnessView = new(new global::Panopticon.Tools.ReplaySketch.ViewModels.HarnessLauncherViewModel(new HarnessCatalogClient(), new HarnessRunClient(), new AvaloniaMainThreadDispatcher()));
+    private readonly HarnessView _harnessView;
     private readonly ResultsView _resultsView = new(
         new global::Panopticon.Tools.ReplaySketch.ViewModels.ResultsViewModel(
             new AvaloniaBundleFileSelector(() => StorageProviderSource.Current),
@@ -60,6 +60,12 @@ public sealed class MainWindow : Window
 
     public MainWindow()
     {
+        // Harness child processes take the session's explicit Generals path from the installation service.
+        _harnessView = new HarnessView(new global::Panopticon.Tools.ReplaySketch.ViewModels.HarnessLauncherViewModel(
+            new HarnessCatalogClient(),
+            new HarnessRunClient(_vm.InstallationService.ApplyTo),
+            new AvaloniaMainThreadDispatcher()));
+
         Title = "Panopticon Replay Sketch";
         Width = 1280;
         Height = 800;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -10,8 +11,8 @@ using Panopticon.Tools.ReplaySketch.Services;
 namespace Panopticon.Tools.TestHarness;
 
 /// <summary>
-/// Constructs the objects a TestHarness run needs before any game loop starts: resolving the game
-/// installation, loading/exporting a replay scenario, and building the Unit Validation Ground's
+/// Constructs the objects a TestHarness run needs before any game loop starts: resolving the
+/// run's content, loading/exporting a replay scenario, and building the Unit Validation Ground's
 /// spawn plan. Pure construction — no game loop, no rendering. Failures are reported via
 /// <see cref="ITestHarnessReporter.Error"/> and signalled with a <see langword="null"/> return so
 /// callers can decide how to exit.
@@ -19,28 +20,100 @@ namespace Panopticon.Tools.TestHarness;
 public static class ScenarioBuilder
 {
     /// <summary>
-    /// Resolves the <see cref="GameInstallation"/> named by <paramref name="config"/>, either from
-    /// <see cref="TestHarnessConfig.GamePath"/> or by auto-detection. Returns <see langword="null"/>
-    /// (having reported the failure) if none is found.
+    /// Option names the resolver names in its corrective actions: the <see cref="TestHarnessConfig"/>
+    /// keys, since the harness configures content through the config file rather than flags.
     /// </summary>
-    public static GameInstallation? ResolveInstallation(TestHarnessConfig config, ITestHarnessReporter reporter, string configFileName)
-    {
-        var definition = GameDefinition.FromGame(config.Game);
-        var effectiveGamePath = config.GamePath != null && Directory.Exists(config.GamePath)
-            ? config.GamePath
-            : null;
-        var installation = effectiveGamePath != null
-            ? new GameInstallation(definition, effectiveGamePath)
-            : GameInstallation.FindAll(new[] { definition }).FirstOrDefault();
+    private static readonly SelectionOptionNames OptionNames = new(
+        "GamePath",
+        "BaseGamePath",
+        "MapSource",
+        "ModelSources",
+        ListSourcesOption: null);
 
-        if (installation == null)
+    /// <summary>
+    /// Resolves the run's content through <see cref="ToolContentResolver"/>. Returns the
+    /// <see cref="ContentResolution"/> whose <see cref="ContentResolution.RulesHostInstallation"/>
+    /// hosts the run, or <see langword="null"/> (having reported the failure) if resolution failed.
+    /// </summary>
+    /// <param name="consumerName">The consuming scenario's name, or "B4a consumer proof".</param>
+    /// <param name="needsInstalledGenerals">Whether the consumer loads Generals content.</param>
+    /// <param name="discovery">Injected for tests; null discovers from the process environment.</param>
+    public static ContentResolution? ResolveContent(
+        TestHarnessConfig config,
+        string consumerName,
+        bool needsInstalledGenerals,
+        ITestHarnessReporter reporter,
+        string configFileName,
+        InstallationDiscovery? discovery = null)
+    {
+        if (TryRejectSourceOverrides(config, consumerName, reporter))
         {
-            reporter.Error($"Could not find an installation of {definition.DisplayName}.");
-            reporter.Error($"Set the {definition.Identifier.ToUpper()}_PATH environment variable or set GamePath in {configFileName}.");
             return null;
         }
 
-        return installation;
+        var request = BuildRequest(config, consumerName, needsInstalledGenerals, reporter, configFileName);
+        var result = new ToolContentResolver(
+            discovery ?? InstallationDiscovery.CreateDefault(ContentProviderCatalog.All),
+            OptionNames).Resolve(request);
+        if (!result.Succeeded)
+        {
+            reporter.Error($"{consumerName} could not resolve its game content.");
+            foreach (var error in result.Errors)
+            {
+                reporter.Error(error);
+            }
+
+            return null;
+        }
+
+        return result.Resolution;
+    }
+
+    private static bool TryRejectSourceOverrides(TestHarnessConfig config, string consumerName, ITestHarnessReporter reporter)
+    {
+        // Built-in scenarios and the B4a proof load their own content; a later map-run command
+        // will consume these settings instead.
+        var overridden = new List<string>();
+        if (!string.IsNullOrWhiteSpace(config.MapSource))
+        {
+            overridden.Add(nameof(TestHarnessConfig.MapSource));
+        }
+
+        if (config.ModelSources is { Length: > 0 } sources && sources.Any(source => !string.IsNullOrWhiteSpace(source)))
+        {
+            overridden.Add(nameof(TestHarnessConfig.ModelSources));
+        }
+
+        if (overridden.Count == 0)
+        {
+            return false;
+        }
+
+        reporter.Error($"{string.Join(" and ", overridden)} do not apply to scenario '{consumerName}'; remove them.");
+        return true;
+    }
+
+    private static ToolContentRequest BuildRequest(
+        TestHarnessConfig config,
+        string consumerName,
+        bool needsInstalledGenerals,
+        ITestHarnessReporter reporter,
+        string configFileName)
+    {
+        if (config.Game is { } configuredGame)
+        {
+            return new ToolContentRequest(configuredGame, config.GamePath, config.BaseGamePath);
+        }
+
+        if (!needsInstalledGenerals)
+        {
+            // The engine host supplies everything these scenarios load, so no installation is probed.
+            return new ToolContentRequest();
+        }
+
+        reporter.Info(
+            $"{consumerName}: no Game configured in {configFileName}; applying the LegacyDefaultGame rule and hosting on {ScenarioContentRequirements.LegacyDefaultGame}.");
+        return new ToolContentRequest(ScenarioContentRequirements.LegacyDefaultGame, config.GamePath, config.BaseGamePath);
     }
 
     /// <summary>
@@ -86,9 +159,12 @@ public static class ScenarioBuilder
             ? ValidationGroundScenarioStore.Load(config.ValidationGroundScenarioPath)
             : ValidationGroundScenarioStore.Standard();
 
-        // The harness config is the authority on which game is installed; the builder uses it to
-        // skip roster entries that game's data does not contain (e.g. Zero Hour-only units).
-        scenario.Game = config.Game.ToString();
+        // The hosting installation is the authority on which game supplies the data; the builder
+        // uses it to skip roster entries that game's data does not contain (e.g. Zero Hour-only units).
+        var game = installation != null
+            ? installation.Game.Game
+            : config.Game ?? ScenarioContentRequirements.LegacyDefaultGame;
+        scenario.Game = game.ToString();
 
         if (!string.IsNullOrEmpty(config.ValidationGroundMapPath))
         {

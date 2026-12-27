@@ -30,6 +30,7 @@ namespace Panopticon.Tools.WorldBuilder.Avalonia.Views;
 public sealed class GeospatialImportWindow : WbDialog
 {
     private readonly GameInstallation? _installation;
+    private readonly string? _installationReason;
     private readonly WorldBuilderGeospatialImportSession _session = new();
 
     private readonly TextBox _manifestEntry = Entry();
@@ -136,10 +137,11 @@ public sealed class GeospatialImportWindow : WbDialog
         _skirmishEntry.Text = skirmish ?? string.Empty;
     }
 
-    public GeospatialImportWindow(GameInstallation? installation)
+    public GeospatialImportWindow(GameInstallation? installation, string? installationReason = null)
         : base("Import Geospatial Map", 1000, 700)
     {
         _installation = installation;
+        _installationReason = installationReason;
         _cancelButton = BuildCancelButton();
         _optionsPanel = BuildOptionsPanel();
         _progressPanel = BuildProgressPanel();
@@ -362,7 +364,9 @@ public sealed class GeospatialImportWindow : WbDialog
         var texturesPath = NullIfBlank(_texturesEntry.Text);
         if (_installation is not { } installation)
         {
-            error = "No supported SAGE game installation was found; the terrain texture catalog cannot be loaded.";
+            error = "The terrain texture catalog needs a Generals installation. " +
+                (_installationReason ?? "No Generals installation was found.") +
+                " Set CNC_GENERALS_PATH, or save the path in Help > Settings and restart.";
             return false;
         }
 

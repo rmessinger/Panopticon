@@ -27,14 +27,6 @@ public sealed class LauncherStartup
     private const string ReplayOption = "--replay";
     private const string SaveOption = "--save";
 
-    // The directory that every independent map package root must contain.
-    private const string MapRequiredDirectory = "Data/INI";
-
-    private static readonly Func<string, ContentProviderProbeResult> MapRootProbe = root =>
-        Directory.Exists(Path.Combine(root, "Data", "INI"))
-            ? ContentProviderProbeResult.Valid
-            : ContentProviderProbeResult.Invalid(MapRequiredDirectory);
-
     private static readonly SelectionOptionNames OptionNames = new(GamePathOption, BaseGamePathOption, MapSourceOption, ModelSourceOption, ListSourcesOption);
 
     private readonly InstallationDiscovery _discovery;
@@ -91,14 +83,14 @@ public sealed class LauncherStartup
             return PlanInlineMap(options, models);
         }
 
-        if (options.Game is not null && hasSources)
+        if (options.Game is not null && hasMap)
         {
-            return Refuse([], $"{GameOption} cannot be combined with {MapSourceOption} or {ModelSourceOption}. Use {GameOption} to start an installed title, or {MapSourceOption} and {ModelSourceOption} to choose content providers.", ContentSelection.Empty);
+            return Refuse([], $"{GameOption} cannot be combined with {MapSourceOption} <provider id>. Use {MapSourceOption} <id>=<directory> to declare a map root with {GameOption}, or drop {MapSourceOption}. {ModelSourceOption} can be added to {GameOption}.", ContentSelection.Empty);
         }
 
         if (options.Game is { } game)
         {
-            return PlanNamedTitle(game, options);
+            return PlanNamedTitle(game, options, models);
         }
 
         if (hasSources)
@@ -164,14 +156,17 @@ public sealed class LauncherStartup
             : text;
     }
 
-    private LauncherPlan PlanNamedTitle(SageGame game, Program.Options options)
+    // The title is the rules host and its map provider. Model ids follow it as additional model providers.
+    private LauncherPlan PlanNamedTitle(SageGame game, Program.Options options, IReadOnlyList<string> modelIds)
     {
         if (TitleFor(game) is null)
         {
             return Refuse([], $"No installed title has the game {game}. Pass {GameOption} with one of: {TitleGameNames()}.", ContentSelection.Empty);
         }
 
-        return Finish(LegacyContentSelection.FromTitle(game, options.GamePath, options.BaseGamePath), [], options);
+        var selection = LegacyContentSelection.FromTitle(game, options.GamePath, options.BaseGamePath);
+        selection = selection.WithModelProviders(selection.ModelProviders.Concat(modelIds.Select(SourceFor)));
+        return Finish(selection, [], options);
     }
 
     private LauncherPlan PlanSources(Program.Options options, IReadOnlyList<string> modelIds)
@@ -202,41 +197,9 @@ public sealed class LauncherStartup
     // <id>=<directory>: an independent map package root. The id is a new provider that only supplies maps.
     private LauncherPlan PlanInlineMap(Program.Options options, IReadOnlyList<string> models)
     {
-        var declaration = options.MapSource!;
-        var separator = declaration.IndexOf('=');
-        var id = declaration[..separator].Trim();
-        var directory = declaration[(separator + 1)..].Trim();
-
-        if (id.Length == 0)
+        if (!MapSourceDeclaration.TryParse(options.MapSource!, _catalog, OptionNames, out var descriptor, out var directory, out var error))
         {
-            return Refuse([], $"{MapSourceOption} '{declaration}' has no provider id before '='. Pass {MapSourceOption} <id>=<directory> with a non-empty id.", ContentSelection.Empty);
-        }
-
-        if (directory.Length == 0)
-        {
-            return Refuse([], $"{MapSourceOption} {id}= has no directory after '='. Pass {MapSourceOption} {id}=<directory> with the map package root.", ContentSelection.Empty);
-        }
-
-        if (_catalog.Any(provider => SameId(provider.Source.Id, id)))
-        {
-            return Refuse([], $"'{id}' is already a content provider id. Pass {MapSourceOption} {id} without '=' to use that provider, or declare the map with another id (see {ListSourcesOption}).", ContentSelection.Empty);
-        }
-
-        if (!Directory.Exists(directory))
-        {
-            return Refuse([], $"{MapSourceOption} {id}: the directory '{directory}' does not exist. Pass {MapSourceOption} {id}=<directory> with an existing map package root.", ContentSelection.Empty);
-        }
-
-        var descriptor = ContentProviderDescriptor.ForPathSource(
-            new ContentSource(id, caseSensitiveNames: false),
-            $"Map source '{id}'",
-            ContentProviderCapabilities.Maps,
-            MapRootProbe);
-
-        var probe = descriptor.Probe(directory);
-        if (!probe.IsValid)
-        {
-            return Refuse([], $"{MapSourceOption} {id}: '{directory}' is not a map package root; missing {string.Join(", ", probe.Missing)}. Pass {MapSourceOption} {id}=<directory> with a directory that contains {MapRequiredDirectory}.", ContentSelection.Empty);
+            return Refuse([], error, ContentSelection.Empty);
         }
 
         return new LauncherStartup(_discovery, _catalog.Append(descriptor).ToList()).PlanSelectedMap(options, models, descriptor.Source, directory);
@@ -247,17 +210,12 @@ public sealed class LauncherStartup
     {
         if (options.Game is { } game)
         {
-            if (models.Count > 0)
-            {
-                return Refuse([], $"{GameOption} cannot be combined with {ModelSourceOption} when {MapSourceOption} declares a directory. Use {GameOption} with {MapSourceOption} <id>=<directory> alone, or drop {GameOption}.", ContentSelection.Empty);
-            }
-
             if (TitleFor(game) is not { } title)
             {
                 return Refuse([], $"No installed title has the game {game}. Pass {GameOption} with one of: {TitleGameNames()}.", ContentSelection.Empty);
             }
 
-            var titleSelection = new ContentSelection(map, rulesHost: title.Source).WithExplicitPath(map, directory);
+            var titleSelection = new ContentSelection(map, models.Select(SourceFor), rulesHost: title.Source).WithExplicitPath(map, directory);
             if (!string.IsNullOrWhiteSpace(options.GamePath))
             {
                 titleSelection = titleSelection.WithExplicitPath(title.Source, options.GamePath);
