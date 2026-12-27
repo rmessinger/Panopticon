@@ -170,7 +170,7 @@ public class RegistryInstallationLocator : IInstallationLocator
         if (game.BaseGame != null)
         {
             // TODO: Allow selecting one of these?
-            baseGameInstallation = FindInstallations(game.BaseGame).FirstOrDefault();
+            baseGameInstallation = InstallationLocators.SelectBaseGame(game.BaseGame, FindInstallations(game.BaseGame));
 
             if (baseGameInstallation == null)
             {
@@ -233,5 +233,19 @@ public static class InstallationLocators
         }
 
         return result;
+    }
+
+    // Base install for an expansion. Several distinct paths are ambiguous, so none is picked by enumeration order.
+    internal static GameInstallation? SelectBaseGame(IGameDefinition baseGame, IEnumerable<GameInstallation> candidates)
+    {
+        var installations = candidates.ToList();
+        var paths = installations.Select(installation => InstallationPath.Normalize(installation.Path!)).Distinct(InstallationPath.Comparer).ToList();
+        if (paths.Count > 1)
+        {
+            NLog.LogManager.GetCurrentClassLogger().Warn($"Base game '{baseGame.Identifier}' is ambiguous: {string.Join("; ", paths)}. Set {baseGame.Identifier.ToUpperInvariant()}_PATH to the intended base install and the expansion's own _PATH variable to choose one.");
+            return null;
+        }
+
+        return installations.FirstOrDefault();
     }
 }

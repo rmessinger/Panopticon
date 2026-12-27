@@ -15,6 +15,7 @@ public sealed class GeneralsDependencyRuleTests
             { GeneralsDependencyRule.FirstMatchDiscovery, "var first = GameInstallation.FindAll(games).FirstOrDefault();" },
             { GeneralsDependencyRule.FirstMatchDiscovery, "var found = FindAllInstallations(\n    game)\n    .First();" },
             { GeneralsDependencyRule.FirstMatchDiscovery, "var first = FindAllInstallations(game)[0];" },
+            { GeneralsDependencyRule.FirstMatchDiscovery, "var first = FindInstallations(game).FirstOrDefault();" },
             { GeneralsDependencyRule.EnvironmentPathRead, "var path = Environment.GetEnvironmentVariable(\"CNC_GENERALS_PATH\");" },
             { GeneralsDependencyRule.EnvironmentPathRead, "var zh = Environment.GetEnvironmentVariable(\"CNC_GENERALS_ZH_PATH\") ?? \"\";" },
             { GeneralsDependencyRule.DefinitionInstanceDefault, "var definition = game ?? GeneralsDefinition.Instance;" },
@@ -37,6 +38,7 @@ public sealed class GeneralsDependencyRuleTests
         return new TheoryData<GeneralsDependencyRule, string>
         {
             { GeneralsDependencyRule.FirstMatchDiscovery, "var all = FindAllInstallations(game).ToList();" },
+            { GeneralsDependencyRule.FirstMatchDiscovery, "var all = FindInstallations(game).ToList();" },
             { GeneralsDependencyRule.FirstMatchDiscovery, "foreach (var installation in FindAllInstallations(game))\n{\n    Use(installation);\n}" },
             { GeneralsDependencyRule.EnvironmentPathRead, "environment.Env[\"CNC_GENERALS_PATH\"] = installPath;" },
             { GeneralsDependencyRule.EnvironmentPathRead, "Console.WriteLine(\"Set CNC_GENERALS_PATH, or save the path.\");" },

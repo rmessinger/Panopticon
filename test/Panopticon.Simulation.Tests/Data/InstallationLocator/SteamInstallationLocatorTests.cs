@@ -163,4 +163,33 @@ public sealed class SteamInstallationLocatorTests : IDisposable
         Assert.NotNull(installation.BaseGame);
         Assert.Equal(basePath, installation.BaseGame!.Path);
     }
+
+    [Fact]
+    public void FindInstallations_ZeroHourWithTwoDistinctBases_ReturnsNothing()
+    {
+        var first = CreateLibrary("lib0");
+        var second = CreateLibrary("lib1");
+        var zeroHourLibrary = CreateLibrary("lib2");
+        CreateGameDirectory(first, GeneralsFolder, "generals.exe", "INI.big");
+        CreateGameDirectory(second, GeneralsFolder, "generals.exe", "INI.big");
+        CreateGameDirectory(zeroHourLibrary, ZeroHourFolder, "generals.exe", "INIZH.big");
+        var manifest = WriteManifest((first, [GeneralsAppId]), (second, [GeneralsAppId]), (zeroHourLibrary, [ZeroHourAppId]));
+
+        Assert.Empty(CreateLocator(manifest).FindInstallations(GeneralsZeroHourDefinition.Instance));
+    }
+
+    [Fact]
+    public void FindInstallations_ZeroHourWithBaseListedTwice_ReturnsZeroHourWithThatBase()
+    {
+        var baseLibrary = CreateLibrary("lib0");
+        var zeroHourLibrary = CreateLibrary("lib1");
+        var zeroHourPath = CreateGameDirectory(zeroHourLibrary, ZeroHourFolder, "generals.exe", "INIZH.big");
+        var basePath = CreateGameDirectory(baseLibrary, GeneralsFolder, "generals.exe", "INI.big");
+        var manifest = WriteManifest((baseLibrary, [GeneralsAppId]), (baseLibrary, [GeneralsAppId]), (zeroHourLibrary, [ZeroHourAppId]));
+
+        var installation = Assert.Single(CreateLocator(manifest).FindInstallations(GeneralsZeroHourDefinition.Instance));
+
+        Assert.Equal(zeroHourPath, installation.Path);
+        Assert.Equal(basePath, installation.BaseGame!.Path);
+    }
 }

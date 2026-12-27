@@ -97,13 +97,13 @@ public static class GeneralsDependencyScanner
     }
 
     /// <summary>
-    /// <c>FindAllInstallations(...)</c> or <c>GameInstallation.FindAll(...)</c> followed directly by <c>First</c>,
+    /// <c>FindAllInstallations(...)</c>, <c>FindInstallations(...)</c>, or <c>GameInstallation.FindAll(...)</c> followed directly by <c>First</c>,
     /// <c>FirstOrDefault</c>, or an index. Only the chained form is matched; a result stored in a variable is not.
     /// </summary>
     private static bool IsFirstMatchSelection(IReadOnlyList<GeneralsSourceToken> tokens, int[] matches, int index)
     {
         int open;
-        if (Text(tokens, index) == "FindAllInstallations" && Text(tokens, index + 1) == "(")
+        if (Text(tokens, index) is "FindAllInstallations" or "FindInstallations" && Text(tokens, index + 1) == "(")
         {
             open = index + 1;
         }

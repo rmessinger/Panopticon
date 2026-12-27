@@ -12,6 +12,7 @@ src/Panopticon.Mods.BuiltIn/LegacyContentSelection.cs	sagegame-default	1	General
 src/Panopticon.Mods.BuiltIn/PanopticonEngineDefinition.cs	sagegame-default	1	Engine host reports the Generals rules dialect by documented design; the host reads no Generals files.
 src/Panopticon.Simulation/Content/Importing/Units/Materialization/UnitConversionPolicy.cs	sagegame-default	1	Declares the Generals source unit policy with its SageGame timing; each source declares its own policy.
 src/Panopticon.Simulation/Content/Importing/Units/Packages/RetainedIniRebuilder.cs	sagegame-default	3	Rebuilds Generals INI retained blocks through the Generals staging path by design (format check).
+src/Panopticon.Simulation/Data/InstallationLocator.cs	first-match	1	Environment locator base lookup: one variable yields at most one path, so the base cannot be picked by enumeration order.
 src/Panopticon.Tools.H5Migrate/GeneralsIniLoader.cs	sagegame-default	2	Parses Generals INI for convert-ini; the Generals dialect is the input format (format check).
 src/Panopticon.Tools.H5Migrate/H5MigrateCli.cs	sagegame-default	2	convert-ini and unit validate read Generals INI; the Generals dialect is the input format (format check).
 src/Panopticon.Tools.H5Migrate/H5MigrateCli.cs	env-path	1	convert-ini lookup order GamePath, InstallPath, then the variable, declared in SelectGamePath; no install discovery is used.
