@@ -146,7 +146,13 @@ internal sealed class ThreeKingdomsModelImporter : IModelImporter
         var subObjects = new List<ImportedSubObject>(selectedMeshes.Count);
         foreach ((int meshIndex, ThreeKingdomsRmv2Mesh mesh) in selectedMeshes)
         {
-            ImportedMaterial material = ResolveMaterial(modelPath, meshIndex, mesh, wrapperMaterials, context);
+            ImportedMaterial? material = ResolveMaterial(modelPath, meshIndex, mesh, wrapperMaterials, context);
+            if (material is null)
+            {
+                // A named diagnostic was already recorded. The mesh is omitted rather than given another group's material.
+                continue;
+            }
+
             subObjects.Add(BuildSubObject(modelPath, meshIndex, mesh, material));
         }
 
@@ -200,7 +206,7 @@ internal sealed class ThreeKingdomsModelImporter : IModelImporter
         }
     }
 
-    private ImportedMaterial ResolveMaterial(
+    private ImportedMaterial? ResolveMaterial(
         string modelPath,
         int meshIndex,
         ThreeKingdomsRmv2Mesh mesh,
@@ -226,6 +232,11 @@ internal sealed class ThreeKingdomsModelImporter : IModelImporter
             else
             {
                 string materialPath = Normalize(reference.Path);
+                if (materialPath.EndsWith(".xml.matgroup", StringComparison.OrdinalIgnoreCase))
+                {
+                    return ResolveMatGroupMaterial(modelPath, meshIndex, mesh, materialPath, context);
+                }
+
                 FileSystemEntry? materialEntry = context.FileSystem.GetFile(materialPath);
                 if (materialEntry is null)
                 {
@@ -253,6 +264,67 @@ internal sealed class ThreeKingdomsModelImporter : IModelImporter
             context.FileSystem,
             _diagnostics,
             modelPath);
+    }
+
+    /// <summary>
+    /// Resolves a matgroup wrapper through <see cref="ThreeKingdomsMaterialGroupFile.Select"/> (inferred flag rule). A missing
+    /// wrapper, no candidate, ambiguity, or a missing target records a named diagnostic and returns null. Another group is
+    /// never substituted.
+    /// </summary>
+    private ImportedMaterial? ResolveMatGroupMaterial(
+        string modelPath,
+        int meshIndex,
+        ThreeKingdomsRmv2Mesh mesh,
+        string groupPath,
+        AssetImportContext context)
+    {
+        FileSystemEntry? groupEntry = context.FileSystem.GetFile(groupPath);
+        if (groupEntry is null)
+        {
+            Warn("matgroup_file_missing", modelPath, $"mesh {meshIndex} references '{groupPath}'");
+            return null;
+        }
+
+        ThreeKingdomsMaterialGroupFile groups = ReadMatGroup(groupEntry, groupPath);
+        string? boneFlag = mesh.VertexFormat switch
+        {
+            4 => ThreeKingdomsMaterialGroupFile.FourBonesFlag,
+            3 => ThreeKingdomsMaterialGroupFile.TwoBonesFlag,
+            _ => null,
+        };
+        ThreeKingdomsMaterialGroupChoice choice = groups.Select(
+            boneFlag,
+            target => context.FileSystem.GetFile(target) is not null);
+        string detail =
+            $"mesh {meshIndex} '{mesh.ModelName}' (vertex format {mesh.VertexFormat}, bone flag '{boneFlag ?? "none"}') in '{groupPath}'";
+        switch (choice.Outcome)
+        {
+            case ThreeKingdomsMaterialGroupOutcome.Selected:
+                FileSystemEntry materialEntry = context.FileSystem.GetFile(choice.Path!)!;
+                ThreeKingdomsMaterialFile materialFile = ReadMaterial(materialEntry, choice.Path!);
+                return ThreeKingdomsMaterialConverter.Convert(
+                    materialFile.Name,
+                    materialFile.Shader,
+                    materialFile.Textures,
+                    context.FileSystem,
+                    _diagnostics,
+                    modelPath);
+            case ThreeKingdomsMaterialGroupOutcome.NoCandidate:
+                Warn("matgroup_no_candidate", modelPath, detail);
+                return null;
+            case ThreeKingdomsMaterialGroupOutcome.Ambiguous:
+                Warn("matgroup_ambiguous", modelPath, $"{detail}: {choice.Candidates.Count} candidate groups name several targets");
+                return null;
+            default:
+                Warn("matgroup_target_missing", modelPath, $"{detail}: target '{choice.Path}' is not mounted");
+                return null;
+        }
+    }
+
+    private static ThreeKingdomsMaterialGroupFile ReadMatGroup(FileSystemEntry entry, string path)
+    {
+        using Stream stream = entry.Open();
+        return ThreeKingdomsMaterialGroupFile.Read(stream, path);
     }
 
     /// <summary>

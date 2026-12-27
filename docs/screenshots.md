@@ -119,6 +119,8 @@ hundreds of captures has to reuse one scene and pipeline (example:
 
 The TestHarness renders offscreen with Vulkan and captures PNGs; no display is needed.
 
+A long-lens capture (small field of view, camera far from the subject) needs a near plane close to the subject, or depth precision causes surfaces to bleed through. Set `StandaloneCaptureOptions.NearPlaneDistance` for that case; the default is the enclosing diagonal over 100, and the near plane must stay below the 365.76 unit shadow distance, because the shadow pass sets the far plane to that value.
+
 `MassBattleDeploymentScreenshotPath` captures the armies after deployment in either mode.
 `MassBattleDeployment` runs reachability probes before spawning the armies. Windowed mode
 keeps rendering after the report until the window closes; headless mode exits after the report.
