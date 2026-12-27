@@ -5,6 +5,7 @@ using System.Linq;
 using Panopticon.Benchmarks.Simulation;
 using Panopticon.Benchmarks.Simulation.Experiments;
 using Panopticon.Logic.AI;
+using Panopticon.Tests.InstalledAssets;
 using Xunit;
 
 namespace Panopticon.Tests.Benchmarks.Experiments;
@@ -18,7 +19,7 @@ namespace Panopticon.Tests.Benchmarks.Experiments;
 [Trait("Category", "Interactive")]
 public sealed class ExperimentHarnessMilestoneTests
 {
-    [Fact]
+    [InstalledAssetsFact(SageGame.CncGenerals)]
     public void TwoCellExperiment_RunsSameScenarioAndProducesOneComparableReport()
     {
         var definition = MilestoneDefinition();
@@ -62,7 +63,7 @@ public sealed class ExperimentHarnessMilestoneTests
         }
     }
 
-    [Theory]
+    [GameTheory(SageGame.CncGenerals)]
     [InlineData(AiPolicyExperimentImplementations.RuleBasedId)]
     [InlineData(AiPolicyExperimentImplementations.NeuralId)]
     public void SelectedBinding_DrivesTheAiSlotPolicyWithoutCallerChanges(string implementationId)
