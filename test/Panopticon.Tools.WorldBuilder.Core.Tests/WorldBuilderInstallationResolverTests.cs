@@ -215,6 +215,38 @@ public sealed class WorldBuilderInstallationResolverTests : IDisposable
         Assert.Null(result.Reason);
     }
 
+    [Fact]
+    public void InvalidEnvironmentPath_ValidSavedPath_UsesSavedPathWithNoticeNamingVariable()
+    {
+        var savedRoot = CreateInstallRoot();
+        var envMissing = MissingPath();
+
+        var result = WorldBuilderInstallationResolver.Resolve(savedRoot, Discovery([], envMissing));
+
+        Assert.Equal(savedRoot, result.Installation!.Path);
+        Assert.Null(result.Reason);
+        Assert.Contains(PathVariable, result.Notice ?? string.Empty);
+        Assert.Contains(envMissing, result.Notice ?? string.Empty);
+        Assert.Contains(savedRoot, result.Notice ?? string.Empty);
+    }
+
+    [Fact]
+    public void InvalidEnvironmentPath_InvalidSavedPath_ReasonNamesBothPaths()
+    {
+        var envNonInstall = CreateNonInstallRoot();
+        var savedMissing = MissingPath();
+
+        var result = WorldBuilderInstallationResolver.Resolve(savedMissing, Discovery([], envNonInstall));
+
+        Assert.Null(result.Installation);
+        Assert.Contains(envNonInstall, result.Reason ?? string.Empty);
+        Assert.Contains(savedMissing, result.Reason ?? string.Empty);
+        Assert.Contains(PathVariable, result.Reason ?? string.Empty);
+        Assert.EndsWith(SavedSuffix, result.Reason ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    private const string SavedSuffix = "This path is saved in Help > Settings.";
+
     private sealed class FakeLocator(IEnumerable<string> paths) : IInstallationLocator
     {
         private readonly string[] _paths = paths.ToArray();
