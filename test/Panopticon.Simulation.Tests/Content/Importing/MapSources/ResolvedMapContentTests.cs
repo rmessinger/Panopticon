@@ -213,6 +213,32 @@ public sealed class ResolvedMapContentTests
     }
 
     [Fact]
+    public void IndependentMapRejectsPathOnlyRulesHost()
+    {
+        var hostFs = HostFileSystem();
+        var store = HostStore(hostFs);
+        var mapFs = MapFileSystem(terrain: ("Grass", "Grass.tga"), tga: ("Art/Terrain/Grass.tga", MapTga));
+        var pathOnly = ContentProviderDescriptor.ForPathSource(
+            new ContentSource("rulespath", caseSensitiveNames: false),
+            "Rules path",
+            ContentProviderCapabilities.Rules,
+            "RULESPATH_PATH",
+            ["rules.txt"]);
+
+        var exception = Assert.Throws<ArgumentException>(() => Resolve(
+            [Entry(0, "grass", MapSourceId, "Grass")],
+            [],
+            hostFs,
+            store,
+            MapDiscovery(),
+            mapFs,
+            pathOnly));
+
+        Assert.Equal("rulesHost", exception.ParamName);
+        Assert.Contains("'rulespath'", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void NonStrictLegacyResolutionReturnsDiagnosticsWithoutThrowing()
     {
         var hostFs = HostFileSystem();
