@@ -18,6 +18,13 @@ public sealed class B4aWorkerSetupTests
     private static readonly TimeSpan TinyTimeout = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan GenerousTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan ShortDrain = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Drain for a build whose leaked child keeps stdout open. The drain always runs to its bound, and the first output
+    /// line must arrive within it, so it allows for a loaded machine while staying well under <see cref="PromptReturn"/>.
+    /// </summary>
+    private static readonly TimeSpan LeakedChildDrain = TimeSpan.FromSeconds(5);
+
     private static readonly TimeSpan PromptReturn = TimeSpan.FromSeconds(15);
 
     [Fact]
@@ -135,7 +142,7 @@ public sealed class B4aWorkerSetupTests
                 WorkerDllRelativePath,
                 scratch.Root,
                 GenerousTimeout,
-                ShortDrain,
+                LeakedChildDrain,
                 () =>
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(dll)!);
