@@ -228,7 +228,7 @@ THREE_KINGDOMS_PATH="/path/to/Total War THREE KINGDOMS" CNC_GENERALS_PATH="/path
 
 ## What to observe
 
-When the window of the default Generals scenario opens, the following appears:
+When the window of the `AlpineAssaultUSAvGLA` scenario opens, the following appears:
 
 | Region | Expected appearance |
 |---|---|

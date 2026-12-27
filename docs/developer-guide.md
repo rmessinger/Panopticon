@@ -104,8 +104,8 @@ The Launcher lists the status of every provider with `--list-sources`.
 |---|---|
 | Launcher main menu and skirmish | An installed SAGE title |
 | TestHarness `--run-map` on the engine host, `GltfRuntimeProof`, `PbrMaterialProof` | No installation |
-| Other built-in TestHarness scenarios | Generals |
-| ReplaySketch map preview, validation, export, and playback | Generals. ReplaySketch starts without it, with these features off and a reason shown |
+| Other built-in TestHarness scenarios | Generals. Import proofs also need their source game (`EMPIRE_EARTH_II_PATH`, `SHOGUN2_PATH`, `RON_PATH`, `RISE_OF_LEGENDS_PATH`, `AOE3DE_PATH`) |
+| ReplaySketch map preview, validation, export, and Play in Game | Generals. ReplaySketch starts without it, with these features off and a reason shown |
 | WorldBuilder 3D viewport and terrain import | Generals. WorldBuilder starts without it, with these features off and a reason shown |
 | Simulation benchmarks | Generals |
 | `GeoImport` preview and package, `H5Migrate convert-ini` | Generals |

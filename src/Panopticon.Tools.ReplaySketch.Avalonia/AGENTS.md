@@ -6,7 +6,7 @@
 ordered command/scenario authoring and validation tool. It replaced the former MAUI
 front-end (removed) and runs on Linux, macOS, and Windows.
 
-Map preview, validation, export, and playback need a Generals install. Without one the application starts with these features off and shows the reason.
+Map preview, validation, export, and Play in Game need a Generals install. Without one the application starts with these features off and shows the reason.
 
 ## Architecture
 
