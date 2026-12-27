@@ -34,6 +34,7 @@ public static class SoldierCostProbe
 {
     public const string Usage = """
         Usage: Panopticon.Benchmarks.Simulation --soldier-cost [options]
+        Requires an installed Generals title.
 
         Options:
           --count <n>             Soldier count, 0 allowed; above 160000 needs operator approval (default 10000)

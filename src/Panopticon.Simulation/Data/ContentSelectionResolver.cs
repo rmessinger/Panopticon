@@ -319,7 +319,7 @@ public sealed class ContentSelectionResolver
                 provider,
                 requesting,
                 ContentResolutionFailureReason.NotConfigured,
-                $"{label} is not configured; it is needed for {requesting}.",
+                $"{label} is not configured; required for: {requesting}.",
                 PathInstruction(provider.EnvironmentVariable, provider.DisplayName, _optionNames.PathOption)),
             ContentProviderAvailability.InvalidPath => InvalidPathFailure(provider, discovery, requesting),
             ContentProviderAvailability.Ambiguous => AmbiguousFailure(provider, discovery, requesting),
@@ -345,7 +345,7 @@ public sealed class ContentSelectionResolver
             provider,
             requesting,
             ContentResolutionFailureReason.InvalidPath,
-            $"{Label(provider)} at '{path}' is missing: {missing}; it is needed for {requesting}.",
+            $"{Label(provider)} at '{path}' is missing: {missing}; required for: {requesting}.",
             $"Point {origin} at a valid {provider.DisplayName} installation{Or(_optionNames.PathOption)}.");
     }
 

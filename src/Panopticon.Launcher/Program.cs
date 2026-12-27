@@ -32,7 +32,7 @@ public static class Program
         [Option("noshellmap", Default = false, Required = false, HelpText = "Disables loading the shell map, speeding up startup time.")]
         public bool NoShellmap { get; set; }
 
-        [Option('g', "game", Required = false, HelpText = "Chooses which game to start.")]
+        [Option('g', "game", Required = false, HelpText = "Installed title that hosts the session, by SageGame name (for example CncGenerals). No default: without content source options, the title at --gamepath or in the current directory is used, else the only installed title; several installed titles are listed and the Launcher exits.")]
         public SageGame? Game { get; set; }
 
         [Option('m', "map", Required = false, HelpText = "Immediately starts a new skirmish in the specified map. With --map-source <id>=<directory>, the map is a name or package path inside that directory. Use with --players to configure opponents. The engine host requires it.")]
@@ -67,10 +67,10 @@ public static class Program
         [Option("save", Default = null, Required = false, HelpText = "Specify a save file to immediately load")]
         public string? SaveFile { get; set; }
 
-        [Option('p', "gamepath", Default = null, Required = false, HelpText = "Force game to use this gamepath")]
+        [Option('p', "gamepath", Default = null, Required = false, HelpText = "Installation path of the selected title or content provider. Default: the title's environment variable, then a discovered install.")]
         public string? GamePath { get; set; }
 
-        [Option('b', "basegamepath", Default = null, Required = false, HelpText = "Force the game's base game to use this gamepath")]
+        [Option('b', "basegamepath", Default = null, Required = false, HelpText = "Installation path of the base game, for titles that require one. Default: the base title's environment variable, then a discovered install.")]
         public string? BaseGamePath { get; set; }
 
         [Option("map-source", Required = false, HelpText = "Content provider that supplies the map. Either a provider id (see --list-sources), or <id>=<directory> to declare an independent map package root that contains Data/INI. Add --game <SageGame> to choose an installed title as the rules host; without it the engine host hosts the session.")]

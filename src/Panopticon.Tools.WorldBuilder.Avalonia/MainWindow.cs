@@ -331,7 +331,7 @@ public sealed class MainWindow : Window
                     },
                     new TextBlock
                     {
-                        Text = "Set CNC_GENERALS_PATH, or save the path in Help > Settings and restart.",
+                        Text = "The path can also be saved in Help > Settings (restart required).",
                         FontSize = 12,
                         TextWrapping = TextWrapping.Wrap,
                         Foreground = new SolidColorBrush(WbTheme.TextDim),

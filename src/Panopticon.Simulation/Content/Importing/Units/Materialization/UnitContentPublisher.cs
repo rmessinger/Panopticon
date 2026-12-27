@@ -127,7 +127,7 @@ public sealed class UnitContentPublisher
         published.IsUnloaded = true;
     }
 
-    /// <summary>Resolves a published id through the store: Generals built-ins or the source's own collections.</summary>
+    /// <summary>Resolves a published id through the store: the root source's built-ins or the source's own collections.</summary>
     public BaseAsset? Lookup(ContentId id) => Target(id.Source)(id.Kind)?.FindByName(id.Name);
 
     private Func<ContentKind, IScopedAssetCollection?> Target(ContentSource source)

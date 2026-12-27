@@ -15,7 +15,7 @@ namespace Panopticon.Recording;
 /// </summary>
 public sealed class TriggeredDetailCapture : IDisposable
 {
-    /// <summary>Default ring depth: one second of Generals logic.</summary>
+    /// <summary>Default ring depth: one second of logic (30 frames).</summary>
     public const int DefaultRingDepth = 30;
 
     /// <summary>Default cap on captured windows, bounding output size.</summary>

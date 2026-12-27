@@ -11,7 +11,7 @@ namespace Panopticon.Content.Importing.Units.Materialization;
 /// <summary>
 /// Card WI-H2a-11: binds a typed visual-state record to a native model draw module. The draw data
 /// is GPU-free; it names source-qualified models and animations that a visual installer registers
-/// at publication. Runtime names carry the source id so they cannot shadow built-in Generals art.
+/// at publication. Runtime names carry the source id so they cannot shadow the host's built-in art.
 /// </summary>
 internal static class UnitVisualMaterializer
 {

@@ -318,7 +318,7 @@ internal static class Program
         {
             Console.Error.WriteLine(
                 $"No Generals installation: {resolution.Reason} " +
-                "Set CNC_GENERALS_PATH for headless captures, or save the path in Help > Settings.");
+                "The path can also be saved in Help > Settings.");
             Environment.Exit(1);
         }
 

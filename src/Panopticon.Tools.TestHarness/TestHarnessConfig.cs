@@ -111,7 +111,7 @@ public sealed class TestHarnessConfig
 
     /// <summary>
     /// Multiplier applied to the game's default <c>MaxCameraHeight</c> INI value.
-    /// 1.0 = game default; 2.0 (default) = double the zoom-out distance.
+    /// 1.0 = game default; 5.0 (default) = five times the zoom-out distance.
     /// </summary>
     [HarnessParameter("Display", "MaxCameraZoomMultiplier.")]
     public float MaxCameraZoomMultiplier { get; set; } = 5.0f;

@@ -20,7 +20,7 @@ namespace Panopticon;
 public sealed class RunOutputRecorder : IDisposable
 {
     /// <summary>
-    /// Default sampling interval: one sample per second of Generals logic (30 frames).
+    /// Default sampling interval: one sample per second of logic (30 frames).
     /// </summary>
     public const uint DefaultSampleInterval = 30;
 
