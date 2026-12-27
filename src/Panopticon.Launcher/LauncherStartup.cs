@@ -8,6 +8,7 @@ using Panopticon.Data;
 using Panopticon.Logic;
 using Panopticon.Mathematics;
 using Panopticon.Mods.BuiltIn;
+using Panopticon.Mods.Generals;
 
 namespace Panopticon.Launcher;
 
@@ -21,6 +22,7 @@ public sealed class LauncherStartup
     private const string GamePathOption = "--gamepath";
     private const string BaseGamePathOption = "--basegamepath";
     private const string MapOption = "--map";
+    private const string PlayersOption = "--players";
     private const string MapSourceOption = "--map-source";
     private const string ModelSourceOption = "--model-source";
     private const string ListSourcesOption = "--list-sources";
@@ -251,6 +253,34 @@ public sealed class LauncherStartup
     }
 
     /// <summary>
+    /// Resolves the sides of a skirmish on an installed-title map. Generals and Zero Hour fall back to the default
+    /// sides when no token is given. Other titles declare no sides, so every token must name its faction.
+    /// </summary>
+    internal static bool TryGetSkirmishPlayers(IGameDefinition game, IReadOnlyList<string> tokens, out PlayerSetting[] players, out string? refusal)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(tokens);
+
+        if (game.Game is SageGame.CncGenerals or SageGame.CncGeneralsZeroHour)
+        {
+            players = tokens.Count == 0 ? Program.DefaultSkirmishPlayers : ParsePlayers(tokens).ToArray();
+            refusal = null;
+            return true;
+        }
+
+        if (tokens.Count == 0 || tokens.Any(token => string.IsNullOrWhiteSpace(FactionOf(token))))
+        {
+            players = [];
+            refusal = $"{game.DisplayName} has no default skirmish sides. Pass {PlayersOption} with a token for every player, and give each player faction:<name>.";
+            return false;
+        }
+
+        players = ParsePlayers(tokens).ToArray();
+        refusal = null;
+        return true;
+    }
+
+    /// <summary>
     /// Parses a single --players token such as:
     ///   faction:FactionAmerica,owner:Player,color:255.0.0,pos:1,team:0
     /// </summary>
@@ -264,7 +294,7 @@ public sealed class LauncherStartup
                 dict[part[..idx].Trim()] = part[(idx + 1)..].Trim();
         }
 
-        var faction = dict.TryGetValue("faction", out var f) ? f : "FactionAmerica";
+        var faction = dict.TryGetValue("faction", out var f) ? f : GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames[0];
 
         var owner = PlayerOwner.EasyAi;
         if (dict.TryGetValue("owner", out var o))
@@ -429,19 +459,7 @@ public sealed class LauncherStartup
         // --players decides the route: none means the map's own sides, any token means exactly those players.
         if ((engineHosted || independentMap) && options.Map is not null)
         {
-            var missingFaction = options.Players.FirstOrDefault(token =>
-            {
-                var faction = token.Split(',')
-                    .Select(part =>
-                    {
-                        var separator = part.IndexOf(':');
-                        return separator >= 0 && string.Equals(part[..separator].Trim(), "faction", StringComparison.OrdinalIgnoreCase)
-                            ? part[(separator + 1)..].Trim()
-                            : null;
-                    })
-                    .FirstOrDefault(value => value is not null);
-                return string.IsNullOrWhiteSpace(faction);
-            });
+            var missingFaction = options.Players.FirstOrDefault(token => string.IsNullOrWhiteSpace(FactionOf(token)));
             if (missingFaction is not null)
             {
                 return Refuse(notes, $"Player token '{missingFaction}' needs a faction. Give every player faction:<name> using a faction the map declares, or drop --players to use the map's own sides.", selection, resolution);
@@ -453,6 +471,20 @@ public sealed class LauncherStartup
         }
 
         return LauncherPlan.Start(selection, resolution, resolution.RulesHostInstallation!, notes);
+    }
+
+    // The first faction: value of a token, or null when the token has none. Blank values are returned as written.
+    private static string? FactionOf(string token)
+    {
+        return token.Split(',')
+            .Select(part =>
+            {
+                var separator = part.IndexOf(':');
+                return separator >= 0 && string.Equals(part[..separator].Trim(), "faction", StringComparison.OrdinalIgnoreCase)
+                    ? part[(separator + 1)..].Trim()
+                    : null;
+            })
+            .FirstOrDefault(value => value is not null);
     }
 
     private static LauncherPlan Refuse(IEnumerable<string> notes, string message, ContentSelection selection, ContentResolution? resolution = null)

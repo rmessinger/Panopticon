@@ -6,6 +6,7 @@ using Panopticon.Content.Importing.Units;
 using Panopticon.Content.Importing.Units.Ee2;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Logic.Object;
+using Panopticon.Mods.BuiltIn;
 using Panopticon.Tests.Content;
 using Xunit;
 
@@ -182,10 +183,11 @@ public class Ee2UnitAdapterTests
     [Fact]
     public void MaterializesAndPublishesIntoEe2Collections()
     {
-        var store = new AssetStore(SageGame.CncGenerals, null!, null!, null!, null!, null!, null!, OnDemandAssetLoadStrategy.None);
+        var dialect = PanopticonEngineDefinition.Instance.Game;
+        var store = new AssetStore(dialect, null!, null!, null!, null!, null!, null!, OnDemandAssetLoadStrategy.None);
         store.PushScope();
         var publisher = new UnitContentPublisher(store);
-        var policy = new UnitConversionPolicy(SageGame.CncGenerals, gameUnitsPerSourceDistance: 12);
+        var policy = new UnitConversionPolicy(dialect, gameUnitsPerSourceDistance: 12);
         var content = UnitRuntimeMaterializer.Materialize(Resolve(MacemanExclusions), new UnitMaterializationContext(policy, publisher.Lookup, visualStore: store));
 
         Assert.True(content.Succeeded, string.Join("\n", content.Diagnostics));

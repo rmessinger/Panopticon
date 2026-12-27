@@ -1,0 +1,36 @@
+# Allowlist for Panopticon.Tests.Guards.GeneralsDependencyGuardTests.
+# Columns (tab-separated): repository-relative file under src/, rule code, exact hit count, one-line reason.
+# Rule codes: first-match, env-path, definition-default, sagegame-default, stock-name-default.
+# Entries prefixed with 'Open finding:' name an accidental dependency that is not fixed in this change.
+src/Panopticon.Benchmarks.Simulation/A5ThroughputBenchmark.cs	sagegame-default	1	Declared stock dialect of the synthetic throughput artifact; the benchmark reads no install.
+src/Panopticon.Benchmarks.Simulation/BenchmarkInstallationResolver.cs	sagegame-default	1	Declared required game of the simulation benchmarks, whose stock scenarios name Generals content.
+src/Panopticon.Benchmarks.Simulation/SimulationBenchmarkRunner.cs	env-path	1	Copies the operator's install path into the run environment record; selects and defaults nothing.
+src/Panopticon.Geospatial.Preview/GeneratedMapPackageConverter.cs	stock-name-default	1	Example text inside a diagnostic message; not a default value.
+src/Panopticon.Mods.BuiltIn/ContentProviderCatalog.cs	definition-default	1	Registry of content provider descriptors that discovery selects from; the list is not a default selection.
+src/Panopticon.Mods.BuiltIn/GameDefinition.cs	definition-default	1	Dictionary entry in the SageGame-to-definition map; lookups select by an explicit SageGame, so the entry is not a default selection.
+src/Panopticon.Mods.BuiltIn/LegacyContentSelection.cs	sagegame-default	1	Generals-named entry point FromGeneralsPath; the title is part of the method name.
+src/Panopticon.Mods.BuiltIn/PanopticonEngineDefinition.cs	sagegame-default	1	Engine host reports the Generals rules dialect by documented design; the host reads no Generals files.
+src/Panopticon.Simulation/Content/Importing/Units/Materialization/UnitConversionPolicy.cs	sagegame-default	1	Declares the Generals source unit policy with its SageGame timing; each source declares its own policy.
+src/Panopticon.Simulation/Content/Importing/Units/Packages/RetainedIniRebuilder.cs	sagegame-default	3	Rebuilds Generals INI retained blocks through the Generals staging path by design (format check).
+src/Panopticon.Simulation/Data/InstallationLocator.cs	first-match	1	Environment locator base lookup: one variable yields at most one path, so the base cannot be picked by enumeration order.
+src/Panopticon.Tools.H5Migrate/GeneralsIniLoader.cs	sagegame-default	2	Parses Generals INI for convert-ini; the Generals dialect is the input format (format check).
+src/Panopticon.Tools.H5Migrate/H5MigrateCli.cs	sagegame-default	2	convert-ini and unit validate read Generals INI; the Generals dialect is the input format (format check).
+src/Panopticon.Tools.H5Migrate/H5MigrateCli.cs	env-path	1	convert-ini lookup order GamePath, InstallPath, then the variable, declared in SelectGamePath; no install discovery is used.
+src/Panopticon.Tools.H5Migrate/RoundTripTemplateComparer.cs	sagegame-default	1	Round-trip comparison of Generals INI templates; the Generals dialect is the format under test (format check).
+src/Panopticon.Tools.ReplaySketch.Core/Model/Capture/CaptureProfile.cs	stock-name-default	1	Stock capture profile default side; the named stock capture declares its own content.
+src/Panopticon.Tools.ReplaySketch.Core/Model/NeuralEvolutionConfig.cs	stock-name-default	2	Stock neural evolution faction defaults; the named stock scenario declares its content.
+src/Panopticon.Tools.ReplaySketch.Core/Model/StockContentRequirements.cs	sagegame-default	1	The declared stock content requirement that the stock scenarios reference.
+src/Panopticon.Tools.ReplaySketch.Core/Services/RunBundle.cs	sagegame-default	1	Single declared legacy state dialect for run bundle readers; neither the manifest nor the artifact records the title.
+src/Panopticon.Tools.TestHarness/BehavioralParityRunner.cs	sagegame-default	1	Parity proof whose reference is the original Generals content; its Generals unit policy is the declared reference.
+src/Panopticon.Tools.TestHarness/EngagementCaptureRunner.cs	stock-name-default	3	Named EngagementCapture stock scenario declares its player slots.
+src/Panopticon.Tools.TestHarness/MassBattleCapacityProbeRunner.cs	env-path	1	Copies the operator's install path into the child run environment; selects nothing.
+src/Panopticon.Tools.TestHarness/MassBattleDeploymentProfile.cs	stock-name-default	1	Mass battle stock scenario profile default side.
+src/Panopticon.Tools.TestHarness/MassBattleRunner.cs	env-path	1	Copies the operator's install path into the child run environment; selects nothing.
+src/Panopticon.Tools.TestHarness/PathfindingLoadRunner.cs	env-path	1	Copies the operator's install path into the child run environment; selects nothing.
+src/Panopticon.Tools.TestHarness/Program.cs	sagegame-default	1	Run-and-assert command declares its Generals requirement through the shared resolver.
+src/Panopticon.Tools.TestHarness/RenderingScaleProbeRunner.cs	env-path	1	Copies the operator's install path into the child run environment; selects nothing.
+src/Panopticon.Tools.TestHarness/ScenarioContentRequirements.cs	sagegame-default	1	The one declared legacy default game; its use is logged when content is resolved.
+src/Panopticon.Tools.WorldBuilder.Avalonia/Services/WbImportCapture.cs	stock-name-default	1	Inert capture fixture, enabled only by its flag, declares the stock texture bindings its fixture needs.
+src/Panopticon.Tools.WorldBuilder.Avalonia/Services/WorldBuilderPreferences.cs	env-path	2	Justified exception: the two properties feed only the Generals and Zero Hour settings fields, which are declared settings for those titles; the resolver reads SavedGeneralsPath and prefers environment and discovery, so a saved copy of the variable changes no selection.
+src/Panopticon.Tools.WorldBuilder.Avalonia/Views/GeospatialImportWindow.cs	stock-name-default	1	UI hint text with a faction example; not a default value.
+src/Panopticon.Tools.WorldBuilder.Core/WorldBuilderInstallationResolver.cs	sagegame-default	1	WorldBuilder's declared Generals game, passed to the shared resolver.

@@ -14,8 +14,11 @@ using Panopticon.Input;
 using Panopticon.Logic;
 using Panopticon.Mathematics;
 using Panopticon.Mods.BuiltIn;
+using Panopticon.Mods.Generals;
 using Panopticon.Network;
 using Veldrid;
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Panopticon.Simulation.Tests")]
 
 namespace Panopticon.Launcher;
 
@@ -115,10 +118,10 @@ public static class Program
 
     private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
-    private static readonly PlayerSetting[] DefaultSkirmishPlayers =
+    internal static readonly PlayerSetting[] DefaultSkirmishPlayers =
     [
-        new(1, "FactionAmerica", new ColorRgb(255, 0, 0), 0, PlayerOwner.Player, isLocalForMultiplayer: true),
-        new(2, "FactionGLA",     new ColorRgb(0, 255, 0), 0, PlayerOwner.EasyAi),
+        new(1, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames[0], new ColorRgb(255, 0, 0), 0, PlayerOwner.Player, isLocalForMultiplayer: true),
+        new(2, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames[1], new ColorRgb(0, 255, 0), 0, PlayerOwner.EasyAi),
     ];
 
     // Binds the resolved content before anything else touches the session: model providers and maps come after.
@@ -243,6 +246,18 @@ public static class Program
             }
             else if (opts.Map != null)
             {
+                // Installed-title multiplayer maps take their sides from --players, or the default sides for Generals and Zero Hour.
+                var skirmishPlayers = Array.Empty<PlayerSetting>();
+                if (plan.MapRoute == MapStartRoute.None && game.AssetStore.MapCaches.GetByName(opts.Map) is { IsMultiplayer: true })
+                {
+                    if (!LauncherStartup.TryGetSkirmishPlayers(plan.Installation!.Game, opts.Players.ToList(), out skirmishPlayers, out var refusal))
+                    {
+                        Console.WriteLine(refusal);
+                        Environment.ExitCode = 2;
+                        return;
+                    }
+                }
+
                 game.Restart = RestartMap;
                 try
                 {
@@ -301,16 +316,11 @@ public static class Program
                     }
                     else if (mapCache.IsMultiplayer)
                     {
-                        var playerTokens = opts.Players.ToList();
-                        var pSettings = playerTokens.Count > 0
-                            ? playerTokens.Select((t, i) => LauncherStartup.ParsePlayerSetting(t, i + 1)).ToArray()
-                            : DefaultSkirmishPlayers;
-
-                        Logger.Debug($"Starting skirmish on {opts.Map} with {pSettings.Length} players");
+                        Logger.Debug($"Starting skirmish on {opts.Map} with {skirmishPlayers.Length} players");
 
                         game.StartSkirmishOrMultiPlayerGame(opts.Map,
                             new EchoConnection(),
-                            pSettings,
+                            skirmishPlayers,
                             Environment.TickCount,
                             false);
                     }

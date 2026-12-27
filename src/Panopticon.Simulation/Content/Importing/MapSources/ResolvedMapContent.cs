@@ -185,9 +185,14 @@ internal sealed class ResolvedMapContent : IDisposable
             throw new ArgumentException($"Map '{mapPath}' comes from source '{mapSource.Id}' and needs its file system.", nameof(mapFileSystem));
         }
 
+        if (isIndependent && rulesHost.Definition is null)
+        {
+            throw new ArgumentException($"Rules host '{rulesHost.Source.Id}' is a path-only source and cannot host map '{mapPath}'; select an installed title as the rules host.", nameof(rulesHost));
+        }
+
         var host = MapSourceContent.Borrow(rulesHost.Source, hostStore, hostFileSystem);
-        MapSourceContent? isolated = isIndependent
-            ? MapSourceContent.Isolate(mapSource, mapFileSystem!, rulesHost.Definition?.Game ?? SageGame.CncGenerals, hostStore)
+        MapSourceContent? isolated = isIndependent && rulesHost.Definition is { } rulesDefinition
+            ? MapSourceContent.Isolate(mapSource, mapFileSystem!, rulesDefinition.Game, hostStore)
             : null;
 
         var content = new ResolvedMapContent(mapPath, rulesHost, catalog, host, isolated, legacySource, installedLegacy, mapSource, isIndependent);

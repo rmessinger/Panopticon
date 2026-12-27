@@ -14,7 +14,22 @@ internal static class InstalledFilesTestData
     public static GameInstallation GetInstallation(SageGame game)
     {
         var definition = GameDefinition.FromGame(game);
-        return InstallationLocators.FindAllInstallations(definition).First();
+        var installations = InstallationLocators.FindAllInstallations(definition).ToList();
+
+        if (installations.Count == 0)
+        {
+            throw new InvalidOperationException($"No installation found. Missing input: {GameInstallProbe.DescribeGame(game)}.");
+        }
+
+        if (installations.Count > 1)
+        {
+            var paths = string.Join(", ", installations.Select(installation => installation.Path));
+            throw new InvalidOperationException(
+                $"Expected exactly one installation but found {installations.Count} ({paths}) for {GameInstallProbe.DescribeGame(game)}. " +
+                "Point the environment variable at the one install to use, or remove the duplicate.");
+        }
+
+        return installations[0];
     }
 
     public static string GetInstallationDirectory(SageGame game)

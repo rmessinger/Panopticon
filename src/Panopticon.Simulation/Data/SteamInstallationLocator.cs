@@ -49,7 +49,7 @@ public class SteamInstallationLocator : IInstallationLocator
             GameInstallation? baseGame = null;
             if (game.BaseGame != null)
             {
-                baseGame = FindInstallations(game.BaseGame).FirstOrDefault();
+                baseGame = InstallationLocators.SelectBaseGame(game.BaseGame, FindInstallations(game.BaseGame));
                 if (baseGame == null)
                 {
                     continue;

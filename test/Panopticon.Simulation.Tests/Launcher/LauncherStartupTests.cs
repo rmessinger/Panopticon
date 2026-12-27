@@ -7,6 +7,7 @@ using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Launcher;
 using Panopticon.Logic;
+using Panopticon.Mods.Bfme;
 using Panopticon.Mods.BuiltIn;
 using Panopticon.Mods.Generals;
 using Xunit;
@@ -837,6 +838,150 @@ public sealed class LauncherStartupTests : IDisposable
             Discovery(values: ("CNC_GENERALS_PATH", generals)));
 
         Assert.True(plan.CanStart);
+    }
+
+    [Fact]
+    public void Plan_GeneralsMapCacheWithoutPlayers_StartsOnTheDefaultSkirmishSides()
+    {
+        var generals = GeneralsRoot("cache-defaults-generals");
+
+        var plan = Plan(new Program.Options { Game = SageGame.CncGenerals, Map = "Flat" }, EmptyDirectory(), Discovery(values: ("CNC_GENERALS_PATH", generals)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
+        Assert.Equal(new[] { "FactionAmerica", "FactionGLA" }, Program.DefaultSkirmishPlayers.Select(side => side.SideName).ToArray());
+        Assert.Equal(new int?[] { 1, 2 }, Program.DefaultSkirmishPlayers.Select(side => side.StartPosition).ToArray());
+        Assert.Equal(new[] { (255, 0, 0), (0, 255, 0) }, Program.DefaultSkirmishPlayers.Select(side => ((int)side.Color.R, (int)side.Color.G, (int)side.Color.B)).ToArray());
+        Assert.Equal(new[] { PlayerOwner.Player, PlayerOwner.EasyAi }, Program.DefaultSkirmishPlayers.Select(side => side.Owner).ToArray());
+        Assert.Equal(new[] { 0, 0 }, Program.DefaultSkirmishPlayers.Select(side => side.Team).ToArray());
+        Assert.Equal(new[] { true, false }, Program.DefaultSkirmishPlayers.Select(side => side.IsLocalForMultiplayer).ToArray());
+    }
+
+    [Fact]
+    public void Plan_ZeroHourMapCacheWithoutPlayers_StartsWithoutRefusal()
+    {
+        var zeroHour = CreateRoot("zh-cache-defaults", "generals.exe", "INIZH.big");
+        var generals = GeneralsRoot("zh-cache-defaults-generals");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGeneralsZeroHour, GamePath = zeroHour, BaseGamePath = generals, Map = "Flat" },
+            EmptyDirectory(),
+            Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
+    }
+
+    [Fact]
+    public void Plan_OtherTitleMapCacheWithoutPlayers_StartsWithoutRefusal()
+    {
+        var bfme = BfmeRoot("cache-bfme-no-players");
+
+        var plan = Plan(new Program.Options { Game = SageGame.Bfme, Map = "Flat" }, EmptyDirectory(), Discovery(values: ("BFME_PATH", bfme)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
+    }
+
+    [Fact]
+    public void Plan_OtherTitleMapCacheTokenWithoutFaction_StartsWithoutRefusal()
+    {
+        var bfme = BfmeRoot("cache-bfme-faction-less");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.Bfme, Map = "Flat", Players = ["owner:Player,pos:1"] },
+            EmptyDirectory(),
+            Discovery(values: ("BFME_PATH", bfme)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_GeneralsWithoutTokens_ReturnsDefaultSides()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(GeneralsDefinition.Instance, [], out var players, out var refusal);
+
+        Assert.True(accepted);
+        Assert.Null(refusal);
+        Assert.Equal(new[] { "FactionAmerica", "FactionGLA" }, players.Select(player => player.SideName).ToArray());
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_ZeroHourWithoutTokens_ReturnsDefaultSides()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(GeneralsZeroHourDefinition.Instance, [], out var players, out var refusal);
+
+        Assert.True(accepted);
+        Assert.Null(refusal);
+        Assert.Equal(new[] { "FactionAmerica", "FactionGLA" }, players.Select(player => player.SideName).ToArray());
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_GeneralsTokenWithoutFaction_KeepsFactionAmerica()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(GeneralsDefinition.Instance, ["owner:Player,pos:1"], out var players, out var refusal);
+
+        Assert.True(accepted);
+        Assert.Null(refusal);
+        var player = Assert.Single(players);
+        Assert.Equal("FactionAmerica", player.SideName);
+        Assert.Equal(PlayerOwner.Player, player.Owner);
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_OtherTitleWithoutTokens_RefusesNamingTitlePlayersAndFaction()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(BfmeDefinition.Instance, [], out var players, out var refusal);
+
+        Assert.False(accepted);
+        Assert.Empty(players);
+        Assert.NotNull(refusal);
+        Assert.Contains(BfmeDefinition.Instance.DisplayName, refusal);
+        Assert.Contains("--players", refusal);
+        Assert.Contains("faction:<name>", refusal);
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_OtherTitleTokenWithoutFaction_RefusesNamingTitlePlayersAndFaction()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(BfmeDefinition.Instance, ["owner:Player,pos:1"], out var players, out var refusal);
+
+        Assert.False(accepted);
+        Assert.Empty(players);
+        Assert.NotNull(refusal);
+        Assert.Contains(BfmeDefinition.Instance.DisplayName, refusal);
+        Assert.Contains("--players", refusal);
+        Assert.Contains("faction:<name>", refusal);
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_OtherTitleWithFactions_ReturnsThemInOrder()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(
+            BfmeDefinition.Instance,
+            ["faction:Rohan,owner:Player,pos:1", "faction:Mordor,owner:EasyAi,pos:2"],
+            out var players,
+            out var refusal);
+
+        Assert.True(accepted);
+        Assert.Null(refusal);
+        Assert.Equal(new[] { "Rohan", "Mordor" }, players.Select(player => player.SideName).ToArray());
+        Assert.Equal(new[] { PlayerOwner.Player, PlayerOwner.EasyAi }, players.Select(player => player.Owner).ToArray());
+    }
+
+    [Fact]
+    public void Plan_OtherTitleMapCacheWithExplicitFactions_IsAccepted()
+    {
+        var bfme = BfmeRoot("cache-bfme-explicit");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.Bfme, Map = "Flat", Players = ["faction:Rohan,owner:Player,pos:1", "faction:Mordor,owner:EasyAi,pos:2"] },
+            EmptyDirectory(),
+            Discovery(values: ("BFME_PATH", bfme)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
     }
 
     [Fact]
