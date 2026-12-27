@@ -313,6 +313,19 @@ The deep dive's phase split (section 7) is the plan; no separate plan file.
 | [c8-sage-family-w3d.md §7](../deep-dives/c8-sage-family-w3d.md#7-phase-split) | C8c | BFME-family skinning and animation (`WI-C8c-01..03` in parallel after `WI-C8a-04`, then `WI-C8c-04`) |
 
 
+## Track C · C9a-C9d : TW3K models
+
+Source of truth: [c9-total-war-3k-models.md](../deep-dives/c9-total-war-3k-models.md) :
+[Architecture diagrams §11](../deep-dives/c9-total-war-3k-models.md#11-architecture-diagrams).
+The deep dive's phase split (section 9) is the plan; no separate plan file.
+
+| Plan | Sub-phase | Scope |
+|---|---|---|
+| [c9-total-war-3k-models.md §9](../deep-dives/c9-total-war-3k-models.md#9-phase-split) | C9a | PFH5 packs and DB unit binding (`OP #1207`, then `OP #1208`) |
+| [c9-total-war-3k-models.md §9](../deep-dives/c9-total-war-3k-models.md#9-phase-split) | C9b | Static RMV2 parts and materials (`OP #1209`) |
+| [c9-total-war-3k-models.md §9](../deep-dives/c9-total-war-3k-models.md#9-phase-split) | C9c | Skeleton and version 7 clip import, table and fragment readers, slot resolution (`OP #1210`); local animated proof recorded (partial male body and horse; C9d composition pending) |
+| [c9-total-war-3k-models.md §9](../deep-dives/c9-total-war-3k-models.md#9-phase-split) | C9d | Composite soldiers and rider and mount pairing (`OP #1211`) |
+
 ## Track C · C10a-C10d : AoE3 DE Granny models
 
 Source of truth: [c10-aoe3de-granny-models.md](../deep-dives/c10-aoe3de-granny-models.md) :

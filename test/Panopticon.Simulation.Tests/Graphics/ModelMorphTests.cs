@@ -94,14 +94,9 @@ public class ModelMorphTests
 
     // Headless device tests for the per-instance runtime path.
 
-    [Fact]
+    [GraphicsFact]
     public void MorphEnabledInstance_OwnsDynamicBufferAndDefaultWeights()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var instance = CreateMorphModelInstance(context, withGate: true);
 
@@ -115,14 +110,9 @@ public class ModelMorphTests
         Assert.Equal(new Vector3(0, 1, 0), meshInstance.MorphedVertices[2].Position0);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void SetMorphWeights_RebuildsCpuVertices()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var instance = CreateMorphModelInstance(context, withGate: true);
         var meshInstance = instance.MeshInstances[0];
@@ -138,14 +128,9 @@ public class ModelMorphTests
         Assert.Equal(new Vector3(0, 1, 2), meshInstance.MorphedVertices[2].Position0);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void SetMorphWeights_ValidatesLengthAndRequiresMorphMesh()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var instance = CreateMorphModelInstance(context, withGate: true);
         Assert.Throws<ArgumentException>(() => instance.MeshInstances[0].SetMorphWeights(new float[] { 1f }));
@@ -156,14 +141,9 @@ public class ModelMorphTests
         Assert.Throws<InvalidOperationException>(() => plainInstance.MeshInstances[0].SetMorphWeights(new float[] { 1f }));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void FeatureDisabledMaterialization_BlocksMorphModelNamingTheGate()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var exception = Assert.Throws<NotSupportedException>(
             () => ImportedModelMaterializer.MaterializeModel(CreateImportedModel(withMorph: true), context.Context));
@@ -171,14 +151,9 @@ public class ModelMorphTests
         Assert.Contains("MorphTargets", exception.Message);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void NoMorphMesh_KeepsStaticBufferPathOnly()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var instance = new ModelInstance(
             ImportedModelMaterializer.MaterializeModel(CreateImportedModel(withMorph: false), context.Context),
@@ -189,14 +164,9 @@ public class ModelMorphTests
         Assert.Null(instance.MeshInstances[0].MorphedVertices);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void MorphAnimationChannel_PlaysLinearWeightsOntoMeshInstance()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var instance = CreateMorphModelInstance(context, withGate: true);
         var animation = ImportedAnimationMaterializer.Materialize(CreateMorphAnimation(
@@ -218,14 +188,9 @@ public class ModelMorphTests
         Assert.Equal(0.5f, end[1], 5);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void MorphBinding_FailsForMissingPrimitiveTargetNameAndSet()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = new TestGraphicsContext();
         var model = ImportedModelMaterializer.MaterializeModel(
             CreateImportedModel(withMorph: true, withGate: true), context.Context);

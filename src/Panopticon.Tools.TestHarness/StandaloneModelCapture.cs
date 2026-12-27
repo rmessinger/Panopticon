@@ -33,7 +33,8 @@ internal sealed record StandaloneCaptureOptions(
     Mathematics.ColorRgbaF? Background = null,
     Mathematics.AxisAlignedBoundingBox? CameraFitBounds = null,
     bool GroundComparison = false,
-    bool GroundGrid = false);
+    bool GroundGrid = false,
+    float? NearPlaneDistance = null);
 
 /// <summary>
 /// Renders one already-materialized runtime <see cref="Model"/> to a PNG without the ImGui-based
@@ -347,7 +348,7 @@ internal static class StandaloneModelCapture
 
             // The default near plane (one terrain tile, 10 units) clips sub-10-unit models
             // such as unit-scale glTF fixtures; tighten it for diagnostic framing.
-            scene.Camera.NearPlaneDistance = MathF.Max((enclosingBounds.Max - enclosingBounds.Min).Length() / 100f, 0.05f);
+            scene.Camera.NearPlaneDistance = options?.NearPlaneDistance ?? DefaultNearPlaneDistance(enclosingBounds);
 
             renderPipeline.Execute(new RenderContext
             {
@@ -577,6 +578,12 @@ internal static class StandaloneModelCapture
         }
 
         return boundingBox;
+    }
+
+    /// <summary>The near plane used when <see cref="StandaloneCaptureOptions.NearPlaneDistance"/> is null.</summary>
+    internal static float DefaultNearPlaneDistance(in AxisAlignedBoundingBox bounds)
+    {
+        return MathF.Max((bounds.Max - bounds.Min).Length() / 100f, 0.05f);
     }
 
     /// <summary>

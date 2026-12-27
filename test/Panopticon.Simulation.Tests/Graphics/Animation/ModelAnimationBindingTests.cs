@@ -28,15 +28,9 @@ public sealed class ModelAnimationBindingTests : IDisposable
 {
     private Game? _game;
 
-    [GameFact(SageGame.CncGenerals)]
+    [GameFact(SageGame.CncGenerals, RequiresGraphicsDevice = true)]
     public void NamedAnimation_DrivesIntendedBones_ThroughGameplayActivation()
     {
-        // Models materialize GPU resources; skip silently on hosts without a headless backend.
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var game = _game = CreateGame();
         var scene = game.Scene3D;
 

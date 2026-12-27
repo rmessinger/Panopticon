@@ -5,6 +5,7 @@ using Panopticon.Content.Importing.Gltf;
 using Panopticon.Content.Importing.RiseOfLegends;
 using Panopticon.Content.Importing.Ron;
 using Panopticon.Content.Importing.Shogun2;
+using Panopticon.Content.Importing.ThreeKingdoms;
 
 namespace Panopticon.Content.Importing;
 
@@ -27,6 +28,10 @@ internal static class ExternalFormatFactory
         else if (formatId == Rmv2ModelImporter.FormatId)
         {
             importer = new Rmv2ModelImporter();
+        }
+        else if (formatId == ThreeKingdomsModelImporter.FormatId)
+        {
+            importer = new ThreeKingdomsModelImporter(options.Diagnostics);
         }
         else if (formatId == RonModelImporter.FormatId)
         {
@@ -56,6 +61,10 @@ internal static class ExternalFormatFactory
         else if (formatId == Shogun2AnimationImporter.FormatId)
         {
             importer = new Shogun2AnimationImporter();
+        }
+        else if (formatId == ThreeKingdomsAnimationImporter.FormatId)
+        {
+            importer = new ThreeKingdomsAnimationImporter();
         }
         else if (formatId == RonAnimationImporter.FormatId)
         {

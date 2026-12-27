@@ -38,6 +38,7 @@ public sealed class SedanOmittedBuildingNavigationTests
         {
             viewerPrefix = null;
         }
+
         Assert.False(File.Exists(receiptPath), $"Refusing to overwrite receipt {receiptPath}.");
 
         var beforeModel = new PackageReader(beforePackage).Read();

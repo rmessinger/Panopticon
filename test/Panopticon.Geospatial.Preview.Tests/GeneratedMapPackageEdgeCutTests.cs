@@ -163,6 +163,7 @@ public sealed class GeneratedMapPackageEdgeCutTests
             var finalBits = insideCutBuilding ? (byte)3 : BaselineMask(x, y);
             return (byte)(finalBits | (BaselineMask(x, y) << 2));
         }
+
         PreviewPayloadFixture.CreatePayload(
             scratch.Root,
             features: features,
@@ -229,6 +230,7 @@ public sealed class GeneratedMapPackageEdgeCutTests
             var inFootprint = x is >= 124 and <= 132 && y is >= 10 and <= 16;
             return (byte)((inFootprint ? 3 : baseline) | (baseline << 2));
         }
+
         PreviewPayloadFixture.CreatePayload(
             scratch.Root,
             features: [BuildingRegion(GeneratedFeatureKind.Annotation, "seam-cut", "seam-cut#0", GameSquare(1240d, 100d, 1320d, 160d), BuildingAttributes(), edgeCut: true)],
@@ -295,6 +297,7 @@ public sealed class GeneratedMapPackageEdgeCutTests
             var baseline = Baseline(x, y);
             return (byte)((inFirstPart || inCutPart ? 3 : baseline) | (baseline << 2));
         }
+
         var attributes = BuildingAttributes();
         PreviewPayloadFixture.CreatePayload(scratch.Root,
             features:

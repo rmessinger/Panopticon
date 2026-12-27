@@ -108,14 +108,9 @@ public sealed class Ee2KfScaleAnimationImportTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void TakeoffScalesLandingGearDownAtRuntime()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = PoseContext.Create();
         var (instance, imported) = context.Materialize(
             "ab14_stealthbomber", "Graphics/Vehicles/ab14_stealthbomber_takeoff.kf");
