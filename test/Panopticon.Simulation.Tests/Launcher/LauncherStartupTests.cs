@@ -873,23 +873,18 @@ public sealed class LauncherStartupTests : IDisposable
     }
 
     [Fact]
-    public void Plan_OtherTitleMapCacheWithoutPlayers_RefusesNamingTitlePlayersAndFaction()
+    public void Plan_OtherTitleMapCacheWithoutPlayers_StartsWithoutRefusal()
     {
         var bfme = BfmeRoot("cache-bfme-no-players");
 
         var plan = Plan(new Program.Options { Game = SageGame.Bfme, Map = "Flat" }, EmptyDirectory(), Discovery(values: ("BFME_PATH", bfme)));
 
-        Assert.False(plan.CanStart);
-        Assert.Equal(2, plan.ExitCode);
-        Assert.Null(plan.Installation);
-        var text = Text(plan);
-        Assert.Contains(BfmeDefinition.Instance.DisplayName, text);
-        Assert.Contains("--players", text);
-        Assert.Contains("faction:<name>", text);
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
     }
 
     [Fact]
-    public void Plan_OtherTitleMapCacheTokenWithoutFaction_RefusesNamingTitlePlayersAndFaction()
+    public void Plan_OtherTitleMapCacheTokenWithoutFaction_StartsWithoutRefusal()
     {
         var bfme = BfmeRoot("cache-bfme-faction-less");
 
@@ -898,12 +893,81 @@ public sealed class LauncherStartupTests : IDisposable
             EmptyDirectory(),
             Discovery(values: ("BFME_PATH", bfme)));
 
-        Assert.False(plan.CanStart);
-        Assert.Equal(2, plan.ExitCode);
-        var text = Text(plan);
-        Assert.Contains(BfmeDefinition.Instance.DisplayName, text);
-        Assert.Contains("--players", text);
-        Assert.Contains("faction:<name>", text);
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_GeneralsWithoutTokens_ReturnsDefaultSides()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(GeneralsDefinition.Instance, [], out var players, out var refusal);
+
+        Assert.True(accepted);
+        Assert.Null(refusal);
+        Assert.Equal(new[] { "FactionAmerica", "FactionGLA" }, players.Select(player => player.SideName).ToArray());
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_ZeroHourWithoutTokens_ReturnsDefaultSides()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(GeneralsZeroHourDefinition.Instance, [], out var players, out var refusal);
+
+        Assert.True(accepted);
+        Assert.Null(refusal);
+        Assert.Equal(new[] { "FactionAmerica", "FactionGLA" }, players.Select(player => player.SideName).ToArray());
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_GeneralsTokenWithoutFaction_KeepsFactionAmerica()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(GeneralsDefinition.Instance, ["owner:Player,pos:1"], out var players, out var refusal);
+
+        Assert.True(accepted);
+        Assert.Null(refusal);
+        var player = Assert.Single(players);
+        Assert.Equal("FactionAmerica", player.SideName);
+        Assert.Equal(PlayerOwner.Player, player.Owner);
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_OtherTitleWithoutTokens_RefusesNamingTitlePlayersAndFaction()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(BfmeDefinition.Instance, [], out var players, out var refusal);
+
+        Assert.False(accepted);
+        Assert.Empty(players);
+        Assert.NotNull(refusal);
+        Assert.Contains(BfmeDefinition.Instance.DisplayName, refusal);
+        Assert.Contains("--players", refusal);
+        Assert.Contains("faction:<name>", refusal);
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_OtherTitleTokenWithoutFaction_RefusesNamingTitlePlayersAndFaction()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(BfmeDefinition.Instance, ["owner:Player,pos:1"], out var players, out var refusal);
+
+        Assert.False(accepted);
+        Assert.Empty(players);
+        Assert.NotNull(refusal);
+        Assert.Contains(BfmeDefinition.Instance.DisplayName, refusal);
+        Assert.Contains("--players", refusal);
+        Assert.Contains("faction:<name>", refusal);
+    }
+
+    [Fact]
+    public void TryGetSkirmishPlayers_OtherTitleWithFactions_ReturnsThemInOrder()
+    {
+        var accepted = LauncherStartup.TryGetSkirmishPlayers(
+            BfmeDefinition.Instance,
+            ["faction:Rohan,owner:Player,pos:1", "faction:Mordor,owner:EasyAi,pos:2"],
+            out var players,
+            out var refusal);
+
+        Assert.True(accepted);
+        Assert.Null(refusal);
+        Assert.Equal(new[] { "Rohan", "Mordor" }, players.Select(player => player.SideName).ToArray());
+        Assert.Equal(new[] { PlayerOwner.Player, PlayerOwner.EasyAi }, players.Select(player => player.Owner).ToArray());
     }
 
     [Fact]

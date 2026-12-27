@@ -253,6 +253,34 @@ public sealed class LauncherStartup
     }
 
     /// <summary>
+    /// Resolves the sides of a skirmish on an installed-title map. Generals and Zero Hour fall back to the default
+    /// sides when no token is given. Other titles declare no sides, so every token must name its faction.
+    /// </summary>
+    internal static bool TryGetSkirmishPlayers(IGameDefinition game, IReadOnlyList<string> tokens, out PlayerSetting[] players, out string? refusal)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(tokens);
+
+        if (game.Game is SageGame.CncGenerals or SageGame.CncGeneralsZeroHour)
+        {
+            players = tokens.Count == 0 ? Program.DefaultSkirmishPlayers : ParsePlayers(tokens).ToArray();
+            refusal = null;
+            return true;
+        }
+
+        if (tokens.Count == 0 || tokens.Any(token => string.IsNullOrWhiteSpace(FactionOf(token))))
+        {
+            players = [];
+            refusal = $"{game.DisplayName} has no default skirmish sides. Pass {PlayersOption} with a token for every player, and give each player faction:<name>.";
+            return false;
+        }
+
+        players = ParsePlayers(tokens).ToArray();
+        refusal = null;
+        return true;
+    }
+
+    /// <summary>
     /// Parses a single --players token such as:
     ///   faction:FactionAmerica,owner:Player,color:255.0.0,pos:1,team:0
     /// </summary>
@@ -440,17 +468,6 @@ public sealed class LauncherStartup
             var players = ParsePlayers(options.Players);
             var route = players.Count == 0 ? MapStartRoute.SinglePlayer : MapStartRoute.Skirmish;
             return LauncherPlan.Start(selection, resolution, resolution.RulesHostInstallation!, notes, route, players);
-        }
-
-        // Installed-title maps keep the map-cache route. Only Generals and Zero Hour declare default sides, so other titles need --players with a faction for every player.
-        if (options.Map is not null && options.ReplayFile is null && options.SaveFile is null)
-        {
-            var rulesGame = resolution.RulesHostInstallation!.Game;
-            var sidesMissing = !options.Players.Any() || options.Players.Any(token => string.IsNullOrWhiteSpace(FactionOf(token)));
-            if (rulesGame.Game is not (SageGame.CncGenerals or SageGame.CncGeneralsZeroHour) && sidesMissing)
-            {
-                return Refuse(notes, $"{rulesGame.DisplayName} has no default skirmish sides. Pass {PlayersOption} with a token for every player, and give each player faction:<name>.", selection, resolution);
-            }
         }
 
         return LauncherPlan.Start(selection, resolution, resolution.RulesHostInstallation!, notes);

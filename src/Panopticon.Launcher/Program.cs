@@ -246,6 +246,18 @@ public static class Program
             }
             else if (opts.Map != null)
             {
+                // Installed-title multiplayer maps take their sides from --players, or the default sides for Generals and Zero Hour.
+                var skirmishPlayers = Array.Empty<PlayerSetting>();
+                if (plan.MapRoute == MapStartRoute.None && game.AssetStore.MapCaches.GetByName(opts.Map) is { IsMultiplayer: true })
+                {
+                    if (!LauncherStartup.TryGetSkirmishPlayers(plan.Installation!.Game, opts.Players.ToList(), out skirmishPlayers, out var refusal))
+                    {
+                        Console.WriteLine(refusal);
+                        Environment.ExitCode = 2;
+                        return;
+                    }
+                }
+
                 game.Restart = RestartMap;
                 try
                 {
@@ -304,16 +316,11 @@ public static class Program
                     }
                     else if (mapCache.IsMultiplayer)
                     {
-                        var playerTokens = opts.Players.ToList();
-                        var pSettings = playerTokens.Count > 0
-                            ? playerTokens.Select((t, i) => LauncherStartup.ParsePlayerSetting(t, i + 1)).ToArray()
-                            : DefaultSkirmishPlayers;
-
-                        Logger.Debug($"Starting skirmish on {opts.Map} with {pSettings.Length} players");
+                        Logger.Debug($"Starting skirmish on {opts.Map} with {skirmishPlayers.Length} players");
 
                         game.StartSkirmishOrMultiPlayerGame(opts.Map,
                             new EchoConnection(),
-                            pSettings,
+                            skirmishPlayers,
                             Environment.TickCount,
                             false);
                     }
