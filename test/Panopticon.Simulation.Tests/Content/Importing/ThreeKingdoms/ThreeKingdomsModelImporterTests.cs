@@ -265,6 +265,182 @@ public sealed class ThreeKingdomsModelImporterTests
         }
     }
 
+    [Fact]
+    public void Format3AndFormat4ModelsImportAsReferencedSkins()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(SkeletonFile, ThreeKingdomsSkeletonImporterTests.BuildStaticSkeleton(FourBones()));
+        byte[] format3 = BuildWeightedGeometry(3, new byte[] { 2, 3, 64, 0 }, 32);
+        SetVertexSkin(format3, 32, 1, new byte[] { 1, 0, 255, 0 });
+        fileSystem.AddFile(GeometryPath, format3);
+
+        ImportedModel model = new ThreeKingdomsModelImporter(null).ImportModel(GeometryPath, Context(fileSystem))!;
+        ImportedMesh mesh = Assert.IsType<ImportedMesh>(Assert.Single(model.SubObjects).RenderObject);
+
+        Assert.Equal(ImportedSkeletonOrigin.Referenced, model.SkeletonOrigin);
+        Assert.Equal(SkeletonName, model.Skeleton.Name);
+        Assert.Equal(4, model.Skeleton.Bones.Count);
+        Assert.True(mesh.IsSkinned);
+        ImportedVertex first = mesh.Vertices[0];
+        Assert.Equal((2u, 3u, 0u, 0u), (first.BoneIndex0, first.BoneIndex1, first.BoneIndex2, first.BoneIndex3));
+        AssertNear(64f / 255f, first.BoneWeight0);
+        AssertNear(1f - 64f / 255f, first.BoneWeight1);
+        Assert.Equal(0f, first.BoneWeight2);
+        Assert.Equal(0f, first.BoneWeight3);
+        ImportedVertex second = mesh.Vertices[1];
+        Assert.Equal((1u, 0u, 0u, 0u), (second.BoneIndex0, second.BoneIndex1, second.BoneIndex2, second.BoneIndex3));
+        AssertNear(1f, second.BoneWeight0);
+        AssertNear(0f, second.BoneWeight1);
+
+        byte[] format4 = BuildWeightedGeometry(4, new byte[] { 0, 1, 2, 3, 64, 64, 64, 63 }, 36);
+        fileSystem.AddFile(GeometryPath, format4);
+        ImportedModel model4 = new ThreeKingdomsModelImporter(null).ImportModel(GeometryPath, Context(fileSystem))!;
+        ImportedMesh mesh4 = Assert.IsType<ImportedMesh>(Assert.Single(model4.SubObjects).RenderObject);
+
+        Assert.Equal(ImportedSkeletonOrigin.Referenced, model4.SkeletonOrigin);
+        Assert.True(mesh4.IsSkinned);
+        ImportedVertex quad = mesh4.Vertices[0];
+        Assert.Equal((0u, 1u, 2u, 3u), (quad.BoneIndex0, quad.BoneIndex1, quad.BoneIndex2, quad.BoneIndex3));
+        AssertNear(64f / 255f, quad.BoneWeight0);
+        AssertNear(63f / 255f, quad.BoneWeight3);
+        AssertNear(1f, quad.BoneWeight0 + quad.BoneWeight1 + quad.BoneWeight2 + quad.BoneWeight3);
+    }
+
+    [Fact]
+    public void MixedModelKeepsStaticMeshNonSkinned()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(SkeletonFile, ThreeKingdomsSkeletonImporterTests.BuildStaticSkeleton(FourBones()));
+        fileSystem.AddFile(GeometryPath, ThreeKingdomsRmv2Builder.Build(
+            8,
+            new[]
+            {
+                new ThreeKingdomsRmv2Builder.LodSpec(
+                    75,
+                    4,
+                    new[]
+                    {
+                        new ThreeKingdomsRmv2Builder.MeshSpec(68, 0, 32),
+                        new ThreeKingdomsRmv2Builder.MeshSpec(68, 4, 36),
+                    })
+            }));
+
+        ImportedModel model = new ThreeKingdomsModelImporter(null).ImportModel(GeometryPath, Context(fileSystem))!;
+        var staticMesh = Assert.IsType<ImportedMesh>(model.SubObjects[0].RenderObject);
+        var weightedMesh = Assert.IsType<ImportedMesh>(model.SubObjects[1].RenderObject);
+
+        Assert.Equal(ImportedSkeletonOrigin.Referenced, model.SkeletonOrigin);
+        Assert.False(staticMesh.IsSkinned);
+        Assert.All(staticMesh.Vertices, vertex =>
+        {
+            Assert.Equal(0u, vertex.BoneIndex0 + vertex.BoneIndex1 + vertex.BoneIndex2 + vertex.BoneIndex3);
+            Assert.Equal(0f, vertex.BoneWeight0 + vertex.BoneWeight1 + vertex.BoneWeight2 + vertex.BoneWeight3);
+        });
+        Assert.True(weightedMesh.IsSkinned);
+    }
+
+    [Fact]
+    public void OutOfRangeFormat3InfluenceFailsWithModelMeshVertexSlotContext()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(SkeletonFile, ThreeKingdomsSkeletonImporterTests.BuildStaticSkeleton(FourBones()[..3]));
+        byte[] bytes = BuildWeightedGeometry(3, new byte[] { 1, 2, 64, 0 }, 32);
+        SetVertexSkin(bytes, 32, 2, new byte[] { 0, 3, 64, 0 });
+        fileSystem.AddFile(GeometryPath, bytes);
+
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(() =>
+            new ThreeKingdomsModelImporter(null).ImportModel(GeometryPath, Context(fileSystem)));
+        Assert.Contains(GeometryPath, exception.Message);
+        Assert.Contains("LOD 0 mesh 0", exception.Message);
+        Assert.Contains("vertex 2", exception.Message);
+        Assert.Contains("influence slot 1 selects bone 3", exception.Message);
+        Assert.Contains("3 bones", exception.Message);
+    }
+
+    [Fact]
+    public void OutOfRangeFormat4InfluenceFailsWithModelMeshVertexSlotContext()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(SkeletonFile, ThreeKingdomsSkeletonImporterTests.BuildStaticSkeleton(FourBones()));
+        byte[] bytes = BuildWeightedGeometry(4, new byte[] { 0, 1, 2, 4, 64, 64, 64, 63 }, 36);
+        fileSystem.AddFile(GeometryPath, bytes);
+
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(() =>
+            new ThreeKingdomsModelImporter(null).ImportModel(GeometryPath, Context(fileSystem)));
+        Assert.Contains(GeometryPath, exception.Message);
+        Assert.Contains("LOD 0 mesh 0", exception.Message);
+        Assert.Contains("vertex 0", exception.Message);
+        Assert.Contains("influence slot 3 selects bone 4", exception.Message);
+        Assert.Contains("4 bones", exception.Message);
+    }
+
+    [Fact]
+    public void WeightedModelWithEmptySkeletonNameFailsWithModelContext()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        byte[] bytes = BuildWeightedGeometry(3, new byte[] { 0, 0, 255, 0 }, 32);
+        Array.Clear(bytes, 12, 128);
+        fileSystem.AddFile(GeometryPath, bytes);
+
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(() =>
+            new ThreeKingdomsModelImporter(null).ImportModel(GeometryPath, Context(fileSystem)));
+        Assert.Contains(GeometryPath, exception.Message);
+        Assert.Contains("empty skeleton name", exception.Message);
+    }
+
+    [Fact]
+    public void WeightedModelWithMissingSkeletonFailsWithModelAndSkeletonPath()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile(GeometryPath, BuildWeightedGeometry(4, new byte[] { 0, 1, 2, 3, 64, 64, 64, 63 }, 36));
+
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(() =>
+            new ThreeKingdomsModelImporter(null).ImportModel(GeometryPath, Context(fileSystem)));
+        Assert.Contains(GeometryPath, exception.Message);
+        Assert.Contains("animations/skeletons/test_skeleton.anim", exception.Message);
+    }
+
+    private const string SkeletonName = "test_skeleton";
+    private const string SkeletonFile = "animations/skeletons/test_skeleton.anim";
+
+    private static (string Name, int Parent, System.Numerics.Vector3 Translation, (short X, short Y, short Z, short W) Rotation)[] FourBones()
+    {
+        return new[]
+        {
+            ("root", -1, new Vector3(1, 2, 3), ((short)23170, (short)0, (short)0, (short)23170)),
+            ("spine", 0, new Vector3(0, 0, 2), ((short)0, (short)0, (short)0, (short)32767)),
+            ("arm", 1, new Vector3(0, 1, 0), ((short)0, (short)0, (short)23170, (short)23170)),
+            ("hand", 2, new Vector3(1, 0, 0), ((short)0, (short)0, (short)0, (short)32767)),
+        };
+    }
+
+    private static byte[] BuildWeightedGeometry(ushort format, byte[] skin, int stride)
+    {
+        return ThreeKingdomsRmv2Builder.Build(
+            8,
+            new[]
+            {
+                new ThreeKingdomsRmv2Builder.LodSpec(
+                    75,
+                    4,
+                    new[] { new ThreeKingdomsRmv2Builder.MeshSpec(68, format, stride, skin: skin) })
+            });
+    }
+
+    /// <summary>Overwrites the influence block of one vertex in the single LOD 0 mesh of an RMV2 built by the test builder.</summary>
+    private static void SetVertexSkin(byte[] bytes, int stride, int vertex, byte[] skin)
+    {
+        int sectionOffset = checked((int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(152)));
+        int vertexOffset = sectionOffset
+            + checked((int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sectionOffset + 8)));
+        skin.CopyTo(bytes, vertexOffset + vertex * stride + 8);
+    }
+
+    private static void AssertNear(float expected, float actual)
+    {
+        Assert.InRange(MathF.Abs(expected - actual), 0, 1e-5f);
+    }
+
     private static AssetImportContext Context(FileSystem fileSystem)
     {
         return new AssetImportContext(fileSystem, null);

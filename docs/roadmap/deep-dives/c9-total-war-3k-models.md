@@ -34,11 +34,9 @@ C9b supports:
 
 C9c supports:
 
-- skeleton `.anim` files (`male01`, `horse01_3k`) as runtime bone hierarchies;
-- version 7 clips at 20, 30, or 60 fps with static and animated track remaps, float3
-  translations, and int16x4 quaternions, expanded to C1 TRS channels;
-- animation tables and fragments (JSON `.txt` under `animations/database/battle/`) binding slots
-  such as `CHARGE` to weighted clips.
+- skeleton `.anim` files (`male01`, `horse01_3k`) as runtime bone hierarchies, with frame 0 as the bind pose;
+- version 7 clips (any finite positive fps; the census holds 10, 20, 30, and 60 fps clips) with static and animated track remaps, float3 translations, and int16x4 quaternions, emitted as C1 translation and rotation channels bound to exact bone names (no scale channels);
+- animation table and fragment readers (JSON `.txt` under `animations/database/battle/`), and a slot resolver that maps slots such as `CHARGE` to clip variants. The clip importer does not call the resolver at this commit.
 
 C9d supports:
 
@@ -94,6 +92,11 @@ tangent, and bitangent bytes are ordered z,y,x in format 0 and x,y,z in formats 
 formats store bitangent before tangent. Source space is left-handed, +Y up, +Z forward, in metres.
 Four influences fit the C4d runtime limit.
 
+Skin storage (measured): format 3 stores two u8 bone indices and one effective weight, with the
+second weight equal to its complement. Format 4 stores four u8 indices and four u8 weights,
+normalized by their measured sums of 252 to 255. In version 8 the trailing `uk_1` field is not
+skin data.
+
 ## 4. Materials and textures
 
 Materials name a shader (for example `weighted2_character.xml.shader`) and the texture slots
@@ -113,17 +116,69 @@ The mask is recorded but not applied. Alpha-test cutoff 0.5 for shaders whose fi
 
 ## 5. Skeletons and animation
 
-`male01.anim` is version 7 at 20 fps with 121 bones as (name, parent) pairs, from `animroot` and
-`root` through `weapon_1`-`weapon_6` and the spine. Skeletons ship with `.bone_inv_trans_mats`,
-which C9c recomputes from the bind pose instead of reading.
+Skeletons: `male01.anim` (121 bones, 8330 bytes) and `horse01_3k.anim` (54 bones, 3596 bytes) are
+version 7 files at 20 fps in `fast.pack`. Each holds two identical bind frames at 0.1 s. Male01
+bones are (name, parent) pairs from `animroot` and `root` through `weapon_1` to `weapon_6` and the
+spine. Skeletons ship with `.bone_inv_trans_mats`, which C9c does not read (see inverse binds below).
 
-Clip layout, verified byte-exact on `inf_1h095dun_default_01.anim`: header with skeleton name and
-end time, bone table, per-bone translation and rotation remaps (`>= 10000` static, `>= 0` animated
-index, `-1` absent), one static frame, then animated frames. In a 597-file sample all clips but one
-are version 7.
+Version 7 layout (measured, all fields little-endian):
 
-Animation tables name a skeleton, mount and dismount tables, and fragments. Fragments map slots to
-weighted clips with blend times. Compiled `.bin` forms duplicate the JSON and are not read.
+1. u32 version, u32 kind, f32 frames per second, u16-length-prefixed printable ASCII skeleton name, u32 extra-name count with its u16-length-prefixed names, f32 duration.
+2. u32 bone count, then per bone a u16-length-prefixed name and an i32 parent index.
+3. One i32 translation remap per bone, then one i32 rotation remap per bone.
+4. u32 static translation count, u32 static rotation count, the static float3 translation block, then the static int16x4 rotation block.
+5. u32 animated translation count, u32 animated rotation count, u32 frame count.
+6. Frame-major animated data: for each frame, the animated translation tracks, then the animated rotation tracks.
+
+Remaps: `-1` is absent; `0` to `9999` is an animated track index; `10000` and above is a static
+index equal to the value minus 10000. Static values are clip-local, not bind pose. Exact end of
+file is required; trailing bytes fail.
+
+Import (`ThreeKingdomsAnimationImporter`, format id `ANIM_3K`): the clip header names its skeleton. The reference skeleton is `animations/skeletons/<name>.anim`, or the name itself when it ends in `.anim`, and its frame 0 is the bind. The clip's bone count, names, and parents must equal the reference's exactly; the first mismatch throws with the clip path. The clip's own frame 0 is never used as a bind. Each bone with a translation or rotation track emits channels bound to its exact name. Values are offsets: per frame, offset = clip local * inverse(bind local), with an absent component taken from the bind. Static tracks emit one key at time zero, and animated tracks emit one key per frame at frame / fps. Rotations are flipped into the hemisphere of the previous frame. Scale channels are not emitted. A blank name, a name without `.anim`, or a missing clip returns null. A zero-bone clip returns an empty animation with the clip duration and loads no skeleton. A missing reference skeleton throws.
+
+Census of 4677 `.anim` files in the installed packs: 4663 are version 7 and parse to exact EOF;
+14 are version 5 and are rejected. Version 7 fps counts: 10 fps 84, 20 fps 3579, 30 fps 352,
+60 fps 648. This census replaces the earlier 597-file sample.
+
+Proof battle clip `inf_1h095dun_default_01.anim`: 24390 bytes, 121 bones, 20 fps, 31 frames, 1.5 s,
+exact EOF.
+
+Rotations are plain signed int16 x, y, z, w scaled by 1/32767 and normalized when accessed. This
+is not an inverse. A referenced all-zero quaternion fails with clip, bone, and frame context. An
+unreferenced stored zero stays readable, which census parity needs. Duplicate bone names are
+preserved by the format reader and rejected only when a named C1 skeleton is built.
+
+Inverse binds are recomputed from skeleton frame 0. A read-only oracle comparison against the
+shipped inverse-bind matrices measured maximum errors of 1.64e-4 for male01 and 1.25e-4 for
+horse01_3k. Product code does not read those matrices.
+
+Axis conversion is the C9b mapping M(x,y,z) = (z,-x,y). Rotation converts as
+qEngine = (-q.Z, q.X, -q.Y, q.W), with no inverse and no negated translation. Bind locals are
+row-vector rotation followed by translation; world transforms are local times parent world.
+
+Timing: normal clips satisfy final key time (frameCount-1)/fps equal to duration. Skeletons and
+`male01_bindpose_02` are measured exceptions. Idle proof first and final poses are near-closed,
+not byte-identical. `charge_03` translates its animroot 3.51853 m along source +Z, so it is not a
+stationary closed loop.
+
+Animation tables are JSON version 2 and fragments are JSON version 1, both UTF-8 without a BOM; a BOM or invalid UTF-8 throws. Compiled `.bin` forms are not read. A table holds ordered Fragment and Table references and carries `Export`, which expansion ignores (Export=false entries are expanded). A fragment maps each slot to clip variants, keyed `#N`, each with an animation path and two metadata strings, and carries slot-level `Config` fields, including `SelectionWeight`, `BlendInTime`, `Disable`, and `Ignore`.
+
+Slot resolution (`ThreeKingdomsAnimationResolver`, not called by the clip importer): table references expand recursively in document order, and cycles or missing tables or fragments throw. A later fragment that defines a slot replaces the whole earlier definition, and the last defining fragment wins (inferred). The winner is unavailable when it is disabled, has no variants, or has a `SelectionWeight` of zero or less. The result carries a stable reason, and there is no fallback to an earlier definition. Gating by a positive `SelectionWeight` is inferred. `SelectionWeight` is slot-level, and no per-variant weights exist. `PickVariant` draws uniformly from the winner's variants (inferred), using `Shogun2UnitVariantResolver.SelectionHash` with the seed, unit key, role `anim:<slot>`, and soldier index. `Ignore` is exposed on the config and does not suppress the slot; its engine semantics are unknown. Missing metadata is not a missing clip: only each variant's animation file is checked.
+
+Proof clip paths: horse01_3k `hr1_1h095_attack_02` is
+`animations/battle/mount/horse01/hr01_1h095/attack/hr1_1h095_attack_02.anim`. The same-named path
+under `character/male01/rider` is a male01 rider clip, not the mount proof. Infantry proof idle,
+attack, and `charge_03` resolve through `infantry_2h250` fragments; `charge_03` is CHARGE entry 3.
+
+Animated proof (C9c, run 20261226T124658): the `ThreeKingdomsAnimatedProof` stage plays the installed male01 partial body (`unit_medium_iron_partial_1_2.wsmodel`) and the horse body (`horse_body_bay_dark_socks_01.wsmodel`) through `ThreeKingdomsModelImporter` and `ImportedModelMaterializer`. The clips are the infantry idle `inf_2h250_idle_active_01`, the infantry attack `inf_2h250_atk_stb_high_03`, and the horse attack `hr1_1h095_attack_02`, imported by `ThreeKingdomsAnimationImporter` and played through `ModelInstance.CreateAnimationInstance` (C2). The run writes seven GIFs at 20 fps: male idle from the side and front (49 frames), male attack from the side and front (41 frames), a male attack with a Generals Ranger scale comparison (41 frames), and horse attack from the side and front (25 frames). Visual review accepted all seven GIFs. The review covered the imported partial bodies only. No weapon, rider, C9d composition, or charge clip is included.
+
+Determinism: two independent runs, 20261226T124327 and 20261226T124658, each rendered 271 frames. Across the two runs, 271 frame pairs are byte-identical. Within each run, every frame's second render matches its first, giving 542 within-run pairs. Repeat equality is a determinism check, not a visual check.
+
+Body coverage: the male body is the two LOD 0 meshes of the source RMV2, a chest mesh and a tunic mesh, with 4359 vertices and 6639 triangles in total. The importer carries every source vertex and index into the imported mesh. Positions are converted by the axis mapping, triangle winding is reversed, and index values are otherwise unchanged. Replaying that conversion reproduces every position and index with zero mismatches. No importable mesh is skipped and no mesh is empty. The rendered male body shows no head, hands, or feet. The chest mesh does reference hand bones (320 weighted vertex slots on `hand_left` and `hand_right`), so missing hand geometry is not explained by missing bone weights. The head and foot bones carry no weights in either mesh. The horse body is a single LOD 0 mesh of 2234 vertices and 3766 triangles, imported under the same rules.
+
+Playback: every GIF is one-shot. The horse attack differs between frame 0 and frame 24 on 44 of its 54 bones, and the animroot translation moves from (0, 0, 0) to (0, 0, 0.3788) in source space, so the clip is not a closed loop. The male first and last frames are not verified to match either, so no GIF loops. No keys or root motion are altered.
+
+Scale and placement: the Ranger comparison keeps the projected male body at least 38.4 px from the Ranger in all 41 frames, against a 16 px threshold. The gap is a layout choice, and neither scale nor orientation changes. Side and front are camera positions relative to model axes. The model facing is not verified. Grounding places the minimum Z of the imported bounds on the ground plane, and no foot contact is claimed. The scale is the static proof calibration.
 
 ## 6. Unit binding
 
@@ -162,8 +217,7 @@ The installed `3k_main_unit_wood_spear_warriors` proof resolves `unit_variants.m
 The file `animations\database\battle\tables\cavalry_2h250.txt` exists and parses as UTF-8 JSON
 without a byte-order mark, format version 2. Its `Properties` contain `SkeletonName` `male01`,
 `MountTableName` `horse_2h250`, `UnMountTableName` `infantry_2h250`, and `TableName`
-`cavalry_2h250`. The installed proof test checks these values and both asset paths. This verifies
-the data binding only, not runtime animation playback or rendering.
+`cavalry_2h250`. `InstalledWoodSpearProofChainResolvesAnimationTable` checks these values and the table path. This verifies the data binding only, not playback or rendering. Clip binding to a bone hierarchy is tested separately by `ThreeKingdomsAnimationBindingInstalledTests`, which samples on the CPU. The animated capture of the infantry and horse clips is described in section 5.
 
 The following proof-unit table retains future track requirements. Skeleton and clip references do
 not indicate that those assets currently load, bind, play, or render.
@@ -205,6 +259,182 @@ SHOGUN 2 `PFHs` header variant.
 
 ## 11. Architecture diagrams
 
-`†` Placeholder. Class and sequence diagrams grounded in the C1 importer seam, the C3 materializer,
-and the new pack and RMV2 readers are required before the first C9 source-edit card is marked
-`Ready`.
+Every type shown has source at this commit. C9d composition and rider and mount synchronization are not built and are not shown.
+
+Class diagram:
+
+```mermaid
+classDiagram
+  class FileSystem {
+    GetFile(path) FileSystemEntry
+  }
+  class PackFileSystem {
+    PackFileSystem(dataDirectory)
+    GetFile(path) FileSystemEntry
+  }
+  class PackFile {
+    Read(stream, path) PackFile$
+    Entries
+  }
+  class DbTable {
+    Read(stream, path, schema) DbTable$
+    Rows
+  }
+  class ThreeKingdomsDbSchema {
+    MainUnits
+    UnitVariants
+    Variants
+    Mens
+    ComposedEntities
+    TryGet(tableName, out schema)$
+  }
+  class ThreeKingdomsUnitResolver {
+    Load(fileSystem)$
+    Resolve(unitKey, faction) ThreeKingdomsResolvedUnit
+  }
+  class IModelImporter {
+    ImportModel(name, context)
+    ImportSkeleton(name, context)
+  }
+  class ThreeKingdomsModelImporter {
+    ImportModel(name, context)
+    ImportSkeleton(name, context)
+  }
+  class ThreeKingdomsRmv2File {
+    Read(stream, path) ThreeKingdomsRmv2File$
+    Lods
+  }
+  class ThreeKingdomsMaterialConverter {
+    Convert(name, shader, textures, fileSystem, diagnostics, modelPath) ImportedMaterial$
+    EmbeddedTextures(mesh)$
+  }
+  class ImportedModel
+  class ImportedModelMaterializer {
+    MaterializeModel(importedModel, context)$
+  }
+  class IAnimationImporter {
+    Id
+    ImportAnimation(name, context)
+  }
+  class ThreeKingdomsAnimationImporter {
+    Id
+    ImportAnimation(name, context)
+  }
+  class ThreeKingdomsSkeletonImporter {
+    SkeletonPath(skeletonName)$
+    TryImport(name, context)$
+    CreateSkeleton(name, clip)$
+  }
+  class ThreeKingdomsAnimFile {
+    Read(stream, path) ThreeKingdomsAnimFile$
+    BoneNames
+    TranslationRemaps
+    RotationRemaps
+    TryGetTranslation(bone, frame, out translation)
+    TryGetRotation(bone, frame, out rotation)
+  }
+  class ThreeKingdomsAnimationTable {
+    Read(stream, path) ThreeKingdomsAnimationTable$
+    Entries
+  }
+  class ThreeKingdomsAnimationFragment {
+    Read(stream, path) ThreeKingdomsAnimationFragment$
+    Slots
+  }
+  class ThreeKingdomsAnimationResolver {
+    LoadTable(tableName)
+    LoadFragment(fragmentName)
+    ExpandChain(tableName)
+    ResolveSlot(tableName, slot)
+    PickVariant(slot, seed, unitKey, soldierIndex)$
+  }
+  class ImportedAnimationMaterializer {
+    Materialize(imported)$
+  }
+  class ModelAnimation {
+    Bind(hierarchy) BoundModelAnimation
+  }
+
+  FileSystem <|-- PackFileSystem
+  PackFileSystem --> PackFile : one per pack
+  ThreeKingdomsUnitResolver --> FileSystem
+  ThreeKingdomsUnitResolver --> DbTable : five tables
+  ThreeKingdomsUnitResolver ..> ThreeKingdomsDbSchema : schema per table
+
+  IModelImporter <|.. ThreeKingdomsModelImporter
+  ThreeKingdomsModelImporter --> ThreeKingdomsRmv2File
+  ThreeKingdomsModelImporter --> ThreeKingdomsMaterialConverter
+  ThreeKingdomsModelImporter --> ThreeKingdomsSkeletonImporter : weighted meshes and ImportSkeleton
+  ThreeKingdomsModelImporter ..> ImportedModel
+  ImportedModelMaterializer ..> ImportedModel
+
+  IAnimationImporter <|.. ThreeKingdomsAnimationImporter
+  ThreeKingdomsAnimationImporter --> ThreeKingdomsAnimFile
+  ThreeKingdomsAnimationImporter --> ThreeKingdomsSkeletonImporter : reference skeleton
+  ThreeKingdomsSkeletonImporter ..> ThreeKingdomsAnimFile
+  ThreeKingdomsAnimationResolver --> ThreeKingdomsAnimationTable
+  ThreeKingdomsAnimationResolver --> ThreeKingdomsAnimationFragment
+  ThreeKingdomsAnimationResolver --> FileSystem
+  ImportedAnimationMaterializer ..> ModelAnimation
+```
+
+Sequence diagram: C9a unit binding, C9b model and material flow, C9c clip import with its C2 bind, and the C9c slot resolver, which the clip importer does not call:
+
+```mermaid
+sequenceDiagram
+  participant Caller
+  participant FS as FileSystem
+  participant DB as DbTable
+  participant Res as ThreeKingdomsUnitResolver
+  participant MI as ThreeKingdomsModelImporter
+  participant RMV2 as ThreeKingdomsRmv2File
+  participant MC as ThreeKingdomsMaterialConverter
+  participant ANI as ThreeKingdomsAnimationImporter
+  participant SI as ThreeKingdomsSkeletonImporter
+  participant AFile as ThreeKingdomsAnimFile
+  participant AR as ThreeKingdomsAnimationResolver
+  participant AMat as ImportedAnimationMaterializer
+  participant MA as ModelAnimation
+
+  Note over Caller,Res: C9a unit binding
+  Caller->>FS: new PackFileSystem(dataDirectory)
+  Caller->>Res: Load(fileSystem)
+  Res->>FS: GetFile(db table data path)
+  Res->>DB: Read(stream, path, schema)
+  DB-->>Res: rows
+  Caller->>Res: Resolve(unitKey, faction)
+  Res-->>Caller: ThreeKingdomsResolvedUnit
+
+  Note over Caller,MC: C9b model and material flow
+  Caller->>MI: ImportModel(name, context)
+  MI->>FS: GetFile(model path)
+  MI->>RMV2: Read(stream, path)
+  MI->>MC: Convert(name, shader, textures, fileSystem, diagnostics, modelPath)
+  MC-->>MI: ImportedMaterial
+  MI-->>Caller: ImportedModel
+
+  Note over Caller,MA: C9c clip import and C2 bind
+  Caller->>ANI: ImportAnimation(name, context)
+  ANI->>FS: GetFile(clip path)
+  ANI->>AFile: Read(stream, path)
+  ANI->>SI: TryImport(skeletonName, context)
+  SI->>FS: GetFile(animations/skeletons/skeletonName.anim)
+  SI->>AFile: Read(stream, skeleton path)
+  SI->>SI: CreateSkeleton(name, clip) with frame 0 as bind
+  SI-->>ANI: ImportedSkeleton
+  ANI->>ANI: match bone count, names, and parents to skeleton
+  ANI->>ANI: offsets per bone from clip local and inverse bind
+  ANI-->>Caller: ImportedAnimation with exact-name bone targets
+  Caller->>AMat: Materialize(imported)
+  AMat-->>Caller: ModelAnimation
+  Caller->>MA: Bind(ModelBoneHierarchy)
+  MA-->>Caller: BoundModelAnimation
+
+  Note over Caller,AR: C9c slot resolver, not called by the clip importer
+  Caller->>AR: ResolveSlot(tableName, slot)
+  AR->>AR: expand table chain and load fragments
+  AR->>AR: last defining fragment wins, gated by Disable, variants, SelectionWeight
+  AR-->>Caller: ThreeKingdomsAnimationSlotResult
+  Caller->>AR: PickVariant(slot, seed, unitKey, soldierIndex)
+  AR-->>Caller: ThreeKingdomsAnimationFragment.Variant
+```

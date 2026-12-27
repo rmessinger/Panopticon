@@ -156,6 +156,116 @@ public sealed class ThreeKingdomsRmv2FileTests
         Assert.Empty(unknownStride.Vertices);
     }
 
+    [Fact]
+    public void FormatZeroExposesNoInfluences()
+    {
+        ThreeKingdomsRmv2Vertex vertex = Read(ThreeKingdomsRmv2Builder.Build(8, OneMesh(68, 0, 32))).Lods[0].Meshes[0].Vertices[0];
+        Assert.Empty(vertex.BoneIndices);
+        Assert.Empty(vertex.BoneWeights);
+    }
+
+    [Theory]
+    [InlineData(7, 28)]
+    [InlineData(8, 32)]
+    public void FormatThreeDecodesTwoInfluencesFromStoredWeight(uint version, int stride)
+    {
+        ThreeKingdomsRmv2Mesh mesh = ReadSkinned(version, 3, stride, new byte[] { 2, 5, 200, 0 });
+        Assert.True(mesh.IsSupportedLayout);
+        ThreeKingdomsRmv2Vertex vertex = mesh.Vertices[0];
+        Assert.Equal(new byte[] { 2, 5 }, vertex.BoneIndices);
+        Assert.Equal(2, vertex.BoneWeights.Count);
+        AssertNear(200 / 255f, vertex.BoneWeights[0]);
+        AssertNear(1 - 200 / 255f, vertex.BoneWeights[1]);
+    }
+
+    [Theory]
+    [InlineData(7, 28)]
+    [InlineData(8, 32)]
+    public void FormatThreeIgnoresStoredSecondWeight(uint version, int stride)
+    {
+        ThreeKingdomsRmv2Vertex zero = ReadSkinned(version, 3, stride, new byte[] { 2, 5, 200, 0 }).Vertices[0];
+        ThreeKingdomsRmv2Vertex mutated = ReadSkinned(version, 3, stride, new byte[] { 2, 5, 200, 77 }).Vertices[0];
+        Assert.Equal(zero.BoneIndices, mutated.BoneIndices);
+        Assert.Equal(zero.BoneWeights.Count, mutated.BoneWeights.Count);
+        for (int i = 0; i < zero.BoneWeights.Count; i++)
+        {
+            AssertNear(zero.BoneWeights[i], mutated.BoneWeights[i]);
+        }
+    }
+
+    [Theory]
+    [InlineData(7, 32)]
+    [InlineData(8, 36)]
+    public void FormatFourDecodesAndNormalizesFourInfluences(uint version, int stride)
+    {
+        ThreeKingdomsRmv2Mesh mesh = ReadSkinned(version, 4, stride, new byte[] { 3, 7, 1, 9, 40, 80, 60, 70 });
+        ThreeKingdomsRmv2Vertex vertex = mesh.Vertices[0];
+        Assert.Equal(new byte[] { 3, 7, 1, 9 }, vertex.BoneIndices);
+        Assert.Equal(4, vertex.BoneWeights.Count);
+        float[] expected = { 40 / 250f, 80 / 250f, 60 / 250f, 70 / 250f };
+        for (int i = 0; i < expected.Length; i++)
+        {
+            AssertNear(expected[i], vertex.BoneWeights[i]);
+        }
+
+        AssertNear(1f, vertex.BoneWeights[0] + vertex.BoneWeights[1] + vertex.BoneWeights[2] + vertex.BoneWeights[3]);
+    }
+
+    [Theory]
+    [InlineData(7, 32)]
+    [InlineData(8, 36)]
+    public void FormatFourZeroWeightSumIsRejectedWithContext(uint version, int stride)
+    {
+        InvalidDataException error = Assert.Throws<InvalidDataException>(() => ReadSkinned(version, 4, stride, new byte[] { 3, 7, 1, 9, 0, 0, 0, 0 }));
+        Assert.Contains("synthetic.rmv2", error.Message);
+        Assert.Contains("LOD 0 mesh 0", error.Message);
+        Assert.Contains("vertex 0", error.Message);
+    }
+
+    [Theory]
+    [InlineData(8, 3, 32, 28)]
+    [InlineData(8, 4, 36, 32)]
+    public void TrailingUnknownBytesAreNotDecodedAsInfluences(uint version, ushort format, int stride, int trailingOffset)
+    {
+        byte[] skin = format == 3 ? new byte[] { 2, 5, 200, 0 } : new byte[] { 3, 7, 1, 9, 40, 80, 60, 70 };
+        byte[] clean = SkinnedBytes(version, format, stride, skin);
+        byte[] dirty = SkinnedBytes(version, format, stride, skin);
+        int sectionBase = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(dirty.AsSpan(152)));
+        uint vertexOffset = BinaryPrimitives.ReadUInt32LittleEndian(dirty.AsSpan(sectionBase + 8));
+        for (int vertex = 0; vertex < 3; vertex++)
+        {
+            dirty.AsSpan(sectionBase + (int)vertexOffset + vertex * stride + trailingOffset, 4).Fill(0xEE);
+        }
+
+        ThreeKingdomsRmv2Vertex expected = Read(clean).Lods[0].Meshes[0].Vertices[0];
+        ThreeKingdomsRmv2Vertex actual = Read(dirty).Lods[0].Meshes[0].Vertices[0];
+        Assert.Equal(expected.BoneIndices, actual.BoneIndices);
+        Assert.Equal(expected.BoneWeights, actual.BoneWeights);
+    }
+
+    private static byte[] SkinnedBytes(uint version, ushort format, int stride, byte[] skin)
+    {
+        return ThreeKingdomsRmv2Builder.Build(
+            version,
+            new[]
+            {
+                new ThreeKingdomsRmv2Builder.LodSpec(
+                    10,
+                    0,
+                    new[] { new ThreeKingdomsRmv2Builder.MeshSpec(68, format, stride, skin: skin) })
+            });
+    }
+
+    private static ThreeKingdomsRmv2Mesh ReadSkinned(uint version, ushort format, int stride, byte[] skin)
+    {
+        return Read(SkinnedBytes(version, format, stride, skin)).Lods[0].Meshes[0];
+    }
+
+    private static void AssertNear(float expected, float actual)
+    {
+        Assert.True(MathF.Abs(expected - actual) <= 1e-6f, $"Expected {expected} but was {actual}.");
+    }
+
     private static ThreeKingdomsRmv2Builder.LodSpec[] OneMesh(ushort material, ushort format, int stride)
     {
         return new[]

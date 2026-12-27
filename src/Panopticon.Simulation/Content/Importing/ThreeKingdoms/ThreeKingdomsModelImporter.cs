@@ -69,7 +69,7 @@ internal sealed class ThreeKingdomsModelImporter : IModelImporter
     public ImportedSkeleton? ImportSkeleton(string name, AssetImportContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return null;
+        return ThreeKingdomsSkeletonImporter.TryImport(name, context);
     }
 
     private ImportedModel ImportLodZero(
@@ -128,6 +128,21 @@ internal sealed class ThreeKingdomsModelImporter : IModelImporter
                 $"THREE KINGDOMS RMV2 '{modelPath}' has no importable LOD 0 mesh: {reasons}");
         }
 
+        ImportedSkeleton skeleton = CreateDefaultSkeleton();
+        ImportedSkeletonOrigin skeletonOrigin = ImportedSkeletonOrigin.Default;
+        if (selectedMeshes.Exists(selected => IsWeighted(selected.Mesh)))
+        {
+            skeleton = ResolveRequiredSkeleton(modelPath, modelFile.SkeletonName, context);
+            skeletonOrigin = ImportedSkeletonOrigin.Referenced;
+            foreach ((int meshIndex, ThreeKingdomsRmv2Mesh mesh) in selectedMeshes)
+            {
+                if (IsWeighted(mesh))
+                {
+                    ValidateInfluences(modelPath, meshIndex, mesh, skeleton.Bones.Count);
+                }
+            }
+        }
+
         var subObjects = new List<ImportedSubObject>(selectedMeshes.Count);
         foreach ((int meshIndex, ThreeKingdomsRmv2Mesh mesh) in selectedMeshes)
         {
@@ -137,10 +152,52 @@ internal sealed class ThreeKingdomsModelImporter : IModelImporter
 
         return new ImportedModel(
             modelPath,
-            CreateDefaultSkeleton(),
+            skeleton,
             subObjects,
-            ImportedSkeletonOrigin.Default,
+            skeletonOrigin,
             context.EnabledFeatureGates);
+    }
+
+    /// <summary>Format 3 and 4 meshes carry bone influences; format 0 meshes are static.</summary>
+    private static bool IsWeighted(ThreeKingdomsRmv2Mesh mesh)
+    {
+        return mesh.VertexFormat is 3 or 4;
+    }
+
+    private static ImportedSkeleton ResolveRequiredSkeleton(string modelPath, string skeletonName, AssetImportContext context)
+    {
+        if (string.IsNullOrWhiteSpace(skeletonName))
+        {
+            throw new InvalidDataException(
+                $"THREE KINGDOMS RMV2 '{modelPath}' has weighted LOD 0 meshes but an empty skeleton name.");
+        }
+
+        ImportedSkeleton? skeleton = ThreeKingdomsSkeletonImporter.TryImport(skeletonName, context);
+        if (skeleton is null)
+        {
+            throw new InvalidDataException(
+                $"THREE KINGDOMS RMV2 '{modelPath}' has weighted LOD 0 meshes and requires skeleton '{skeletonName}' " +
+                $"at '{ThreeKingdomsSkeletonImporter.SkeletonPath(skeletonName)}', which is missing.");
+        }
+
+        return skeleton;
+    }
+
+    private static void ValidateInfluences(string modelPath, int meshIndex, ThreeKingdomsRmv2Mesh mesh, int boneCount)
+    {
+        for (int vertexIndex = 0; vertexIndex < mesh.Vertices.Count; vertexIndex++)
+        {
+            IReadOnlyList<byte> influences = mesh.Vertices[vertexIndex].BoneIndices;
+            for (int slot = 0; slot < influences.Count; slot++)
+            {
+                if (influences[slot] >= boneCount)
+                {
+                    throw new InvalidDataException(
+                        $"THREE KINGDOMS RMV2 '{modelPath}' LOD 0 mesh {meshIndex} '{mesh.ModelName}' vertex {vertexIndex} " +
+                        $"influence slot {slot} selects bone {influences[slot]}, but the skeleton has {boneCount} bones.");
+                }
+            }
+        }
     }
 
     private ImportedMaterial ResolveMaterial(
@@ -198,12 +255,47 @@ internal sealed class ThreeKingdomsModelImporter : IModelImporter
             modelPath);
     }
 
+    /// <summary>
+    /// Four slots are always filled. Two-influence format 3 vertices leave slots 2 and 3 at index 0, weight 0.
+    /// Secondary geometry stays null because the source stores one position per vertex.
+    /// </summary>
+    private static ImportedVertex CreateSkinnedVertex(
+        ThreeKingdomsRmv2Vertex source,
+        Vector3 position,
+        Vector3 normal,
+        Vector3 tangent,
+        Vector3 binormal)
+    {
+        var indices = new uint[4];
+        var weights = new float[4];
+        for (int slot = 0; slot < source.BoneIndices.Count; slot++)
+        {
+            indices[slot] = source.BoneIndices[slot];
+            weights[slot] = source.BoneWeights[slot];
+        }
+
+        return new ImportedVertex(
+            position,
+            normal,
+            tangent: tangent,
+            binormal: binormal,
+            boneIndex0: indices[0],
+            boneIndex1: indices[1],
+            boneIndex2: indices[2],
+            boneIndex3: indices[3],
+            boneWeight0: weights[0],
+            boneWeight1: weights[1],
+            boneWeight2: weights[2],
+            boneWeight3: weights[3]);
+    }
+
     private static ImportedSubObject BuildSubObject(
         string modelPath,
         int meshIndex,
         ThreeKingdomsRmv2Mesh mesh,
         ImportedMaterial material)
     {
+        bool skinned = IsWeighted(mesh);
         var positions = new Vector3[mesh.Vertices.Count];
         var vertices = new ImportedVertex[mesh.Vertices.Count];
         for (int index = 0; index < mesh.Vertices.Count; index++)
@@ -212,11 +304,11 @@ internal sealed class ThreeKingdomsModelImporter : IModelImporter
             positions[index] = Shogun2AxisSystem.ToEnginePosition(source.Position + mesh.Pivot);
             Vector3 normal = Rmv2ModelImporter.NormalizeOrUp(
                 Shogun2AxisSystem.ToEngineDirection(source.Normal));
-            vertices[index] = new ImportedVertex(
-                positions[index],
-                normal,
-                tangent: Shogun2AxisSystem.ToEngineDirection(source.Tangent),
-                binormal: Shogun2AxisSystem.ToEngineDirection(source.Bitangent));
+            Vector3 tangent = Shogun2AxisSystem.ToEngineDirection(source.Tangent);
+            Vector3 binormal = Shogun2AxisSystem.ToEngineDirection(source.Bitangent);
+            vertices[index] = skinned
+                ? CreateSkinnedVertex(source, positions[index], normal, tangent, binormal)
+                : new ImportedVertex(positions[index], normal, tangent: tangent, binormal: binormal);
         }
 
         ushort[] indices = Rmv2ModelImporter.ConvertIndices(mesh.Indices);
@@ -242,7 +334,7 @@ internal sealed class ThreeKingdomsModelImporter : IModelImporter
             hidden: false,
             cameraOriented: false,
             hasHouseColor: false,
-            isSkinned: false,
+            isSkinned: skinned,
             materials: [material],
             meshParts: [part]);
 

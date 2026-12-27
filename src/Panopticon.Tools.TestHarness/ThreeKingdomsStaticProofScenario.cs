@@ -27,7 +27,7 @@ public static class ThreeKingdomsStaticProofScenario
     private const float ReferenceHumanHeightMeters = 1.8f;
     private const float LevelFov = 0.15f;
     private const float CloseFov = 0.45f;
-    private static readonly ColorRgbaF Background = new(0.2f, 0.4f, 0.9f, 1f);
+    internal static readonly ColorRgbaF Background = new(0.2f, 0.4f, 0.9f, 1f);
 
     public static int Run(GameInstallation installation, TestHarnessConfig config, ITestHarnessReporter reporter)
     {
@@ -137,7 +137,13 @@ public static class ThreeKingdomsStaticProofScenario
             }
         }
 
+        int animatedExit = ThreeKingdomsAnimatedProof.Run(installation, config, Path.Combine(root, "data"), scale, stamp, reporter);
         WriteGuide(output, stamp);
+        if (animatedExit != ThreeKingdomsAnimatedProof.ExitOk)
+        {
+            return animatedExit;
+        }
+
         return failures == 0 ? 0 : 5;
     }
 
@@ -233,7 +239,7 @@ public static class ThreeKingdomsStaticProofScenario
         };
     }
 
-    private static WorldLighting CreateProofLighting(float orbitRadians)
+    internal static WorldLighting CreateProofLighting(float orbitRadians)
     {
         float azimuth = orbitRadians + MathF.PI + MathF.PI / 6f;
         Vector3 direction = Vector3.Normalize(new Vector3(

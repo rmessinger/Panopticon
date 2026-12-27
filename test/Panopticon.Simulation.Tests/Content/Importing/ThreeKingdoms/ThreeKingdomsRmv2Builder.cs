@@ -19,7 +19,8 @@ internal sealed class ThreeKingdomsRmv2Builder
             int vertexCount = 3,
             ushort[]? indices = null,
             int attachmentCount = 0,
-            int textureCount = 1)
+            int textureCount = 1,
+            byte[]? skin = null)
         {
             Material = material;
             Format = format;
@@ -28,6 +29,7 @@ internal sealed class ThreeKingdomsRmv2Builder
             Indices = indices;
             AttachmentCount = attachmentCount;
             TextureCount = textureCount;
+            Skin = skin;
         }
 
         public ushort Material { get; }
@@ -37,6 +39,12 @@ internal sealed class ThreeKingdomsRmv2Builder
         public ushort[]? Indices { get; }
         public int AttachmentCount { get; }
         public int TextureCount { get; }
+
+        /// <summary>
+        /// Influence block written at +8 of every vertex for formats 3 (4 bytes: two bone indices, weight0, stored weight1)
+        /// and 4 (8 bytes: four bone indices, four weights). Null leaves the bytes zero.
+        /// </summary>
+        public byte[]? Skin { get; }
     }
 
     internal readonly struct LodSpec
@@ -97,6 +105,9 @@ internal sealed class ThreeKingdomsRmv2Builder
         return output.ToArray();
     }
 
+    // Weights sum to 255 so format 4 layout tests get a valid, non-zero influence block by default.
+    private static readonly byte[] DefaultFormat4Skin = { 0, 1, 2, 3, 64, 64, 64, 63 };
+
     private static byte[] BuildSection(MeshSpec spec)
     {
         ushort[] indices = spec.Indices ?? new ushort[] { 0, 1, 2 };
@@ -149,6 +160,11 @@ internal sealed class ThreeKingdomsRmv2Builder
             PutBytes(section, p + normalOffset, new byte[] { 32, 64, 96, 0 });
             PutBytes(section, p + tangentOffset, new byte[] { 128, 160, 192, 0 });
             PutBytes(section, p + bitangentOffset, new byte[] { 16, 48, 80, 0 });
+            byte[]? skin = spec.Skin ?? (spec.Format == 4 ? DefaultFormat4Skin : null);
+            if (skin != null && spec.Format is 3 or 4)
+            {
+                PutBytes(section, p + 8, skin);
+            }
         }
 
         for (int i = 0; i < indices.Length; i++)
