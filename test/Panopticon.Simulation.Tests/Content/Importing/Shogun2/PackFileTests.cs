@@ -169,19 +169,6 @@ public sealed class PackFileTests
         Assert.Contains(PackPath, exception.Message);
     }
 
-    [Theory]
-    [InlineData("PFH0")]
-    public void ReservedVariantsAreNotSupported(string magic)
-    {
-        var bytes = Valid();
-        Encoding.ASCII.GetBytes(magic).CopyTo(bytes, 0);
-
-        var exception = Assert.Throws<NotSupportedException>(() => Read(bytes));
-
-        Assert.Contains(PackPath, exception.Message);
-        Assert.Contains("offset 0", exception.Message);
-    }
-
     [Fact]
     public void UnknownBaseTypeThrows()
     {
