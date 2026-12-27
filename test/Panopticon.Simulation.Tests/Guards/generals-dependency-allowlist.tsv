@@ -6,8 +6,6 @@ src/Panopticon.Benchmarks.Simulation/A5ThroughputBenchmark.cs	sagegame-default	1
 src/Panopticon.Benchmarks.Simulation/BenchmarkInstallationResolver.cs	sagegame-default	1	Declared required game of the simulation benchmarks, whose stock scenarios name Generals content.
 src/Panopticon.Benchmarks.Simulation/SimulationBenchmarkRunner.cs	env-path	1	Copies the operator's install path into the run environment record; selects and defaults nothing.
 src/Panopticon.Geospatial.Preview/GeneratedMapPackageConverter.cs	stock-name-default	1	Example text inside a diagnostic message; not a default value.
-src/Panopticon.Launcher/LauncherStartup.cs	stock-name-default	1	Open finding: a --players token without faction: falls back to FactionAmerica. Verified scope: reached only on the installed-title map-cache route; the engine host and independent maps refuse a player token without faction: (LauncherStartup.cs about line 432).
-src/Panopticon.Launcher/Program.cs	stock-name-default	2	Open finding: skirmish players default to FactionAmerica and FactionGLA when --players is absent. Verified scope: used only on the installed-title map-cache branch; independent maps and engine-hosted starts take their sides from the map plan.
 src/Panopticon.Mods.BuiltIn/ContentProviderCatalog.cs	definition-default	1	Registry of content provider descriptors that discovery selects from; the list is not a default selection.
 src/Panopticon.Mods.BuiltIn/GameDefinition.cs	definition-default	1	Dictionary entry in the SageGame-to-definition map; lookups select by an explicit SageGame, so the entry is not a default selection.
 src/Panopticon.Mods.BuiltIn/LegacyContentSelection.cs	sagegame-default	1	Generals-named entry point FromGeneralsPath; the title is part of the method name.

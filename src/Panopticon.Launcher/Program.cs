@@ -14,8 +14,11 @@ using Panopticon.Input;
 using Panopticon.Logic;
 using Panopticon.Mathematics;
 using Panopticon.Mods.BuiltIn;
+using Panopticon.Mods.Generals;
 using Panopticon.Network;
 using Veldrid;
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Panopticon.Simulation.Tests")]
 
 namespace Panopticon.Launcher;
 
@@ -115,10 +118,10 @@ public static class Program
 
     private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
-    private static readonly PlayerSetting[] DefaultSkirmishPlayers =
+    internal static readonly PlayerSetting[] DefaultSkirmishPlayers =
     [
-        new(1, "FactionAmerica", new ColorRgb(255, 0, 0), 0, PlayerOwner.Player, isLocalForMultiplayer: true),
-        new(2, "FactionGLA",     new ColorRgb(0, 255, 0), 0, PlayerOwner.EasyAi),
+        new(1, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames[0], new ColorRgb(255, 0, 0), 0, PlayerOwner.Player, isLocalForMultiplayer: true),
+        new(2, GeneralsMapDefaults.DefaultSkirmishFactionTemplateNames[1], new ColorRgb(0, 255, 0), 0, PlayerOwner.EasyAi),
     ];
 
     // Binds the resolved content before anything else touches the session: model providers and maps come after.

@@ -7,6 +7,7 @@ using Panopticon.Content.Importing.Units;
 using Panopticon.Data;
 using Panopticon.Launcher;
 using Panopticon.Logic;
+using Panopticon.Mods.Bfme;
 using Panopticon.Mods.BuiltIn;
 using Panopticon.Mods.Generals;
 using Xunit;
@@ -837,6 +838,86 @@ public sealed class LauncherStartupTests : IDisposable
             Discovery(values: ("CNC_GENERALS_PATH", generals)));
 
         Assert.True(plan.CanStart);
+    }
+
+    [Fact]
+    public void Plan_GeneralsMapCacheWithoutPlayers_StartsOnTheDefaultSkirmishSides()
+    {
+        var generals = GeneralsRoot("cache-defaults-generals");
+
+        var plan = Plan(new Program.Options { Game = SageGame.CncGenerals, Map = "Flat" }, EmptyDirectory(), Discovery(values: ("CNC_GENERALS_PATH", generals)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
+        Assert.Equal(new[] { "FactionAmerica", "FactionGLA" }, Program.DefaultSkirmishPlayers.Select(side => side.SideName).ToArray());
+        Assert.Equal(new int?[] { 1, 2 }, Program.DefaultSkirmishPlayers.Select(side => side.StartPosition).ToArray());
+        Assert.Equal(new[] { (255, 0, 0), (0, 255, 0) }, Program.DefaultSkirmishPlayers.Select(side => ((int)side.Color.R, (int)side.Color.G, (int)side.Color.B)).ToArray());
+        Assert.Equal(new[] { PlayerOwner.Player, PlayerOwner.EasyAi }, Program.DefaultSkirmishPlayers.Select(side => side.Owner).ToArray());
+        Assert.Equal(new[] { 0, 0 }, Program.DefaultSkirmishPlayers.Select(side => side.Team).ToArray());
+        Assert.Equal(new[] { true, false }, Program.DefaultSkirmishPlayers.Select(side => side.IsLocalForMultiplayer).ToArray());
+    }
+
+    [Fact]
+    public void Plan_ZeroHourMapCacheWithoutPlayers_StartsWithoutRefusal()
+    {
+        var zeroHour = CreateRoot("zh-cache-defaults", "generals.exe", "INIZH.big");
+        var generals = GeneralsRoot("zh-cache-defaults-generals");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.CncGeneralsZeroHour, GamePath = zeroHour, BaseGamePath = generals, Map = "Flat" },
+            EmptyDirectory(),
+            Discovery());
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
+    }
+
+    [Fact]
+    public void Plan_OtherTitleMapCacheWithoutPlayers_RefusesNamingTitlePlayersAndFaction()
+    {
+        var bfme = BfmeRoot("cache-bfme-no-players");
+
+        var plan = Plan(new Program.Options { Game = SageGame.Bfme, Map = "Flat" }, EmptyDirectory(), Discovery(values: ("BFME_PATH", bfme)));
+
+        Assert.False(plan.CanStart);
+        Assert.Equal(2, plan.ExitCode);
+        Assert.Null(plan.Installation);
+        var text = Text(plan);
+        Assert.Contains(BfmeDefinition.Instance.DisplayName, text);
+        Assert.Contains("--players", text);
+        Assert.Contains("faction:<name>", text);
+    }
+
+    [Fact]
+    public void Plan_OtherTitleMapCacheTokenWithoutFaction_RefusesNamingTitlePlayersAndFaction()
+    {
+        var bfme = BfmeRoot("cache-bfme-faction-less");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.Bfme, Map = "Flat", Players = ["owner:Player,pos:1"] },
+            EmptyDirectory(),
+            Discovery(values: ("BFME_PATH", bfme)));
+
+        Assert.False(plan.CanStart);
+        Assert.Equal(2, plan.ExitCode);
+        var text = Text(plan);
+        Assert.Contains(BfmeDefinition.Instance.DisplayName, text);
+        Assert.Contains("--players", text);
+        Assert.Contains("faction:<name>", text);
+    }
+
+    [Fact]
+    public void Plan_OtherTitleMapCacheWithExplicitFactions_IsAccepted()
+    {
+        var bfme = BfmeRoot("cache-bfme-explicit");
+
+        var plan = Plan(
+            new Program.Options { Game = SageGame.Bfme, Map = "Flat", Players = ["faction:Rohan,owner:Player,pos:1", "faction:Mordor,owner:EasyAi,pos:2"] },
+            EmptyDirectory(),
+            Discovery(values: ("BFME_PATH", bfme)));
+
+        Assert.True(plan.CanStart);
+        Assert.Equal(MapStartRoute.None, plan.MapRoute);
     }
 
     [Fact]
