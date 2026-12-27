@@ -845,7 +845,22 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
                 }
 
                 _targetDirection = null;
-                Stop();
+
+                // Stop() ends attack-move and leaves the squad. An attack-moving soldier with no route only
+                // turned to face a target, so reset just the movement state Stop() would clear.
+                if (_isAttackPath)
+                {
+                    SetMoving(false);
+                    GameObject.Speed = 0;
+                    if (!Navigation.HasPendingPath)
+                    {
+                        Progress.Reset();
+                    }
+                }
+                else
+                {
+                    Stop();
+                }
             }
             else
             {
