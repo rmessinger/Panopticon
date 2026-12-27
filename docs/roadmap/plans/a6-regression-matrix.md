@@ -131,4 +131,4 @@ Allowlist: `test/Panopticon.Simulation.Tests/Guards/generals-dependency-allowlis
 
 On failure, either declare the content source explicitly, or add a tab-separated entry (file, rule, count, reason) with a one-line technical reason to the allowlist.
 
-Open findings still allowlisted (entries whose reason starts with `Open finding:`, accidental dependencies that remain): `src/Panopticon.Launcher/LauncherStartup.cs` and `src/Panopticon.Launcher/Program.cs`, both `stock-name-default` for the FactionAmerica and FactionGLA player defaults.
+No allowlist entry starts with `Open finding:`, and the [inventory](a6-generals-dependency-inventory.md) records no open finding. The `src/Panopticon.Launcher/LauncherStartup.cs` and `src/Panopticon.Launcher/Program.cs` entries were removed in `ccc8d327a`. The guard's first-match rule also covers `FindInstallations(...)`, and `FindAllInstallations(...)` or `GameInstallation.FindAll(...)` when the result is chained directly to `First`, `FirstOrDefault` or an index.
