@@ -2,13 +2,9 @@
 
 ## Purpose
 
-`Panopticon.Tools.TestHarness` is a windowed desktop tool that runs a scripted game scenario
-against a real SAGE game installation. It is the primary tool for **visual validation** of
-the Panopticon renderer on any platform.
+`Panopticon.Tools.TestHarness` runs scripted scenarios and headless map runs. It is the primary tool for **visual validation** of the Panopticon renderer on any platform. Most built-in scenarios need a Generals install; `GltfRuntimeProof`, `PbrMaterialProof`, and `--run-map` on the engine host need none (see [Content selection](#content-selection)).
 
-Unlike the headless tests in `Panopticon.Simulation.Tests`, the TestHarness opens a real game window
-using SDL2 and renders frames to the display via the platform's native graphics API
-(Metal on macOS, Direct3D 11 on Windows, Vulkan on Linux).
+Unlike the headless tests in `Panopticon.Simulation.Tests`, windowed scenarios open a real game window using SDL2 and render frames to the display via the platform's native graphics API (Metal on macOS, Direct3D 11 on Windows, Vulkan on Linux).
 
 ---
 
@@ -232,7 +228,7 @@ THREE_KINGDOMS_PATH="/path/to/Total War THREE KINGDOMS" CNC_GENERALS_PATH="/path
 
 ## What to observe
 
-When the TestHarness window opens, you should see:
+When the window of the default Generals scenario opens, the following appears:
 
 | Region | Expected appearance |
 |---|---|

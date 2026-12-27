@@ -72,7 +72,7 @@ The editor is implemented as a **.NET MAUI** desktop application following the s
   - **Centre column** (fills remaining width): 3-D viewport (`VeldridViewport` custom control).
   - **Right column** (hidden by default, revealed by specific tools): optional secondary detail panel.
 - An optional **status bar** (`HorizontalStackLayout`) is anchored to the bottom of the window.
-- The application must load the game's asset pack (`.big` archives) on startup to resolve textures, objects, sounds, and INI data used for preview. If no installation is detected from environment variables, a **Settings page** (`ContentPage`) is pushed to let the user browse to the game folder.
+- The 3D viewport and terrain import use the Generals asset pack (`.big` archives) for textures, objects, sounds, and INI data. Without a detected installation the editor starts with both off, shows the reason, and accepts a saved path in **Help > Settings**, applied on restart.
 
 ---
 

@@ -5,7 +5,7 @@
    "version": "0.2.0",
    "configurations": [
         {
-            "name": "Generals",
+            "name": "Launcher: Generals",
             "type": "coreclr",
             "request": "launch",
             "program": "${workspaceFolder}/src/Panopticon.Launcher/bin/Debug/net10.0/Panopticon.Launcher.dll",
@@ -14,7 +14,7 @@
             ]
         },
         {
-          "name": "Generals (Alpine Assault)",
+          "name": "Launcher: Generals (Alpine Assault)",
           "type": "coreclr",
           "request": "launch",
           "program": "${workspaceFolder}/src/Panopticon.Launcher/bin/Debug/net10.0/Panopticon.Launcher.dll",
@@ -24,7 +24,7 @@
           ]
         },
         {
-          "name": "Generals (Tournament Island)",
+          "name": "Launcher: Generals (Tournament Island)",
           "type": "coreclr",
           "request": "launch",
           "program": "${workspaceFolder}/src/Panopticon.Launcher/bin/Debug/net10.0/Panopticon.Launcher.dll",
@@ -100,7 +100,7 @@
             "preLaunchTask": "maui: Build"
         },
         {
-            "name": "Zero Hour",
+            "name": "Launcher: Zero Hour",
             "type": "coreclr",
             "request": "launch",
             "program": "${workspaceFolder}/src/Panopticon.Launcher/bin/Debug/net10.0/Panopticon.Launcher.dll",
