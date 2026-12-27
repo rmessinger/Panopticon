@@ -162,7 +162,7 @@ public class Ee2ModelProviderTests
         return builder.Build();
     }
 
-    private static MemoryFileSystem Database()
+    internal static MemoryFileSystem Database()
     {
         var db = new MemoryFileSystem();
         db.AddFile("db/Units/human.ddf", HumanDdf);
@@ -172,7 +172,7 @@ public class Ee2ModelProviderTests
         return db;
     }
 
-    private static MemoryFileSystem Graphics()
+    internal static MemoryFileSystem Graphics()
     {
         var graphics = new MemoryFileSystem();
         graphics.AddFile($"cache/nifcache/{ModelKey}.nifcache", StaticModelBytes());
@@ -184,7 +184,7 @@ public class Ee2ModelProviderTests
         return graphics;
     }
 
-    private static Ee2PublishRequest Request() => new(
+    internal static Ee2PublishRequest Request() => new(
         UnitTypes: ["HeavyInfantry1"],
         RowKeys: [],
         DdfPaths: ["db/Units/human.ddf", "db/Units/heavy_infantry1.ddf"],
