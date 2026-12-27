@@ -519,11 +519,11 @@ internal static class StandaloneModelCapture
     /// <summary>
     /// Minimal data-only load context for captures that need no asset-store resolution.
     /// </summary>
-    internal static AssetLoadContext CreateDataOnlyLoadContext()
+    internal static AssetLoadContext CreateDataOnlyLoadContext(SageGame game)
     {
         var fileSystem = new Panopticon.IO.DiskFileSystem(System.IO.Path.GetTempPath());
         var assetStore = new AssetStore(
-            SageGame.CncGenerals,
+            game,
             fileSystem,
             "english",
             null,
