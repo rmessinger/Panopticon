@@ -22,7 +22,7 @@ namespace Panopticon.Tests.Content.Importing.MapSources;
 [Collection("SerialGameTests")]
 public class IndependentMapLoadTests
 {
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_LoadMap_BuildsTheSceneFromTheMapSource()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
@@ -73,7 +73,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void UseContentResolution_RejectsNullFailedForeignAndLate()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
@@ -109,7 +109,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_SkirmishRoute_AddsNoImplicitScriptsOrCivilianFaction()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
@@ -160,7 +160,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_StartSinglePlayerGame_RunsWithoutControlBarOrStartingBuildings_AndPlacesTheCamera()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
@@ -208,7 +208,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_IndependentFactionWithGeneralsPrefix_IsNotNormalized()
     {
         const string faction = "FactionAmericaX";
@@ -244,7 +244,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_StartSkirmish_PlacesTheCameraAtThePlayerStart()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
@@ -295,7 +295,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_WaterAreasCarryTheMapSourcesWaterSet()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
@@ -326,7 +326,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Theory]
+    [GraphicsTheory]
     [InlineData("terrain", "A6Missing")]
     [InlineData("road", "A6MissingRoad")]
     [InlineData("object", "A6MissingObject")]
@@ -370,7 +370,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_SkirmishWithUndeclaredPlayerFaction_FailsBeforePublishingAndCanRetry()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
@@ -405,7 +405,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_LegacyScopedReference_IsRefusedWithTheRulesHostAdvice()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
@@ -440,7 +440,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_UnpublishedUnitReference_FailsWithItsSource()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
@@ -469,7 +469,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_AbsentSidesListSection_SynthesizesOnlyTheNeutralPlayer()
     {
         var resolution = SessionResolver(out var provider).Resolve(new ContentSelection(mapProvider: provider.Source, rulesHost: ContentSource.Panopticon));
@@ -505,7 +505,7 @@ public class IndependentMapLoadTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_InvalidPackage_FailsWithoutBuildingAScene()
     {
         var scratch = NewSandboxRoot("a6-invalid-package");

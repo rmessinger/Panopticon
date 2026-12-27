@@ -123,7 +123,7 @@ public sealed class ResolvedMapContentTests
         Assert.Empty(content.Diagnostics);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void IsolatedRoadAndWaterTexturesLoadThroughTheMapFileSystem()
     {
         var hostFs = HostFileSystem();
@@ -592,7 +592,7 @@ public sealed class ResolvedMapContentTests
         Assert.Equal("Grass", Assert.Single(content.TerrainTextures).Name);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void BorrowedHostTexturesKeepTheHostCacheAndRoleVariants()
     {
         var hostFs = new MemoryFileSystem();
@@ -620,7 +620,7 @@ public sealed class ResolvedMapContentTests
         Assert.Same(before, store.Textures.GetByName("hosttex"));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void IsolatedTextureRoleVariantsAreCachedSeparately()
     {
         var mapFs = new MemoryFileSystem();
@@ -639,7 +639,7 @@ public sealed class ResolvedMapContentTests
         Assert.Same(cutout, isolated.LoadTexture("roletex", OnDemandTextureLoader.CutoutRole));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void LinearIsolatedTexturesUseAnSrgbFormat()
     {
         var hostFs = HostFileSystem();
@@ -1131,7 +1131,7 @@ public sealed class ResolvedMapContentTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void LegacyHostResidentMap_LoadsDefaultMacroCloudAndCausticsFromTheHost()
     {
         var hostFs = HostFileSystem();
@@ -1168,7 +1168,7 @@ public sealed class ResolvedMapContentTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void IndependentMap_HasNoDefaultMacroCloudOrCaustics_AndNotesEachOnce()
     {
         var hostFs = HostFileSystem();
@@ -1265,7 +1265,7 @@ public sealed class ResolvedMapContentTests
         Assert.Throws<ArgumentNullException>(() => ResolvedMapContent.IsStrictLoad(null!, catalog, null));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void MapDeclaredMacroTexture_IsRequiredAndCloudTextureIsOptional()
     {
         var hostFs = HostFileSystem();

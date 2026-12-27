@@ -102,6 +102,7 @@ Builds on the repository-wide documentation style above. Additional rules specif
 * `suspected_deviation` follows the determinism policy in `Validation`. Confirm `resolved_known` entries represent actual fixes before removing them from `test/known-failures.json` in the same PR. Adding manifest entries requires operator approval.
 * TRX and logs live under `/home/rmessinger/dev/reidtv/data/panopticon-mcp/runs/<run_id>/` and are pruned automatically. Outside the host, quote `get_test_run` output instead of assuming artifact access.
 * Local `dotnet test` remains the inner-loop tool; the MCP run is the pre-PR check for code changes.
+* Tests that create a graphics device use `[GraphicsFact]` or `[GraphicsTheory]` (`Panopticon.Tools.ReplaySketch.Tests` has only `[GraphicsFact]`). GitHub's Linux runner has no usable device while the MCP host does, so an MCP run does not catch a missing attribute. To check, run the test project under `bwrap --dev-bind / / --ro-bind /dev/null "$(readlink -f /usr/lib/x86_64-linux-gnu/libvulkan.so.1)" -- dotnet test ...`; the device tests must show as skipped, not failed.
 
 ### Environment
 

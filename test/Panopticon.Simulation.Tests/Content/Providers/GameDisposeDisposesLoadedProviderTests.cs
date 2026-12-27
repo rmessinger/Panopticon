@@ -67,7 +67,7 @@ public sealed class GameDisposeDisposesLoadedProviderTests
             path: path);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void DisposingTheGame_DisposesTheProviderItLoaded()
     {
         var userRoot = NewSandboxRoot("game-dispose-user");

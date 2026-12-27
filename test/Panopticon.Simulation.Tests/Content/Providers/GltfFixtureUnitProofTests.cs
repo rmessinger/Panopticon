@@ -237,7 +237,7 @@ public sealed class GltfFixtureUnitProofTests(ITestOutputHelper output)
         return differing;
     }
 
-    [Fact]
+    [GraphicsFact]
     public void TexturedFixtureUnit_PublishesStoreResolvableDrawReferences_AndRendersWithBoundBaseColour()
     {
         var userRoot = NewSandboxRoot("gltf-unit-proof-user");
@@ -285,7 +285,7 @@ public sealed class GltfFixtureUnitProofTests(ITestOutputHelper output)
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void AnimatedFixtureUnit_BindsClipToVisualState_AndRendersTwoDifferingStorePosedTimes()
     {
         var userRoot = NewSandboxRoot("gltf-unit-proof-animated-user");

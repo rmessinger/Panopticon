@@ -46,7 +46,7 @@ public sealed class RequiredIniFileMissingTests
         return new Configuration { NoAudio = true, UserDataRootPath = userRoot };
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Game_WithRequiredIniMissing_ThrowsNamingFileProviderAndInstallation()
     {
         var runRoot = Path.Combine(Path.GetTempPath(), "opencode", "required-ini-tests", Guid.NewGuid().ToString("N"));
@@ -77,7 +77,7 @@ public sealed class RequiredIniFileMissingTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Game_WithAllRequiredIniPresent_ConstructsAndReportsInstallationPath()
     {
         var runRoot = Path.Combine(Path.GetTempPath(), "opencode", "required-ini-tests", Guid.NewGuid().ToString("N"));
