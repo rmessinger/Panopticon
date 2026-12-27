@@ -5,7 +5,7 @@ namespace Panopticon.Tests;
 
 /// <summary>
 /// Theory counterpart of <see cref="GraphicsFactAttribute"/>. When no headless graphics device can be created,
-/// every data row is reported as skipped with the same reason. An explicit <c>Skip</c> named argument
+/// the whole theory is reported as one skipped test with the same reason. An explicit <c>Skip</c> named argument
 /// still takes precedence.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method)]
