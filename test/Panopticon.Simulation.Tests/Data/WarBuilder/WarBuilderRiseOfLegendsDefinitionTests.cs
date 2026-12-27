@@ -77,6 +77,9 @@ public sealed class WarBuilderRiseOfLegendsDefinitionTests
     public void EnvironmentLocatorResolvesSyntheticRootUsingIdentifierPath()
     {
         using var temporary = new SyntheticWarBuilderBigBuilder.TempDirectory();
+        // The environment locator probes the directory; an empty directory is not an installation.
+        var bigs = Directory.CreateDirectory(Path.Combine(temporary.Path, "BIGS"));
+        File.Create(Path.Combine(bigs.FullName, "Synthetic.big")).Dispose();
         var variable = "RISE_OF_LEGENDS_PATH";
         var previous = Environment.GetEnvironmentVariable(variable);
         try

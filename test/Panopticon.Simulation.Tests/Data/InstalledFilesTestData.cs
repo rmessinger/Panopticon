@@ -19,7 +19,7 @@ internal static class InstalledFilesTestData
 
     public static string GetInstallationDirectory(SageGame game)
     {
-        return GetInstallation(game).Path;
+        return GetInstallation(game).Path!;
     }
 
     public static void ReadFiles(string fileExtension, ITestOutputHelper output, Action<FileSystemEntry> processFileCallback)
@@ -31,7 +31,7 @@ internal static class InstalledFilesTestData
     {
         var rootDirectories = gameDefinitions
             .SelectMany(InstallationLocators.FindAllInstallations)
-            .Select(i => i.Path)
+            .Select(i => i.Path!)
             .Where(x => Directory.Exists(x))
             .ToList();
 

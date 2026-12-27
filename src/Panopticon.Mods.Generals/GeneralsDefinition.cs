@@ -12,6 +12,8 @@ namespace Panopticon.Mods.Generals;
 
 public class GeneralsDefinition : IGameDefinition
 {
+    public static readonly string[] RequiredInstallFiles = ["generals.exe", "INI.big"];
+
     public SageGame Game => SageGame.CncGenerals;
     public string DisplayName => "Command & Conquer (tm): Generals";
     public IGameDefinition BaseGame => null;
@@ -48,9 +50,11 @@ public class GeneralsDefinition : IGameDefinition
 
     public Scene25D CreateScene25D(IScene3D scene3D, AssetStore assetStore) => new GeneralsScene25D(scene3D, assetStore);
 
+    public SubsystemLegendSource SubsystemLegend => SubsystemLegendSource.FromBuiltInText(Panopticon.Content.SubsystemLoader.GeneralsSubsystemLegendIni);
+
     public bool Probe(string directory)
     {
-        return File.Exists(Path.Combine(directory, LauncherExecutable)) && File.Exists(Path.Combine(directory, "INI.big"));
+        return InstallationFileProbe.GetMissingFiles(directory, RequiredInstallFiles).Count == 0;
     }
 
     public static GeneralsDefinition Instance { get; } = new GeneralsDefinition();

@@ -752,7 +752,8 @@ public sealed class Game : DisposableBase, IGame
                 this,
                 _fileSystem,
                 GraphicsDevice,
-                SageGame));
+                SageGame,
+                installation.Path));
 
             // Create file system for user data folder and load user maps.
             // This has to be done after the ContentManager is initialized and
