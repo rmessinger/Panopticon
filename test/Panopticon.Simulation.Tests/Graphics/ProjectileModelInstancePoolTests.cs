@@ -14,14 +14,9 @@ namespace Panopticon.Tests.Graphics;
 
 public sealed class ProjectileModelInstancePoolTests
 {
-    [Fact]
+    [GraphicsFact]
     public void RepeatedActivationDeactivation_ConstructsOnlyPeakInFlight()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var graphics = new TestGraphicsContext();
         var model = CreateModel();
         using var pool = new ProjectileModelInstancePool();
@@ -56,14 +51,9 @@ public sealed class ProjectileModelInstancePoolTests
         Assert.Equal(1000, ModelInstance.ConstructionCount - directBefore);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void ReacquiredInstance_IsResetToFreshState()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var graphics = new TestGraphicsContext();
         var model = CreateModel();
         using var pool = new ProjectileModelInstancePool();
@@ -92,14 +82,9 @@ public sealed class ProjectileModelInstancePoolTests
         pool.TryRelease(reused);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void OwnerDispose_DisposesRetainedInstances_AndLateReleaseDisposesLease()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var graphics = new TestGraphicsContext();
         var model = CreateModel();
         var pool = new ProjectileModelInstancePool();
@@ -117,14 +102,9 @@ public sealed class ProjectileModelInstancePoolTests
         Assert.True(outstanding.IsDisposedForReuseTests);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Capacity_IsBoundedPerModel()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var graphics = new TestGraphicsContext();
         var model = CreateModel();
         var otherModel = CreateModel();
@@ -161,14 +141,9 @@ public sealed class ProjectileModelInstancePoolTests
         Assert.True(otherInstances[^1].IsDisposedForReuseTests);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void InstanceIsNeverLeasedTwice_AndDoubleReleaseIsRejected()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var graphics = new TestGraphicsContext();
         var model = CreateModel();
         using var pool = new ProjectileModelInstancePool();
@@ -180,14 +155,9 @@ public sealed class ProjectileModelInstancePoolTests
         pool.TryRelease(second);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void DisposeThenDrawableStyleRelease_DisposesWithoutThrowing()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var graphics = new TestGraphicsContext();
         var pool = new ProjectileModelInstancePool();
         var instance = pool.Acquire(CreateModel(), graphics.Context);
@@ -197,14 +167,9 @@ public sealed class ProjectileModelInstancePoolTests
         Assert.True(instance.IsDisposedForReuseTests);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Clear_DisposesRetainedInstances()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var graphics = new TestGraphicsContext();
         using var pool = new ProjectileModelInstancePool();
         var instance = pool.Acquire(CreateModel(), graphics.Context);
@@ -214,14 +179,9 @@ public sealed class ProjectileModelInstancePoolTests
         Assert.Equal(0, pool.TotalRetained);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void MeshInstanceReuse_ResetsUvAndMorphDefaults()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var graphics = new TestGraphicsContext();
         var model = ImportedModelMaterializer.MaterializeModel(CreateImportedMorphModel(), graphics.Context);
         using var pool = new ProjectileModelInstancePool();

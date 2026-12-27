@@ -203,14 +203,9 @@ public sealed class Ee2LegacyKfImportTests
         return 2f * MathF.Acos(MathF.Min(1f, dot));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EveryLegacyTargetBindsToExactlyOneRuntimeBone()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = PoseContext.Create();
         var models = new Dictionary<string, ModelInstance>
         {
@@ -228,14 +223,9 @@ public sealed class Ee2LegacyKfImportTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void WalkMovesGuntankWheelsAwayFromIdleAtMidClip()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = PoseContext.Create();
         var (idleInstance, idleImported) = context.Materialize("LLM11_guntank", Clips[0].KfPath);
         var (walkInstance, walkImported) = context.Materialize("LLM11_guntank", Clips[1].KfPath);
@@ -256,14 +246,9 @@ public sealed class Ee2LegacyKfImportTests
             $"At least one wheel must differ between Idle and Walk at mid-clip; max angle was {maxAngle} rad.");
     }
 
-    [Fact]
+    [GraphicsFact]
     public void PalisadeOpenAndCloseMoveLeavesInOppositeDirections()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = PoseContext.Create();
         var (openInstance, openImported) = context.Materialize("bld_palisade1_gate", Clips[2].KfPath);
         var (closeInstance, closeImported) = context.Materialize("bld_palisade1_gate", Clips[3].KfPath);

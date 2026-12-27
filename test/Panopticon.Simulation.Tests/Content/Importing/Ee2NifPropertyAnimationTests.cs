@@ -392,14 +392,9 @@ public sealed class Ee2NifPropertyAnimationTests
         public float NextSingle(float lo, float hi) => lo;
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EifvWalkSamplesTreadUOffset()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = RuntimeContext.Create();
         var (instance, animation) = context.Materialize(
             "civ12_EIFV_egypt",
@@ -420,14 +415,9 @@ public sealed class Ee2NifPropertyAnimationTests
         Assert.Equal(1.5, atOne.UvTranslateU, 4);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void StealthFighterIdleSamplesAmbientAndSpecularColors()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = RuntimeContext.Create();
         var (instance, animation) = context.Materialize(
             "afb14_StealthFighterBomber",
@@ -454,14 +444,9 @@ public sealed class Ee2NifPropertyAnimationTests
         Assert.Equal(8, overridden);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void FaufishIdleSamplesAlphaFade()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = RuntimeContext.Create();
         var (instance, animation) = context.Materialize(
             "faufish",
@@ -505,14 +490,9 @@ public sealed class Ee2NifPropertyAnimationTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void SiegeGunIdleTogglesBaseVisibility()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = RuntimeContext.Create();
         var (instance, animation) = context.Materialize(
             "LHA10_siegegun",
@@ -528,14 +508,9 @@ public sealed class Ee2NifPropertyAnimationTests
         Assert.False(instance.BoneFrameVisibilities[baseBone.Index]);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void MarketOpenBindFailsNamingMissingSubObject()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = RuntimeContext.Create();
         var importedModel = new NifModelImporter().ImportModel("bld_market8", context.ImportContext)!;
         var model = ImportedModelMaterializer.MaterializeModel(importedModel, context.Graphics.Context);

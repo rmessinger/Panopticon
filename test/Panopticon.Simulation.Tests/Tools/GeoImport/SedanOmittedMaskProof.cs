@@ -111,6 +111,7 @@ internal static class SedanOmittedMaskProof
                 {
                     throw new InvalidDataException($"The scoped package has no mask member '{path}'.");
                 }
+
                 foundMaskMembers++;
 
                 var chunkWidth = Math.Min(129, width - (cx * 128));

@@ -11,6 +11,8 @@ public sealed class GameFactAttribute : FactAttribute
 {
     public readonly SageGame[] Games;
 
+    public bool RequiresGraphicsDevice { get; set; }
+
     public GameFactAttribute(SageGame game, params SageGame[] otherGames)
     {
         Games = new[] { game }.Union(otherGames).ToArray();

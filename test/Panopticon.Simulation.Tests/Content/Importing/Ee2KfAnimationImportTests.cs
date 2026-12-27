@@ -223,14 +223,9 @@ public sealed class Ee2KfAnimationImportTests
         return 2f * MathF.Acos(MathF.Min(1f, dot));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void GalleyIdleOffsetsAreIdentity()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = PoseContext.Create();
         var (instance, imported) = context.Materialize("nwg1_galley", "Graphics/Vehicles/nwg1_galley_idle.kf");
 
@@ -247,14 +242,9 @@ public sealed class Ee2KfAnimationImportTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void BomberWalkTurnsPropNinetyDegreesInOneTwelfthSecond()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = PoseContext.Create();
         var (instance, imported) = context.Materialize("ab11_TwinEngineBomber", "Graphics/Vehicles/ab11_TwinEngineBomber_walk.kf");
         var animation = ImportedAnimationMaterializer.Materialize(imported);
@@ -272,14 +262,9 @@ public sealed class Ee2KfAnimationImportTests
             MathF.PI / 2f + 0.5f * MathF.PI / 180f);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void BomberTakeOffStartsAtRestPose()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = PoseContext.Create();
         var (instance, imported) = context.Materialize("ab11_TwinEngineBomber", "Graphics/Vehicles/ab11_TwinEngineBomber_takeoff.kf");
 
@@ -312,14 +297,9 @@ public sealed class Ee2KfAnimationImportTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void BomberTakeOffFlightPoseMatchesWalkPose()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         using var context = PoseContext.Create();
         var (walkInstance, walkImported) = context.Materialize("ab11_TwinEngineBomber", "Graphics/Vehicles/ab11_TwinEngineBomber_walk.kf");
         var (takeOffInstance, takeOffImported) = context.Materialize("ab11_TwinEngineBomber", "Graphics/Vehicles/ab11_TwinEngineBomber_takeoff.kf");

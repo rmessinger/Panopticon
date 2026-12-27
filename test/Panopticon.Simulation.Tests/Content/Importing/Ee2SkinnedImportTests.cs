@@ -193,14 +193,9 @@ public sealed class Ee2SkinnedImportTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void DruidFiveClipsBindAndSampleAtTimeZero()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
-
         var (archive, importer) = OpenArchive();
         using var archiveLease = archive;
         using var graphics = new TestGraphicsContext(archive);
@@ -237,25 +232,15 @@ public sealed class Ee2SkinnedImportTests
     [Fact]
     public void Walk01RestKeyedChannelsHaveIdentityOffsetsAtTimeZero()
     {
-        // Deep dive section 9: after the rotation-convention fix, the walk01
-        // quaternion channels whose time-0 key equals the rest pose import as
-        // identity offsets. The imported key value IS the offset.
-        var walkPath = Clips[1].KfPath;
-        var animation = ImportAnimation(DruidKey, walkPath);
-
-        var restKeyed = animation.Channels
-            .Where(c => c.ChannelType == ImportedAnimationChannelType.Quaternion
-                && c.Keyframes[0].Time == TimeSpan.Zero
-                && MathF.Abs(c.Keyframes[0].QuaternionValue.W) > 0.9999f)
-            .Select(c => c.Target.BoneName)
-            .ToList();
+        var (animation, restKeyed) = GetWalk01RestKeyedChannels();
 
         Assert.Equal(17, restKeyed.Count);
+    }
 
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            return;
-        }
+    [GraphicsFact]
+    public void Walk01RestKeyedChannelsMaterializeWithIdentityOffsetsAtTimeZero()
+    {
+        var (animation, restKeyed) = GetWalk01RestKeyedChannels();
 
         var (archive, importer) = OpenArchive();
         using var archiveLease = archive;
@@ -278,6 +263,24 @@ public sealed class Ee2SkinnedImportTests
                 Quaternion.Dot(offset.Rotation, Quaternion.Identity) > 0.9999995f,
                 $"Bone '{boneName}' must carry an identity rotation offset at walk01 time 0.");
         }
+    }
+
+    private static (ImportedAnimation Animation, List<string> RestKeyed) GetWalk01RestKeyedChannels()
+    {
+        // Deep dive section 9: after the rotation-convention fix, the walk01
+        // quaternion channels whose time-0 key equals the rest pose import as
+        // identity offsets. The imported key value IS the offset.
+        var walkPath = Clips[1].KfPath;
+        var animation = ImportAnimation(DruidKey, walkPath);
+
+        var restKeyed = animation.Channels
+            .Where(c => c.ChannelType == ImportedAnimationChannelType.Quaternion
+                && c.Keyframes[0].Time == TimeSpan.Zero
+                && MathF.Abs(c.Keyframes[0].QuaternionValue.W) > 0.9999f)
+            .Select(c => c.Target.BoneName)
+            .ToList();
+
+        return (animation, restKeyed);
     }
 
     [Fact]

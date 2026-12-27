@@ -29,16 +29,9 @@ public sealed class RiseOfLegendsStaticOnlyRuntimeTests
     private const string OverLimitModelPath = "synthetic/static_only.bh3-legends";
     private const string ControlModelPath = "synthetic/blended.bh3-legends";
 
-    [Fact]
+    [GraphicsFact]
     public void StaticOnlyModel_RefusesBindAndAnimationInstance_WhileTheBlendedControlBinds()
     {
-        if (!GraphicsDeviceUtility.CanCreateHeadlessDevice())
-        {
-            // Models materialize GPU resources; skip silently on hosts without a headless
-            // backend, the same convention the W3D parity tests use.
-            return;
-        }
-
         var fileSystem = new MemoryFileSystem();
         fileSystem.AddFile(OverLimitModelPath, OverLimitChainModel());
         fileSystem.AddFile(ControlModelPath, BlendedControlModel());
