@@ -377,7 +377,7 @@ internal static class WarscapeUnitProofScenario
         return true;
     }
 
-    private static StandaloneCaptureOptions Options(StandaloneCaptureCamera camera, AxisAlignedBoundingBox fit, float near, bool groundComparison)
+    internal static StandaloneCaptureOptions Options(StandaloneCaptureCamera camera, AxisAlignedBoundingBox fit, float near, bool groundComparison)
     {
         return new StandaloneCaptureOptions(
             Camera: camera,
@@ -388,7 +388,7 @@ internal static class WarscapeUnitProofScenario
             NearPlaneDistance: near);
     }
 
-    private static bool Reserve(string path, ITestHarnessReporter reporter)
+    internal static bool Reserve(string path, ITestHarnessReporter reporter)
     {
         if (File.Exists(path))
         {
@@ -404,7 +404,7 @@ internal static class WarscapeUnitProofScenario
         return Path.Combine(run.OutputDirectory, $"c13b-{run.Stamp}-{slug}.png");
     }
 
-    private static string WarmUpPath(string path)
+    internal static string WarmUpPath(string path)
     {
         return Path.Combine(Path.GetTempPath(), "c13b-warmup-" + Path.GetFileNameWithoutExtension(path) + ".png");
     }
@@ -412,7 +412,7 @@ internal static class WarscapeUnitProofScenario
     // ---- projection and pixel measurement --------------------------------------------------------------------------
 
     /// <summary>Screen position with the same look-at, vertical field and square viewport the capture uses.</summary>
-    private static Vector2 Project(Vector3 point, StandaloneCaptureCamera camera, AxisAlignedBoundingBox fit)
+    internal static Vector2 Project(Vector3 point, StandaloneCaptureCamera camera, AxisAlignedBoundingBox fit)
     {
         Vector3 target = StandaloneModelCapture.FitCamera(fit).Target;
         var offset = new Vector3(
@@ -431,12 +431,12 @@ internal static class WarscapeUnitProofScenario
             CaptureSide / 2f - Vector3.Dot(delta, up) / depth * focal);
     }
 
-    private static float PixelExtent(Vector2[] screen)
+    internal static float PixelExtent(Vector2[] screen)
     {
         return screen.Max(p => p.Y) - screen.Min(p => p.Y);
     }
 
-    private static (int Soldier, int Ranger) MeasurePair(string path, Vector2[] soldier, Vector2[] ranger, ITestHarnessReporter reporter)
+    internal static (int Soldier, int Ranger) MeasurePair(string path, Vector2[] soldier, Vector2[] ranger, ITestHarnessReporter reporter)
     {
         using var image = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(path);
         int groundRow = FindGroundRow(image);
@@ -512,7 +512,7 @@ internal static class WarscapeUnitProofScenario
                 && Math.Abs(pixel.B - background.B) <= SilhouetteTolerance);
     }
 
-    private static IEnumerable<Vector3> Corners(AxisAlignedBoundingBox bounds)
+    internal static IEnumerable<Vector3> Corners(AxisAlignedBoundingBox bounds)
     {
         for (int i = 0; i < 8; i++)
         {
@@ -523,9 +523,9 @@ internal static class WarscapeUnitProofScenario
         }
     }
 
-    private static string Fmt(Vector3 v) => $"({v.X.ToString("0.000", CultureInfo.InvariantCulture)}, {v.Y.ToString("0.000", CultureInfo.InvariantCulture)}, {v.Z.ToString("0.000", CultureInfo.InvariantCulture)})";
+    internal static string Fmt(Vector3 v) => $"({v.X.ToString("0.000", CultureInfo.InvariantCulture)}, {v.Y.ToString("0.000", CultureInfo.InvariantCulture)}, {v.Z.ToString("0.000", CultureInfo.InvariantCulture)})";
 
-    private static string Fmt(float v) => v.ToString("0.000", CultureInfo.InvariantCulture);
+    internal static string Fmt(float v) => v.ToString("0.000", CultureInfo.InvariantCulture);
 
     /// <summary>Shared run settings for every unit topic.</summary>
     private sealed record UnitProofRun(

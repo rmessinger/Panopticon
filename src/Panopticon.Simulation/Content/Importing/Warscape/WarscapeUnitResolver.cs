@@ -135,7 +135,12 @@ internal sealed class WarscapeUnitResolver
         }
 
         WarscapeReferencePose? pose = null;
-        if (string.Equals(table.SkeletonType, ManSkeleton, StringComparison.OrdinalIgnoreCase))
+        string? poseDiagnostic = null;
+        if (!string.Equals(table.SkeletonType, ManSkeleton, StringComparison.OrdinalIgnoreCase))
+        {
+            poseDiagnostic = $"skeleton type '{table.SkeletonType}' has no reference pose mapping";
+        }
+        else
         {
             var poseRow = SingleRow(_tables.AnimReferencePoses, "key", HumanPoseKey);
             if (poseRow is null)
@@ -173,7 +178,8 @@ internal sealed class WarscapeUnitResolver
             table.SkeletonType,
             fragments,
             idle.Value!,
-            march.Value!));
+            march.Value!,
+            poseDiagnostic));
     }
 
     private static string RequireFaction(string? faction)
@@ -286,7 +292,7 @@ internal sealed class WarscapeUnitResolver
         }
 
         var path = UniformVariantDirectory + rows[0].Get<string>("filename") + UniformVariantSuffix;
-        return WarscapeVariantBinder.Bind(_fileSystem, path);
+        return WarscapeVariantBinder.Bind(_fileSystem, path, rows[0].Get<string>("uniform_name"));
     }
 
     /// <summary>The row whose <paramref name="column"/> equals <paramref name="value"/>, ignoring case; null when none. Throws on duplicates.</summary>

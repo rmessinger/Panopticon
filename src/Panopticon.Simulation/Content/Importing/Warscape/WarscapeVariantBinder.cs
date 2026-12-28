@@ -22,10 +22,11 @@ internal static class WarscapeVariantBinder
 
     private static readonly char[] PathSeparators = { '/', '\\' };
 
-    public static BindingOutcome<UnitVariantBinding> Bind(FileSystem fileSystem, string path)
+    public static BindingOutcome<UnitVariantBinding> Bind(FileSystem fileSystem, string path, string uniformName = "")
     {
         ArgumentNullException.ThrowIfNull(fileSystem);
         ArgumentException.ThrowIfNullOrEmpty(path);
+        ArgumentNullException.ThrowIfNull(uniformName);
 
         if (!WarscapePaths.Exists(fileSystem, path))
         {
@@ -50,7 +51,7 @@ internal static class WarscapeVariantBinder
                     continue;
                 }
 
-                var part = BindPart(fileSystem, choice);
+                var part = BindPart(fileSystem, slot.Name, choice);
                 if (!part.IsBound)
                 {
                     return BindingOutcome<UnitVariantBinding>.Missing(part.Reason!);
@@ -64,21 +65,24 @@ internal static class WarscapeVariantBinder
 
         return BindingOutcome<UnitVariantBinding>.Bound(new UnitVariantBinding(
             new BoundFile(WarscapePaths.Normalize(path), WarscapeBindingSource.Inferred),
-            slots));
+            slots,
+            uniformName,
+            variant.EmptySlotNames));
     }
 
-    private static BindingOutcome<VariantChoiceBinding> BindPart(FileSystem fileSystem, VrntChoice choice)
+    private static BindingOutcome<VariantChoiceBinding> BindPart(FileSystem fileSystem, string slot, VrntChoice choice)
     {
         var mesh = WarscapePaths.Normalize(choice.MeshPath) + PartMeshExtension;
         if (!WarscapePaths.Exists(fileSystem, mesh))
         {
-            return BindingOutcome<VariantChoiceBinding>.Missing(WarscapePaths.MissingReason(mesh));
+            return BindingOutcome<VariantChoiceBinding>.Missing($"slot '{slot}' choice '{choice.MeshPath}': {WarscapePaths.MissingReason(mesh)}");
         }
 
         var textures = FindTextures(fileSystem, choice.TextureStem);
         if (!textures.Exists(texture => string.Equals(texture.Suffix, DiffuseSuffix, StringComparison.OrdinalIgnoreCase)))
         {
-            return BindingOutcome<VariantChoiceBinding>.Missing($"texture stem '{choice.TextureStem}' has no _diffuse.dds file in the packs");
+            return BindingOutcome<VariantChoiceBinding>.Missing(
+                $"slot '{slot}' choice '{choice.MeshPath}': texture stem '{choice.TextureStem}' has no _diffuse.dds file in the packs");
         }
 
         var files = new List<BoundFile>(textures.Count);

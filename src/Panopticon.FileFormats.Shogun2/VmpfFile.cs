@@ -41,7 +41,8 @@ public sealed class VmpfFile
         IReadOnlyList<VmpfFloatParameter> floatParameters,
         IReadOnlyList<VmpfVector4Parameter> vector4Parameters,
         string skeletonName,
-        IReadOnlyList<string> materialNames)
+        IReadOnlyList<string> materialNames,
+        long trailingByteCount)
     {
         Path = path;
         Version = version;
@@ -52,6 +53,7 @@ public sealed class VmpfFile
         Vector4Parameters = vector4Parameters;
         SkeletonName = skeletonName;
         MaterialNames = materialNames;
+        TrailingByteCount = trailingByteCount;
     }
 
     public string Path { get; }
@@ -76,6 +78,9 @@ public sealed class VmpfFile
 
     /// <summary>Material set names from name slots 1 and up (formats 0 and 1 only); empty otherwise.</summary>
     public IReadOnlyList<string> MaterialNames { get; }
+
+    /// <summary>Bytes after the final parsed field. Zero when the file ends exactly where its layout ends.</summary>
+    public long TrailingByteCount { get; }
 
     public static VmpfFile Read(Stream stream, string path)
     {
@@ -189,7 +194,8 @@ public sealed class VmpfFile
             floatParameters,
             vector4Parameters,
             skeletonName,
-            materialNames);
+            materialNames,
+            data.Length - position);
     }
 
     private static VmpfPart ReadPart(

@@ -147,6 +147,13 @@ internal sealed class WarscapeSyntheticContent
         _files[path] = Encoding.ASCII.GetBytes("clip:" + path);
     }
 
+    /// <summary>Adds or replaces a file with exact bytes, for real VMPF, VRNT, ANIM, and DDS content.</summary>
+    public void AddBytes(string path, byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        _files[path] = bytes;
+    }
+
     public void RemoveFile(string path)
     {
         _files.Remove(path);

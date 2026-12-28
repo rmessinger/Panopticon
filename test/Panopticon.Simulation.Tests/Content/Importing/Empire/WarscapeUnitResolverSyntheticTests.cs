@@ -303,6 +303,7 @@ public sealed class WarscapeUnitResolverSyntheticTests
             Assert.True(result.IsBound, result.Reason);
             Assert.Equal("horse", result.Value!.SkeletonType);
             Assert.Null(result.Value.ReferencePose);
+            Assert.Equal("skeleton type 'horse' has no reference pose mapping", result.Value.ReferencePoseDiagnostic);
             Assert.Equal("STAND_TRAINED_IDLE_1", result.Value.Idle.Slot);
         }, content);
     }
