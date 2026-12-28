@@ -144,6 +144,109 @@ public sealed class W3dAnimationImporterTests
     }
 
     [Fact]
+    public void CompressedVisibilityBitChannel_FirstTimeCodeZero_HasNoDefaultKeyframe()
+    {
+        var channel = new W3dTimeCodedBitChannel(
+            NumTimeCodes: 2,
+            Pivot: 6,
+            ChannelType: W3dBitChannelType.Visibility,
+            DefaultValue: true,
+            Data: new[] { new W3dTimeCodedBitDatum(TimeCode: 0, Value: false), new W3dTimeCodedBitDatum(TimeCode: 4, Value: true) });
+
+        var imported = ConvertCompressedBitChannels(channel);
+
+        var clip = Assert.Single(imported!.Channels);
+        Assert.Equal(6, clip.BoneIndex);
+        Assert.Equal(ImportedAnimationChannelType.Visibility, clip.ChannelType);
+        Assert.Equal(2, clip.Keyframes.Count);
+        Assert.Equal(TimeSpan.Zero, clip.Keyframes[0].Time);
+        Assert.False(clip.Keyframes[0].BoolValue);
+        Assert.Equal(TimeSpan.FromSeconds(0.8), clip.Keyframes[1].Time);
+        Assert.True(clip.Keyframes[1].BoolValue);
+    }
+
+    [Fact]
+    public void CompressedVisibilityBitChannel_FirstTimeCodeNotZero_PrependsDefaultKeyframe()
+    {
+        var channel = new W3dTimeCodedBitChannel(
+            NumTimeCodes: 2,
+            Pivot: 6,
+            ChannelType: W3dBitChannelType.Visibility,
+            DefaultValue: true,
+            Data: new[] { new W3dTimeCodedBitDatum(TimeCode: 3, Value: false), new W3dTimeCodedBitDatum(TimeCode: 7, Value: true) });
+
+        var imported = ConvertCompressedBitChannels(channel);
+
+        var clip = Assert.Single(imported!.Channels);
+        Assert.Equal(3, clip.Keyframes.Count);
+        Assert.Equal(TimeSpan.Zero, clip.Keyframes[0].Time);
+        Assert.True(clip.Keyframes[0].BoolValue);
+        Assert.Equal(TimeSpan.FromSeconds(0.6), clip.Keyframes[1].Time);
+        Assert.False(clip.Keyframes[1].BoolValue);
+        Assert.Equal(TimeSpan.FromSeconds(1.4), clip.Keyframes[2].Time);
+        Assert.True(clip.Keyframes[2].BoolValue);
+    }
+
+    [Fact]
+    public void CompressedVisibilityBitChannel_TimesAreTimeCodeOverFrameRate()
+    {
+        var channel = new W3dTimeCodedBitChannel(
+            NumTimeCodes: 2,
+            Pivot: 0,
+            ChannelType: W3dBitChannelType.Visibility,
+            DefaultValue: false,
+            Data: new[] { new W3dTimeCodedBitDatum(TimeCode: 10, Value: true), new W3dTimeCodedBitDatum(TimeCode: 25, Value: false) });
+
+        var imported = ConvertCompressedBitChannels(channel);
+
+        var clip = Assert.Single(imported!.Channels);
+        Assert.Equal(3, clip.Keyframes.Count);
+        Assert.Equal(TimeSpan.FromSeconds(2.0), clip.Keyframes[1].Time);
+        Assert.Equal(TimeSpan.FromSeconds(5.0), clip.Keyframes[2].Time);
+    }
+
+    [Fact]
+    public void CompressedVisibilityBitChannel_NoData_EmitsOnlyDefaultKeyframe()
+    {
+        var channel = new W3dTimeCodedBitChannel(
+            NumTimeCodes: 0,
+            Pivot: 1,
+            ChannelType: W3dBitChannelType.Visibility,
+            DefaultValue: false,
+            Data: []);
+
+        var imported = ConvertCompressedBitChannels(channel);
+
+        var clip = Assert.Single(imported!.Channels);
+        var keyframe = Assert.Single(clip.Keyframes);
+        Assert.Equal(TimeSpan.Zero, keyframe.Time);
+        Assert.False(keyframe.BoolValue);
+    }
+
+    [Fact]
+    public void CompressedBitChannel_UnsupportedType_Throws()
+    {
+        var channel = new W3dTimeCodedBitChannel(
+            NumTimeCodes: 1,
+            Pivot: 0,
+            ChannelType: W3dBitChannelType.TimeCodedVisibility,
+            DefaultValue: false,
+            Data: [new W3dTimeCodedBitDatum(TimeCode: 0, Value: true)]);
+
+        Assert.Throws<NotSupportedException>(() => ConvertCompressedBitChannels(channel));
+    }
+
+    private static ImportedAnimation? ConvertCompressedBitChannels(params W3dTimeCodedBitChannel[] bitChannels)
+    {
+        return W3dAnimationImporter.Convert(CreateFile(new W3dCompressedAnimation(
+            new W3dCompressedAnimationHeader(0, "Idle", "HV", NumFrames: 10, FrameRate: 5, W3dCompressedAnimationFlavor.TimeCoded),
+            [],
+            [],
+            [.. bitChannels],
+            [])));
+    }
+
+    [Fact]
     public void AdaptiveDeltaChannel_ConvertsDecodedValues()
     {
         var data = new W3dAdaptiveDeltaData(

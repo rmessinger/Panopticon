@@ -264,7 +264,42 @@ internal sealed class W3dAnimationImporter : IAnimationImporter
                 keyframes));
         }
 
+        foreach (var w3dChannel in w3dAnimation.TimeCodedBitChannels)
+        {
+            channels.Add(ConvertTimeCodedBitChannel(w3dAnimation, w3dChannel));
+        }
+
         return new ImportedAnimation(name, duration, channels);
+    }
+
+    private static ImportedAnimationChannel ConvertTimeCodedBitChannel(
+        W3dCompressedAnimation w3dAnimation,
+        W3dTimeCodedBitChannel w3dChannel)
+    {
+        if (w3dChannel.ChannelType != W3dBitChannelType.Visibility)
+        {
+            throw new NotSupportedException(
+                $"Animation '{w3dAnimation.Header.Name}' uses unsupported bit channel type " +
+                $"'{w3dChannel.ChannelType}'.");
+        }
+
+        var keyframes = new List<ImportedKeyframe>(w3dChannel.Data.Length + 1);
+
+        if (w3dChannel.Data.Length == 0 || w3dChannel.Data[0].TimeCode != 0)
+        {
+            keyframes.Add(ImportedKeyframe.FromBool(TimeSpan.Zero, w3dChannel.DefaultValue));
+        }
+
+        foreach (var datum in w3dChannel.Data)
+        {
+            var time = TimeSpan.FromSeconds(datum.TimeCode / (double)w3dAnimation.Header.FrameRate);
+            keyframes.Add(ImportedKeyframe.FromBool(time, datum.Value));
+        }
+
+        return new ImportedAnimationChannel(
+            w3dChannel.Pivot,
+            ImportedAnimationChannelType.Visibility,
+            keyframes.ToArray());
     }
 
     private static ImportedKeyframe CreateKeyframe(

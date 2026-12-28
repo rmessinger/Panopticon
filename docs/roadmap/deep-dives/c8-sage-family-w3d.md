@@ -40,7 +40,7 @@ C8b supports:
 
 C8c supports:
 
-- compressed visibility bit channels, which `W3dAnimationImporter` drops today;
+- compressed visibility bit channels (imported since OP #569);
 - a decision on channel type 15 (`UnknownBfme`), which `W3dAnimationImporter` skips today;
 - corpus-wide verification of adaptive-delta and motion-channel decoding;
 - animated proofs over the existing two-bone `VERTICES_2` skinning path.
@@ -142,15 +142,16 @@ Corrections to earlier results:
 ### 4.1 Conversion hazards
 
 Measured on 2026-10-18 over files that parse, against the W3D adapters as they were then. OP #565
-changed the conversion code afterwards. The three hazard rows marked fixed are now zero. The
-whole-model totals below were re-measured on 2026-12-28.
+changed the conversion code afterwards. The three OP #565 rows are now zero. The OP #569 row shows
+its pre-fix counts; the imported counts follow under Compressed visibility. The whole-model totals below were
+re-measured on 2026-12-28.
 
 | Hazard | Where it fails today | Count |
 |---|---|---|
 | Shader-material families `Default.fx`, `DefaultW3D.fx`, `WaterShader.FX` (fixed by OP #565) | Previously `ShaderResourceManager.GetShaderMaterialResources` threw `KeyNotFoundException`, and `.FX` escaped the case-sensitive `.fx` strip. Now resolved case-insensitively, with the `Simple` fallback and a `W3D200` warning | Before OP #565: 70 meshes in 69 files (68 BFME2, 1 RotWK). Now 0 failures |
 | More than one shader-material id per pass (fixed by OP #565) | Previously `W3dMaterialConverter` threw `NotSupportedException`. Per-face ids are now converted | Before OP #565: 6 files, 4 BFME2 (`bbbags`, `psupplies04`, `wbcave_d2a`, `wbcave_d2c`) and 2 RotWK (`kbpostgaten_al`, `kbpostgaten_am`). Now 0 failures |
 | `WsClassicEnv` texture mapping (fixed by OP #565) | Previously `MapTextureMappingType` threw `ArgumentOutOfRangeException`. Now mapped to `WsEnvironment` (`W3dMaterialConverter.cs:695`) | Before OP #565: 3 files, `sfe_menuspells` in BFME, BFME2, and RotWK. Now 0 failures |
-| Compressed visibility bit channels | silently dropped by `ConvertCompressed` | 673 BFME, 1349 BFME2, 2 RotWK animations |
+| Compressed visibility bit channels (fixed by OP #569) | Previously dropped by `ConvertCompressed`. Now imported as visibility channels | Before OP #569: 673 BFME, 1349 BFME2, 2 RotWK animations. Generals and Zero Hour have none |
 | Channel type 15 | skipped in all three channel paths | 1878 BFME, 44,161 BFME2, 1424 RotWK channels |
 
 Shader-material families: `NormalMapped.fx` 6003 BFME2 and 2476 RotWK meshes, `Simple.fx` 31 and 4.
@@ -189,6 +190,15 @@ Whole-model and animation conversion failures, measured 2026-12-28 by the corpus
   `uiter_local_skl` exists under `data/english/art/w3d/` (Zero Hour), which the W3D path resolver
   does not search.
 
+Compressed visibility (OP #569):
+
+- (measured) Every `.w3d` scanned: BFME has 2283 compressed visibility channels in 673 animations, BFME2 3371 in 1349, RotWK 2 in 2. Generals and Zero Hour have none, so their output is unchanged.
+- (measured) The corpus test converts animations only from files without render objects, so it counts 923 BFME, 1920 BFME2, and 2 RotWK imported channels. The rest are in files with render objects, apart from `iusiegball_atka` (BFME2), which fails conversion (`unordered-keyframes`).
+- (measured) Bit 31 of the time code is the value. Seven animation names carry bit data both compressed and uncompressed. Six of them match on 28 channels, frame for frame under the importer's rule (10668 frames). The seventh, `GBFARM_SKL.GBFARM_IDLA` (4 channels on pivots 4 to 7), has no uncompressed channel with the same pivot and type. Inverting the bit (flipping each datum, keeping the default) mismatches 9128 of the 10668 frames. `W3dTimeCodedBitDatum` is unchanged.
+- (documented) EA's GPL Generals source (`motchan.cpp`, `TimeCodedBitChannelClass::Get_Bit`) reads bit 31 the same way (`W3D_TIMECODED_BIT_MASK` is 0x80000000 in `w3d_file.h`) and holds the value until the next time code.
+- (measured) That source returns the first datum's value for frames before the first time code; the importer uses the channel default. They differ on 4 BFME2 channels (`mumumakildieaa`, `mumumakildieca`, `mumumakilvdiafa`, `mumumakilvdicfa`: one datum at frame 385, default visible). Under the source's rule those channels differ from their uncompressed BFME twins on 1540 frames (4 x 385). The twins stay visible until frame 385, so the default is used.
+- (unknown) What the BFME2 engine does for frames before the first time code.
+
 ### 4.2 Already supported
 
 | Feature | Existing support |
@@ -198,6 +208,7 @@ Whole-model and animation conversion failures, measured 2026-12-28 by the corpus
 | Adaptive-delta flavor 1 and motion channels (Delta4, Delta8, TimeCoded) | Decoded by `W3dAdaptiveDeltaCodec` and `IW3dMotionChannelData`, converted in `ConvertCompressed` |
 | Multi-LOD `HLod` (38 BFME2 files) | `W3dModelImporter` imports `Lods[0]` |
 | BFME2 sub-directory model paths | `PathResolvers.Bfme2W3d` (`art/w3d/<first two letters>/`) |
+| Compressed visibility bit channels | Imported by `ConvertCompressed` (OP #569) |
 
 ### 4.3 Bone-range failures
 
@@ -447,8 +458,7 @@ Cards: [`WI-C8a-01`](https://projects.reid-corp.com/work_packages/561) to
   exercised on a real install by the C8b proof (OP #566).
 - Motion channels may encode root motion; C8c records whether pivot 0 channels (446 in BFME2) move
   the root.
-- `W3dTimeCodedBitDatum` reads the value from bit 31 of the time code with a `TODO: Verify` note;
-  C8c confirms it against the uncompressed visibility channels of the same clips.
+- (measured) Bit 31 of a compressed bit channel time code is the value; see section 4.1.
 - `W3dChunkHeader.Parse` computes `HasSubChunks` after masking the size, so it is always false.
   Raw unknown chunks keep the original size word instead of relying on it.
 
@@ -628,7 +638,7 @@ sequenceDiagram
 | `NormalMap` loaded under the data role (OP #565) | `src/Panopticon.Simulation/Graphics/Shaders/ShaderMaterialShaderResources.cs:274-277` |
 | Proof installer roles: plain, opaque, cutout, data | `src/Panopticon.Tools.TestHarness/SageTextureInstaller.cs:31-38` (`RequestedRoles`) |
 | Cutout mip throw for large textures (OP #1336) | `src/Veldrid.ImageSharp/CoverageMipBuilder.cs:51-54` |
-| Compressed bit channels ignored | `W3dAnimationImporter.cs:196-274` (no `TimeCodedBitChannels` read) |
+| Compressed visibility bit channels imported | `W3dAnimationImporter.cs:275` (`ConvertTimeCodedBitChannel`) |
 | Secondary position skinning | `W3dMeshConverter.cs:94`, `src/Panopticon.Simulation/Assets/Shaders/Mesh.h:100` |
 | Case-insensitive install probes | `src/Panopticon.Simulation/Data/InstallationFileProbe.cs` |
 | Proof scenario and texture install pattern | `src/Panopticon.Tools.TestHarness/Ee2NifProofScenario.cs:427`, `Ee2TexcacheTextureInstaller.cs` |
