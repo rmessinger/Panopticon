@@ -11,9 +11,10 @@ of adding a fourth external importer. Gameplay INI import (hordes, `ChildObject`
 is out of scope; it belongs to [Track D](../track-d-gameplay-expansion.md) D3 and
 [ModCollector](../plans/mod-collector.md).
 
-Facts below were measured on 2026-10-14 against operator-supplied BFME, BFME2, RotWK, and Zero
+Sections 2 and 3 were measured on 2026-10-14 against operator-supplied BFME, BFME2, RotWK, and Zero
 Hour installs, using the repository's own `Panopticon.FileFormats.Big` and
-`Panopticon.FileFormats.W3d` readers from a throwaway console app outside the repository.
+`Panopticon.FileFormats.W3d` readers from a throwaway console app outside the repository. Section 4
+was measured on 2026-12-28 by the installed corpus test.
 
 ---
 
@@ -98,48 +99,91 @@ Features Generals does not use:
 
 ## 4. Parse results
 
-| Archive | OK | Fail |
+Measured 2026-12-28 by `SageW3dCorpusTests`, one game per run. The golden list of expected failures,
+by name and reason code, is `test/Panopticon.Simulation.Tests/Data/W3d/SageW3dCorpus.json`.
+Unknown chunks and their handling are described in section 6.
+
+| Game | Files | Parsed | Converted | Parse failures | Conversion failures |
+|---|---|---|---|---|---|
+| Generals | 4561 | 4561 | 4500 | 0 | 8 |
+| Zero Hour | 4436 | 4431 | 4394 | 5 | 13 |
+| BFME | 5914 | 5913 | 5729 | 1 | 11 |
+| BFME2 | 12747 | 12738 | 12072 | 9 | 149 |
+| RotWK | 1867 | 1866 | 1676 | 1 | 34 |
+
+- Generals counts cover all archives in the install, not `W3D.big` alone.
+- Zero Hour excludes the nested `ZH_Generals/` Generals copy.
+- Shader-family files are counted as both converted and conversion failures.
+
+Parse failures by reason:
+
+| Game | Reason | Files |
 |---|---|---|
-| Generals `W3D.big` | 4556 | 0 |
-| Zero Hour `W3DZH.big` | 4424 | 5 |
-| BFME `W3D.big` | 5910 | 4 |
-| BFME2 `W3D.big` | 12734 | 13 |
-| RotWK `W3D.big` | 1866 | 1 |
+| Zero Hour | `corrupt-animation` | 5: `UISabotr_*` |
+| BFME | `corrupt-animation` | 1: `cusheep_grza` |
+| BFME2 | `corrupt-animation` | 5: `guhbtshfb_cinb`, `guhbtshfb_cinc`, `lwbanhfllbst`, `lwbanhnazgul`, `lwbanhwtchkng` |
+| BFME2 | `corrupt-chunk-size` | 2: `cuwyrm_cld_skl`, `cuwyrm_cld_skn` (the overrun is in the hierarchy and mesh chunks, not animation) |
+| BFME2 | `unknown-mapping-type` | 1: `gugandalfcrstl` (value 67) |
+| BFME2 | `decode-error` | 1: `mbtrollpit_sknm` |
+| RotWK | `not-w3d` | 1: `readonly-0-rev-2-lwbanhwitchk` (`IFX` magic) |
 
-Failure causes:
+Corrections to earlier results:
 
-- `SHDMESH` family `0x0B00`-`0x0B4B` in `gbmtwalld`, `gbmtwalldramp`, and `gbmtwalle` (BFME and
-  BFME2): the only real format gap. Identification as the late-W3D shader mesh is inferred from
-  the chunk layout, not documented.
-- Corrupt or misaligned animation chunk sizes: `cusheep_grza` (BFME); `guhbtshfb_cinb`,
-  `guhbtshfb_cinc`, `lwbanhfllbst`, `lwbanhnazgul`, `lwbanhwtchkng`, `cuwyrm_cld_skl`,
-  `cuwyrm_cld_skn`, `mbtrollpit_v1` (BFME2); five `UISabotr_*` animations (Zero Hour).
-- `gugandalfcrstl`: unknown `W3dVertexMappingType` 67. `mbtrollpit_sknm`: decode error.
-- RotWK `lwbanhwitchk.w3d` under `readonly-0-rev-*`: an `IFX` file, not W3D.
-
-`W3dChunk` and `W3dFile` throw on any unknown chunk id at any depth today. `SHDMESH` is a top-level
-chunk beside ordinary meshes and the `HLod` (`0x0700`), so skipping it leaves the `HLod` pointing at
-a missing render object.
-
-`W3dFileTests.CanRoundtripW3dFiles` already skips 26 names inline: the section 4 failures plus
-roundtrip-only exclusions (`bbbags`, `kbpostgaten_al`, `kbpostgaten_am`, `psupplies04`,
-`wbcave_d2a`, `wbcave_d2c`, `npc14b`, `npc15b`). C8a moves this list into the golden manifest.
+- `SHDMESH` walls `gbmtwalld`, `gbmtwalldramp`, and `gbmtwalle` (BFME and BFME2) parse and roundtrip.
+  They fail only at conversion (`shdmesh-render-object`, section 4.1). Identification as the late-W3D
+  shader mesh is inferred from the chunk layout, not documented.
+- `mbtrollpit_v1` is not a corrupt animation. See section 4.3.
+- `sfe_menuspells` exists only in BFME, BFME2, and RotWK.
+- `npc14b` and `npc15b` are in no install.
+- Roundtrip-only exclusions: `bbbags`, `psupplies04`, `wbcave_d2a`, and `wbcave_d2c` (BFME2);
+  `kbpostgaten_al` and `kbpostgaten_am` (RotWK). All six parse, and all six are conversion failures
+  in section 4.1.
 
 ### 4.1 Conversion hazards
 
-Measured on 2026-10-18 over files that parse, against the current W3D adapters:
+Measured on 2026-10-18 over files that parse, against the W3D adapters as they were then. The
+conversion code is unchanged since. The shader-family, multi-id, and `WsClassicEnv` counts were
+re-measured on 2026-12-28 (table below).
 
 | Hazard | Where it fails today | Count |
 |---|---|---|
-| Shader-material families `Default.fx` (2 meshes), `DefaultW3D.fx` (1), `WaterShader.FX` (66 BFME2 water meshes, 1 RotWK) | `ShaderResourceManager.GetShaderMaterialResources` throws `KeyNotFoundException`; `.FX` also escapes the case-sensitive `.fx` strip | 70 meshes |
-| More than one shader-material id per pass | `W3dMaterialConverter` throws `NotSupportedException` | 4 BFME2, 2 RotWK meshes (`kbpostgaten_al`, `kbpostgaten_am`) |
-| `WsClassicEnv` texture mapping | `MapTextureMappingType` throws `ArgumentOutOfRangeException` | `sfe_menuspells` in each game |
+| Shader-material families `Default.fx`, `DefaultW3D.fx`, `WaterShader.FX` | `ShaderResourceManager.GetShaderMaterialResources` throws `KeyNotFoundException`; `.FX` also escapes the case-sensitive `.fx` strip | 70 meshes in 69 files (68 BFME2, 1 RotWK) |
+| More than one shader-material id per pass | `W3dMaterialConverter` throws `NotSupportedException` | 6 files: 4 BFME2 (`bbbags`, `psupplies04`, `wbcave_d2a`, `wbcave_d2c`), 2 RotWK (`kbpostgaten_al`, `kbpostgaten_am`) |
+| `WsClassicEnv` texture mapping | `MapTextureMappingType` throws `ArgumentOutOfRangeException` | 3 files: `sfe_menuspells` in BFME, BFME2, and RotWK |
 | Compressed visibility bit channels | silently dropped by `ConvertCompressed` | 673 BFME, 1349 BFME2, 2 RotWK animations |
 | Channel type 15 | skipped in all three channel paths | 1878 BFME, 44,161 BFME2, 1424 RotWK channels |
 
 Shader-material families: `NormalMapped.fx` 6003 BFME2 and 2476 RotWK meshes, `Simple.fx` 31 and 4.
 Both already have shader sets. No `HOUSECOLOR`-prefixed mesh exists in any BFME-family corpus, so
 the Generals team-color convention does not apply.
+
+Whole-model and animation conversion failures, measured 2026-12-28 by the corpus test:
+
+| Reason | Gen | ZH | BFME | BFME2 | RotWK |
+|---|---|---|---|---|---|
+| `missing-render-object` | 8 | 12 | 1 | 48 | 1 |
+| `missing-hierarchy` | 0 | 1 | 3 | 4 | 12 |
+| `bone-index-out-of-range` | 0 | 0 | 1 | 11 | 2 |
+| `skin-bone-out-of-range` | 0 | 0 | 0 | 5 | 15 |
+| `unsupported-detail-blend` | 0 | 0 | 1 | 2 | 0 |
+| `unsupported-multi-frame-texture` | 0 | 0 | 1 | 1 | 0 |
+| `unordered-keyframes` | 0 | 0 | 0 | 2 | 0 |
+| `shdmesh-render-object` | 0 | 0 | 3 | 3 | 0 |
+| `shader-family` | 0 | 0 | 0 | 68 | 1 |
+| `multi-shader-material` | 0 | 0 | 0 | 4 | 2 |
+| `ws-classic-env` | 0 | 0 | 1 | 1 | 1 |
+| Total | 8 | 13 | 11 | 149 | 34 |
+
+- The earlier 4.1 measurement did not cover whole-model composition or animation conversion. The
+  failures above predate C8a.
+- Shader family is detected by family name, because the lookup needs a graphics device.
+- `skybox01` uses detail colour function `DetailAlt` (10), which `MapDetailColorFunc` does not map.
+- `unsupported-multi-frame-texture`: `gbliteball`.
+- `unordered-keyframes`: `iubzrkr_lita`, `iusiegball_atka`.
+- Missing data: in six sampled files, the named render objects are absent even ignoring case
+  (sampled, not all). Of eight sampled missing hierarchies, seven are in no install's archives.
+  `uiter_local_skl` exists under `data/english/art/w3d/` (Zero Hour), which the W3D path resolver
+  does not search.
 
 ### 4.2 Already supported
 
@@ -150,6 +194,39 @@ the Generals team-color convention does not apply.
 | Adaptive-delta flavor 1 and motion channels (Delta4, Delta8, TimeCoded) | Decoded by `W3dAdaptiveDeltaCodec` and `IW3dMotionChannelData`, converted in `ConvertCompressed` |
 | Multi-LOD `HLod` (38 BFME2 files) | `W3dModelImporter` imports `Lods[0]` |
 | BFME2 sub-directory model paths | `PathResolvers.Bfme2W3d` (`art/w3d/<first two letters>/`) |
+
+### 4.3 Bone-range failures
+
+34 files fail on a bone index: 14 sub-object (`bone-index-out-of-range`) and 20 skinned vertex
+(`skin-bone-out-of-range`).
+
+Measured:
+
+- Every resolved hierarchy's pivot count equals its declared count.
+- Bone indices are 0-based. Across BFME-family HLod sub-objects whose name matches a pivot name,
+  29,915 match pivot `i`, 2 match pivot `i-1`, 38 match pivot `i+1`, and 50 match elsewhere.
+- 33 files resolve the hierarchy their HLod names. No copy of that hierarchy within the game's file
+  layering has enough pivots.
+- A larger hierarchy exists only in BFME, for four BFME2 files: `iuorcprtr_skn` (`muorcprtr_skl`,
+  24 pivots against 20), and `ruporter_skn`, `ruporter_sknl`, `ruporter_sknm` (`guporter_skl`, 66
+  against 24). BFME2 does not load BFME data.
+- BFME-family INI has a `Skeleton` field in model condition states. Panopticon does not read it.
+- Six of the 34 are referenced by name in their game's INI: BFME `rusam_psngr`; BFME2
+  `chss_ut_u_skn`, `mbtrollpit_v1`, `ruporter_skn`, `rusam_psngr`; RotWK `chss_uk_u_skn`. Five of
+  the six have a `Skeleton` field that names the same hierarchy as the HLod.
+- `mbtrollpit_v1` begins with top-level chunk `0x0123` (276 bytes). It holds sub-chunks `0x0101`,
+  `0x0102` (2 pivots), and `0x0103`, the layout of a `0x0100` hierarchy. The chunk is skipped, the
+  model falls back to the 1-bone default skeleton, and its sub-object needs bone 1.
+- Gate skins `kbangw*` reference bone 2 of the 2-pivot `KBANGWGN_OPSKL`.
+
+Inferred:
+
+- Chunk `0x0123` is a hierarchy with a damaged id. It is not special-cased.
+- The other 33 files are inconsistent shipped data.
+
+Unknown:
+
+- How the original engine treats an out-of-range bone index.
 
 ## 5. Proof assets
 
@@ -176,8 +253,8 @@ The BFME2 corsair ship is also the reference hull for [Track E](../track-e-naval
   unknown chunks are kept as raw `W3dUnknownChunk` values so roundtrip stays byte-exact. A file that
   still fails to parse produces one logged diagnostic and a null asset, matching the C1
   missing-asset rule. Conversion failures keep the C1 contextual-exception contract and are
-  classified by the corpus test. Generals output stays byte-identical because Generals has no
-  failures.
+  classified by the corpus test. Generals output stays byte-identical. Generals has no parse
+  failures, and its 8 conversion failures are missing render objects.
 - Shader materials stay on the native shader-material path (decision revised 2026-10-18 from C3
   PBR). `NormalMapped` and `Simple` already render 99% of BFME2 and RotWK shader-material meshes
   with diffuse, normal map, and tangents, so a C3 mapping would duplicate them. Families without a
@@ -199,7 +276,8 @@ Cards: [`WI-C8a-01`](https://projects.reid-corp.com/work_packages/561) to
 
 ## 8. Risks
 
-- RotWK-over-BFME2 layering and the BFME texture resolvers are untested on a real install.
+- The RotWK-over-BFME2 layering is exercised by the corpus test. The BFME texture resolvers remain
+  untested on a real install.
 - Motion channels may encode root motion; C8c records whether pivot 0 channels (446 in BFME2) move
   the root.
 - `W3dTimeCodedBitDatum` reads the value from bit 31 of the time code with a `TODO: Verify` note;
@@ -370,10 +448,10 @@ sequenceDiagram
 
 | Fact | Location |
 |---|---|
-| Top-level unknown chunk throws | `src/Panopticon.FileFormats.W3d/W3dFile.cs:117` |
-| Unknown chunk exception factory, 23 call sites | `src/Panopticon.FileFormats.W3d/W3dChunk.cs:104` |
+| Unknown chunk skip with `W3D001` diagnostic; top-level unknown kept raw | `src/Panopticon.FileFormats.W3d/W3dChunk.cs:104`, `W3dFile.cs:119` |
 | `HasSubChunks` computed after masking | `src/Panopticon.FileFormats.W3d/W3dChunkHeader.cs:15` |
-| Parse with no catch | `src/Panopticon.Simulation/Content/Importing/W3d/W3dModelImporter.cs:248`, `W3dAnimationImporter.cs:58` |
+| Fail-soft parse, one diagnostic and null asset | `src/Panopticon.Simulation/Content/Importing/W3d/W3dFileReader.cs:20`, called by `W3dModelImporter.cs:230` (`FindAndParseFile`) and `W3dAnimationImporter.cs:49` |
+| Installed corpus test against golden manifest | `test/Panopticon.Simulation.Tests/Data/W3d/SageW3dCorpusTests.cs`, `SageW3dCorpusManifest.cs`, `SageW3dCorpus.json` |
 | Single shader-material id only | `src/Panopticon.Simulation/Content/Importing/W3d/W3dMaterialConverter.cs:41` |
 | Case-sensitive `.fx` strip | `W3dMaterialConverter.cs:61` |
 | `WsClassicEnv` unmapped | `W3dMaterialConverter.cs:536` |
@@ -381,5 +459,4 @@ sequenceDiagram
 | Compressed bit channels ignored | `W3dAnimationImporter.cs:196-274` (no `TimeCodedBitChannels` read) |
 | Secondary position skinning | `W3dMeshConverter.cs:94`, `src/Panopticon.Simulation/Assets/Shaders/Mesh.h:100` |
 | Case-sensitive launcher probes | `src/Panopticon.Simulation/IGameDefinition.cs:42`, `src/Panopticon.Mods.Generals/GeneralsDefinition.cs:51`, `GeneralsZeroHourDefinition.cs:55` |
-| Inline corpus skip list | `test/Panopticon.Simulation.Tests/Data/W3d/W3dFileTests.cs:19-50` |
 | Proof scenario and texture install pattern | `src/Panopticon.Tools.TestHarness/Ee2NifProofScenario.cs:427`, `Ee2TexcacheTextureInstaller.cs` |
