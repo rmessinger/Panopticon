@@ -26,10 +26,11 @@
       "LightMounted2UpgradeEpoch13"
     ],
     "Region": "we",
-    // WI-M3-01 normalization: one EE2 tile is 50 decimeter NIF model units = 5 m = 18.2505
-    // Generals game units (3.6501 units/m, G10 Crusader hull anchor) and one model unit is
-    // 0.1 m = 0.36501 game units (draw world-matrix scale). Replaces the M2-era constant 12;
-    // see Ee2ReferenceScale for the derivation asserted by Ee2ModelScaleTests.
+    // WI-M3-01 normalization: one EE2 tile is 50 pre-cutover importer units, which were feet
+    // (15.24 importer meters). Calibration: 18.2505 = 50 x 0.36501 legacy game units (G10 Crusader
+    // hull anchor), not a measured physical size. GameUnitsPerSourceModelUnit is a plain ratio
+    // applied once to importer meters. Replaces the M2-era constant 12; see Ee2ReferenceScale
+    // for the derivation asserted by Ee2ModelScaleTests.
     "GameUnitsPerSourceDistance": 18.2505,
     "GameUnitsPerSourceModelUnit": 0.36501,
     // WI-M3-02 rps -> Generals damage types: distinct engine-known types no native

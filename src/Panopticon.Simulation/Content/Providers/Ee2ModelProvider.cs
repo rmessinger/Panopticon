@@ -133,10 +133,8 @@ public sealed class Ee2ModelProvider : LoadedModelProvider
 
         var publisher = new UnitContentPublisher(_game.AssetStore);
 
-        // Three scales stay distinct and are never conflated:
-        // 1. Authored profile compatibility scale: scenario-chosen (12 in capture-mixed-source-ee2.json, converted by similarity: 12 * 0.3048 = 3.6576 m per source distance).
-        // 2. Reference presentation anchor: 18.2505 * 0.3048 = 5.5627524 m per source distance (derived in Ee2ReferenceScale as 50 model units * 0.1 m * 3.6501).
-        // 3. True physical source calibration: 5 m per tile (50 model units * 0.1 m/unit). Not substituted silently.
+        // Source distances are legacy game units (0.3048 m each) per tile, converted to meters once here.
+        // Reference: 18.2505 * 0.3048 = 5.5627524 m per tile. Profile 12 gives 3.6576 m per tile.
         var metersPerSourceDistance = request.GameUnitsPerSourceDistance > 0
             ? UnitConversionPolicy.ScaleEe2SourceDistance(request.GameUnitsPerSourceDistance)
             : (double?)null;
@@ -157,10 +155,10 @@ public sealed class Ee2ModelProvider : LoadedModelProvider
 
         var sourceContext = new AssetImportContext(_visuals, language: null);
 
-        // The model scale is applied once, at install: the imported model's root bone binds carry
-        // game units, so the runtime world matrix stays unscaled. Converted by similarity.
+        // The declared model scale is a plain ratio applied once, at install, to the importer's
+        // meters. The importer output is already in meters, so it is not converted again (OP #1303).
         var modelScale = request.GameUnitsPerSourceModelUnit is { } scale
-            ? (float)UnitConversionPolicy.ScaleEe2SourceModelUnit(scale)
+            ? (float)scale
             : 1f;
         var installer = new ImportedVisualInstaller(
             new NifModelImporter(),

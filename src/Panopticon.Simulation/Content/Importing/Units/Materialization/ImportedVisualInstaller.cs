@@ -32,8 +32,8 @@ internal sealed class ImportedVisualInstaller : IUnitVisualInstaller
     private readonly Dictionary<string, AssetLoadContext> _materializationContexts = new(StringComparer.Ordinal);
 
     /// <param name="modelScale">
-    /// Card WI-M3-01: game units per source model unit, baked once into each installed model's
-    /// root bone binds. 1 leaves source units as-is.
+    /// Plain ratio applied once to importer meters, baked into each installed model's root bone
+    /// binds. 1 leaves importer output as-is.
     /// </param>
     /// <param name="textureProvider">
     /// Supplies fixed-function textures under the source namespace. Null leaves them untextured.

@@ -135,16 +135,11 @@ public sealed class UnitConversionPolicy
     public static double ScaleRatio(double ratio) => ratio;
 
     /// <summary>
-    /// Scales an EE2 source-distance scale factor (e.g. tile scale) to meters by similarity: scale * s.
-    /// Predetermined expectation: 12 * 0.3048 = 3.6576 m; 18.2505 * 0.3048 = 5.5627524 m.
+    /// Converts an EE2 tile scale from legacy game units (0.3048 m each) per tile to meters per tile,
+    /// once: input legacy units per tile, output meters per tile.
+    /// Expectation: 12 * 0.3048 = 3.6576 m; 18.2505 * 0.3048 = 5.5627524 m.
     /// </summary>
     public static double ScaleEe2SourceDistance(double legacyScale) => legacyScale * GeneralsFeetToMeters;
-
-    /// <summary>
-    /// Scales an EE2 source model unit scale factor (e.g. pose scale) to meters by similarity: scale * s.
-    /// Predetermined expectation: 0.36501 * 0.3048 = 0.111255048 m.
-    /// </summary>
-    public static double ScaleEe2SourceModelUnit(double legacyScale) => legacyScale * GeneralsFeetToMeters;
 
     public SageGame Game { get; }
 

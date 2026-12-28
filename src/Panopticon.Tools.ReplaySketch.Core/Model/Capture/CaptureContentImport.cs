@@ -30,12 +30,12 @@ public class CaptureContentImport
     /// <summary>Regional model variant suffix, for example <c>we</c>.</summary>
     public string Region { get; set; } = "we";
 
-    /// <summary>Declared scale from one source distance unit (an EE2 tile) to game units.</summary>
+    /// <summary>Legacy game units (0.3048 m each) per source distance unit (an EE2 tile), converted to meters once.</summary>
     public double GameUnitsPerSourceDistance { get; set; }
 
     /// <summary>
-    /// Card WI-M3-01: declared scale from one source model unit (an EE2 NIF decimeter) to game
-    /// units, applied to the imported draw's world matrix. Null or 0 means no model scaling.
+    /// Plain ratio applied once to importer output (meters) at install; output meters. Null or 0
+    /// means no model scaling.
     /// </summary>
     public double? GameUnitsPerSourceModelUnit { get; set; }
 

@@ -2,11 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using Panopticon.Content.Importing.Units;
 using Panopticon.Content.Importing.Units.Ee2;
 using Panopticon.Content.Providers;
 using Panopticon.Data;
+using Panopticon.Graphics;
 using Panopticon.Logic.Object;
+using Panopticon.Mathematics;
 using Panopticon.Mods.BuiltIn;
 using Panopticon.Tests.Content;
 using Panopticon.Tests.Data.Nif;
@@ -233,5 +236,103 @@ public class Ee2ModelProviderTests
         {
             Directory.Delete(userRoot, recursive: true);
         }
+    }
+
+    /// <summary>Published model extent in meters and the published attack range, through the real provider path.</summary>
+    private sealed record PublishedFacts(AxisAlignedBoundingBox Bounds, float AttackRange);
+
+    private static Ee2PublishRequest ReferenceRequest(double? modelScale) => Request() with
+    {
+        GameUnitsPerSourceDistance = 18.2505,
+        GameUnitsPerSourceModelUnit = modelScale,
+    };
+
+    private static PublishedFacts PublishSynthetic(Ee2PublishRequest request)
+    {
+        var userRoot = NewSandboxRoot("ee2-provider-scale");
+        try
+        {
+            using var game = CreateEngineGame(userRoot);
+            using var provider = Ee2ModelProvider.Open(game, Database(), Graphics(), new MemoryFileSystem());
+
+            var result = provider.Publish(request);
+            Assert.True(result.Succeeded, string.Join("\n", result.Diagnostics.Select(d => d.ToString())));
+
+            var store = game.AssetStore;
+            var definition = store.GetSourceContent(ContentSource.Ee2).ObjectDefinitions.GetByName("HeavyInfantry1UpgradeEpoch1");
+            Assert.NotNull(definition);
+            var model = store.Models.GetByName($"ee2:{ModelKey}");
+            Assert.NotNull(model);
+
+            var attackRange = definition!.WeaponSets.Values.Single().Slots[0].Weapon.Value.AttackRange;
+            return new PublishedFacts(PublishedBounds(model!), attackRange);
+        }
+        finally
+        {
+            Directory.Delete(userRoot, recursive: true);
+        }
+    }
+
+    /// <summary>Merged mesh bounds of the published model at its bind pose, in runtime (meter) units.</summary>
+    internal static AxisAlignedBoundingBox PublishedBounds(Model model)
+    {
+        var bones = model.BoneHierarchy.Bones;
+        var cumulative = new Matrix4x4[bones.Length];
+        for (var i = 0; i < bones.Length; i++)
+        {
+            var local = bones[i].Transform.Matrix;
+            cumulative[i] = bones[i].Parent is null ? local : local * cumulative[bones[i].Parent!.Index];
+        }
+
+        AxisAlignedBoundingBox? merged = null;
+        foreach (var subObject in model.SubObjects)
+        {
+            if (subObject.RenderObject is not ModelMesh mesh)
+            {
+                continue;
+            }
+
+            var box = AxisAlignedBoundingBox.Transform(mesh.BoundingBox, cumulative[subObject.Bone.Index]);
+            merged = merged is { } so ? AxisAlignedBoundingBox.CreateMerged(so, box) : box;
+        }
+
+        return merged ?? throw new InvalidOperationException("Published model has no mesh.");
+    }
+
+    [Fact]
+    public void Declared_model_scale_applies_once_to_importer_meters()
+    {
+        // The synthetic mesh spans one importer unit per axis, so the extent is the scale itself.
+        var bounds = PublishSynthetic(ReferenceRequest(0.36501)).Bounds;
+        var extent = bounds.Max - bounds.Min;
+
+        Assert.Equal(0.36501f, extent.X, precision: 5);
+        Assert.Equal(0.36501f, extent.Y, precision: 5);
+        Assert.Equal(0.36501f, extent.Z, precision: 5);
+    }
+
+    [Fact]
+    public void Tile_extent_is_15_24_importer_units_at_the_reference_scale()
+    {
+        var published = PublishSynthetic(ReferenceRequest(0.36501));
+        var bounds = published.Bounds;
+
+        // The weapon's authored range is 0.8 tiles, so meters per tile is the published range over 0.8.
+        var metersPerTile = published.AttackRange / 0.8;
+        var metersPerImporterUnit = bounds.Max.Z - bounds.Min.Z;
+
+        Assert.Equal(5.5627524, metersPerTile, precision: 3);
+        Assert.Equal(metersPerTile, 15.24 * metersPerImporterUnit, precision: 3);
+    }
+
+    [Fact]
+    public void Null_model_scale_publishes_at_unit_scale()
+    {
+        var bounds = PublishSynthetic(ReferenceRequest(null)).Bounds;
+        var extent = bounds.Max - bounds.Min;
+
+        Assert.Equal(1f, extent.X, precision: 5);
+        Assert.Equal(1f, extent.Y, precision: 5);
+        Assert.Equal(1f, extent.Z, precision: 5);
     }
 }

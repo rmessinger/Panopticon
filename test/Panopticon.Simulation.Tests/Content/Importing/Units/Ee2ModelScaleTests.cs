@@ -10,11 +10,13 @@ using Panopticon.Content.Importing.Nif;
 using Panopticon.Content.Importing.Units;
 using Panopticon.Content.Importing.Units.Materialization;
 using Panopticon.Content.Importing.W3d;
+using Panopticon.Content.Providers;
 using Panopticon.Data;
 using Panopticon.Graphics;
 using Panopticon.IO;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
+using Panopticon.Tests.Content.Providers;
 using Panopticon.Tests.Data;
 using Panopticon.Tools.TestHarness;
 using Xunit;
@@ -47,8 +49,8 @@ public sealed class Ee2ModelScaleTests
     [Fact]
     public void AuthoredConstantsSatisfyTheTileInvariant()
     {
-        // One tile is 50 decimeter model units, so the distance factor must be exactly the
-        // model-unit factor times 50; the two profiles carry the same pair.
+        // One tile is 50 pre-cutover importer units (feet), so the distance factor must be exactly
+        // the model-unit factor times 50; the two profiles carry the same pair.
         Assert.Equal(
             Ee2ReferenceScale.GameUnitsPerSourceDistance,
             Ee2ReferenceScale.GameUnitsPerSourceModelUnit * Ee2ReferenceScale.SourceModelUnitsPerSourceDistance,
@@ -169,6 +171,56 @@ public sealed class Ee2ModelScaleInstalledTests(ITestOutputHelper output)
             Assert.InRange(heightRatio, entry.HeightRatioBounds[0], entry.HeightRatioBounds[1]);
             Assert.InRange(lengthRatio, entry.LengthRatioBounds[0], entry.LengthRatioBounds[1]);
         }
+    }
+
+    [Fact]
+    public void PublishedMacemanHeightIsCalibratedAndRangerRatioHolds()
+    {
+        var root = Environment.GetEnvironmentVariable(UnitContentImportRunner.Ee2PathVariable);
+        Assert.False(
+            string.IsNullOrEmpty(root),
+            $"Unmet prerequisite: {UnitContentImportRunner.Ee2PathVariable} must point at an Empire Earth II install.");
+
+        using var game = new Game(InstalledFilesTestData.GetInstallation(SageGame.CncGenerals));
+        using var provider = Ee2ModelProvider.Open(game, root);
+        var result = provider.Publish(new Ee2PublishRequest(
+            UnitTypes: ["HeavyInfantry1"],
+            RowKeys: [],
+            DdfPaths: ["db/Units/human.ddf", "db/Units/heavy_infantry1.ddf"],
+            Epoch: 1,
+            Region: "we",
+            ExcludedMechanics:
+            [
+                "ownertype", "rps", "FootprintType", "SizeY", "mass", "popCount", "attributes", "stance",
+                "Garrisonable", "Convertable", "ConvertAttack", "Cost", "UPGRADEREFS", "Attack.applyDamageTime",
+                "Attack.WeaponType", "Move.angAccel",
+            ],
+            RpsDamageTypes: new Dictionary<string, string>(),
+            DamageEffects: new Dictionary<string, string>(),
+            ImpactEffectDamageTypes: new Dictionary<string, string>(),
+            GameUnitsPerSourceDistance: Ee2ReferenceScale.GameUnitsPerSourceDistance,
+            GameUnitsPerSourceModelUnit: Ee2ReferenceScale.GameUnitsPerSourceModelUnit));
+        Assert.True(result.Succeeded, string.Join("\n", result.Diagnostics.Where(d => d.IsError).Select(d => d.ToString())));
+
+        var macemanModel = game.AssetStore.Models.GetByName("ee2:lhi1_maceman_we")
+            ?? throw new InvalidOperationException("Published maceman model did not resolve.");
+        var macemanBounds = Ee2ModelProviderTests.PublishedBounds(macemanModel);
+        var macemanHeight = macemanBounds.Max.Z - macemanBounds.Min.Z;
+
+        var rangerDefinition = game.AssetStore.ObjectDefinitions.GetByName("AmericaInfantryRanger")
+            ?? throw new InvalidOperationException("AmericaInfantryRanger did not resolve.");
+        var rangerModelName = rangerDefinition.Draws.Values.Select(c => c.Data).OfType<W3dModelDrawModuleData>()
+            .SelectMany(m => m.ConditionStates)
+            .First(s => !string.IsNullOrEmpty(s.Model?.Name))
+            .Model!.Name;
+        var generalsContext = new AssetImportContext(game.ContentManager.FileSystem, "english");
+        var rangerHeight = Measure(new W3dModelImporter(PathResolvers.W3d).ImportModel(rangerModelName, generalsContext)!).Height;
+
+        var ratio = macemanHeight / rangerHeight;
+        output.WriteLine($"maceman published height {macemanHeight:0.0000} m, ranger height {rangerHeight:0.0000} m, ratio {ratio:0.000}");
+
+        Assert.InRange(macemanHeight, 2.217, 2.237);
+        Assert.InRange(ratio, 0.48, 0.52);
     }
 
     [Fact]

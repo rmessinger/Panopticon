@@ -1,6 +1,7 @@
 {
-  // WI-M3-01 authored bounds: ratio of the imported EE2 model's scaled extents (authored
-  // model scale 0.36501, FX sub-objects excluded) to the Generals reference model's extents
+  // WI-M3-01 authored bounds: ratio of the imported EE2 model's scaled extents (0.36501 is a
+  // plain ratio applied once to importer output in meters; FX sub-objects excluded) to the
+  // Generals reference model's extents
   // (FX excluded, model resolved from the reference object's first draw state). Measured
   // ratios recorded per entry; bounds leave headroom for importer drift, not for rebalancing.
   // Ground vehicles land near parity; infantry and fixed-wing land near 0.5 because Generals

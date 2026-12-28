@@ -63,10 +63,6 @@ public sealed class UnitConversionPolicyTests
         // 18.2505 * 0.3048 = 5.5627524 for 18.2505
         var refDistance = UnitConversionPolicy.ScaleEe2SourceDistance(18.2505);
         Assert.Equal(5.5627524, refDistance, precision: 6);
-
-        // 0.36501 * 0.3048 = 0.111255048 for 0.36501
-        var refModelUnit = UnitConversionPolicy.ScaleEe2SourceModelUnit(0.36501);
-        Assert.Equal(0.111255048, refModelUnit, precision: 6);
     }
 
     [Theory]
