@@ -399,6 +399,36 @@ the earlier statement that C8b does not change the renderer.
 - Two-bone skins need no runtime work. The two-influence path with secondary positions predates
   C4d, so C8c no longer depends on C4d.
 
+### Team colour
+
+Investigated under OP #567. Each claim is labelled measured, inferred, or unknown.
+
+- (measured) `data\ini\housecolor.ini` in BFME, BFME2, and RotWK maps textures by name in
+  `HouseColor` blocks. The blocks use the keys `BaseTexture` and `HouseTexture` and no other keys:
+  205, 403, and 511 entries.
+- (measured) Proof-model textures with an entry: in all three games, `GUMAArmsshield`,
+  `GUManAtArms`, `GUSeigTreb`, and `MUMumakilHouda`. BFME2 and RotWK also have `AUCorShip`. RotWK
+  also has `KUOrcWar`, `KUDireWolf2`, `KUHillTroll`, and `KUTSling`. There is no entry for
+  `MuMumakil`, `AUCorShipW`, or `EXLnzFlar2`.
+- (measured) House-colour texture files. RotWK's `art\compiledtextures\hc\*.tga` files, and BFME2's
+  `hc_aucorship.tga` and `hc_aucorshipw.tga`, are RGBA with grayscale luminance and a sparse mask in
+  alpha. `hc_aucorshipw.tga` exists although the INI has no `AUCorShipW` entry. Older files are a
+  `.jpg` (grayscale detail) and a `.png` (white RGB, alpha mask) pair named by the INI `.tga` stem.
+  BFME keeps them in `art\textures\` and BFME2 in `art\compiledtextures\hc\`. The pairs are
+  byte-identical between BFME and BFME2.
+- (measured) Diffuse alpha is not the team mask. The RotWK proof textures are opaque. In BFME, the
+  DXT5 alpha follows luminance (correlation about 0.89 to 0.95), not the house-colour mask.
+- (measured) `data\ini\multiplayer.ini` `MultiplayerColor` blocks give `RGBColor` and
+  `RGBNightColor`, for example `ColorBlue` R:70 G:91 B:156. `gamedata.ini` sets
+  `EnableHouseColor = Yes`.
+- (inferred) `housecolor.ini` therefore identifies the mask texture for each diffuse texture, and
+  `multiplayer.ini` is the colour source.
+- (unknown) How the colour, the house-colour luminance and alpha, and the diffuse texture are
+  blended. Game data does not settle it. It needs an in-game screenshot: a Soldier of Gondor
+  (`GondorFighter`, BFME2) in a close front view showing the shield face, in one known player colour
+  and again in a second one (blue and red) with the same pose.
+- Decision: C8b applies no team colour. Implementing it is separate work.
+
 ## 7. Phase split
 
 | Phase | Deliverable | Proof |
