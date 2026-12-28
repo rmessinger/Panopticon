@@ -152,7 +152,7 @@ re-measured on 2026-12-28.
 | More than one shader-material id per pass (fixed by OP #565) | Previously `W3dMaterialConverter` threw `NotSupportedException`. Per-face ids are now converted | Before OP #565: 6 files, 4 BFME2 (`bbbags`, `psupplies04`, `wbcave_d2a`, `wbcave_d2c`) and 2 RotWK (`kbpostgaten_al`, `kbpostgaten_am`). Now 0 failures |
 | `WsClassicEnv` texture mapping (fixed by OP #565) | Previously `MapTextureMappingType` threw `ArgumentOutOfRangeException`. Now mapped to `WsEnvironment` (`W3dMaterialConverter.cs:695`) | Before OP #565: 3 files, `sfe_menuspells` in BFME, BFME2, and RotWK. Now 0 failures |
 | Compressed visibility bit channels (fixed by OP #569) | Previously dropped by `ConvertCompressed`. Now imported as visibility channels | Before OP #569: 673 BFME, 1349 BFME2, 2 RotWK animations. Generals and Zero Hour have none |
-| Channel type 15 | skipped in all three channel paths | 1878 BFME, 44,161 BFME2, 1424 RotWK channels |
+| Channel type 15 | skipped in all three channel paths; decision in section 6 | 1878 BFME, 44,161 BFME2, 1424 RotWK channels |
 
 Shader-material families: `NormalMapped.fx` 6003 BFME2 and 2476 RotWK meshes, `Simple.fx` 31 and 4.
 Both already have shader sets. No `HOUSECOLOR`-prefixed mesh exists in any BFME-family corpus, so
@@ -473,6 +473,34 @@ Investigated under OP #567. Each claim is labelled measured, inferred, or unknow
   (`GondorFighter`, BFME2) in a close front view showing the shield face, in one known player colour
   and again in a second one (blue and red) with the same pose.
 - Decision: C8b applies no team colour. Implementing it is separate work.
+
+### Channel type 15
+
+Investigated under OP #570 with a throwaway reader over every `.w3d` in the installs. Counts match section 4.1: 1878 BFME, 44,161 BFME2 (14,839 of them in motion channels), and 1424 RotWK. No difference. Generals and Zero Hour have none.
+
+| | BFME | BFME2 | RotWK |
+|---|---|---|---|
+| Channels | 1878 | 44,161 | 1424 |
+| Constant 1 | 1737 | 40,831 | 1378 |
+| Values within [0, 1.01] | 1832 | 41,665 | 1423 |
+| Negative values, all within [-1.01, 1.01] | 46 | 1026 | 1 |
+| Values outside [-1.01, 1.01] | 0 | 1470 | 0 |
+| Partial values (a key between 0.05 and 0.95) | 87 | 765 | 44 |
+| Partial values on a rigid sub-object pivot (clips) | 78 (18) | 485 (77) | 37 (7) |
+
+- (measured) Vector length is 1 in every channel. Type 15 appears in uncompressed, time-coded, and motion channels.
+- (measured) Partial values ramp between 0 and 1, for example `aucorship_a`, `aubomship_a`, `gbcasttreb_d3`, `sfe_evilvw`, and `sfe_menubkgrnd`: ships, building damage states, and menu scenes.
+- (measured) In compressed clips, sampled with stepped keys against the visibility bit channel on the same pivot: a frame with a negative value is never visible. BFME agrees exactly over 11,697 frames (visible where the value is above 0). On BFME2 channels with negative values, 9 of 80,246 frames differ; on BFME2 fade channels, 588 of 62,046 differ. RotWK has 2 such channels (201 frames), and its fade channel is visible for 119 frames at value 0.
+- (measured) Every type 15 channel on a rigid sub-object pivot that reaches 0 or below has a visibility bit channel on the same pivot, in all three games.
+- (measured) Most bit 31 flags in compressed channels are on type 15 keys: 207,627 BFME, 2,036,670 BFME2, and 85,931 RotWK, against 1986, 2434, and 204 on imported channels.
+- (measured) Values outside [-1.01, 1.01] are BFME2 only, in 69 clips (for example `chhw_sm_u_atka`, `muwchkng_atna`), mostly powers of 100 along bone chains (100, 10,000, up to 1e14), and -1e12.
+- (measured) Root motion: every type 15 value on pivot 0 is 1, in all three games and every channel form (74 BFME, 1571 BFME2 including the 446 motion channels, 47 RotWK). Type 15 therefore holds no root motion in the shipped data.
+- (measured) Of the OP #572 proof clips, only `aucrshp_s1_idla` has type 15 channels (7), all constant 1.
+- (inferred) Type 15 is the 3ds Max visibility float track of a pivot: an opacity, where 0 or below hides. The powers of 100 look like a percent value multiplied down the bone chain by the exporter.
+- (documented) EA's GPL Generals `w3d_file.h` defines no channel type 15.
+- (unknown) How the BFME engines apply partial values: per mesh, inherited by child pivots, or blended with material alpha.
+
+Decision: C8 keeps skipping type 15. The on/off state is imported from the visibility bit channels (OP #569), so the skip loses partial fades only. Decoding them needs a per-pivot alpha in the runtime and shaders, an engine change outside C8c. A follow-up ticket is proposed. C8c proofs accept the skip.
 
 ## 7. Phase split
 
