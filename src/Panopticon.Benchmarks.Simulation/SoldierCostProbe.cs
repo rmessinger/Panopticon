@@ -12,6 +12,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using Panopticon.Data.Sav;
+using Panopticon.DataStructures;
 using Panopticon.Logic.Object;
 using Panopticon.Recording;
 
@@ -56,6 +57,8 @@ public static class SoldierCostProbe
           --dump-frames <a>-<b>   Inclusive host frame range for --state-dump (default: every measured frame)
           --move-probe            After all timing, move every unit by (+3, +3, 0) and print quadtree stage=moved
           --outcomes              After measured frames and before forced scans, record survival and raw weapon targets
+          --awareness-cell <f>    AttackAwarenessGrid cell size in world units, set before the game is created (default 128)
+          --awareness-timing      Time attack-grid searches and maintenance over the measured frames (default off)
           --json <path>           JSON report destination
           --help                  Print this usage
         """;
@@ -84,6 +87,7 @@ public static class SoldierCostProbe
     [
         "--count", "--range", "--extent", "--seed", "--warmup-frames", "--measured-frames",
         "--scan-samples", "--hold-seconds", "--json", "--attack-move-at", "--state-hash", "--state-dump", "--dump-frames",
+        "--awareness-cell",
     ];
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -181,6 +185,12 @@ public static class SoldierCostProbe
                 continue;
             }
 
+            if (option == "--awareness-timing")
+            {
+                options = options with { AwarenessTiming = true };
+                continue;
+            }
+
             if (!ValueOptions.Contains(option))
             {
                 throw new ArgumentException($"Unknown option '{option}'.");
@@ -207,6 +217,7 @@ public static class SoldierCostProbe
                 "--state-hash" => options with { StateHashPath = value },
                 "--state-dump" => options with { StateDumpPath = value },
                 "--dump-frames" => options with { DumpFrames = ParseFrameRange(option, value) },
+                "--awareness-cell" => options with { AwarenessCellSize = ParseFloat(option, value) },
                 _ => throw new ArgumentException($"Unknown option '{option}'."),
             };
         }
@@ -237,6 +248,11 @@ public static class SoldierCostProbe
         if (!double.IsFinite(options.HoldSeconds) || options.HoldSeconds < 0d)
         {
             throw new ArgumentException("Option '--hold-seconds' must be a non-negative finite number.");
+        }
+
+        if (options.AwarenessCellSize is { } cellSize && (!float.IsFinite(cellSize) || cellSize <= 0f))
+        {
+            throw new ArgumentException("Option '--awareness-cell' must be a positive finite number.");
         }
 
         return options;
@@ -296,6 +312,11 @@ public static class SoldierCostProbe
 
     private static void Execute(SoldierCostProbeOptions options)
     {
+        if (options.AwarenessCellSize is { } awarenessCellSize)
+        {
+            AttackAwarenessGrid.DefaultCellSize = awarenessCellSize;
+        }
+
         var plan = new SimulationBenchmarkPlan(
             SoldierCostProbeScenario.ScenarioId,
             options.Seed,
@@ -314,6 +335,8 @@ public static class SoldierCostProbe
             ScanSamples = options.ScanSamples,
             AttackMove = options.AttackMove,
             HoldSeconds = options.HoldSeconds,
+            AwarenessCellSize = AttackAwarenessGrid.DefaultCellSize,
+            AwarenessTiming = options.AwarenessTiming,
         };
 
         Line($"soldier-cost count={options.Count} range={options.Range} extent={options.Extent} seed={options.Seed} "
@@ -358,6 +381,7 @@ public static class SoldierCostProbe
         var host = run.Host;
         var game = run.Game;
         var units = scenario.Units;
+        var attackGrid = (game.GameEngine.Quadtree as HordeNeighbourQuadtree)?.AttackGrid;
         var sleepyModules = ReadSleepyModuleCount(game);
         report.SleepyModuleCount = sleepyModules;
 
@@ -443,8 +467,19 @@ public static class SoldierCostProbe
         host.TickComplete += OnTickComplete;
         host.LogicSystemSpan += OnLogicSystemSpan;
         previousTimestamp = Stopwatch.GetTimestamp();
-        host.Run(options.MeasuredFrames);
+        var gridBefore = attackGrid is null ? default : CaptureAttackGrid(attackGrid);
+        try
+        {
+            AttackAwarenessGrid.TimingEnabled = options.AwarenessTiming;
+            host.Run(options.MeasuredFrames);
+        }
+        finally
+        {
+            AttackAwarenessGrid.TimingEnabled = false;
+        }
+
         var afterMeasured = Capture();
+        var gridAfter = attackGrid is null ? default : CaptureAttackGrid(attackGrid);
         // Captured before MeasureAcquisition, whose forced scans change weapon targets.
         if (options.Outcomes)
         {
@@ -469,6 +504,10 @@ public static class SoldierCostProbe
         report.SystemMeanMs = systemTotalsMs.ToDictionary(kv => kv.Key, kv => kv.Value / frames.Length);
 
         PrintFrames(report, systemTotalsMs);
+        if (attackGrid is not null)
+        {
+            ReportAttackGrid(report, gridBefore, gridAfter, options.MeasuredFrames, options.AwarenessTiming);
+        }
 
         report.BootAllocBytes = bootCounters.AllocatedBytes - startupCounters.AllocatedBytes;
         report.SpawnAllocBytes = spawnCounters.AllocatedBytes - bootCounters.AllocatedBytes;
@@ -786,6 +825,63 @@ public static class SoldierCostProbe
         Line(frameLine + systemTokens.ToString());
         Line("frameMs " + string.Join(",", report.FrameMs.Select(v => v.ToString("F3", CultureInfo.InvariantCulture))));
     }
+
+    private readonly record struct AttackGridCounters(
+        long Spotter,
+        long Solo,
+        long Member,
+        long Contact,
+        long Fallbacks,
+        long SearchTicks,
+        long MaintenanceTicks,
+        long MaintenanceCount);
+
+    private static AttackGridCounters CaptureAttackGrid(AttackAwarenessGrid grid)
+    {
+        return new AttackGridCounters(
+            grid.SearchCounts[(int)AttackSearchSource.Spotter],
+            grid.SearchCounts[(int)AttackSearchSource.Solo],
+            grid.SearchCounts[(int)AttackSearchSource.Member],
+            grid.SearchCounts[(int)AttackSearchSource.Contact],
+            grid.QuadtreeFallbacks,
+            grid.SearchTicks,
+            grid.MaintenanceTicks,
+            grid.MaintenanceCount);
+    }
+
+    private static void ReportAttackGrid(
+        SoldierCostProbeReport report,
+        AttackGridCounters before,
+        AttackGridCounters after,
+        int measuredFrames,
+        bool timing)
+    {
+        var frames = (double)measuredFrames;
+        report.AttackGridSpotterPerFrame = (after.Spotter - before.Spotter) / frames;
+        report.AttackGridSoloPerFrame = (after.Solo - before.Solo) / frames;
+        report.AttackGridMemberPerFrame = (after.Member - before.Member) / frames;
+        report.AttackGridContactPerFrame = (after.Contact - before.Contact) / frames;
+        report.AttackGridQuadtreeFallbacksPerFrame = (after.Fallbacks - before.Fallbacks) / frames;
+        Line(
+            $"attack-grid counts cell={report.AwarenessCellSize:F1} spotterPerFrame={report.AttackGridSpotterPerFrame:F3} "
+            + $"soloPerFrame={report.AttackGridSoloPerFrame:F3} memberPerFrame={report.AttackGridMemberPerFrame:F3} "
+            + $"contactPerFrame={report.AttackGridContactPerFrame:F3} quadtreeFallbacksPerFrame={report.AttackGridQuadtreeFallbacksPerFrame:F3}");
+
+        if (!timing)
+        {
+            return;
+        }
+
+        report.AttackGridSearchMsPerFrame = TicksToMilliseconds(after.SearchTicks - before.SearchTicks) / frames;
+        report.AttackGridMaintenanceCallsPerFrame = (after.MaintenanceCount - before.MaintenanceCount) / frames;
+        report.AttackGridMaintenanceMsPerFrame = TicksToMilliseconds(after.MaintenanceTicks - before.MaintenanceTicks) / frames;
+        Line(
+            $"attack-grid timing searchMsPerFrame={report.AttackGridSearchMsPerFrame:F4} "
+            + $"maintenanceCallsPerFrame={report.AttackGridMaintenanceCallsPerFrame:F3} "
+            + $"maintenanceMsPerFrame={report.AttackGridMaintenanceMsPerFrame:F4}");
+    }
+
+    private static double TicksToMilliseconds(long ticks) => ticks * 1000d / Stopwatch.Frequency;
 
     private static void PrintScan(SoldierCostProbeReport report)
     {

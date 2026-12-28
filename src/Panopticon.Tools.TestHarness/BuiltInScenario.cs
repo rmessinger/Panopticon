@@ -36,6 +36,10 @@ public enum BuiltInScenario
     RiseOfLegendsBhaProof,
     ThreeKingdomsStaticProof,
     ThreeKingdomsSquadProof,
+    WarscapeStaticProof,
+    NapoleonCompositionProof,
+    EmpireAnimatedProof,
+    NapoleonAnimatedProof,
 }
 
 

@@ -1,6 +1,9 @@
-The THREE KINGDOMS database schema definitions in `ThreeKingdomsDbSchema.cs` are adapted from
-`schema_3k.ron` in `Frodo45127/rpfm-schemas`, pinned at commit
-`342e5aba0b09c0175b0c7c54ae302df97d7a86bf`.
+The database schema definitions below are adapted from RPFM schema files in `Frodo45127/rpfm-schemas`,
+pinned at commit `342e5aba0b09c0175b0c7c54ae302df97d7a86bf`:
+
+- THREE KINGDOMS: `ThreeKingdomsDbSchema.cs`, from `schema_3k.ron`.
+- EMPIRE: TOTAL WAR: `EmpireDbSchema.cs`, from `schema_emp.ron`.
+- NAPOLEON: TOTAL WAR: `NapoleonDbSchema.cs`, from `schema_nap.ron`.
 
 MIT License
 

@@ -620,6 +620,30 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.WarscapeStaticProof)
+        {
+            Environment.ExitCode = WarscapeStaticProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
+        if (config.Scenario == BuiltInScenario.NapoleonCompositionProof)
+        {
+            Environment.ExitCode = NapoleonCompositionProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
+        if (config.Scenario == BuiltInScenario.EmpireAnimatedProof)
+        {
+            Environment.ExitCode = EmpireAnimatedProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
+        if (config.Scenario == BuiltInScenario.NapoleonAnimatedProof)
+        {
+            Environment.ExitCode = NapoleonAnimatedProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
         var plan = ScenarioBuilder.BuildReplayRun(installation, config, reporter);
         if (plan == null)
         {

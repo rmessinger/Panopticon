@@ -21,9 +21,12 @@ public sealed class HordeNeighbourQuadtree : IQuadtree<GameObject>
 
         _quadtree = quadtree;
         Index = new HordeNeighbourIndex(quadtree.Bounds);
+        AttackGrid = new AttackAwarenessGrid(quadtree.Bounds);
     }
 
     public HordeNeighbourIndex Index { get; }
+
+    public AttackAwarenessGrid AttackGrid { get; }
 
     public RectangleF Bounds => _quadtree.Bounds;
 
@@ -47,27 +50,44 @@ public sealed class HordeNeighbourQuadtree : IQuadtree<GameObject>
     {
         if (!_quadtree.Insert(item))
         {
+            AttackGrid.InsertOutOfTree(item);
             return false;
         }
 
         Index.Insert(item);
+        AttackGrid.Insert(item);
         return true;
     }
 
     public bool Remove(in GameObject item)
     {
-        if (!_quadtree.Remove(item))
+        // The grid drops the object even when the quadtree no longer holds it, so destroyed objects leave it.
+        var removed = _quadtree.Remove(item);
+        if (removed)
         {
+            Index.Remove(item);
+        }
+
+        AttackGrid.Remove(item);
+        return removed;
+    }
+
+    // Mirrors Remove followed by Insert for the horde index. The attack grid is refreshed in place instead.
+    public bool Update(in GameObject item)
+    {
+        if (_quadtree.Remove(item))
+        {
+            Index.Remove(item);
+        }
+
+        if (!_quadtree.Insert(item))
+        {
+            AttackGrid.InsertOutOfTree(item);
             return false;
         }
 
-        Index.Remove(item);
+        Index.Insert(item);
+        AttackGrid.Insert(item);
         return true;
-    }
-
-    public bool Update(in GameObject item)
-    {
-        Remove(item);
-        return Insert(item);
     }
 }
