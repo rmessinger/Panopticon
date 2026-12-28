@@ -572,3 +572,5 @@ Full-scale runtime, movement, combat and historical terrain remain unmeasured.
 Reference runs await an operator decision on the budget or execution strategy.
 
 Later work brings the 160,000-soldier stationary mean to 157.9727 ms, 11.85 days per 6.48M frames; see OP #1293 results in [track-w-w3a-soldier-cost.md](../implementation/track-w-w3a-soldier-cost.md).
+
+Combat was measured on 2026-12-28. With 160,000 soldiers fighting on the same dense map, the mean is about 1,184 ms per frame, 89 days per 6.48M frames. With 40,000 it is 92.7 ms, 7 days. Two defects cause most of the cost at 160,000 soldiers and are tracked in OP #1331 and OP #1332. See OP #883 combat results in [track-w-w3a-soldier-cost.md](../implementation/track-w-w3a-soldier-cost.md).
