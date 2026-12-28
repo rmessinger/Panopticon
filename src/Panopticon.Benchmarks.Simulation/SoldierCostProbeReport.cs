@@ -169,4 +169,26 @@ public sealed class SoldierCostProbeReport
     public int[] ScanPassed { get; set; } = [];
 
     public int[] ScanReturned { get; set; } = [];
+
+    // Attack-grid fields are per measured frame: counter deltas over the measured frames divided by MeasuredFrames.
+
+    public float AwarenessCellSize { get; set; }
+
+    public bool AwarenessTiming { get; set; }
+
+    public double? AttackGridSpotterPerFrame { get; set; }
+
+    public double? AttackGridSoloPerFrame { get; set; }
+
+    public double? AttackGridMemberPerFrame { get; set; }
+
+    public double? AttackGridContactPerFrame { get; set; }
+
+    public double? AttackGridQuadtreeFallbacksPerFrame { get; set; }
+
+    public double? AttackGridSearchMsPerFrame { get; set; }
+
+    public double? AttackGridMaintenanceCallsPerFrame { get; set; }
+
+    public double? AttackGridMaintenanceMsPerFrame { get; set; }
 }

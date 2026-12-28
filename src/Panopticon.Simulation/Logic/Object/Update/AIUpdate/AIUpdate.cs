@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using ImGuiNET;
 using Panopticon.Data.Ini;
+using Panopticon.DataStructures;
 using Panopticon.Logic.AI;
 using Panopticon.Logic.Map;
 using Panopticon.Mathematics;
@@ -489,7 +490,7 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
             var searchRange = fullRange
                 ? weapon.Template.AttackRange
                 : MathF.Min(AttackMoveNearRange, weapon.Template.AttackRange);
-            var contact = SearchAttackMoveTargetAt(weapon, GameObject.Transform, GameObject.Translation, searchRange);
+            var contact = SearchAttackMoveTargetAt(weapon, GameObject.Transform, GameObject.Translation, searchRange, AttackSearchSource.Spotter);
             if (contact != null)
             {
                 squad.RecordContact(contact.Id, frame);
@@ -509,7 +510,7 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         }
 
         var memberRange = GameEngine.GameLogic.AttackMoveSquadRegistry.MemberNearRange;
-        SearchAttackMoveTarget(weapon, MathF.Min(memberRange, weapon.Template.AttackRange));
+        SearchAttackMoveTargetAt(weapon, GameObject.Transform, GameObject.Translation, MathF.Min(memberRange, weapon.Template.AttackRange), AttackSearchSource.Member);
     }
 
     /// <summary>
@@ -530,21 +531,47 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
         }
 
         var radius = GameEngine.GameLogic.AttackMoveSquadRegistry.ContactSearchRadius;
-        return SearchAttackMoveTargetAt(weapon, enemy.Transform, enemy.Translation, radius) != null;
+        return SearchAttackMoveTargetAt(weapon, enemy.Transform, enemy.Translation, radius, AttackSearchSource.Contact) != null;
     }
 
     /// <summary>Scans around this soldier. Tests invoke this overload by reflection, so its signature is fixed.</summary>
     private void SearchAttackMoveTarget(Weapon weapon, float searchRange)
     {
-        SearchAttackMoveTargetAt(weapon, GameObject.Transform, GameObject.Translation, searchRange);
+        SearchAttackMoveTargetAt(weapon, GameObject.Transform, GameObject.Translation, searchRange, AttackSearchSource.Solo);
     }
 
     /// <summary>
     /// Targets the nearest enemy within <paramref name="searchRange"/> of <paramref name="centre"/> that the weapon can
-    /// hit, and returns it, or null. Equal distances resolve to the lower ObjectId so quadtree enumeration order
-    /// cannot choose the target.
+    /// hit, and returns it, or null. Equal distances resolve to the lower ObjectId so enumeration order cannot choose
+    /// the target. Searches the attack-awareness grid when the quadtree is indexed, otherwise the quadtree.
     /// </summary>
-    private GameObject SearchAttackMoveTargetAt(Weapon weapon, Transform searchTransform, Vector3 centre, float searchRange)
+    private GameObject SearchAttackMoveTargetAt(Weapon weapon, Transform searchTransform, Vector3 centre, float searchRange, AttackSearchSource source)
+    {
+        GameObject nearest = null;
+        var answeredByGrid = GameEngine.Quadtree is HordeNeighbourQuadtree indexed
+            && GameObject.Owner?.Enemies != null
+            && TryFindNearestInGrid(indexed.AttackGrid, weapon, searchTransform, centre, searchRange, source, out nearest);
+        if (!answeredByGrid)
+        {
+            nearest = FindNearestInQuadtree(weapon, searchTransform, centre, searchRange);
+        }
+
+        if (nearest != null)
+        {
+            weapon.SetTarget(new WeaponTarget(GameEngine.Scene3D.GameObjects, nearest.Id));
+        }
+
+        return nearest;
+    }
+
+    private bool TryFindNearestInGrid(AttackAwarenessGrid grid, Weapon weapon, Transform searchTransform, Vector3 centre, float searchRange, AttackSearchSource source, out GameObject nearest)
+    {
+        var query = new AttackMoveQuery(this, weapon, searchTransform, searchRange);
+        var bounds = SphereCollider.QueryBounds(searchTransform, searchRange);
+        return grid.TryFindNearest(GameObject.Owner.Enemies, bounds, centre, source, ref query, out nearest);
+    }
+
+    private GameObject FindNearestInQuadtree(Weapon weapon, Transform searchTransform, Vector3 centre, float searchRange)
     {
         GameObject nearest = null;
         var nearestDistance = float.MaxValue;
@@ -568,12 +595,38 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
             }
         }
 
-        if (nearest != null)
+        return nearest;
+    }
+
+    // Accepts what the quadtree query would return for this search: the same candidate filter, weapon range and
+    // quadtree predicate. The query collider is built once, on the first candidate that reaches the predicate.
+    private struct AttackMoveQuery : AttackAwarenessGrid.IQuery
+    {
+        private readonly AIUpdate _searcher;
+        private readonly Weapon _weapon;
+        private readonly Transform _searchTransform;
+        private readonly float _searchRange;
+        private SphereCollider _queryCollider;
+
+        internal AttackMoveQuery(AIUpdate searcher, Weapon weapon, Transform searchTransform, float searchRange)
         {
-            weapon.SetTarget(new WeaponTarget(GameEngine.Scene3D.GameObjects, nearest.Id));
+            _searcher = searcher;
+            _weapon = weapon;
+            _searchTransform = searchTransform;
+            _searchRange = searchRange;
+            _queryCollider = null;
         }
 
-        return nearest;
+        public bool Accept(GameObject candidate)
+        {
+            if (!_searcher.IsAttackMoveCandidate(candidate) || !_weapon.IsObjectInRange(candidate))
+            {
+                return false;
+            }
+
+            _queryCollider ??= new SphereCollider(_searchTransform, _searchRange);
+            return QuadtreeNode<GameObject>.IsMatch(candidate, _queryCollider, _searcher.GameObject, true, false, null);
+        }
     }
 
     private bool IsAttackMoveCandidate(GameObject candidate) => !candidate.IsEffectivelyDead

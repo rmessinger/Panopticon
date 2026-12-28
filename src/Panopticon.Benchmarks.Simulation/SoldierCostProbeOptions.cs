@@ -35,4 +35,10 @@ public sealed record SoldierCostProbeOptions
     public string? StateDumpPath { get; init; }
 
     public (uint First, uint Last)? DumpFrames { get; init; }
+
+    /// <summary>Overrides <c>AttackAwarenessGrid.DefaultCellSize</c> before the game is created; null leaves the default.</summary>
+    public float? AwarenessCellSize { get; init; }
+
+    /// <summary>Enables grid search and maintenance timing for the measured frames.</summary>
+    public bool AwarenessTiming { get; init; }
 }
