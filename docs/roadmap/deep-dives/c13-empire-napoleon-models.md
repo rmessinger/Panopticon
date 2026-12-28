@@ -27,7 +27,7 @@ C13a supports:
 - PFH0 pack enumeration with the precedence rule (sections 3 and 4);
 - DB table reads for the unit-binding subset and the text grammar for animation tables and fragments (sections 5 and 6).
 
-C13b supports `.rigid_model` meshes, DDS materials, and Empire `.variant_weighted_mesh` soldier meshes through C1 and C3.
+C13b supports `.rigid_model` meshes and their DDS materials through C1 and C3 (section 14, implemented under OP #1199). It also imports `.variant_weighted_mesh` soldier and mount meshes in bind pose, for both titles (section 15, implemented under OP #1202).
 
 C13c supports Napoleon soldier composition from `.unit_variant` (VRNT version 0) and `.variant_part_mesh` (VMPF version 0).
 
@@ -189,6 +189,8 @@ Phase ticket: [OP #1192](https://projects.reid-corp.com/work_packages/1192).
 |---|---|---|---|
 | C13a | [OP #1198](https://projects.reid-corp.com/work_packages/1198), [OP #1200](https://projects.reid-corp.com/work_packages/1200) | PFH0 packs and precedence (sections 3, 4), DB tables and text grammar (section 5), unit bindings (section 6) | C1 |
 | C13b | [OP #1199](https://projects.reid-corp.com/work_packages/1199), [OP #1202](https://projects.reid-corp.com/work_packages/1202) | `.rigid_model` meshes and DDS materials (#1199); Empire `.variant_weighted_mesh` soldier meshes (#1202) | C13a, C3 |
+Status: C13b rigid models (OP #1199) and weighted meshes (OP #1202) are implemented on branch `track-c13-b-group-2-static-models`. Ticket closure is pending.
+
 | C13c | [OP #1203](https://projects.reid-corp.com/work_packages/1203) | Napoleon soldier composition from VRNT version 0 and VMPF version 0 | C13b |
 | C13d | [OP #1201](https://projects.reid-corp.com/work_packages/1201), [OP #1204](https://projects.reid-corp.com/work_packages/1204), [OP #1205](https://projects.reid-corp.com/work_packages/1205) | `.anim` clips (#1201); Empire animated proof (#1204); Napoleon animated proof (#1205) | C13a-C13c, C2 |
 
@@ -200,8 +202,8 @@ Counts are effective entries. They are counted, not decoded (Measured).
 
 | Format | Header | Empire | Napoleon |
 |---|---|---|---|
-| `.rigid_model` | u32 leading value, range 1 to 41, meaning Unknown; value 1 in 1,763 (Empire) and 2,299 (Napoleon) entries; then `0x12345678` | 4,102 (4,097 with magic) | 4,796 (4,791 with magic) |
-| `.variant_weighted_mesh` | `0x12345678`, then u32 1 | 1,261 (1,014 with magic, 247 without; the no-magic meaning is Unknown) | 286 (268 with magic, 18 without) |
+| `.rigid_model` | u32 mesh count (section 14.1), range 1 to 41; value 1 in 1,763 (Empire) and 2,299 (Napoleon) entries; then `0x12345678` | 4,102 (4,097 with magic) | 4,796 (4,791 with magic) |
+| `.variant_weighted_mesh` | `0x12345678`, then u32 1 (magic layout); headerless layout has no signature (section 15.2) | 1,261 (1,014 with magic; 247 without: 10 headerless, 224 high-entropy, 13 unrecognised payload) | 286 (268 with magic; 18 without: 5 headerless, 13 unrecognised payload) |
 | `.variant_part_mesh` | `VMPF`, u32 0 | 0 | 299 |
 | `.unit_variant` | `VRNT`, u32 0 | 0 | 3,126 |
 | `.anim` | first f32 20.0 | 3,788 | 3,814 |
@@ -221,6 +223,12 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | Malformed table or text | Throws `InvalidDataException` |
 | Pack dependency problems | `MissingDependency` or `DependencyCycle` diagnostic |
 | Empire `sword_and_shield_movement_fragment.txt` | Classified as corrupt. Not parsed. Not used by `man_musket` |
+| Weighted: path under `campaignpieces/` with a file name containing `ship` | `NotSupportedException` ("ship content is out of scope") before parsing |
+| Weighted: joint count matches no skeleton, no vertex qualifies for fit, no skeleton within 0.25 m, or more than one within | `InvalidDataException` naming the file (section 15.4) |
+| Weighted: vertex with influence count 0 | Failed (Napoleon `horse_c_artillery_lod2`, section 15.6) |
+| Weighted: part with no vertices or no indices | `part_has_no_geometry` diagnostic; part skipped |
+| Weighted: equipment record | Imported hidden with `equipment_records_hidden`; geometry-less records get `equipment_has_no_geometry` |
+| Weighted: unit with no loadable soldier model at any LOD | `InvalidDataException` naming unit and file; no substitute model (section 15.7) |
 
 ---
 
@@ -228,13 +236,28 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 
 | # | Question | Provisional behaviour | Settled by |
 |---|---|---|---|
-| 1 | Meaning of the `.rigid_model` leading u32 (1 to 41) | Not interpreted | A decoded use of the field in C13b |
-| 2 | Meaning of weighted meshes without the `0x12345678` magic (247 Empire, 18 Napoleon) | Not decided | C13b proof |
+| 1 | Resolved: the `.rigid_model` leading u32 is the mesh count (section 14.1) | Not applicable | Exact byte consumption of every v4 and v5 file (Measured) |
+| 2 | Meaning of weighted meshes without the `0x12345678` magic (247 Empire, 18 Napoleon) | Headerless layout read (10 Empire, 5 Napoleon). The 224 high-entropy Empire files are unsupported and not analysed. The 13 unrecognised payloads per title are unsupported (section 15.6) | Decryption or source review of the high-entropy group, outside C13b |
 | 3 | Which Napoleon mesh path the game draws | Not decided | C13c proof capture |
-| 4 | Empire faction texture selection | Not decided | C13b proof capture |
+| 4 | Empire faction texture selection and faction colour | Not decided. No tint region identified in the line infantry diffuse; no tint rule applied (section 15.9) | Capture or review of the normal and gloss maps |
 | 5 | `.anim` body layout | Header census only (first f32 20.0) | C13d |
-| 6 | Mapping of equipment names to model files | Names only | C13c |
+| 6 | Attachment of equipment records to joints or attach points, and their transforms | Imported hidden with a diagnostic; names, codes, and item geometry recorded (section 15.8) | OP #1204 |
 | 7 | Engine confirmation of override order, idle and march selection, and the movie pack tie-break | Rules in sections 4 and 6 are Inferred | Engine evidence or a capture |
+| 8 | Meaning of the six trailing floats of each rigid vertex | Consumed, not stored | A decoded use in a later phase |
+| 9 | Meaning of the fourth string of each rigid mesh (usually empty; sometimes ambient-occlusion names or `test_white`) | Kept as `UnknownName`, not used | A render check of ambient-occlusion use |
+| 10 | Layouts of `.rigid_model` versions 1 to 3 (50 Empire and 32 Napoleon non-naval files) | Rejected with `NotSupportedException` | Sample reads of those files |
+| 11 | Gloss map meaning (green as specular intensity and blue as a tint mask, Inferred) | Recorded, not bound | A capture with and without a gloss rule |
+| 12 | Normal map channel remap for X in red and Y in alpha (Measured on samples) | Recorded, not bound; no existing C3 remap fits | A C3 channel remap, outside C13b |
+| 13 | Red and blue order of 32-bit BGRA DDS in the C3 upload | Not bound; `unsupported_dds_bgra` diagnostic | A decoder fix, outside C13b |
+| 14 | Handedness of rigid models: source left-handed Y up, engine `(z, -x, y)` | Measured: the signpost painting renders with its source texture's orientation (row 16); `Shogun2AxisSystem` applied | Resolved for rigid models. Weighted meshes use the same map; the Left* joint names and the cross-belt check agree (section 15.3, Inferred from joint names) |
+| 15 | Source units as metres (Inferred) and the 2.474 units per metre proof calibration (Inferred) | The importer applies no scale | A measured reference object |
+| 16 | Resolved: the painted board in the `WarscapeStaticProof` signpost render matches `signpost_diffuse.dds` in orientation, unmirrored and upright | Measured by comparison with the source texture | Not open |
+| 17 | Cause of the vertex fault in `south_euro_townhall_piece01_destruct03_lod01.rigid_model` | Failed with `InvalidDataException` | Origin of the source file (Inferred to be corrupt data) |
+| 18 | Content of the 224 high-entropy weighted files in `patch`, `patch2`, `patch3`, and `patch4` (entropy 7.998 to 8.000 bits per byte; possibly encrypted downloadable content, Inferred) | Unsupported. Not decrypted or analysed. 221 are referenced by unit tables, and 56 units have no loadable soldier model (section 15.7) | Decryption or source review, outside C13b |
+| 19 | Equipment code values (`euro_equipment` codes 0, 1, 2, 3, 13, 29, 30; Napoleon cutlass records carry 2) | Recorded; not used | OP #1204 |
+| 20 | Influence reduction on animation: dropped weight up to 0.29 and engine skinning from one bind position | Reduction kept with one diagnostic per file (section 15.5) | OP #1201 |
+| 21 | Part `Episodic_American_Chief_hand01` in `episodic_american_chief_lod1` and `_lod2` has 0 vertices and 0 indices | Skipped with `part_has_no_geometry`; cause Unknown | Source review |
+| 22 | Napoleon elephant pose: the install has no elephant weighted mesh | Not exercised | An install or mesh with an elephant weighted mesh |
 
 ---
 
@@ -266,6 +289,27 @@ flowchart LR
   fs --> anim
   anim --> resolver
   resolver --> outcome --> next
+  rigidimp["WarscapeRigidModelImporter.ImportModel"]
+  rigidfile["WarscapeRigidModelFile.Read: mesh records and bounds"]
+  rigidmat["WarscapeMaterialConverter.Convert"]
+  rigidtex["WarscapeTextureResolver: name rules and DDS probe"]
+  rigidmodel["ImportedModel: one sub-object per mesh record"]
+  fs --> rigidimp --> rigidfile --> rigidmat --> rigidtex
+  rigidimp --> rigidmodel --> next
+  unitload["WarscapeUnitModelLoader.LoadSoldier"]
+  weightimp["WarscapeWeightedModelImporter.ImportModel"]
+  weightread["WarscapeWeightedReader: magic or headerless layout"]
+  refs["WarscapeWeightedReferences.For: four reference skeletons"]
+  fit["WarscapeWeightedSkeletonFit.Choose: 99th-percentile fit"]
+  bind["WarscapeWeightedBindGeometry.Bind and WarscapeWeightedInfluenceReducer.Reduce"]
+  wequip["WarscapeWeightedEquipmentMesh.AddRecords: hidden"]
+  weightmodel["ImportedModel: skinned parts and hidden equipment"]
+  resolver --> unitload --> weightimp
+  fs --> weightimp --> weightread --> fit
+  refs --> fit
+  fit --> bind --> weightmodel
+  weightimp --> wequip --> weightmodel
+  weightmodel --> next
 ```
 
 ### 12.2 Key types
@@ -296,6 +340,48 @@ classDiagram
   WarscapeUnitResolver --> WarscapeTables
   WarscapeUnitResolver ..> BindingOutcome~T~
   WarscapeUnitResolver ..> WarscapeVariantBinder
+  class WarscapeRigidModelFile
+  class WarscapeRigidMesh
+  class WarscapeRigidModelImporter
+  class WarscapeMaterialConverter
+  class WarscapeTextureResolver
+  class ImportedModel
+  WarscapeRigidModelFile "1" --> "many" WarscapeRigidMesh : Meshes
+  WarscapeRigidModelImporter ..> WarscapeRigidModelFile : Read
+  WarscapeRigidModelImporter ..> WarscapeMaterialConverter : Convert
+  WarscapeMaterialConverter ..> WarscapeTextureResolver : Find and Probe
+  WarscapeRigidModelImporter ..> ImportedModel : returns
+  class WarscapeWeightedMeshFile
+  class WarscapeWeightedLayout
+  class WarscapeWeightedPart
+  class WarscapeWeightedVertex
+  class WarscapeWeightedInfluence
+  class WarscapeWeightedEquipment
+  class WarscapeWeightedReader
+  class WarscapeWeightedModelImporter
+  class WarscapeWeightedReference
+  class WarscapeWeightedSkeletonFit
+  class WarscapeWeightedBindGeometry
+  class WarscapeWeightedInfluenceReducer
+  class WarscapeWeightedEquipmentMesh
+  class WarscapeUnitModelLoader
+  WarscapeWeightedMeshFile "1" --> "many" WarscapeWeightedPart : Parts
+  WarscapeWeightedMeshFile "1" --> "many" WarscapeWeightedEquipment : Equipment
+  WarscapeWeightedMeshFile ..> WarscapeWeightedLayout : Layout
+  WarscapeWeightedPart "1" --> "many" WarscapeWeightedVertex : Vertices
+  WarscapeWeightedVertex "1" --> "many" WarscapeWeightedInfluence : Influences
+  WarscapeWeightedReader ..> WarscapeWeightedMeshFile : Read
+  WarscapeWeightedModelImporter ..> WarscapeWeightedReader : ReadFile
+  WarscapeWeightedModelImporter ..> WarscapeWeightedSkeletonFit : Choose
+  WarscapeWeightedModelImporter ..> WarscapeWeightedBindGeometry : Bind
+  WarscapeWeightedModelImporter ..> WarscapeWeightedInfluenceReducer : Reduce
+  WarscapeWeightedModelImporter ..> WarscapeWeightedEquipmentMesh : AddRecords
+  WarscapeWeightedSkeletonFit ..> WarscapeWeightedReference : fits
+  WarscapeWeightedReferences ..> WarscapeWeightedReference : For
+  WarscapeWeightedModelImporter ..> WarscapeWeightedReference : uses
+  WarscapeUnitModelLoader --> WarscapeUnitResolver : Resolve
+  WarscapeUnitModelLoader --> WarscapeWeightedModelImporter : ImportModel
+  WarscapeWeightedModelImporter ..> ImportedModel : returns
 ```
 
 ### 12.3 Unit-binding sequence
@@ -337,6 +423,91 @@ sequenceDiagram
   end
 ```
 
+### 12.4 Rigid-model import sequence
+
+The sequence follows the method names in the C13b importer and its helpers.
+
+```mermaid
+sequenceDiagram
+  participant Caller
+  participant Importer as WarscapeRigidModelImporter
+  participant Pack as FileSystem
+  participant File as WarscapeRigidModelFile
+  participant Converter as WarscapeMaterialConverter
+  participant Resolver as WarscapeTextureResolver
+  Caller->>Importer: ImportModel(path, context)
+  alt path under rigidmodels/naval
+    Importer-->>Caller: NotSupportedException, ship content out of scope
+  else other path
+    Importer->>Pack: GetFile(path)
+    alt file absent
+      Pack-->>Importer: null
+      Importer-->>Caller: null
+    else file present
+      Importer->>File: Read(bytes, path)
+      alt signature or version rejected
+        File-->>Importer: NotSupportedException or InvalidDataException
+        Importer-->>Caller: exception with path
+      else parsed
+        File-->>Importer: mesh records and bounds
+        Importer->>Importer: check referenced vertices against bounds
+        loop each mesh record
+          Importer->>Converter: Convert(mesh, path, index)
+          Converter->>Resolver: Find(diffuse name, model path)
+          Resolver->>Pack: candidate paths and base-name index
+          Resolver-->>Converter: pack path or null
+          Converter->>Resolver: Probe(path)
+          Resolver-->>Converter: Supported, Unsupported, or UnsupportedBgra
+        end
+        Importer-->>Caller: ImportedModel with one sub-object per record
+      end
+    end
+  end
+```
+
+### 12.5 Weighted soldier import sequence
+
+The sequence follows the method names in `WarscapeUnitModelLoader` and the C13b weighted importer.
+
+```mermaid
+sequenceDiagram
+  participant Caller
+  participant Loader as WarscapeUnitModelLoader
+  participant Resolver as WarscapeUnitResolver
+  participant Importer as WarscapeWeightedModelImporter
+  participant Reader as WarscapeWeightedReader
+  participant Fit as WarscapeWeightedSkeletonFit
+  participant Bind as WarscapeWeightedBindGeometry
+  participant Reduce as WarscapeWeightedInfluenceReducer
+  Caller->>Loader: LoadSoldier(unitKey, faction)
+  Loader->>Resolver: Resolve(unitKey, faction)
+  alt unit not bound
+    Resolver-->>Loader: BindingOutcome with reason
+    Loader-->>Caller: InvalidDataException naming unit
+  else bound
+    Loader->>Importer: ImportModel(Lods[0] path)
+    alt path under campaignpieces with ship name
+      Importer-->>Loader: NotSupportedException
+    else other path
+      Importer->>Reader: ReadFile(entry, path)
+      Reader-->>Importer: WarscapeWeightedMeshFile with layout
+      Importer->>Fit: Choose(path, file, references)
+      alt no eligible skeleton or no fit within 0.25 m
+        Fit-->>Importer: InvalidDataException
+        Importer-->>Loader: exception with unit and file
+      else one candidate fits
+        Fit-->>Importer: WarscapeWeightedReference
+        loop each part and each vertex
+          Importer->>Bind: Bind(influences, SourceWorlds)
+          Importer->>Reduce: Reduce(path, part, vertex, influences, BoneCount)
+        end
+        Importer-->>Loader: ImportedModel with skinned parts and hidden equipment
+        Loader-->>Caller: ImportedModel
+      end
+    end
+  end
+```
+
 ---
 
 ## 13. Sources
@@ -347,4 +518,318 @@ sequenceDiagram
   - `src/Panopticon.FileFormats.Pack/PackFile.cs`, `PackLoadOrder.cs`, `DbSchema.cs`, `EmpireDbSchema.cs`, `NapoleonDbSchema.cs`, `PackDiagnostic.cs`;
   - `src/Panopticon.IO/PackFileSystem.cs` (base-type convention);
   - `src/Panopticon.FileFormats.Shogun2/VrntFile.cs`, `AnimationTableSet.cs`, `FragmentFile.cs`, `AnimationTextDialect.cs`;
-  - `src/Panopticon.Simulation/Content/Importing/Warscape/` (`WarscapeUnitResolver.cs`, `WarscapeTables.cs`, `WarscapeSchemas.cs`, `WarscapeVariantBinder.cs`, `WarscapeAnimationBinder.cs`, `BindingOutcome.cs`).
+  - `src/Panopticon.Simulation/Content/Importing/Warscape/` (`WarscapeUnitResolver.cs`, `WarscapeTables.cs`, `WarscapeSchemas.cs`, `WarscapeVariantBinder.cs`, `WarscapeAnimationBinder.cs`, `BindingOutcome.cs`);
+  - C13b rigid models: `src/Panopticon.FileFormats.Pack/WarscapeRigid*.cs` (reader and record types); `src/Panopticon.Simulation/Content/Importing/Warscape/WarscapeRigidModelImporter.cs`, `WarscapeMaterialConverter.cs`, `WarscapeTextureResolver.cs`; `src/Panopticon.Simulation/Content/Importing/ExternalFormatFactory.cs` (`WARSCAPE_RIGID`); `src/Panopticon.Simulation/Data/Dds/DdsFile.cs` (probe);
+  - axis and index helpers reused from `src/Panopticon.Simulation/Content/Importing/Shogun2/Shogun2AxisSystem.cs` and `Rmv2ModelImporter.cs`;
+  - C13b weighted meshes: `src/Panopticon.FileFormats.Pack/WarscapeWeighted*.cs` (reader and record types); `src/Panopticon.Simulation/Content/Importing/Warscape/WarscapeWeighted*.cs` (importer, skeleton fit, bind geometry, influence reduction, equipment, textures); `WarscapeUnitModelLoader.cs`;
+  - proof: `src/Panopticon.Tools.TestHarness/WarscapeStaticProofScenario.cs` and `WarscapeUnitProofScenario.cs`.
+
+---
+
+## 14. C13b rigid models
+
+Status: `.rigid_model` meshes and DDS materials are implemented under [OP #1199](https://projects.reid-corp.com/work_packages/1199) on branch `track-c13-b-group-2-static-models`. Weighted soldier meshes are not covered here.
+
+### 14.1 File layout
+
+Measured by exact byte consumption on every version 4 and 5 file of both titles. Versions 1 to 3 exist; their layouts are Unknown (section 11).
+
+| Field | Encoding | Meaning | Label |
+|---|---|---|---|
+| Mesh count | u32, at least 1 | Number of mesh records. Replaces the former unknown leading value | Measured |
+| Magic | u32 `0x12345678` | Starts each record; offset 4 holds the first | Measured |
+| Version | u32, 4 or 5 | Both versions share one layout | Measured |
+| Diffuse, normal, gloss | u8 flag, u16 count, UTF-16LE characters, no terminator | Flag 0 is a bare name, 1 is a path such as `RigidModels\DummyTextures\dummy_normal` | Measured |
+| Fourth string | u16 count, UTF-16LE | Usually empty; also ambient-occlusion names or `test_white` | Measured layout; meaning Unknown |
+| Float parameters | u32 n, then n times (u16 name, f32) | n is 0 to 18 in the corpus | Measured |
+| Vector parameters | u32 m, then m times (u16 name, 4 f32) | Same name encoding | Measured |
+| Vertices | u32 count, then 80 bytes each | f32 position 3, normal 3, uv 2, tangent 3, binormal 3, then 6 f32 | Measured layout; the 6 trailing floats are Unknown |
+| Indices | u32 count (multiple of 3), then u32 each | Every index is below the vertex count | Measured |
+| Bounds | 6 f32 after the last record | Min xyz, then max xyz, once per file | Measured |
+
+Implementation checks: the reader rejects a zero mesh count, a texture flag above 1, any count or length that exceeds the remaining bytes, parameter counts above 64, an index count that is not a multiple of 3, an index at or above the vertex count, truncated bounds, and trailing bytes after the bounds.
+
+Offset 4 without `0x12345678` is reported as "no signature" (5 files per title, Measured). Versions 1 to 3 are reported as "layout not established" (Measured: 50 Empire and 32 Napoleon non-naval files).
+
+LODs: Measured: the file has no LOD table. Each LOD is a separate `_lodNN` file.
+
+### 14.2 Coordinates and scale
+
+- Source space: left-handed, Y up (Reference: `Shogun2AxisSystem`).
+- Engine space: `(z, -x, y)` for positions, normals, tangents, and binormals (Reference: `Shogun2AxisSystem`). Measured for rigid models: the signpost painting renders with the orientation of its source texture (section 11, row 16).
+- Winding: the basis has determinant -1, so each triangle's last two indices swap (Reference: `Rmv2ModelImporter.ConvertIndices`). Measured: the triangle cross product agrees with the stored vertex normals in over 99.8 percent of triangles.
+- UV: `(u, 1 - v)` (Reference: `Rmv2ModelImporter.ToEngineUv`); the shader flips v again.
+- Bounds: Measured: stored bounds equal the vertex minimum and maximum within 0.001 in all but a few files. Bounds may be larger than the vertices.
+- Scale: Measured extents are consistent with metres (a cart about 1.7 x 1.9 x 3.2, a signpost 4.1 tall). That source units are metres is Inferred. Proofs multiply by 2.474 engine units per metre, the THREE KINGDOMS calibration (Inferred). The importer applies no scale.
+
+### 14.3 Importer
+
+Format id `WARSCAPE_RIGID`. The model name is the pack virtual path (Implementation).
+
+- Paths starting `rigidmodels/naval/` (either slash, any case) throw `NotSupportedException` ("ship content is out of scope") before parsing. Measured: 36 files per title.
+- A referenced vertex whose position is non-finite, or lies outside the stored bounds by more than 0.01 on any axis, throws `InvalidDataException` naming the mesh and vertex. Unreferenced vertices are not checked. Measured: one Empire file fails this way, `rigidmodels/buildings/south_euro_townhall/south_euro_townhall_piece01_destruct03_lod01.rigid_model`, at mesh 4, vertex 1138, Z about -5.8e17. The cause is Inferred to be corrupt source data.
+- One `ImportedSubObject` per mesh record, under the default skeleton `[Default]` with parent bone 0. Names are `path.index`, which keeps them unique. A record with no vertices or indices gets `mesh_has_no_geometry` and is skipped.
+- `ImportSkeleton` returns null; rigid models carry no skeleton.
+- Materials: metallic 0, roughness 1, base colour from the diffuse texture. Alpha mode is Mask with cutoff 0.5 when the model file name or the diffuse file name contains `alpha` (case-insensitive), otherwise Opaque.
+
+### 14.4 Materials and textures
+
+Only the diffuse slot is bound. Name resolution is case-insensitive (Implementation, `WarscapeTextureResolver`):
+
+1. A name with a path separator: that path, then the path with `.dds` appended.
+2. A bare name: the model directory, then `textures` and `aaa_textures` under it, then the same three under each ancestor up to the pack root, nearest first.
+3. Fallback for any name not resolved above: every `.dds` file, matched by base name. One match wins. Several matches: the one sharing the longest directory prefix with the model. A tie leaves the name unresolved.
+
+The base-name index is built once per importer instance. Each DDS is probed once with `DdsFile.FromStream`. DXT1, DXT3, and DXT5 bind. Unreadable formats and 32-bit uncompressed files with red mask `0x00FF0000` do not bind.
+
+Diagnostics use status `ImportedWithDiagnostics`. The reason is the diagnostic code, and the detail is in `Slot`. Counts are diagnostic entries from the installed census (Measured).
+
+| Reason | Condition | Empire | Napoleon |
+|---|---|---|---|
+| `missing_texture` | Diffuse name empty or unresolved; no base colour | 61 | 98 |
+| `unsupported_dds` | DDS unreadable, or luminance, FourCC 36, 24-bit, BC7, or another format the decoder does not take | 0 | 0 |
+| `unsupported_dds_bgra` | 32-bit uncompressed DDS with red mask `0x00FF0000` | 80 | 83 |
+| `normal_map_layout_unmapped` | Normal name present; recorded, not bound | 13,489 | 14,866 |
+| `gloss_map_unmapped` | Gloss name present; recorded, not bound | 13,489 | 14,866 |
+| `mesh_has_no_geometry` | Record with no vertices or indices | 0 | 0 |
+
+Normal maps (Measured on sampled textures): X in red, Y in alpha, green 0 (DXT5). No existing C3 channel remap fits (Reference: `ImportedChannelRemap`). The name is kept in the material property `WarscapeNormal`, and the slot is not bound.
+
+Gloss maps are kept in `WarscapeGloss` and not bound. Green looks like specular intensity and blue like a tint mask (Inferred). No tint rule is applied.
+
+32-bit BGRA DDS: the C3 upload swaps red and blue for this layout (Reference: the existing C3 path, which C13b does not change). The decoder is not fixed here.
+
+### 14.5 Census
+
+`EmpireRigidModelInstalledTests` and `NapoleonRigidModelInstalledTests` (Interactive) import every `.rigid_model` in an install and assert these counts. With `PANOPTICON_CENSUS_OUT` set, each run also writes a per-file report.
+
+| Outcome | Empire | Napoleon |
+|---|---|---|
+| Files | 4,102 | 4,796 |
+| Imported | 4,010 | 4,723 |
+| Unsupported: ship (`rigidmodels/naval/`) | 36 | 36 |
+| Unsupported: version 1 to 3 | 50 | 32 |
+| Unsupported: no signature at offset 4 | 5 | 5 |
+| Failed | 1 | 0 |
+
+All values Measured. The failed Empire file is the one in section 14.3. Diagnostic totals are in section 14.4.
+
+Out of scope: `.rigid_spline` is a different format (1,215 Empire and 1,090 Napoleon files, Measured count) and is not decoded. Ships are excluded by path. `.variant_weighted_mesh` is not decoded here.
+
+### 14.6 Proof scenario
+
+The `WarscapeStaticProof` scenario captures one textured model per title into `artifacts/proofs/c13b/`: Empire `prop_town_signpost` (front, painting, three-quarter) and Napoleon `nsc_crate_of_muskets` (front, three-quarter). Each title runs in a fresh game. Scale is the calibration in section 14.2.
+
+```sh
+CNC_GENERALS_PATH='<Generals install>' \
+EMPIRE_TOTAL_WAR_PATH='<Empire install>' \
+NAPOLEON_TOTAL_WAR_PATH='<Napoleon install>' \
+dotnet run --project src/Panopticon.Tools.TestHarness --no-build -- --headless --built-in-scenario WarscapeStaticProof
+```
+
+EMPIRE also captures the weighted soldier and horse (section 15.10).
+
+A title whose variable is unset is skipped. With no title configured the run exits 1. A missing diffuse, a failed import or materialization, or an existing output file exits 5. Measured: two runs produced identical PNG bytes. The painted board matches its source texture in orientation, unmirrored and upright (Measured; section 11, row 16).
+
+### 14.7 Source geometry notes
+
+- Measured, source data: the musket mesh of `nsc_crate_of_muskets` has 87 vertices reaching up to 0.064 below the crate base (source y = -0.064, against -0.001 for the base). Two musket ends therefore show under the crate in the proof renders. The importer does not clamp them, since the stored data is the source.
+- Independent visual review of the proof renders found no other geometry defect (review, not automated).
+- The signpost's blank face is the empty-frame region of the source atlas (Measured by inspection of `signpost_diffuse.dds`).
+
+---
+
+## 15. C13b weighted soldier meshes
+
+Status: `.variant_weighted_mesh` import is implemented under [OP #1202](https://projects.reid-corp.com/work_packages/1202) on branch `track-c13-b-group-2-static-models`. Both titles are censused and imported in bind pose. The importer does not select among parts and applies no scale. Attachment of equipment and animation are not covered (sections 15.8 and 15.5).
+
+### 15.1 Files
+
+Format id `WARSCAPE_WEIGHTED` (Implementation). Paths under `campaignpieces/` whose file name contains `ship` throw `NotSupportedException` before parsing (ships are out of scope; 5 files per title, Measured).
+
+### 15.2 File layout
+
+Two layouts are read.
+
+| Layout | Start | Contents | Count (Measured) |
+|---|---|---|---|
+| Magic | u32 `0x12345678`, u32 version 1 | Named f32 and vec4 parameters, part table, parts, equipment records | Empire 1,014 and Napoleon 268 files (Measured) |
+| Headerless | Part table | Part table onward; equipment count 0 | Empire 10, Napoleon 5 |
+
+Part table: name, vertex count, index count. Equipment record: magic, version 5, name, u32 code, rigid mesh body (read as `WarscapeRigidMesh`).
+
+Vertex: u, v; two 3-float vectors (meaning Unknown); influence count 1 to 8; influences of 32 bytes (u32 joint, local position, local normal, f32 weight); 16 zero bytes.
+
+Measured: no model-space position is stored. Weights sum to 1. A part holds at most 2,969 vertices.
+
+### 15.3 Geometry
+
+- Bind position and normal: weighted sum over all source influences of each influence's local position or normal, transformed by its joint's reference world matrix (Implementation, `WarscapeWeightedBindGeometry.Bind`).
+- Conversion: engine `(z, -x, y)` (`Shogun2AxisSystem`), index winding swapped (`Rmv2ModelImporter.ConvertIndices`), UV `(u, 1 - v)` (`Rmv2ModelImporter.ToEngineUv`).
+- Handedness: the source is left-handed, going by joint names. `Left*` joints sit at source -x and toes at source +z. Converted `Left*` joints lie at engine +Y, with forward +X (Inferred from joint names).
+- Visual check (Measured in the proof and source): the line infantry cross-belt runs from the character's left shoulder to its right hip, in source and in render.
+- Scale: none in the importer. The proof uses 2.474 engine units per metre (Inferred, section 14.2). That matches a 1.8 m figure against the Generals Ranger height of 4.453 units. Soldier bounds are about -0.002 to 1.98 m with hats.
+
+### 15.4 Skeleton fit
+
+Reference skeletons, by family:
+
+| Family | Reference | Bones |
+|---|---|---|
+| Human | `animations/reference/tpose.anim` | 41 |
+| Horse | `animations/horse/horse_base.anim` | 40 |
+| Camel | `animations/camel/camel_base.anim` | 30 |
+| Elephant | `animations/elephant/elephant_base.anim` | 34 |
+
+Rule: the joint count of a file is its highest joint index plus 1. Human is eligible when that count is at most 41. Horse, camel, and elephant are eligible only on an exact match. Exactly one eligible candidate must fit.
+
+Fit value: for each vertex with at least two influences above 0.01, the largest distance between the first influence's predicted position and each other influence's predicted position. The value is the 99th percentile over the file, and it must be at most 0.25 m. Earlier "1 mm" and "3 cm" agreement figures were this percentile, not maxima.
+
+Per-file fit values (median / max, in metres; Measured):
+
+| Source and family | Files | Median | Max |
+|---|---|---|---|
+| Empire human | 873 | 0.0043 | 0.054 |
+| Empire horse | 137 | 0.0007 | 0.0009 |
+| Empire camel | 4 | 0.027 | 0.180 |
+| Empire elephant | 4 | 0.078 | 0.105 |
+| Napoleon human | 142 | 0.004 | 0.054 |
+| Napoleon horse | 119 | 0.0006 | 0.0009 |
+| Napoleon camel | 5 | 0.021 | 0.180 |
+
+Closest rejected candidate: 2.07 m (Empire) and 2.25 m (Napoleon), as file-level values.
+
+Napoleon has no elephant mesh, so its elephant pose is not exercised.
+
+Table cross-check (Measured): 0 disagreements. A pair is a unit table link and a LOD file. Empire: 3,003 agreeing pairs (soldier and human 1,471; mount horse 1,492, camel 16, elephant 24) and 224 pairs not fitted, whose files are unsupported (section 15.7). Napoleon: 3,376 agreeing pairs (soldier 1,312; horse 2,016; camel 48).
+
+### 15.5 Influence reduction
+
+The importer keeps four joints per vertex (Implementation, `WarscapeWeightedInfluenceReducer`):
+
+1. Weights are merged per joint in stored order. 280 Empire vertices repeat a joint; no Napoleon vertex does.
+2. The four largest weights are kept. Ties keep stored order. The kept weights are renormalised.
+3. One `influences_reduced` diagnostic is written per file.
+
+Measured dropped weight:
+
+| Title | Files | Vertices reduced | Dropped weight |
+|---|---|---|---|
+| Empire | 26 files holding 80,051 vertices | 1,203 reduced | median 0.002, 99th percentile 0.06, max 0.29 |
+| Napoleon | 5 | 50 | max 0.058 |
+
+Limitation for animation (OP #1201): the 0.29 maximum. Engine skinning from one bind position only approximates the per-influence source positions away from bind.
+
+### 15.6 Census
+
+Counts are files (Measured).
+
+| Outcome | Empire | Napoleon |
+|---|---|---|
+| Files | 1,261 | 286 |
+| Skinned and drawable | 1,018 | 262 |
+| Drawable with hidden equipment | 0 | 4 |
+| Equipment only | 1 (`euro_equipment`) | 1 |
+| Unsupported | 242 | 18 |
+| Failed | 0 | 1 (`horse_c_artillery_lod2`, a vertex with influence count 0) |
+
+Unsupported breakdown:
+
+- Empire: ship 5 (out of scope); no magic, not the headerless layout, high-entropy payload 224; no magic, unrecognised payload 13 (`testdata`).
+- Napoleon: ship 5 (out of scope); unrecognised payload 13.
+
+The ticket's figure of 967 equals the raw entries in `models` (845), `patch` (108), `testdata` (13), and `anim` (1). It omits `patch2` to `patch4` (302). The explanation is Inferred. The raw count is 1,269 entries; 8 are shadowed, leaving 1,261 distinct paths.
+
+### 15.7 Unsupported soldier units
+
+The high-entropy group is 224 no-magic files in `patch` (56), `patch2` (60), `patch3` (60), and `patch4` (48). Its entropy is 7.998 to 8.000 bits per byte; the other no-magic files measure 5.90 to 6.66. It shadows no other file. It may be encrypted downloadable content (Inferred). It is not decrypted or analysed further.
+
+221 of these files are referenced by unit tables. 56 units have no loadable soldier model at any LOD. 6 of those 56 also lose the officer (marked below).
+
+By class:
+
+| Class | Units |
+|---|---|
+| `infantry_elite` | 8 |
+| `dragoons` | 7 |
+| `infantry_line` | 5 |
+| `cavalry_heavy` | 5 |
+| `cavalry_missile` | 5 |
+| `infantry_grenadiers` | 4 |
+| `cavalry_light` | 4 |
+| `infantry_melee` | 4 |
+| `infantry_irregulars` | 3 |
+| `infantry_light` | 3 |
+| `infantry_skirmishers` | 3 |
+| `cavalry_lancers` | 2 |
+| `cavalry_irregular` | 2 |
+| `infantry_militia` | 1 |
+
+Unit keys, in alphabetical order (`(officer lost)` marks the 6 units that also lose the officer):
+
+| Unit key | Unit key | Unit key | Unit key |
+|---|---|---|---|
+| `elite_2nd_hussars` | `eua_1st_delaware` | `eua_tarleton_dragoons` (officer lost) | `nan_cherokee_creek_horse_riders` |
+| `elite_blue_guard` | `eua_1st_maryland` | `eue_armenian_archers` | `nan_cherokee_muscogee_tribesmen` |
+| `elite_bosniaks` | `eua_2nd_dragoons` | `eue_barawardi` | `nan_huron_ojibwa_horse_warriors` |
+| `elite_frei-korps` | `eua_2nd_new_york` | `eue_bosnian_panduks` | `nan_huron_ojibwa_warriors` |
+| `elite_garde_a_cheval` | `eua_33rd_foot` | `eue_cairo_janissaries` | `nan_huron_petun_wolf_warriors` |
+| `elite_garde_du_corp` | `eua_brunswick_dragoons` (officer lost) | `eue_circassian_armoured_cavalry` | `nan_iroquois_mohawk_elite_warriors` |
+| `elite_guard_grenadiers` | `eua_hessian_grenadiers` (officer lost) | `eue_haydut_irregulars` | `nan_iroquois_onondaga_fire_keepers` |
+| `elite_horse_guards` | `eua_kings_royal` (officer lost) | `eue_libyan_kuloglu` | `nan_iroquois_winnebago_warriors` |
+| `elite_hungarian_grenadiers` | `eua_lees_legion` (officer lost) | `eue_mounted_nizam_i_cedit` | `nan_plains_blackfoot_blood_warriors` |
+| `elite_legion_united_states` | `eua_morgans_rifles` (officer lost) | `eue_palestinian_auxiliaries` | `nan_plains_cheyenne_dog_soldiers` |
+| `elite_siemenovski_foot_guards` | `eua_pulaskis_legion` | `eue_poligar` | `nan_plains_comanche_mounted_warriors` |
+| `elite_swiss_guard` | `eua_royal_deux_ponts` | `eue_rajput_zamindar` | `nan_pueblo_apache_mescalero_warriors` |
+| `elite_usmc` | `eua_royal_welch` | `eue_wallachian_boyars` | `nan_pueblo_crow_horse_warriors` |
+| `elite_walloon_guards` | `eua_select_marksmen` | `nan_cherokee_atakapa_elite_warriors` | `nan_pueblo_navajo_scout_warriors` |
+
+A unit whose model is in this group fails with an error naming the unit and the file. No substitute model is used (`WarscapeUnitModelLoader`).
+
+### 15.8 Parts and equipment
+
+- All random variant parts are imported. No selection rule is applied.
+- Part `Episodic_American_Chief_hand01` in `episodic_american_chief_lod1` and `episodic_american_chief_lod2` has 0 vertices and 0 indices. It is skipped with `part_has_no_geometry`.
+- Equipment records import hidden, with their textures and an `equipment_records_hidden` diagnostic, because attachment is not established.
+- The line infantryman files have no equipment records. Its musket comes from the unit's equipment theme. The proof therefore shows no weapon. This is not a defect.
+
+Open item for [OP #1204](https://projects.reid-corp.com/work_packages/1204) (equipment attachment):
+
+- Record names include `rigid_equip_east_rifle02`, `rigid_equip_euro_stake01`, `_flagpole01`, `_spear01`, and `_cutlass01`.
+- Code values in `euro_equipment`: 0 (27 records), 1 (36), 2 (31), 3 (27), 13 (6), 29 (4), 30 (3). Meaning Unknown. Cutlass records in the Napoleon battle outfit files carry 2.
+- Item geometry is in each item's own space, long along x.
+- Records store no transform. No joint or attach point reference has been identified.
+
+### 15.9 Materials
+
+- Diffuse: from `warscape_animated.texture_filename_base` through the LOD table, with the file-name convention as fallback.
+- Alpha: masked, with binary cut-outs at the mane, tail, and strap edges.
+- Normal and gloss texture names are kept as material texture-name properties and recorded as diagnostics. They are not bound for rendering.
+- `missing_texture`: Empire 23, Napoleon 6.
+- Faction colour: the line infantry diffuse is a fixed off-white coat with buff facings and a black hat. No tint region was identified in it, so no tint rule is applied. The normal and gloss maps were not examined for masks (Unknown).
+
+### 15.10 Proof and review
+
+Scenario: `WarscapeStaticProof` (section 14.6) captures the EMPIRE weighted models through `WarscapeUnitProofScenario`. Five captures are written to `artifacts/proofs/c13b/` with the prefix `c13b-20261227T201429-`:
+
+- `infantry-front`
+- `infantry-side`
+- `infantry-closeup-crossbelt`
+- `empire-infantry-scale-beside-generals-ranger`
+- `horse-side`
+
+Two runs produced byte-identical PNG files (Measured).
+
+Independent blind visual review: PASS WITH NOTES. Notes:
+
+- The cross-belt end and a rear strip stand off the coat. This is source geometry: its influences reconstruct with zero disagreement. The kept belt part is `Euro_Provincial_Cavalry_crossbelt02`, the first belt variant in file order.
+- Horse stirrups look like plain straps from the side. The irons are thin along that axis and no triangles are alpha-cut (Inferred).
+- In single-subject views the ground line crosses the soles and hooves by 4 to 11 px. It does not cross in the long-lens pair (perspective, Inferred).
+- The Ranger's dark arm extension is its rifle (Inferred).
+- Thin hands, a hard collar rim, and the tail profile are minor and unverified against the game.
+
+Not judgeable from these captures: backs, undersides, far sides, motion, and z-fighting.
+
+### 15.11 Deferred
+
+Artillery `.rigid_model_animation` and `.animatable_rigid_model` files are deferred and will be ticketed separately.

@@ -36,6 +36,7 @@ public enum BuiltInScenario
     RiseOfLegendsBhaProof,
     ThreeKingdomsStaticProof,
     ThreeKingdomsSquadProof,
+    WarscapeStaticProof,
 }
 
 
