@@ -7,6 +7,7 @@ using System.Linq;
 using System.Numerics;
 using System.Text.RegularExpressions;
 using Panopticon.Content.Importing.Shogun2;
+using Panopticon.FileFormats.Pack;
 using Panopticon.FileFormats.Shogun2;
 using Panopticon.IO;
 using Panopticon.Mathematics;
@@ -19,12 +20,20 @@ internal sealed record NapoleonPartPick(string Slot, int ChoiceIndex, string Mes
 /// <summary>The equipment names of one slot. Names only: nothing is attached.</summary>
 internal sealed record NapoleonEquipmentRecord(string Slot, IReadOnlyList<string> Names);
 
-/// <summary>A composed soldier: the model, its picks in slot order, zero-choice slot names, and equipment names.</summary>
+/// <summary>The attached primary weapon: the choice name picked, its library part name, and the bone the part names.</summary>
+internal sealed record NapoleonWeaponPick(string Name, string PartName, uint Bone);
+
+/// <summary>
+/// A composed soldier: the model, its picks in slot order, zero-choice slot names, equipment names, the unit binding,
+/// and the attached primary weapon or null.
+/// </summary>
 internal sealed record NapoleonComposedSoldier(
     ImportedModel Model,
     IReadOnlyList<NapoleonPartPick> Picks,
     IReadOnlyList<string> EmptySlots,
-    IReadOnlyList<NapoleonEquipmentRecord> Equipment);
+    IReadOnlyList<NapoleonEquipmentRecord> Equipment,
+    WarscapeUnitBinding Binding,
+    NapoleonWeaponPick? Weapon);
 
 /// <summary>
 /// Builds one NAPOLEON soldier in bind pose from a unit variant (VRNT) and its part meshes (VMPF version 0). Each slot with
@@ -46,6 +55,12 @@ internal sealed class NapoleonSoldierComposer
     private const string TgaMime = "image/x-tga";
     private const float AlphaCutoff = 0.5f;
     private const string MeshFolderMarker = "/mesh/";
+    private const string EquipmentLibraryPath = "variantmodels/equipment/mesh.variant_part_mesh";
+    private const string EquipmentDiffusePath = "variantmodels/equipment/texture_diffuse.dds";
+    private const string PrimaryWeaponSlot = "equipment_primary_weapon";
+    private const string WeaponPickKey = "equipment:primary_weapon";
+    private const string WeaponPartSuffix = "_lod1";
+    private const string WeaponModelSuffix = "#weapon";
 
     private static readonly Regex BracketIndex = new(@"\[\d+\]$", RegexOptions.CultureInvariant);
 
@@ -57,6 +72,7 @@ internal sealed class NapoleonSoldierComposer
     private readonly Shogun2TintBakeCache _bakes = new();
     private readonly AssetImportContext _context;
     private readonly Dictionary<string, ReferencePose> _references = new(StringComparer.OrdinalIgnoreCase);
+    private WarscapeEquipmentLibraryFile? _library;
 
     public NapoleonSoldierComposer(FileSystem fileSystem, ExternalImportDiagnostics? diagnostics)
     {
@@ -71,8 +87,11 @@ internal sealed class NapoleonSoldierComposer
     /// <summary>
     /// Composes one soldier. Throws <see cref="InvalidDataException"/> when the unit does not bind, has no man reference
     /// pose, or a part fails to load; the message names the unit, slot, and mesh path. Equipment-only slots are recorded by name.
+    /// When <paramref name="attachWeapon"/> is true, the primary weapon (one of the unmeshed <c>equipment_primary_weapon</c>
+    /// choices, picked by seed) is attached to its library bone and the model name gets a weapon suffix. Only the
+    /// primary weapon is attached; the other equipment stays names only.
     /// </summary>
-    public NapoleonComposedSoldier Compose(string unitKey, string faction, int soldierIndex, int seed)
+    public NapoleonComposedSoldier Compose(string unitKey, string faction, int soldierIndex, int seed, bool attachWeapon = false)
     {
         ArgumentNullException.ThrowIfNull(unitKey);
         ArgumentNullException.ThrowIfNull(faction);
@@ -98,7 +117,8 @@ internal sealed class NapoleonSoldierComposer
         var variant = binding.Variant;
         var reference = LoadReference(binding.ReferencePose.File.Path);
         var tint = NapoleonUniformColours.Find(_fileSystem, faction, variant.UniformName, _diagnostics);
-        var modelName = $"{variant.File.Path}#{soldierIndex}#{seed}";
+        var weaponName = attachWeapon ? PrimaryWeaponName(unitKey, variant, soldierIndex, seed) : null;
+        var modelName = $"{variant.File.Path}#{soldierIndex}#{seed}" + (weaponName is null ? string.Empty : WeaponModelSuffix);
 
         var equipment = new List<NapoleonEquipmentRecord>();
         var selected = new List<PartChoice>();
@@ -167,8 +187,96 @@ internal sealed class NapoleonSoldierComposer
             subObjects,
             ImportedSkeletonOrigin.Referenced,
             _context.EnabledFeatureGates);
+
+        NapoleonWeaponPick? weapon = null;
+        if (weaponName is not null)
+        {
+            var part = WeaponPart(unitKey, weaponName);
+            var (material, _, _) = BuildMaterial(
+                new PartTextures(new BoundFile(EquipmentDiffusePath, WarscapeBindingSource.Inferred), null, null, null),
+                tint: null,
+                modelName);
+            var item = new WarscapeEquipmentItem(
+                weaponName,
+                (uint)part.BoneIndex,
+                part.Vertices.Select(v => v.Position).ToArray(),
+                part.Vertices.Select(v => v.Normal).ToArray(),
+                part.Vertices.Select(v => v.TextureCoordinates).ToArray(),
+                part.Indices.Select(i => (uint)i).ToArray(),
+                material);
+            model = WarscapeEquipmentAttachment.Attach(model, item, reference.SourceWorlds);
+            weapon = new NapoleonWeaponPick(weaponName, part.Name, (uint)part.BoneIndex);
+        }
+
         var picks = loaded.Select(p => new NapoleonPartPick(p.Slot, p.ChoiceIndex, p.MeshPath, p.DiffusePath, p.Tinted)).ToList();
-        return new NapoleonComposedSoldier(model, picks, variant.EmptySlotNames, equipment);
+        return new NapoleonComposedSoldier(model, picks, variant.EmptySlotNames, equipment, binding, weapon);
+    }
+
+    /// <summary>
+    /// The primary weapon's choice name for this soldier: one of the unmeshed choices of the <c>equipment_primary_weapon</c>
+    /// slot, picked by seed. Null when the variant has no such slot or it has no unmeshed choice.
+    /// </summary>
+    private static string? PrimaryWeaponName(string unitKey, UnitVariantBinding variant, int soldierIndex, int seed)
+    {
+        var names = variant.Slots
+            .Where(slot => string.Equals(slot.Name, PrimaryWeaponSlot, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(slot => slot.Choices)
+            .Where(choice => choice.Mesh is null)
+            .Select(choice => choice.Name)
+            .ToList();
+        if (names.Count == 0)
+        {
+            return null;
+        }
+
+        return names[WarscapeVariantSelection.Pick(seed, unitKey, soldierIndex, WeaponPickKey, names.Count)];
+    }
+
+    /// <summary>The library part of a weapon choice. Throws when the part is missing or has no bone.</summary>
+    private WarscapeEquipmentLibraryPart WeaponPart(string unitKey, string weaponName)
+    {
+        var library = LoadLibrary(unitKey);
+        var partName = weaponName + WeaponPartSuffix;
+        var part = library.Parts.FirstOrDefault(p => string.Equals(p.Name, partName, StringComparison.Ordinal))
+            ?? throw new InvalidDataException(
+                $"unit '{unitKey}': primary weapon '{weaponName}' has no part '{partName}' in '{EquipmentLibraryPath}'.");
+        if (part.BoneIndex < 0)
+        {
+            throw new InvalidDataException(
+                $"unit '{unitKey}': primary weapon part '{partName}' in '{EquipmentLibraryPath}' has bone {part.BoneIndex}; a weapon needs a bone.");
+        }
+
+        return part;
+    }
+
+    /// <summary>The equipment library, parsed once per composer.</summary>
+    private WarscapeEquipmentLibraryFile LoadLibrary(string unitKey)
+    {
+        if (_library is not null)
+        {
+            return _library;
+        }
+
+        var entry = _fileSystem.GetFile(EquipmentLibraryPath)
+            ?? throw new InvalidDataException($"unit '{unitKey}': {WarscapePaths.MissingReason(EquipmentLibraryPath)}");
+        byte[] data;
+        using (var stream = entry.Open())
+        using (var buffer = new MemoryStream())
+        {
+            stream.CopyTo(buffer);
+            data = buffer.ToArray();
+        }
+
+        try
+        {
+            _library = WarscapeEquipmentLibraryFile.Read(data, EquipmentLibraryPath);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new InvalidDataException($"unit '{unitKey}': {exception.Message}", exception);
+        }
+
+        return _library;
     }
 
     private LoadedPart LoadPart(PartChoice choice, ReferencePose reference, Shogun2FactionColours? tint, string modelName)

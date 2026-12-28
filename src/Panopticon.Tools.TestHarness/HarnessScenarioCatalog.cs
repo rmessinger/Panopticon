@@ -62,7 +62,8 @@ internal static class HarnessScenarioCatalog
             or BuiltInScenario.ThreeKingdomsStaticProof
             or BuiltInScenario.WarscapeStaticProof
             or BuiltInScenario.NapoleonCompositionProof
-            or BuiltInScenario.EmpireAnimatedProof;
+            or BuiltInScenario.EmpireAnimatedProof
+            or BuiltInScenario.NapoleonAnimatedProof;
         var profiles = scenario == BuiltInScenario.ScenarioCapture ? CaptureProfileLoader.EmbeddedCaptureProfileNames().ToArray()
             : scenario is BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? new[] { "vr-terrain-grazing.json", "vr-terrain-default.json" } : [];
         var input = scenario is BuiltInScenario.ScenarioCapture or BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? HarnessProfileInput.FileOrEmbedded
@@ -81,6 +82,7 @@ internal static class HarnessScenarioCatalog
         if (scenario == BuiltInScenario.ThreeKingdomsStaticProof) codes[5] = "missing texture, absent capture, or overwrite guard failure";
         if (scenario == BuiltInScenario.WarscapeStaticProof) { codes[1] = "setup error: no title install configured"; codes[5] = "missing diffuse texture, import or materialization failure, absent capture, or overwrite guard failure"; }
         if (scenario == BuiltInScenario.NapoleonCompositionProof) { codes[1] = "setup error: NAPOLEON_TOTAL_WAR_PATH unset or no data directory"; codes[5] = "composition, texture, origin, pick-signature, near-plane, pixel-height, or capture failure"; }
+        if (scenario == BuiltInScenario.NapoleonAnimatedProof) { codes[1] = "setup error: NAPOLEON_TOTAL_WAR_PATH unset, EMPIRE_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, bone target, pixel, near-plane, motion, or capture failure"; }
         if (scenario == BuiltInScenario.EmpireAnimatedProof) { codes[1] = "setup error: EMPIRE_TOTAL_WAR_PATH unset, NAPOLEON_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, bone target, pixel, near-plane, motion, or capture failure"; }
         if (scenario == BuiltInScenario.RiseOfLegendsBhaProof) codes[5] = "untextured import, absent capture, or missing animation target, attachment resolution, coverage, motion, determinism, GIF, or scale-still failure";
         var summary = scenario switch
@@ -109,6 +111,7 @@ internal static class HarnessScenarioCatalog
             BuiltInScenario.NapoleonCompositionProof => "Capture composed NAPOLEON Inf_Line_French_Fusiliers soldiers (seed 1, france) textured and tinted: a front and side figure, a six-soldier squad from the front and on the heads, and one soldier beside the Generals Ranger on a long lens.",
             BuiltInScenario.WarscapeStaticProof => "Capture installed EMPIRE and NAPOLEON legacy rigid models textured, one title per fresh Game, from fixed views; EMPIRE also captures the weighted euro_line_infantry soldier (front, side, cross-belt close-up), a bind-pose scale pair beside the Generals Ranger placed by model origin, and the weighted horse side view.",
             BuiltInScenario.EmpireAnimatedProof => "Capture the composed animated EMPIRE euro_line_infantry soldier (seed 1): bind, idle and march clips as GIFs and frames, a weapon close-up pair, a six-soldier squad march, and a weapon-free scale pair beside the Generals Ranger.",
+            BuiltInScenario.NapoleonAnimatedProof => "Capture the composed animated NAPOLEON Inf_Line_French_Fusiliers soldier (faction france, seed 1): bind, idle and march clips as GIFs and frames, a weapon close-up pair, a six-soldier squad march, and a weapon-free scale pair beside the Generals Ranger.",
             BuiltInScenario.RiseOfLegendsBhaProof => "Capture installed Rise of Legends idle and walk BHA clips as textured frame sequences and GIFs through RiseOfLegendsUnitCatalog, RiseOfLegendsAnimationImporter.ImportStance, and ModelInstance playback, plus posed idle-frame-0 scale stills beside a Generals Ranger.",
             _ => $"Capture and validate {id.Replace("Proof", string.Empty, StringComparison.Ordinal)} rendering features.",
         };

@@ -39,6 +39,7 @@ public enum BuiltInScenario
     WarscapeStaticProof,
     NapoleonCompositionProof,
     EmpireAnimatedProof,
+    NapoleonAnimatedProof,
 }
 
 

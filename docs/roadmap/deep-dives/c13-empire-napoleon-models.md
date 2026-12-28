@@ -33,7 +33,9 @@ C13c supports Napoleon soldier composition from `.unit_variant` (VRNT version 0)
 
 C13d supports frame-rate-first `.anim` clips of both titles as C1 animation channels, in offset form on a reference bind. Implemented under [OP #1201](https://projects.reid-corp.com/work_packages/1201); details in section 17.
 
-Out of scope for this document: Napoleon weapon attachment (OP #1205), and captures outside section 18. Format census entries are counted, not decoded. Each phase owns its decoder details.
+The animated Empire and Napoleon infantry, each with its primary-weapon musket and its proof, are in sections 18 and 19 (OP #1204, OP #1205).
+
+Out of scope for this document: captures outside sections 18 and 19. Format census entries are counted, not decoded. Each phase owns its decoder details.
 
 ---
 
@@ -196,7 +198,7 @@ Phase ticket: [OP #1192](https://projects.reid-corp.com/work_packages/1192).
 | C13c | [OP #1203](https://projects.reid-corp.com/work_packages/1203) | Napoleon soldier composition from VRNT version 0 and VMPF version 0 | C13b |
 | C13d | [OP #1201](https://projects.reid-corp.com/work_packages/1201), [OP #1204](https://projects.reid-corp.com/work_packages/1204), [OP #1205](https://projects.reid-corp.com/work_packages/1205) | `.anim` clips (#1201); Empire animated proof (#1204); Napoleon animated proof (#1205) | C13a-C13c, C2 |
 
-Status: C13b rigid models (OP #1199) and weighted meshes (OP #1202) are implemented on branch `track-c13-b-group-2-static-models`. C13c Napoleon composition (OP #1203) is implemented on branch `track-c13-c-group-3-napoleon-composition`. C13d clips (OP #1201) and the Empire animated soldier with its musket and proof (OP #1204) are implemented on branch `track-c13-d-group-4-animated-infantry`; section 18. Ticket closure is pending for C13b, C13c, C13d, and OP #1204. The Napoleon animated proof (OP #1205) is pending.
+Status: C13b rigid models (OP #1199) and weighted meshes (OP #1202) are implemented on branch `track-c13-b-group-2-static-models`. C13c Napoleon composition (OP #1203) is implemented on branch `track-c13-c-group-3-napoleon-composition`. C13d clips (OP #1201) and the Empire animated soldier with its musket and proof (OP #1204) are implemented on branch `track-c13-d-group-4-animated-infantry`; section 18. The Napoleon animated proof and musket attachment (OP #1205) are implemented on the same branch; section 19. Ticket closure is pending for C13b, C13c, C13d, OP #1204, and OP #1205.
 
 ---
 
@@ -238,7 +240,7 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | Napoleon: joint fit or bone range failure | `InvalidDataException` naming the file and part |
 | Napoleon: trailing bytes after the VMPF layout | `InvalidDataException` naming the file |
 | Napoleon: VMPF version other than 0 | `InvalidDataException` naming the file |
-| Napoleon: VMPF vertex format 2 (equipment library) | `NotSupportedException`; OP #1205 |
+| Napoleon: VMPF vertex format 2 (equipment library) | Read by `WarscapeEquipmentLibraryFile`. A wrong version, format, or attachment flag, a count beyond the bytes left, an index out of range, or trailing bytes throws `InvalidDataException` naming the file (section 19.1) |
 | Napoleon: rigid part without a matching attachment | `InvalidDataException` naming unit, slot, and part |
 | Napoleon: uniform has no faction colour row | `faction_colours_missing` diagnostic; the part renders untinted |
 | Napoleon: skeleton type other than `man` | No reference pose; the composer throws `InvalidDataException` naming the skeleton type |
@@ -265,7 +267,7 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 3 | Which Napoleon mesh path the game draws | Not decided. Evidence: the French fusiliers' `warscape_animated` LODs name `UnitModels/Euro_line_Infantry_LOD1` to `LOD4.variant_weighted_mesh`, shared with Empire (section 7). The `unit_variant` names French-specific parts, and per-faction atlases pack their textures. Drawing `unit_variant` parts is Inferred; the proof render does not establish it | Engine evidence. The C13c proof capture does not settle it |
 | 4 | Empire faction texture selection and faction colour | Not decided. No tint region identified in the line infantry diffuse; no tint rule applied (section 15.9) | Capture or review of the normal and gloss maps |
 | 5 | Resolved: `.anim` body layout | Frame-rate-first layout read (section 17.1); version 1, 28-byte, and no-bone-name variants unsupported (section 17.2) | Measured on both installs (OP #1201) |
-| 6 | Attachment of equipment records to joints or attach points, and their transforms | Empire: attached to the bone named by the record code, with no transform (section 18.3, Inferred). Napoleon: imported hidden with a diagnostic (section 15.8) | Napoleon: OP #1205 |
+| 6 | Attachment of equipment records to joints or attach points, and their transforms | Empire: attached to the bone named by the record code, with no transform (section 18.3, Inferred). Napoleon: attached to the bone named by the library part, with no transform (section 19.3, Inferred) | Engine evidence of the attachment transform (row 28) |
 | 7 | Engine confirmation of override order, idle and march selection, and the movie pack tie-break | Rules in sections 4 and 6 are Inferred | Engine evidence or a capture |
 | 8 | Meaning of the six trailing floats of each rigid vertex | Consumed, not stored | A decoded use in a later phase |
 | 9 | Meaning of the fourth string of each rigid mesh (usually empty; sometimes ambient-occlusion names or `test_white`) | Kept as `UnknownName`, not used | A render check of ambient-occlusion use |
@@ -278,14 +280,14 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 16 | Resolved: the painted board in the `WarscapeStaticProof` signpost render matches `signpost_diffuse.dds` in orientation, unmirrored and upright | Measured by comparison with the source texture | Not open |
 | 17 | Cause of the vertex fault in `south_euro_townhall_piece01_destruct03_lod01.rigid_model` | Failed with `InvalidDataException` | Origin of the source file (Inferred to be corrupt data) |
 | 18 | Content of the 224 high-entropy weighted files in `patch`, `patch2`, `patch3`, and `patch4` (entropy 7.998 to 8.000 bits per byte; possibly encrypted downloadable content, Inferred) | Unsupported. Not decrypted or analysed. 221 are referenced by unit tables, and 56 units have no loadable soldier model (section 15.7) | A readable copy or published format description, outside C13b |
-| 19 | Equipment code values (`euro_equipment` codes 0, 1, 2, 3, 13, 29, 30; Napoleon cutlass records carry 2) | Empire: read as the bone index (section 18.3, Inferred). Napoleon: recorded, not used | Napoleon: OP #1205 |
+| 19 | Equipment code values (`euro_equipment` codes 0, 1, 2, 3, 13, 29, 30; Napoleon cutlass records carry 2) | Empire: read as the bone index (section 18.3, Inferred). Napoleon: the library bone index per part, equal to the Empire classes (section 19.1, Inferred) | Engine evidence of the bone map |
 | 20 | Resolved with a limitation: influence reduction on animation, dropped weight up to 0.29 and engine skinning from one bind position | Reduction kept. Elephant meshes on their own skeleton reach 197 mm in one clip (section 17.7) | Measured by probe (OP #1201) |
 | 21 | Part `Episodic_American_Chief_hand01` in `episodic_american_chief_lod1` and `_lod2` has 0 vertices and 0 indices | Skipped with `part_has_no_geometry`; cause Unknown | Source review |
 | 22 | Napoleon elephant pose: the install has no elephant weighted mesh | Not exercised | An install or mesh with an elephant weighted mesh |
 | 23 | Selection weights: none stored in VRNT, so the pick is uniform | Uniform pick per seed, unit, soldier, and slot (Inferred; section 16) | Engine evidence, or a source that stores weights |
 | 24 | Colour channel mapping and tint rule: mask R, G, B to colours 1, 2, 3; blend rule | Shogun 2 shader rule applied (Inferred; section 16) | Engine evidence or a reference image of a known faction |
 | 25 | Runtime use of the colour mask atlases (`variantmodels/units/atlas/*.atlas`) | Not used by the composer; a batching table is Inferred | Engine evidence |
-| 26 | Equipment attachment in unit variants (equipment choices are names only; nothing is attached) | Names recorded, not attached | OP #1205 |
+| 26 | Equipment attachment in unit variants (equipment choices are names only; nothing is attached) | Primary weapon attached for both titles (sections 18.3, 19.3); ambient items not attached | Engine evidence for the ambient items (row 40) |
 | 27 | Equipment record code is the bone index in the 41-bone human reference (Weapon1 = 1 musket, 2 swords, 3 pikes, Hips 0 bags, Spine2 13 backpacks, 29 and 30 bugles and flutes) | Inferred; the Empire primary weapon is attached to that bone (section 18.3) | Engine evidence, or a capture of a record on another code |
 | 28 | Equipment item space is bone space: no transform is stored | Inferred; no transform applied, skinned with weight 1 (section 18.3) | Engine evidence of the attachment transform |
 | 29 | Equipment geometry path `unitmodels/euro_equipment.variant_weighted_mesh` for every Empire soldier | Inferred; the path is a constant in the composer | Engine evidence, or an Empire unit that names another equipment file |
@@ -299,6 +301,13 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 37 | Crossbelt stands off the upper back in the bind pose (median nearest-vertex distance 41 to 42 mm in bind, 39 mm in idle) | Measured distances; authored, not a skinning fault (section 18.9) | Source-artwork review |
 | 38 | Knee and ankle creases | Authored skin; our skinning is within 0.28 mm of the per-influence positions (section 17.7) | Source-artwork review |
 | 39 | Engine culling by bind bounds for skinned meshes (`ModelMesh`, `TODO: Not right for skinned meshes`) | Measured in code; the attached item gets bounds that enclose the body and the item, with no engine change (section 18.7) | Engine decision, out of scope for C13d |
+| 40 | Ambient Napoleon equipment (flask, bag, backpack, ammunition box) that the game draws | Not attached; only the primary weapon is (sections 19.2, 19.3) | Review of the game's drawn equipment |
+| 41 | Vertex bytes 24 to 27 and 36 to 63 of the equipment library | Not decoded by `WarscapeEquipmentLibraryFile` (section 19.1) | A decoded use in a later phase |
+| 42 | Equipment texture `variantmodels/equipment/texture_diffuse.dds` and the `_lod1` part choice | Inferred; the texture matches `equip_diffuse.dds` by eye | Pixel comparison, or an LOD comparison in the game |
+| 43 | Ground contact of the boot toes in the front still | Lowest posed z is -7.7 mm (bind) and -6.4 mm (idle) for Napoleon, and -1.9 mm and -0.6 mm for Empire; within 0.05 m (sections 18.5, 19.5). The ground line overlap is Inferred | A reference render of the game at the same camera |
+| 44 | Seamless playback of the march GIFs | Not seamless: the authored 1.3 m root travel jumps at the loop point (sections 18.6, 19.6) | Decision on the loop policy |
+| 45 | Barrel penetration into the face and shako in the side projection | Not established | A geometry check of the musket against the head mesh |
+| 46 | Plume parts drawn for the Napoleon soldier | None in this composition, since the `Plumes` slot has no choices | A composition or seed with plume choices |
 
 ---
 
@@ -831,15 +840,15 @@ A unit whose model is in this group fails with an error naming the unit and the 
 
 - All random variant parts are imported. No selection rule is applied.
 - Part `Episodic_American_Chief_hand01` in `episodic_american_chief_lod1` and `episodic_american_chief_lod2` has 0 vertices and 0 indices. It is skipped with `part_has_no_geometry`.
-- Equipment records import hidden, with their textures and an `equipment_records_hidden` diagnostic, because attachment is not established.
+- Equipment records import hidden, with their textures and an `equipment_records_hidden` diagnostic. The C13d composers attach the primary weapon (sections 18.3, 19.3).
 - The line infantryman files have no equipment records in the unit's own weighted mesh. The musket comes from `unitmodels/euro_equipment.variant_weighted_mesh`, attached by the C13d composer (section 18.3).
 
-Equipment census. Attachment for Empire is implemented under [OP #1204](https://projects.reid-corp.com/work_packages/1204); Napoleon attachment remains open under OP #1205:
+Equipment census. Attachment is implemented for Empire under [OP #1204](https://projects.reid-corp.com/work_packages/1204) (section 18.3) and for Napoleon under OP #1205 (section 19.3):
 
 - Record names include `rigid_equip_east_rifle02`, `rigid_equip_euro_stake01`, `_flagpole01`, `_spear01`, and `_cutlass01`.
 - Code values in `euro_equipment`: 0 (27 records), 1 (36), 2 (31), 3 (27), 13 (6), 29 (4), 30 (3). Meaning Unknown. Cutlass records in the Napoleon battle outfit files carry 2.
 - Item geometry is in each item's own space, long along x.
-- Records store no transform. No joint or attach point reference has been identified.
+- Records store no transform. The code is read as a bone index (sections 18.3 and 19.1, Inferred).
 
 ### 15.9 Materials
 
@@ -903,7 +912,7 @@ VMPF version 0 (Measured: formats 0 and 1 are read by the existing reader and co
 - Format 1 (skinned): 40-byte vertex stride, two influences, no second tangent or binormal.
 - No skeleton name is stored.
 - 294 files hold four parts with non-increasing index counts (levels of detail; part 0 is used). 3 files hold one part.
-- Format 2 (2 files, `variantmodels/equipment`): the layout differs from the SHOGUN 2 format 2 that `VmpfFile` reads, and the NAPOLEON path does not use that reader branch. Probed layout (Measured by probe; not implemented): per part, an 80-byte name, i32 -1, u32 vertex count, u32 index count, 64-byte vertices, and u16 indices; then the parameters; no trailing skeleton name. The two files hold 150 and 34 parts. The composer rejects format 2 with `NotSupportedException` before reading parts (OP #1205).
+- Format 2 (2 files, `variantmodels/equipment`): the layout differs from the SHOGUN 2 format 2 that `VmpfFile` reads, and the NAPOLEON path does not use that reader branch. Probed layout (Measured by probe; implemented in C13d, section 19.1): per part, an 80-byte name, i32 -1, u32 vertex count, u32 index count, 64-byte vertices, and u16 indices; then the parameters; no trailing skeleton name. The two files hold 150 and 34 parts. The C13d composer reads `mesh.variant_part_mesh` (format 2) with `WarscapeEquipmentLibraryFile` for the primary weapon only (OP #1205, section 19.1).
 
 Counts: 299 = 267 skinned + 30 rigid + 2 format 2.
 
@@ -919,7 +928,7 @@ Counts: 299 = 267 skinned + 30 rigid + 2 format 2.
 - Seed: FNV-1a 32 over the UTF-8 text `{seed}|{unitKey}|{soldierIndex}|{slot}`, with the unit key and slot lowercased. The hash seeds `System.Random`, and the pick is `Next(count)` over the slot's part choices.
 - The pick is uniform (Inferred: no weights are stored).
 - Every slot with part choices contributes one part. Slots with no part choices are recorded as empty.
-- Equipment choices are recorded by name for each slot, including mixed slots. Nothing is attached.
+- Equipment choices are recorded by name for each slot, including mixed slots. C13c attached nothing; the primary weapon is attached from C13d (section 19.3).
 
 ### 16.5 Texture variants
 
@@ -1020,14 +1029,14 @@ sequenceDiagram
 
 ### 16.13 Open items
 
-- OP #1205: VMPF format 2 equipment library and equipment attachment.
+- OP #1205: VMPF format 2 equipment library and equipment attachment, implemented in C13d (sections 19.1 and 19.3).
 - OP #1323: normal, gloss, and BGRA texture binding.
 
 ---
 
 ## 17. C13d animation clips
 
-`WarscapeAnimationImporter` (format id `WARSCAPE_ANIM`) imports the frame-rate-first `.anim` clips of both titles as `ImportedAnimation`. Each bone gets translation x, y, z and quaternion channels, as offsets on a reference bind (section 17.3). The importer is registered in `ExternalFormatFactory.TryCreateAnimationImporter`. The SHOGUN 2 `ANIM` importer is unchanged. Implemented under [OP #1201](https://projects.reid-corp.com/work_packages/1201). The Empire animated proof and musket attachment are in section 18. The Napoleon proof (OP #1205) is outside this section.
+`WarscapeAnimationImporter` (format id `WARSCAPE_ANIM`) imports the frame-rate-first `.anim` clips of both titles as `ImportedAnimation`. Each bone gets translation x, y, z and quaternion channels, as offsets on a reference bind (section 17.3). The importer is registered in `ExternalFormatFactory.TryCreateAnimationImporter`. The SHOGUN 2 `ANIM` importer is unchanged. Implemented under [OP #1201](https://projects.reid-corp.com/work_packages/1201). The animated proofs and musket attachment are in sections 18 and 19.
 
 ### 17.1 Layout
 
@@ -1199,9 +1208,9 @@ sequenceDiagram
 
 ### 17.10 Open items
 
-- Animated proof: Napoleon (OP #1205). The Empire proof is section 18.
+- Animated proofs: sections 18 and 19.
 - Elephant reduction limitation (section 17.7).
-- Equipment attachment: Empire in section 18.3; Napoleon open under OP #1205.
+- Equipment attachment: sections 18.3 and 19.3.
 
 ## 18. C13d animated Empire infantry
 
@@ -1248,9 +1257,11 @@ Measured: the proof applies 2.474 units per metre (`WarscapeStaticProofScenario.
 
 The calibration itself stays Inferred (section 11, row 15).
 
+Measured, from the scale topic log: the lowest posed z of the weapon-free soldier is -0.0019 m (bind) and -0.0006 m (idle t=0), in source metres. Both are within the 0.05 m origin tolerance and are not corrected.
+
 ### 18.6 Root motion and looping
 
-Measured: `mus_t_walk_100` moves Hips 1.300 m in X from its first to its last frame. The keys are unedited, so a looping march GIF jumps back by that distance at the loop point. The proof checks the travel at 1.300 m plus or minus 0.005 m. GIFs use `-loop 0` (repeat forever).
+Measured: `mus_t_walk_100` moves Hips 1.300 m in X from its first to its last frame. The keys are unedited, so a looping march GIF jumps back by that distance at the loop point. The proof checks the travel at 1.300 m plus or minus 0.005 m. GIFs use `-loop 0` (repeat forever). The march GIFs do not loop seamlessly: the frame at the loop point jumps back 1.3 m. Not corrected.
 
 ### 18.7 Culling workaround
 
@@ -1299,6 +1310,7 @@ Published copies are in `/mnt/pit2/Network Storage/temp/`: the eight top-level f
 
 Result: pass with notes. Each note is authored in the source or not judgeable from the pictures.
 
+- Boot toes: the ground line crosses the boot bottoms in the front view. The lowest posed z is -1.9 mm (bind) and -0.6 mm (idle), in source metres (section 18.5). Inferred: the ground line sits at the origin depth, and a toe nearer the camera projects lower in perspective. Not re-rendered to confirm.
 - Cupped-hand grip at the butt: authored pose, not wrapped.
 - Knee and ankle creases: authored skin. Our skinning is within 0.28 mm of the per-influence positions (section 17.7).
 - Crossbelt off the upper back: present in the bind pose. The median nearest-vertex distance is 41 to 42 mm in bind and 39 mm in idle, so it is authored.
@@ -1360,4 +1372,154 @@ sequenceDiagram
   end
   Topic->>Topic: SHA-256 per frame, RenderGif with loop 0
   Topic-->>Proof: failure count
+```
+
+## 19. C13d animated Napoleon infantry
+
+Scope: the NAPOLEON soldier `Inf_Line_French_Fusiliers` (faction `france`, seed 1), with the C13c parts unchanged, the primary-weapon musket attached, and the trained idle and march clips bound. Implemented under [OP #1205](https://projects.reid-corp.com/work_packages/1205) on branch `track-c13-d-group-4-animated-infantry`. Tint, gloss, normal, faction textures, ambient equipment, and artillery are out of scope.
+
+### 19.1 Equipment library
+
+Measured: `variantmodels/equipment/mesh.variant_part_mesh` is a format 2 VMPF file. `WarscapeEquipmentLibraryFile.Read` reads both format 2 files in the install to the last byte. The composer reads only `mesh.variant_part_mesh`; the second file has 34 parts and is not used.
+
+| Field | Type | Content |
+|---|---|---|
+| Header | 36 bytes | `VMPF`, u32 version 0, u32 format 2, u32 attachment 0, u32 part count, u32 total vertices, u32 total indices, u32 float parameter count, u32 vector parameter count |
+| Part | 92-byte header, then vertices, then indices | 80-byte UTF-16LE name, i32 bone index (-1 for helpers), u32 vertex count, u32 index count, 64-byte vertices, u16 indices |
+| Vertex | 64 bytes | f32 position x, y, z at offset 0; f32 normal x, y, z at 12; f32 texture u, v at 28. Bytes 24 to 27 and 36 to 63 are not decoded |
+| Float parameter | 68 bytes | 64-byte name, f32 |
+| Vector parameter | 66 bytes minimum | 64-byte name, u16 character count, UTF-16LE text, four f32 |
+
+Measured counts: 150 parts, 14311 vertices, and 41541 indices in `mesh.variant_part_mesh`; 34 parts, 9006 vertices, and 29370 indices in the second file. The parameter counts across the library are 9 float and 2 vector; the per-file split is not recorded here.
+
+Measured bone indices: muskets 1, sabres 2, lances 3, bugles 29, flutes 30, and flasks 0 in `mesh.variant_part_mesh`; backpacks 13 and ammunition pouch 0 in the second file; -1 for helper parts. These equal the EMPIRE record codes for the same classes, which corroborates section 18.3. The EMPIRE reading stays Inferred.
+
+Measured: item space equals the EMPIRE weighted record positions and indices for `euro_musket01`.
+
+### 19.2 Weapon pick
+
+Measured: the names come from the variant slot `equipment_primary_weapon`, with choices `rigid_equip_euro_musket01` to `06`. One is picked by `WarscapeVariantSelection.Pick` over (seed, unit, soldier, key `equipment:primary_weapon`). The part is `<name>_lod1`.
+
+Inferred: the `_lod1` choice, the constant library path, and the texture `variantmodels/equipment/texture_diffuse.dds` beside the library. The texture matches `unitmodels/textures/equip_diffuse.dds` by eye.
+
+Measured in the proof log, seed 1, soldiers 0 to 5: `rigid_equip_euro_musket04`, `02`, `06`, `06`, `04`, `02`. The squad has five distinct pick signatures.
+
+### 19.3 Attachment
+
+Same rule as section 18.3: item space is bone space, skinned with weight 1 to the library bone (1, `Weapon1`), with no transform and no per-clip tuning. `WarscapeEquipmentAttachment.Attach` uses the human reference source worlds. Bounds follow section 18.7. Only the primary weapon is attached. Ambient equipment is not attached.
+
+### 19.4 Carry
+
+Measured, shoulder arms, with the same clips and item geometry as section 18.4:
+
+- Left hand: `LeftHandMiddle1` to the musket is 0.0311 to 0.0312 m in idle (61 frames) and 0.0294 to 0.0295 m in march (27 frames).
+- Right hand: free by the design of the clip. It is 0.467 to 0.546 m from the musket in idle and 0.457 to 0.493 m in march.
+- Muzzle: up and leaning back on every frame.
+
+### 19.5 Scale, heights, and soles
+
+Measured, with the same 2.474 units per metre calibration as section 18.5 (Inferred, section 11 row 15):
+
+| Subject | Bind | Idle t=0 |
+|---|---|---|
+| Weapon-free soldier, including the shako, source metres | 2.0771 m (5.1387 units) | 2.0702 m (5.1216 units) |
+| Lowest posed z, source metres (units) | -0.0077 m (-0.0190) | -0.0064 m (-0.0158) |
+| Generals Ranger | 4.4527 units | |
+| Ratio, soldier to Ranger | 1.1541 | 1.1502 |
+
+The lowest posed z values are within the 0.05 m origin tolerance and are not corrected. The toes are 6 to 8 mm below z = 0.
+
+### 19.6 Root motion and looping
+
+Measured: `mus_t_walk_100` moves Hips 1.300 m in X over the clip, as in section 18.6. The keys are unedited, so the side and squad march GIFs jump back 1.3 m at the loop point. Not corrected (section 19.8).
+
+### 19.7 Proof
+
+Scenario `NapoleonAnimatedProof`. It requires `NAPOLEON_TOTAL_WAR_PATH` and `CNC_GENERALS_PATH`, and `EMPIRE_TOTAL_WAR_PATH` must be unset.
+
+```sh
+NAPOLEON_TOTAL_WAR_PATH='/path/to/Napoleon Total War' \
+CNC_GENERALS_PATH='/path/to/Command and Conquer Generals' \
+dotnet run --project src/Panopticon.Tools.TestHarness --no-build -- --headless --built-in-scenario NapoleonAnimatedProof
+```
+
+`WarscapeAnimatedProof.Run` owns the topics, checks, and output. It takes a `ProofTitle` adapter (slug, label, variables, unit, seed, composer). `NapoleonAnimatedProofScenario` supplies `NapoleonSoldierComposer` and the clip paths from the binding. Topics, cameras, framing, checks, and hashes follow section 18.8, with names `c13d-<stamp>-napoleon-<topic>`.
+
+Measured: after the refactor, the Empire proof output is byte-identical. Its `hashes.tsv` sha256 is `8786a17027cad585c496330ee448f3f1d0707bf5a78a33b07ad614fae806de0f` in run `20261227T233452-empire` and in the later run `20261227T233958-empire`.
+
+Measured runs: `20261227T233533-napoleon` and `20261227T233610-napoleon`. Both exit 0 with zero failed checks, and their `hashes.tsv` files are identical (151 lines). The sole measurement run `20261227T234033-napoleon` has the same `hashes.tsv`.
+
+| File | sha256 |
+|---|---|
+| `hashes.tsv` | `ad3eec1e8f80ddfab1bd3ead51bc73f9e72e5ac2357d26a4e2f21a7a54777a22` |
+| `c13d-20261227T233610-napoleon-idle-front.gif` | `9e830b0795611b8a24a7f2f40101933416f59dcfdc0fa4a993848d3b5e6e8dc5` |
+| `c13d-20261227T233610-napoleon-march-front.gif` | `540012710a4e316d8bc05b51b9b186fc67e2fa8a0e2472bf43e7b8126e784d5c` |
+| `c13d-20261227T233610-napoleon-march-side.gif` | `8b9c34e5c88360fde180a733374a7afc86f2c0f37844cbf9c3f1b5a8fe769763` |
+| `c13d-20261227T233610-napoleon-squad-march.gif` | `ce2f0b0c95746c56e3798cfa37f0792a32ba6a93ef7bad4926e8624d93731aee` |
+
+Published copies are in `/mnt/pit2/Network Storage/temp/`: the eight top-level files, the four frame directories under `frames/`, and `hashes.tsv` as `frames/c13d-20261227T233610-napoleon-hashes.tsv`. Each copy matches its source by sha256.
+
+### 19.8 Blind review
+
+Result: FAIL for seamless side and squad march loops (section 19.6); otherwise pass with notes.
+
+- Seamless loops: the authored 1.3 m root travel is a playback discontinuity of the looped capture.
+- Ground line and boot bottoms: the front still shows the ground line crossing the boot bottoms. The lowest posed z is -7.7 mm (bind) and -6.4 mm (idle) in source metres (section 19.5), within 0.05 m. Inferred: the ground line sits at the origin depth, and near toes project below it in perspective. Not re-rendered to confirm.
+- Barrel over the face and shako in the side projection: penetration not established. This is a projection overlap.
+- Weapon close-ups crop the shako, since the fit band is source z 0.7 to 1.8 m (section 18.8).
+- Plumes: the `Plumes` slot has no choices in this composition, so no plume is drawn and the plume check is vacuous.
+- Tint: navy, white, and red from the C13c tint. Faction colours are not checked against the game.
+- Squad lockstep: every soldier plays the same clip from t=0, as in section 18.9.
+- Not judgeable from the pictures: exact contact, hidden sides, and texture handedness against the game.
+
+### 19.9 Component flow
+
+```mermaid
+flowchart LR
+  install["NAPOLEON install: data/*.pack"]
+  fs["PackFileSystem: mounted packs"]
+  proof["NapoleonAnimatedProofScenario.Run"]
+  shared["WarscapeAnimatedProof.Run: topics, checks, hashes"]
+  adapter["NapoleonAnimatedProofScenario.Compose: ProofTitle adapter"]
+  compose["NapoleonSoldierComposer.Compose(attachWeapon)"]
+  parts["Parts: VMPF version 0 per slot, tint bake"]
+  pick["WarscapeVariantSelection.Pick: equipment_primary_weapon"]
+  lib["WarscapeEquipmentLibraryFile.Read: format 2"]
+  attach["WarscapeEquipmentAttachment.Attach: bone space, weight 1, bounds"]
+  clips["WarscapeAnimationImporter.ImportAnimation: idle and march"]
+  cap["StandaloneModelCapture.Capture, RenderGif with loop 0"]
+  install --> fs --> compose
+  proof --> shared --> adapter --> compose
+  compose --> parts
+  compose --> pick --> lib --> attach
+  fs --> clips --> shared
+  shared --> cap
+```
+
+### 19.10 Attach and proof sequence
+
+```mermaid
+sequenceDiagram
+  participant Proof as NapoleonAnimatedProofScenario
+  participant Shared as WarscapeAnimatedProof
+  participant Composer as NapoleonSoldierComposer
+  participant Lib as WarscapeEquipmentLibraryFile
+  participant Attach as WarscapeEquipmentAttachment
+  participant Clips as WarscapeAnimationImporter
+  participant Capture as StandaloneModelCapture
+  Shared->>Proof: ProofTitle.Compose(session, diagnostics, index, attachWeapon)
+  Proof->>Composer: Compose(Inf_Line_French_Fusiliers, france, index, seed 1, attachWeapon)
+  Composer->>Composer: pick each slot with part choices
+  alt attachWeapon
+    Composer->>Lib: Read(mesh.variant_part_mesh bytes, path)
+    Lib-->>Composer: parts with bone indices
+    Composer->>Attach: Attach(model, musket item, reference source worlds)
+  end
+  Composer-->>Proof: NapoleonComposedSoldier (picks, weapon, binding)
+  Proof-->>Shared: ProofFigure with idle and march paths
+  Shared->>Clips: ImportAnimation(idle path), ImportAnimation(march path)
+  loop each topic and frame
+    Shared->>Capture: Capture(game, subjects, context, path, size, options)
+  end
+  Shared->>Shared: SHA-256 per frame, RenderGif with loop 0
 ```
