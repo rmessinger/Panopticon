@@ -14,6 +14,7 @@ internal sealed class GameClient : DisposableBase, IPersistableObject
     private readonly IGame _game;
     private readonly ObjectDefinitionLookupTable _objectDefinitionLookupTable;
     private readonly List<Drawable> _drawables = new();
+    private readonly DisposableRegistry<Drawable> _drawableDisposables = new();
     private readonly List<string> _briefingTexts = new();
 
     private uint _currentFrame;
@@ -29,6 +30,9 @@ internal sealed class GameClient : DisposableBase, IPersistableObject
 
         Random = game.CreateRandom();
         ProjectileModelInstances = AddDisposable(new ProjectileModelInstancePool());
+
+        // Registered after ProjectileModelInstances so drawables are disposed before it, as they were when added directly.
+        AddDisposable(_drawableDisposables);
     }
 
     internal ProjectileModelInstancePool ProjectileModelInstances { get; }
@@ -53,7 +57,8 @@ internal sealed class GameClient : DisposableBase, IPersistableObject
 
     public Drawable CreateDrawable(ObjectDefinition objectDefinition, GameObject gameObject)
     {
-        var drawable = AddDisposable(new Drawable(objectDefinition, _game.Scene3D.GameEngine, gameObject));
+        var drawable = new Drawable(objectDefinition, _game.Scene3D.GameEngine, gameObject);
+        _drawableDisposables.Add(drawable);
 
         drawable.ID = NextDrawableId++;
 
@@ -90,7 +95,7 @@ internal sealed class GameClient : DisposableBase, IPersistableObject
     {
         drawable.Dispose();
 
-        RemoveToDispose(drawable);
+        _drawableDisposables.Remove(drawable);
 
         _drawables[(int)drawable.ID] = null;
     }
@@ -103,7 +108,7 @@ internal sealed class GameClient : DisposableBase, IPersistableObject
             {
                 drawable.Dispose();
 
-                RemoveToDispose(drawable);
+                _drawableDisposables.Remove(drawable);
             }
         }
 
