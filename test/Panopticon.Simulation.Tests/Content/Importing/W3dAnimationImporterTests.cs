@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using Panopticon.Content;
 using Panopticon.Content.Importing;
@@ -298,6 +299,8 @@ public sealed class W3dAnimationImporterTests
             NumTimeCodes: 2,
             Data: new W3dMotionChannelTimeCodedData(
                 TimeCodes: new ushort[] { 0, 5 },
+                NonInterpolatedMovement: new[] { false, false },
+                Padding: 0,
                 Values: new[] { new W3dAnimationChannelDatum(Quaternion.Identity), new W3dAnimationChannelDatum(rotation) }));
 
         var imported = W3dAnimationImporter.Convert(CreateFile(new W3dCompressedAnimation(
@@ -315,6 +318,92 @@ public sealed class W3dAnimationImporterTests
         Assert.Equal(TimeSpan.Zero, clip.Keyframes[0].Time);
         Assert.Equal(TimeSpan.FromSeconds(1.0), clip.Keyframes[1].Time);
         Assert.Equal(rotation, clip.Keyframes[1].QuaternionValue);
+    }
+
+    // Decodes to the initial value on every frame: all deltas are zero.
+    [Fact]
+    public void DeltaMotionChannel_QuaternionIsNormalized()
+    {
+        var decoded = CreateZeroDeltaQuaternionChannel(new Quaternion(1f, 1f, 0f, 0f), W3dMotionChannelDeltaType.Delta4);
+
+        var imported = W3dAnimationImporter.Convert(CreateFile(CreateCompressedAnimation(decoded)));
+
+        var clip = Assert.Single(imported!.Channels);
+        Assert.Equal(3, clip.Keyframes.Count);
+        var expected = Quaternion.Normalize(new Quaternion(1f, 1f, 0f, 0f));
+        foreach (var keyframe in clip.Keyframes)
+        {
+            Assert.InRange(keyframe.QuaternionValue.Length(), 1f - 1e-6f, 1f + 1e-6f);
+            Assert.Equal(expected.X, keyframe.QuaternionValue.X, 6);
+            Assert.Equal(expected.Y, keyframe.QuaternionValue.Y, 6);
+        }
+    }
+
+    [Fact]
+    public void TimeCodedMotionChannel_QuaternionIsNotNormalized()
+    {
+        var authored = new Quaternion(0f, 0f, 0f, 2f);
+        var channel = new W3dMotionChannel(
+            Pivot: 5,
+            DeltaType: W3dMotionChannelDeltaType.TimeCoded,
+            VectorLength: 4,
+            ChannelType: W3dAnimationChannelType.Quaternion,
+            NumTimeCodes: 1,
+            Data: new W3dMotionChannelTimeCodedData(
+                TimeCodes: new ushort[] { 0 },
+                NonInterpolatedMovement: new[] { false },
+                Padding: 0,
+                Values: new[] { new W3dAnimationChannelDatum(authored) }));
+
+        var imported = W3dAnimationImporter.Convert(CreateFile(CreateCompressedAnimation(channel)));
+
+        Assert.Equal(authored, Assert.Single(imported!.Channels).Keyframes[0].QuaternionValue);
+    }
+
+    [Fact]
+    public void DeltaMotionChannel_ZeroLengthQuaternionStaysAsDecoded()
+    {
+        var decoded = CreateZeroDeltaQuaternionChannel(new Quaternion(0f, 0f, 0f, 0f), W3dMotionChannelDeltaType.Delta8);
+
+        var imported = W3dAnimationImporter.Convert(CreateFile(CreateCompressedAnimation(decoded)));
+
+        foreach (var keyframe in Assert.Single(imported!.Channels).Keyframes)
+        {
+            Assert.Equal(new Quaternion(0f, 0f, 0f, 0f), keyframe.QuaternionValue);
+        }
+    }
+
+    private static W3dMotionChannel CreateZeroDeltaQuaternionChannel(Quaternion initial, W3dMotionChannelDeltaType deltaType)
+    {
+        // Three frames fit in one 16-frame block per vector component. A zero delta is stored as 0x00 in 4-bit
+        // blocks and as 0x80 in 8-bit blocks, which the codec flips on read.
+        var bitCount = deltaType == W3dMotionChannelDeltaType.Delta8
+            ? W3dAdaptiveDeltaBitCount.EightBits
+            : W3dAdaptiveDeltaBitCount.FourBits;
+        var zeroDeltaByte = bitCount == W3dAdaptiveDeltaBitCount.EightBits ? sbyte.MinValue : (sbyte)0;
+        var deltaByteCount = (int)bitCount * 2;
+        var blocks = Enumerable.Range(0, 4)
+            .Select(vector => new W3dAdaptiveDeltaBlock(vector, 0, Enumerable.Repeat(zeroDeltaByte, deltaByteCount).ToArray()))
+            .ToArray();
+        var data = new W3dAdaptiveDeltaData(bitCount, 4, new W3dAnimationChannelDatum(initial), blocks);
+
+        return new W3dMotionChannel(
+            Pivot: 5,
+            DeltaType: deltaType,
+            VectorLength: 4,
+            ChannelType: W3dAnimationChannelType.Quaternion,
+            NumTimeCodes: 3,
+            Data: new W3dMotionChannelAdaptiveDeltaData(1f, data));
+    }
+
+    private static W3dCompressedAnimation CreateCompressedAnimation(W3dMotionChannel channel)
+    {
+        return new W3dCompressedAnimation(
+            new W3dCompressedAnimationHeader(0, "Run", "HV", NumFrames: 10, FrameRate: 5, W3dCompressedAnimationFlavor.TimeCoded),
+            [],
+            [],
+            [],
+            [channel]);
     }
 
     [Fact]

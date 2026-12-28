@@ -296,16 +296,8 @@
         "reason": "skin-bone-out-of-range"
       },
       {
-        "path": "art/w3d/iu/iubzrkr_lita.w3d",
-        "reason": "unordered-keyframes"
-      },
-      {
         "path": "art/w3d/iu/iuorcprtr_skn.w3d",
         "reason": "bone-index-out-of-range"
-      },
-      {
-        "path": "art/w3d/iu/iusiegball_atka.w3d",
-        "reason": "unordered-keyframes"
       },
       {
         "path": "art/w3d/iu/iusiegball_dskn.w3d",
