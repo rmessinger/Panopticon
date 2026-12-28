@@ -17,7 +17,7 @@ namespace Panopticon.Tests.Content.Importing.MapSources;
 [Collection("SerialGameTests")]
 public sealed class SourceRelativePackageTests
 {
-    [Fact]
+    [GraphicsFact]
     public void LoadMap_DirectoryInsideSource_LoadsThePackage()
     {
         var scratch = NewScratch(out var userRoot);
@@ -42,7 +42,7 @@ public sealed class SourceRelativePackageTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void LoadMap_ManifestInsideSource_LoadsThePackage()
     {
         var scratch = NewScratch(out var userRoot);
@@ -67,7 +67,7 @@ public sealed class SourceRelativePackageTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void LoadMap_UnknownName_ThrowsNamingTheMapAndSource()
     {
         var scratch = NewScratch(out var userRoot);
@@ -94,7 +94,7 @@ public sealed class SourceRelativePackageTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void LoadMap_NameEscapingTheSource_FailsInsteadOfClaimingTheNeighbouringPackage()
     {
         var scratch = NewScratch(out var userRoot);
@@ -123,7 +123,7 @@ public sealed class SourceRelativePackageTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void LoadMap_NameInSourceAndWorkingDirectory_LoadsFromTheSource()
     {
         var scratch = NewScratch(out var userRoot);

@@ -29,7 +29,7 @@ public class IndependentMapSceneProofTests
     // Close-up: fraction of the whole frame that is neither ground, road nor water (the unit's pixels).
     private const double UnitNonTerrainMin = 0.0005d;
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_IndependentMap_TicksAndRenders()
     {
         var requested = new List<string>();
@@ -89,7 +89,7 @@ public class IndependentMapSceneProofTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_IndependentMapWithGltfUnit_RendersTheUnit()
     {
         var requested = new List<string>();

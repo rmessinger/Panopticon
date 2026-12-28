@@ -220,7 +220,7 @@ public sealed class Ee2SyntheticRenderProofTests(ITestOutputHelper output)
         GameUnitsPerSourceDistance: 12,
         GameUnitsPerSourceModelUnit: null);
 
-    [Fact]
+    [GraphicsFact]
     public void SyntheticEe2Unit_PublishesAndRendersItsModelWithNonBackgroundPixels()
     {
         var userRoot = NewSandboxRoot("ee2-synthetic-render-user");

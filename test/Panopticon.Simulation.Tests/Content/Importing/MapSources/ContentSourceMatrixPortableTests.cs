@@ -41,7 +41,7 @@ public sealed class ContentSourceMatrixPortableTests
     // (about 42 px per metre at the close-up height); this value places the unit near frame centre.
     private const float UnitAimShiftY = 7f;
 
-    [Theory]
+    [GraphicsTheory]
     [InlineData(false)]
     [InlineData(true)]
     public void Cell_a_e_IndependentMapWithGltfUnit_ResolvesTheSameInEitherRegistrationOrder(bool reversedRegistration)
@@ -182,7 +182,7 @@ public sealed class ContentSourceMatrixPortableTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Cell_f_UnitFromUninstalledEe2Source_FailsTheLoadAndIgnoresSameNamedDecoys()
     {
         var provider = SyntheticFlatMapFixture.Provider;
@@ -238,7 +238,7 @@ public sealed class ContentSourceMatrixPortableTests
         }
     }
 
-    [Theory]
+    [GraphicsTheory]
     [InlineData(false)]
     [InlineData(true)]
     public void Cell_g_SameMapReferenceInTwoSources_LoadsTheSelectedProviderCopy(bool reversedCatalog)

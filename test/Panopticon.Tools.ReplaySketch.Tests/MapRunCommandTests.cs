@@ -41,7 +41,7 @@ public sealed class MapRunCommandTests : IDisposable
 
     // R1: engine host with a fake environment and no locators runs the fixture package and reports
     // the engine provider, the map source, the requested frame count, and the placed objects.
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_FixtureRun_ExitsZero_WithExpectedResult()
     {
         var outputPath = Path.Combine(_root, "r1.json");
@@ -64,7 +64,7 @@ public sealed class MapRunCommandTests : IDisposable
     }
 
     // R2: --capture writes a PNG of the map camera that is not a uniform colour.
-    [Fact]
+    [GraphicsFact]
     public void Capture_WritesNonUniformPng()
     {
         var capturePath = Path.Combine(_root, "frame.png");
@@ -95,7 +95,7 @@ public sealed class MapRunCommandTests : IDisposable
     }
 
     // R3: the glTF package places a unit no provider publishes; the run fails naming source and unit.
-    [Fact]
+    [GraphicsFact]
     public void PackageGltf_Fails_NamingTheUnpublishedUnit()
     {
         var exit = MapRunCommand.Run(
@@ -175,7 +175,7 @@ public sealed class MapRunCommandTests : IDisposable
         Assert.Contains("'nosuch'", Errors(), StringComparison.Ordinal);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void MissingMap_Fails_NamingMapAndSource()
     {
         var absent = Path.Combine(_root, "absent", "absent.map");
@@ -222,7 +222,7 @@ public sealed class MapRunCommandTests : IDisposable
     }
 
     // R5: a --config file supplies the map source; command-line values override config values.
-    [Fact]
+    [GraphicsFact]
     public void ConfigFallback_RunsTheMap_AndCommandLineOverrides()
     {
         var configPath = Path.Combine(_root, "run-map-config.json");
@@ -307,7 +307,7 @@ public sealed class MapRunCommandTests : IDisposable
 
     // T6: a relative package path inside the source directory resolves through the source, not the
     // working directory.
-    [Fact]
+    [GraphicsFact]
     public void RelativePackageInsideSource_RunMapExitsZero()
     {
         var sourceDirectory = Path.Combine(_root, "run-source");

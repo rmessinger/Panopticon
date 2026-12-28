@@ -162,7 +162,7 @@ public sealed class ExternalModelRenderingTests : IDisposable
         ExternalModelArtifactWriter.RemoveImage(Path.Combine(_outputA, "absent.png"));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void ReportOnly_CompletesWithoutImage()
     {
         var result = Render(CreateRequest(_outputA, image: null));
@@ -172,7 +172,7 @@ public sealed class ExternalModelRenderingTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_outputA, "report.json")));
     }
 
-    [Fact]
+    [GraphicsFact]
     public void SuccessfulRender_PublishesBothArtifactsAtomically()
     {
         var request = CreateRequest(_outputA, preview: ExternalModelPreviewOptions.Default with
@@ -207,7 +207,7 @@ public sealed class ExternalModelRenderingTests : IDisposable
         Assert.Equal("Studio", report.GetProperty("previewOptions").GetProperty("lighting").GetString());
     }
 
-    [Fact]
+    [GraphicsFact]
     public void RepeatedIdenticalRequests_ProduceIdenticalPngHashes()
     {
         var preview = ExternalModelPreviewOptions.Default with
@@ -225,7 +225,7 @@ public sealed class ExternalModelRenderingTests : IDisposable
         Assert.Equal(hashA, hashB);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void AnimatedRequest_RecordsFixedSampleTime()
     {
         var result = Render(CreateRequest(

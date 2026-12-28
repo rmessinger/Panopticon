@@ -200,7 +200,7 @@ public class Ee2ModelProviderTests
         GameUnitsPerSourceDistance: 12,
         GameUnitsPerSourceModelUnit: null);
 
-    [Fact]
+    [GraphicsFact]
     public void Synthetic_ee2_source_publishes_into_its_source_collections_with_a_model()
     {
         var userRoot = NewSandboxRoot("ee2-provider-publish");

@@ -223,7 +223,7 @@ public sealed class SameTexturePathSourceScopeProofTests(ITestOutputHelper outpu
         return differing;
     }
 
-    [Fact]
+    [GraphicsFact]
     public void SameRelativeTexturePath_RendersEachSourcesOwnPixels_RegardlessOfPublicationOrder()
     {
         var userRootA = NewSandboxRoot("texture-scope-user-a");

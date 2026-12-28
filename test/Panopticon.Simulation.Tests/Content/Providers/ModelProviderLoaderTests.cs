@@ -75,7 +75,7 @@ public class ModelProviderLoaderTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Unsupported_provider_fails_naming_provider_and_supported_loaders()
     {
         var userRoot = NewSandboxRoot("model-provider-unsupported");
@@ -98,7 +98,7 @@ public class ModelProviderLoaderTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Unsupported_provider_beside_a_loadable_one_opens_nothing()
     {
         var userRoot = NewSandboxRoot("model-provider-all-or-nothing");
@@ -123,7 +123,7 @@ public class ModelProviderLoaderTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Failing_load_disposes_providers_opened_earlier_in_the_same_call()
     {
         var userRoot = NewSandboxRoot("model-provider-rollback");
@@ -156,7 +156,7 @@ public class ModelProviderLoaderTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Rules_host_definition_and_its_base_chain_are_skipped()
     {
         var userRoot = NewSandboxRoot("model-provider-rules-host");
@@ -180,7 +180,7 @@ public class ModelProviderLoaderTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Loading_an_already_loaded_source_returns_the_open_instance()
     {
         var userRoot = NewSandboxRoot("model-provider-reuse");
@@ -203,7 +203,7 @@ public class ModelProviderLoaderTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Disposing_the_set_disposes_every_opened_provider()
     {
         var userRoot = NewSandboxRoot("model-provider-dispose");
@@ -225,7 +225,7 @@ public class ModelProviderLoaderTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Missing_ee2_archive_fails_naming_provider_and_file()
     {
         var userRoot = NewSandboxRoot("model-provider-missing-archive");

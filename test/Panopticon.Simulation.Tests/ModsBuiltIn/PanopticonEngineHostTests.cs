@@ -157,7 +157,7 @@ public class PanopticonEngineHostTests
         Assert.NotNull(result.RulesHostInstallation!.CreateFileSystem());
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Game_ConstructsWithNoInstallation_AndReadsOnlyEngineContent()
     {
         var userRoot = NewSandboxRoot("engine-host-user-data");
@@ -192,7 +192,7 @@ public class PanopticonEngineHostTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Game_ExposesEngineDeclaredDefinitions()
     {
         var userRoot = NewSandboxRoot("engine-host-definitions");
@@ -241,7 +241,7 @@ public class PanopticonEngineHostTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void EngineHost_UserDataFolder_IsTheEnginesOwn()
     {
         var installation = new GameInstallation(
@@ -258,7 +258,7 @@ public class PanopticonEngineHostTests
             game.UserAppDataFolder);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void PlayableTemplate_IsNonObserver_WithNoStartingBuildingOrUnits()
     {
         var userRoot = NewSandboxRoot("engine-host-player");
@@ -279,7 +279,7 @@ public class PanopticonEngineHostTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void TerrainTemplate_TextureOpensAtArtTerrainPath_AsNonEmptyTga()
     {
         var userRoot = NewSandboxRoot("engine-host-terrain");
@@ -331,7 +331,7 @@ public class PanopticonEngineHostTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void PlayableSide_FactionNameAndSideName_ResolveToSameTemplate()
     {
         var userRoot = NewSandboxRoot("engine-host-side-match");
@@ -359,7 +359,7 @@ public class PanopticonEngineHostTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void TextureOnlyStrategy_ResolvesRoadAndWaterTextures_AndLoadsNoModels()
     {
         var userRoot = NewSandboxRoot("engine-host-textures");
@@ -414,7 +414,7 @@ public class PanopticonEngineHostTests
         }
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Gltf_StaticTriangle_ImportsMaterializesAndRendersOnEngineHost()
     {
         var userRoot = NewSandboxRoot("engine-host-user-data");
