@@ -38,6 +38,10 @@ internal static class ExternalFormatFactory
         {
             importer = new WarscapeRigidModelImporter(options.Diagnostics);
         }
+        else if (formatId == WarscapeWeightedModelImporter.FormatId)
+        {
+            importer = new WarscapeWeightedModelImporter(options.Diagnostics);
+        }
         else if (formatId == RonModelImporter.FormatId)
         {
             importer = new RonModelImporter(options.Diagnostics);

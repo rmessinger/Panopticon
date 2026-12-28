@@ -36,7 +36,7 @@ public static class WarscapeStaticProofScenario
     /// it assumes the rigid models' source units are metres and that the 14.61-unit Ranger height applies to them.
     /// The importer applies no scale; this value goes on the world matrix.
     /// </summary>
-    private static readonly float MetreCalibration = W3dLengths.ToMeters(14.61f) / ReferenceHumanHeightMeters;
+    internal static readonly float MetreCalibration = W3dLengths.ToMeters(14.61f) / ReferenceHumanHeightMeters;
 
     public static int Run(GameInstallation installation, TestHarnessConfig config, ITestHarnessReporter reporter)
     {
@@ -73,6 +73,10 @@ public static class WarscapeStaticProofScenario
 
             ran++;
             failures += RunTopic(topic, dataDirectory, installation, config, stamp, reporter);
+            if (topic.Title == "empire")
+            {
+                failures += WarscapeUnitProofScenario.Run(installation, config, reporter, dataDirectory, OutputDirectory, stamp, MetreCalibration);
+            }
         }
 
         if (ran == 0)

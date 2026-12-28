@@ -102,7 +102,7 @@ internal static class HarnessScenarioCatalog
             BuiltInScenario.RonBhaProof => "Capture installed RoN BHA animation clips as textured frame sequences and GIFs through RonUnitCatalog, RonModelImporter, and RonAnimationImporter.",
             BuiltInScenario.RiseOfLegendsBh3Proof => "Capture installed Rise of Legends units textured in bind pose through RiseOfLegendsUnitCatalog and RiseOfLegendsModelImporter, plus grounded scale comparisons beside a Generals Ranger.",
             BuiltInScenario.ThreeKingdomsStaticProof => "Capture installed Three Kingdoms felt helmet and horse body textures, scale comparisons beside a Generals Ranger, and separate closeups.",
-            BuiltInScenario.WarscapeStaticProof => "Capture installed EMPIRE and NAPOLEON legacy rigid models textured, one title per fresh Game, from fixed views.",
+            BuiltInScenario.WarscapeStaticProof => "Capture installed EMPIRE and NAPOLEON legacy rigid models textured, one title per fresh Game, from fixed views; EMPIRE also captures the weighted euro_line_infantry soldier (front, side, cross-belt close-up), a bind-pose scale pair beside the Generals Ranger placed by model origin, and the weighted horse side view.",
             BuiltInScenario.RiseOfLegendsBhaProof => "Capture installed Rise of Legends idle and walk BHA clips as textured frame sequences and GIFs through RiseOfLegendsUnitCatalog, RiseOfLegendsAnimationImporter.ImportStance, and ModelInstance playback, plus posed idle-frame-0 scale stills beside a Generals Ranger.",
             _ => $"Capture and validate {id.Replace("Proof", string.Empty, StringComparison.Ordinal)} rendering features.",
         };
