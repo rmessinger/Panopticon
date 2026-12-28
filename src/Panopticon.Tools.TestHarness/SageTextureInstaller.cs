@@ -22,18 +22,19 @@ internal sealed record SageTextureInstallResult(
 /// <summary>
 /// Registers BFME-family textures under their bare source names in a host game's texture store.
 /// Fixed-function materials look textures up by name plus role, and shader-family materials look
-/// them up by name plus the cutout or plain role, so each name is registered under every role
+/// them up by name plus the cutout, plain, or data (normal map) role, so each name is registered under every role
 /// materialization can request. Registration keeps the host install out of the lookup: a name
 /// missing from the store is reported instead of falling through to the host's files.
 /// </summary>
 internal static class SageTextureInstaller
 {
-    /// <summary>Roles materialization requests: plain, opaque colour (fixed function), and cutout coverage.</summary>
+    /// <summary>Roles materialization requests: plain, opaque colour (fixed function), cutout coverage, and normal-map data.</summary>
     public static readonly IReadOnlyList<string> RequestedRoles =
     [
         string.Empty,
         OnDemandTextureLoader.OpaqueRole,
         OnDemandTextureLoader.CutoutRole,
+        OnDemandTextureLoader.DataRole,
     ];
 
     // Mirrors the candidate extensions in OnDemandTextureLoader.Load, in the same order.
