@@ -218,7 +218,7 @@ internal sealed class Shogun2AnimationImporter : IAnimationImporter
         return references;
     }
 
-    private static bool HasSameBoneTable(ImportedSkeleton reference, AnimFile clip, IReadOnlyList<string> names)
+    internal static bool HasSameBoneTable(ImportedSkeleton reference, AnimFile clip, IReadOnlyList<string> names)
     {
         if (reference.Bones.Count != clip.Bones.Count)
         {
