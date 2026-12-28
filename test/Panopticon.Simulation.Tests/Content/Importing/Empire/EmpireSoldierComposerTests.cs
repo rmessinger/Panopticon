@@ -92,6 +92,67 @@ public sealed class EmpireSoldierComposerTests
     }
 
     [Fact]
+    public void AttachmentCarriesTangentAndBinormalThroughTheBoneWorldAndNormalizes()
+    {
+        var skeleton = new ImportedSkeleton(
+            "synthetic",
+            [
+                new ImportedBone("Root", -1, Vector3.Zero, Quaternion.Identity),
+                new ImportedBone("Weapon1", 0, Vector3.Zero, Quaternion.Identity),
+            ]);
+        var model = new ImportedModel("synthetic model", skeleton, [], ImportedSkeletonOrigin.Referenced);
+
+        // Rotation 90 degrees about Z plus a translation that must not touch the directions.
+        var world = Matrix4x4.CreateRotationZ(MathF.PI / 2f) * Matrix4x4.CreateTranslation(1f, 2f, 3f);
+        var item = new WarscapeEquipmentItem(
+            "framed_item",
+            1,
+            [Vector3.Zero, Vector3.UnitX, Vector3.UnitY],
+            [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+            [Vector2.Zero, Vector2.UnitX, Vector2.UnitY],
+            [0u, 1u, 2u],
+            TestMaterial(),
+            Tangents: [new Vector3(2f, 0f, 0f), Vector3.UnitX, Vector3.UnitX],
+            Binormals: [Vector3.UnitY, Vector3.UnitY, Vector3.UnitY]);
+
+        var attached = WarscapeEquipmentAttachment.Attach(model, item, [Matrix4x4.Identity, world]);
+
+        var mesh = Assert.IsType<ImportedMesh>(attached.SubObjects[0].RenderObject);
+        // Tangent (2,0,0) -> rotated (0,2,0) -> normalized (0,1,0) -> engine (z, -x, y) = (0,0,1).
+        AssertNear(new Vector3(0f, 0f, 1f), mesh.Vertices[0].Tangent!.Value);
+        // Binormal (0,1,0) -> rotated (-1,0,0) -> engine (0,1,0).
+        AssertNear(new Vector3(0f, 1f, 0f), mesh.Vertices[0].Binormal!.Value);
+        // Unscaled (1,0,0) -> rotated (0,1,0) -> engine (0,0,1): the same direction, without the length of the first.
+        AssertNear(new Vector3(0f, 0f, 1f), mesh.Vertices[1].Tangent!.Value);
+    }
+
+    [Fact]
+    public void AttachmentWithoutStoredTangentsGivesNoTangentFrame()
+    {
+        var skeleton = new ImportedSkeleton(
+            "synthetic",
+            [
+                new ImportedBone("Root", -1, Vector3.Zero, Quaternion.Identity),
+                new ImportedBone("Weapon1", 0, Vector3.Zero, Quaternion.Identity),
+            ]);
+        var model = new ImportedModel("synthetic model", skeleton, [], ImportedSkeletonOrigin.Referenced);
+        var item = new WarscapeEquipmentItem(
+            "untangented_item",
+            1,
+            [Vector3.Zero, Vector3.UnitX, Vector3.UnitY],
+            [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+            [Vector2.Zero, Vector2.UnitX, Vector2.UnitY],
+            [0u, 1u, 2u],
+            TestMaterial());
+
+        var attached = WarscapeEquipmentAttachment.Attach(model, item, [Matrix4x4.Identity, Matrix4x4.Identity]);
+
+        var mesh = Assert.IsType<ImportedMesh>(attached.SubObjects[0].RenderObject);
+        Assert.All(mesh.Vertices, vertex => Assert.Null(vertex.Tangent));
+        Assert.All(mesh.Vertices, vertex => Assert.Null(vertex.Binormal));
+    }
+
+    [Fact]
     public void AttachmentRejectsABoneOutsideTheReference()
     {
         var skeleton = new ImportedSkeleton(

@@ -22,4 +22,10 @@ public enum ImportedChannelRemap
 
     /// <summary>Metalness stored in red; copied into blue for the metallic-roughness shader.</summary>
     MetallicFromRed,
+
+    /// <summary>
+    /// Normal map with X in red, Y in alpha, and Z in blue. Red and blue pass through unchanged, alpha
+    /// moves into green as Y, and alpha is written as 255. Z is read from the stored blue channel.
+    /// </summary>
+    NormalXInRedYInAlpha,
 }

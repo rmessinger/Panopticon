@@ -19,6 +19,7 @@ public sealed class WarscapeWeightedTextureTests
     private const string Key = "euroline";
     private const string ModelPath = "unitmodels/test/unit_lod1.variant_weighted_mesh";
     private const uint DxtOne = 0x31545844;
+    private const uint Dxt5FourCc = 0x35545844;
 
     [Fact]
     public void DatabaseBaseWinsOverTheFileNameConvention()
@@ -139,7 +140,7 @@ public sealed class WarscapeWeightedTextureTests
 
         Assert.True(mesh.Hidden);
         Assert.NotNull(mesh.Materials[0].PbrMetallicRoughness!.BaseColorTexture);
-        Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "normal_map_layout_unmapped"));
+        Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "missing_normal_map"));
         Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "gloss_map_unmapped"));
         Assert.Equal(0, diagnostics.Entries.Count(entry => entry.Reason == "missing_texture"));
         Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "equipment_records_hidden"));
@@ -156,6 +157,61 @@ public sealed class WarscapeWeightedTextureTests
         Assert.Null(mesh.Materials[0].PbrMetallicRoughness!.BaseColorTexture);
         Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "missing_texture"));
         Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "equipment_records_hidden"));
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(255, false)]
+    public void WeightedLodNormalMapBindsOnlyWhenItsDxt5AlphaIsReal(byte alpha, bool bound)
+    {
+        using var fileSystem = new MemoryFileSystem();
+        string baseName = WarscapeWeightedTextureIndex.For(fileSystem).BaseFor(ModelPath);
+        fileSystem.AddFile(baseName + "_diffuse.dds", SyntheticDdsBuilder.Build(4, 4, DxtOne, SyntheticDdsBuilder.BuildPayload(4, 4, 8)));
+        fileSystem.AddFile(baseName + "_normal.dds", Dxt5(alpha));
+        var diagnostics = new ExternalImportDiagnostics();
+
+        WarscapeWeightedTextureBinding binding = WarscapeWeightedTextures.Bind(fileSystem, new WarscapeTextureResolver(), ModelPath, diagnostics);
+
+        if (bound)
+        {
+            Assert.NotNull(binding.Normal);
+            Assert.Equal(ImportedTextureRole.Normal, binding.Normal.Role);
+            Assert.Equal(ImportedChannelRemap.NormalXInRedYInAlpha, binding.Normal.ChannelRemap);
+            Assert.DoesNotContain(diagnostics.Entries, entry => entry.Reason.Contains("normal", StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Null(binding.Normal);
+            Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "normal_map_layout_unmapped"));
+        }
+
+        Assert.Equal(baseName + "_normal.dds", binding.NormalPath);
+    }
+
+    [Fact]
+    public void LodWithoutANormalFileRecordsMissingNormalMapNamingTheExpectedPath()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        string baseName = WarscapeWeightedTextureIndex.For(fileSystem).BaseFor(ModelPath);
+        fileSystem.AddFile(baseName + "_diffuse.dds", SyntheticDdsBuilder.Build(4, 4, DxtOne, SyntheticDdsBuilder.BuildPayload(4, 4, 8)));
+        var diagnostics = new ExternalImportDiagnostics();
+
+        WarscapeWeightedTextureBinding binding = WarscapeWeightedTextures.Bind(fileSystem, new WarscapeTextureResolver(), ModelPath, diagnostics);
+
+        Assert.Null(binding.Normal);
+        Assert.Null(binding.NormalPath);
+        ExternalImportDiagnostic missing = Assert.Single(diagnostics.Entries, entry => entry.Reason == "missing_normal_map");
+        Assert.Equal($"normal '{baseName}_normal.dds'", missing.Slot);
+        Assert.Equal(ModelPath, missing.Path);
+    }
+
+    /// <summary>A 4x4 DXT5 with every texel at <paramref name="alpha"/>.</summary>
+    private static byte[] Dxt5(byte alpha)
+    {
+        byte[] payload = SyntheticDdsBuilder.BuildPayload(4, 4, 16);
+        payload[0] = alpha;
+        payload[1] = alpha;
+        return SyntheticDdsBuilder.Build(4, 4, Dxt5FourCc, payload);
     }
 
     private static WarscapeSyntheticContent Content(params string[] bases)

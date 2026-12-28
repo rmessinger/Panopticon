@@ -177,7 +177,9 @@ internal sealed class EmpireSoldierComposer
             mesh.Vertices.Select(vertex => vertex.Normal).ToArray(),
             mesh.Vertices.Select(vertex => vertex.TextureCoordinates).ToArray(),
             mesh.Indices.ToArray(),
-            material);
+            material,
+            mesh.Vertices.Select(vertex => vertex.Tangent).ToArray(),
+            mesh.Vertices.Select(vertex => vertex.Binormal).ToArray());
     }
 
     private WarscapeWeightedReference HumanReference()

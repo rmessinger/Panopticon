@@ -16,6 +16,8 @@ namespace Panopticon.Content.Importing.Warscape;
 /// <param name="TextureCoordinates">Texture coordinates as stored, one per position.</param>
 /// <param name="Indices">Triangle list. Every index is below the position count.</param>
 /// <param name="Material">Material of the whole item.</param>
+/// <param name="Tangents">Tangent per position in the bone's space, or null when the source stores none. Null gives no tangent frame.</param>
+/// <param name="Binormals">Binormal per position in the bone's space, or null when the source stores none. Same count rule as tangents.</param>
 internal sealed record WarscapeEquipmentItem(
     string Name,
     uint Bone,
@@ -23,4 +25,6 @@ internal sealed record WarscapeEquipmentItem(
     IReadOnlyList<Vector3> Normals,
     IReadOnlyList<Vector2> TextureCoordinates,
     IReadOnlyList<uint> Indices,
-    ImportedMaterial Material);
+    ImportedMaterial Material,
+    IReadOnlyList<Vector3>? Tangents = null,
+    IReadOnlyList<Vector3>? Binormals = null);

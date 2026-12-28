@@ -120,6 +120,12 @@ internal static class ImportedImageDecoder
         try
         {
             var dds = DdsFile.FromStream(stream);
+            if (dds.ImageFormat == DdsImageFormat.Rgba8)
+            {
+                var uncompressed = DecodeUncompressedRgba8BaseMip(dds);
+                return (uncompressed, (int)dds.MipMaps[0].Width, (int)dds.MipMaps[0].Height);
+            }
+
             using var image = DdsBlockDecoder.DecodeBaseMip(dds);
             var pixels = new byte[image.Width * image.Height * 4];
             image.CopyPixelDataTo(pixels);
@@ -131,6 +137,47 @@ internal static class ImportedImageDecoder
             throw new InvalidDataException(
                 $"Imported DDS image '{source.DiagnosticName}' could not be decoded: {exception.Message}.", exception);
         }
+    }
+
+    /// <summary>
+    /// Converts the base mip of a 32-bit uncompressed DDS to RGBA8. Only BGRA-ordered (red mask 0x00FF0000)
+    /// and RGBA-ordered (red mask 0x000000FF) layouts are accepted; any other layout is not supported.
+    /// </summary>
+    private static byte[] DecodeUncompressedRgba8BaseMip(DdsFile dds)
+    {
+        var pixelFormat = dds.Header.PixelFormat;
+        if (pixelFormat.RgbBitCount != 32)
+        {
+            throw new NotSupportedException($"Uncompressed DDS with {pixelFormat.RgbBitCount} bits per pixel is not supported.");
+        }
+
+        var isBgra = pixelFormat.RBitMask == 0x00FF0000u;
+        if (!isBgra && pixelFormat.RBitMask != 0x000000FFu)
+        {
+            throw new NotSupportedException($"Uncompressed DDS channel mask layout 0x{pixelFormat.RBitMask:X8} is not supported.");
+        }
+
+        var source = dds.MipMaps[0].Data;
+        var pixels = new byte[source.Length];
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            if (isBgra)
+            {
+                pixels[i] = source[i + 2];
+                pixels[i + 1] = source[i + 1];
+                pixels[i + 2] = source[i];
+            }
+            else
+            {
+                pixels[i] = source[i];
+                pixels[i + 1] = source[i + 1];
+                pixels[i + 2] = source[i + 2];
+            }
+
+            pixels[i + 3] = source[i + 3];
+        }
+
+        return pixels;
     }
 
     private static (byte[] Pixels, int Width, int Height) DecodeDdt(

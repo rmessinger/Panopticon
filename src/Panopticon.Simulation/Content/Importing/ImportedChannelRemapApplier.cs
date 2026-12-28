@@ -47,6 +47,13 @@ public static class ImportedChannelRemapApplier
                 }
 
                 return;
+            case ImportedChannelRemap.NormalXInRedYInAlpha:
+                for (var i = 0; i < rgba.Length; i += 4)
+                {
+                    ApplyNormalXInRedYInAlpha(rgba.Slice(i, 4));
+                }
+
+                return;
             default:
                 throw new ArgumentOutOfRangeException(nameof(remap), remap, "Unknown channel remap.");
         }
@@ -59,6 +66,13 @@ public static class ImportedChannelRemapApplier
         var z = MathF.Sqrt(MathF.Max(0.0f, 1.0f - x * x - y * y));
         texel[0] = ToByte((x + 1.0f) / 2.0f * 255.0f);
         texel[2] = ToByte((z + 1.0f) / 2.0f * 255.0f);
+        texel[3] = 255;
+    }
+
+    private static void ApplyNormalXInRedYInAlpha(Span<byte> texel)
+    {
+        // X stays in red and Z stays in blue; Y moves from alpha into green. No reconstruction.
+        texel[1] = texel[3];
         texel[3] = 255;
     }
 

@@ -354,6 +354,63 @@ public sealed class WarscapeWeightedModelImporterTests
         Assert.Equal("ship content is out of scope", exception.Message);
     }
 
+    [Fact]
+    public void StoredTangentAndBinormalBlendEveryInfluenceByItsWeight()
+    {
+        // Joint 0 turns 90 degrees about Z. Joint 1 turns 90 degrees about X and sits 3 m along X. Row-vector convention.
+        // Weights 0.7 on joint 0 and 0.3 on joint 1. The stored vectors are the same local vectors for every vertex.
+        Matrix4x4[] worlds =
+        [
+            Matrix4x4.CreateRotationZ(MathF.PI / 2f),
+            Matrix4x4.CreateRotationX(MathF.PI / 2f) * Matrix4x4.CreateTranslation(3f, 0f, 0f),
+        ];
+        Matrix4x4[] inverses = worlds.Select(world => { Matrix4x4.Invert(world, out Matrix4x4 inverse); return inverse; }).ToArray();
+        var reference = new WarscapeWeightedReference(
+            "human",
+            new ImportedSkeleton(
+                "human",
+                [
+                    new ImportedBone("bone0", -1, Vector3.Zero, Quaternion.Identity),
+                    new ImportedBone("bone1", -1, Vector3.Zero, Quaternion.Identity),
+                ]),
+            worlds);
+
+        Vector3[] points = [new(1f, 2f, 3f), new(2f, 0f, 1f), new(0f, 1f, 2f)];
+        var vertices = points.Select(p => new WarscapeWeightedVertexSpec
+        {
+            VectorA = new Vector3(1f, 0f, 0f),
+            VectorB = new Vector3(0f, 1f, 0f),
+            Influences =
+            [
+                Inf(0u, Vector3.Transform(p, inverses[0]), 0.7f),
+                Inf(1u, Vector3.Transform(p, inverses[1]), 0.3f),
+            ],
+        }).ToArray();
+        var bytes = WarscapeWeightedBuilder.Build(new WarscapeWeightedFileSpec
+        {
+            Parts = [new WarscapeWeightedPartSpec { Name = "body", Vertices = vertices, Indices = [0, 1, 2] }],
+        });
+
+        ImportedMesh mesh = (ImportedMesh)Assert.Single(Import(bytes, [reference]).SubObjects).RenderObject;
+
+        // Each influence rotates the stored vector with its own world (joint 0: (1,0,0)->(0,1,0), (0,1,0)->(-1,0,0);
+        // joint 1: (1,0,0)->(1,0,0), (0,1,0)->(0,0,1)). Blend by 0.7 and 0.3 in the source space, then engine (z, -x, y):
+        //   tangent  0.7*(0,1,0) + 0.3*(1,0,0) = (0.3, 0.7, 0)   -> engine (0, -0.3, 0.7)   -> (0, -0.39392, 0.91915)
+        //   binormal 0.7*(-1,0,0) + 0.3*(0,0,1) = (-0.7, 0, 0.3) -> engine (0.3, 0.7, 0)    -> (0.39392, 0.91915, 0)
+        // First-influence-only, an unweighted average, swapped weights, or an untransformed vector each give other values.
+        for (int index = 0; index < vertices.Length; index++)
+        {
+            ImportedVertex actual = mesh.Vertices[index];
+            AssertWithin(new Vector3(0f, -0.39392f, 0.91915f), actual.Tangent!.Value, 1e-4f);
+            AssertWithin(new Vector3(0.39392f, 0.91915f, 0f), actual.Binormal!.Value, 1e-4f);
+        }
+    }
+
+    private static void AssertWithin(Vector3 expected, Vector3 actual, float tolerance)
+    {
+        Assert.InRange(Vector3.Distance(expected, actual), 0, tolerance);
+    }
+
     private static WarscapeWeightedInfluenceSpec Inf(uint joint, Vector3 local, float weight)
     {
         return new WarscapeWeightedInfluenceSpec(joint, local, Vector3.UnitZ, weight);
