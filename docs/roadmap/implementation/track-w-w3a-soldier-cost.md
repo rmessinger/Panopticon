@@ -1040,7 +1040,7 @@ Goal: fewer brute-force target searches in attack-move without changing outcomes
 
 ### Measurement
 
-Release, `taskset` cores 2 to 7, base and grid build interleaved. Base `c479bb8e4`, grid build `e720ced2a`. Runs that overlapped other host load were repeated and the originals excluded. 1-minute load average at the start and end of the reported runs: at most 2.9, including the load of the runs themselves. Unless noted: 10k runs use `--count 10000`, stationary runs seed 1 with 30 measured frames.
+Release, `taskset` cores 2 to 7, base and grid build interleaved. Base `c479bb8e4`; the grid build is the same grid code before its rebase onto `8d505ced8`. Runs that overlapped other host load were repeated and the originals excluded. 1-minute load average at the start and end of the reported runs: at most 2.9, including the load of the runs themselves. Unless noted: 10k runs use `--count 10000`, stationary runs seed 1 with 30 measured frames.
 
 | Case | Build | Per-run mean ms | Mean ms | Mean of medians ms | Per-run max ms |
 |---|---|---|---|---|---|
@@ -1095,7 +1095,9 @@ Seed 7, 10k, 300 measured frames, attack-move at frame 150. Comparison excludes 
 | `8d505ced8` against this branch at `3a97518e5` | 0 differing hash lines of 300; identical outcomes and target map |
 | Sustained combat, throwaway base against throwaway grid | 0 differing hash lines of 300; identical outcomes and target map, with and without `--state-hash` |
 
-`AttackAwarenessGridTests` compares the grid search with the quadtree search over random spawns, moves, stale colliders, teleports, deaths, destroys, owner changes and out-of-bounds positions, and covers a player id of 64 and save/load.
+`AttackAwarenessGridTests` compares the grid search with the quadtree search over random spawns, moves, stale colliders, teleports, deaths, destroys after death, owner changes and out-of-bounds positions, and covers a player id of 64 and save/load.
+
+One case can differ and is not tested: an object destroyed without dying (a sale or a cancelled build) can stay in the quadtree as a stale entry (OP #1228). The base search could still target that removed object. The grid drops it.
 
 ### Validation at `3a97518e5`
 

@@ -57,7 +57,7 @@ public static class SoldierCostProbe
           --dump-frames <a>-<b>   Inclusive host frame range for --state-dump (default: every measured frame)
           --move-probe            After all timing, move every unit by (+3, +3, 0) and print quadtree stage=moved
           --outcomes              After measured frames and before forced scans, record survival and raw weapon targets
-          --awareness-cell <f>    AttackAwarenessGrid cell size in world units, set before the game is created (default 64)
+          --awareness-cell <f>    AttackAwarenessGrid cell size in world units, set before the game is created (default 128)
           --awareness-timing      Time attack-grid searches and maintenance over the measured frames (default off)
           --json <path>           JSON report destination
           --help                  Print this usage
