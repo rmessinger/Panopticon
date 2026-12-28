@@ -40,6 +40,7 @@ public enum BuiltInScenario
     NapoleonCompositionProof,
     EmpireAnimatedProof,
     NapoleonAnimatedProof,
+    SageW3dProof,
 }
 
 

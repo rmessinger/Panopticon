@@ -536,6 +536,12 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.SageW3dProof)
+        {
+            Environment.ExitCode = SageW3dProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
         if (config.Scenario == BuiltInScenario.Ee2NifProof)
         {
             Environment.ExitCode = Ee2NifProofScenario.Run(installation, config, reporter);
