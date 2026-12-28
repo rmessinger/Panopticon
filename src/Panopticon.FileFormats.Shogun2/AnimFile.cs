@@ -125,6 +125,31 @@ public sealed class AnimFile
     }
 
     /// <summary>
+    /// The three trailing floats of a frame-rate-first record, which are not used for posing. Throws for version 1 clips,
+    /// whose records have no trailing floats.
+    /// </summary>
+    public Vector3 GetFrameRateFirstVector(int frameIndex, int boneIndex)
+    {
+        if (!IsFrameRateFirst)
+        {
+            throw new InvalidOperationException(
+                $"ANIM '{Path}' is a version {SupportedVersion} clip; its records have no frame-rate-first vector.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(frameIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(frameIndex, FrameCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(boneIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(boneIndex, Bones.Count);
+
+        var offset = checked((int)(((long)frameIndex * Bones.Count + boneIndex) * RecordBytes)) + FrameBytesPerBone;
+        var span = _frames.AsSpan(offset, 12);
+        return new Vector3(
+            BinaryPrimitives.ReadSingleLittleEndian(span),
+            BinaryPrimitives.ReadSingleLittleEndian(span.Slice(4)),
+            BinaryPrimitives.ReadSingleLittleEndian(span.Slice(8)));
+    }
+
+    /// <summary>
     /// World matrix per bone for a frame, in row-vector form (point * matrix). Each local matrix is the
     /// normalized rotation followed by the translation, and each world matrix is local * parent world.
     /// Deep dive section 4, "Skinning storage"; the oracle is <c>skin_check.py</c>.

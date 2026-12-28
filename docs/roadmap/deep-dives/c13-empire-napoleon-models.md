@@ -31,9 +31,9 @@ C13b supports `.rigid_model` meshes and their DDS materials through C1 and C3 (s
 
 C13c supports Napoleon soldier composition from `.unit_variant` (VRNT version 0) and `.variant_part_mesh` (VMPF version 0). Implemented under [OP #1203](https://projects.reid-corp.com/work_packages/1203) on branch `track-c13-c-group-3-napoleon-composition`; ticket closure is pending. Details in section 16.
 
-C13d supports `.anim` clips as C1 channels, bound through C2, for the proof units.
+C13d supports frame-rate-first `.anim` clips of both titles as C1 animation channels, in offset form on a reference bind. Implemented under [OP #1201](https://projects.reid-corp.com/work_packages/1201); details in section 17.
 
-Out of scope for this document: mesh, clip, and material decoding, and captures. Format census entries are counted, not decoded. Each phase owns its decoder details.
+Out of scope for this document: weapon attachment, and captures. Format census entries are counted, not decoded. Each phase owns its decoder details.
 
 ---
 
@@ -196,7 +196,7 @@ Phase ticket: [OP #1192](https://projects.reid-corp.com/work_packages/1192).
 | C13c | [OP #1203](https://projects.reid-corp.com/work_packages/1203) | Napoleon soldier composition from VRNT version 0 and VMPF version 0 | C13b |
 | C13d | [OP #1201](https://projects.reid-corp.com/work_packages/1201), [OP #1204](https://projects.reid-corp.com/work_packages/1204), [OP #1205](https://projects.reid-corp.com/work_packages/1205) | `.anim` clips (#1201); Empire animated proof (#1204); Napoleon animated proof (#1205) | C13a-C13c, C2 |
 
-Status: C13b rigid models (OP #1199) and weighted meshes (OP #1202) are implemented on branch `track-c13-b-group-2-static-models`. C13c Napoleon composition (OP #1203) is implemented on branch `track-c13-c-group-3-napoleon-composition`. Ticket closure is pending for C13b and C13c.
+Status: C13b rigid models (OP #1199) and weighted meshes (OP #1202) are implemented on branch `track-c13-b-group-2-static-models`. C13c Napoleon composition (OP #1203) is implemented on branch `track-c13-c-group-3-napoleon-composition`. C13d clips (OP #1201) are implemented on branch `track-c13-d-group-4-animated-infantry` . Ticket closure is pending for C13b, C13c, and C13d. The animated proofs (OP #1204, OP #1205) are pending.
 
 ---
 
@@ -210,7 +210,7 @@ Counts are effective entries. They are counted, not decoded (Measured).
 | `.variant_weighted_mesh` | `0x12345678`, then u32 1 (magic layout); headerless layout has no signature (section 15.2) | 1,261 (1,014 with magic; 247 without: 10 headerless, 224 high-entropy, 13 unrecognised payload) | 286 (268 with magic; 18 without: 5 headerless, 13 unrecognised payload) |
 | `.variant_part_mesh` | `VMPF`, u32 0 | 0 | 299 |
 | `.unit_variant` | `VRNT`, u32 0 | 0 | 3,126 |
-| `.anim` | first f32 20.0 | 3,788 | 3,814 |
+| `.anim` | first f32 20.0; frame-rate-first layout (section 17.1) | 3,788 | 3,814 |
 | `.atlas` | u32 1, u32 0 | 0 | 304 |
 | `.rigid_model_animation` | u32, then `0x12345678` | 704 (703 with magic) | 782 (782 with magic) |
 | `.dds` FourCC: DXT5 / DXT1 / none / DXT3 / other | | 6,597: 4,144 / 1,943 / 493 / 16 / 1 | 8,239: 4,850 / 2,406 / 835 / 145 / 3 |
@@ -243,6 +243,16 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | Napoleon: uniform has no faction colour row | `faction_colours_missing` diagnostic; the part renders untinted |
 | Napoleon: skeleton type other than `man` | No reference pose; the composer throws `InvalidDataException` naming the skeleton type |
 | Napoleon: normal or gloss map named on a part | `normal_gloss_unbound` diagnostic once per model; not bound (OP #1323) |
+| `.anim`: version word 1 | `NotSupportedException` naming `version_1`; not read by the C13d importer |
+| `.anim`: 28-byte records or no bone names | `NotSupportedException` naming `records_28_byte` or `no_bone_names` (section 17.2) |
+| `.anim`: no layout consumes the file exactly | `InvalidDataException` naming `unrecognised_layout` |
+| `.anim`: zero bones | `NotSupportedException` naming `no_bones` |
+| `.anim`: zero frames | `InvalidDataException` |
+| `.anim`: non-finite frame rate, duration, translation, or rotation | `InvalidDataException` naming `non_finite` |
+| `.anim`: rotation length differs from 1 by more than 0.01 | `InvalidDataException` naming `invalid_quaternion` |
+| `.anim`: parent cycle or parent index out of range | `InvalidDataException` from the reader |
+| `.anim`: partial reference bind | Imported; `partial_reference_skeleton` diagnostic (section 17.3) |
+| `.anim`: no reference bind | Imported on its own frame 0; `no_reference_skeleton` diagnostic (section 17.3) |
 
 ---
 
@@ -254,7 +264,7 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 2 | Meaning of weighted meshes without the `0x12345678` magic (247 Empire, 18 Napoleon) | Headerless layout read (10 Empire, 5 Napoleon). The 224 high-entropy Empire files are unsupported and not analysed. The 13 unrecognised payloads per title are unsupported (section 15.6) | A readable copy or published format description of the high-entropy group, outside C13b |
 | 3 | Which Napoleon mesh path the game draws | Not decided. Evidence: the French fusiliers' `warscape_animated` LODs name `UnitModels/Euro_line_Infantry_LOD1` to `LOD4.variant_weighted_mesh`, shared with Empire (section 7). The `unit_variant` names French-specific parts, and per-faction atlases pack their textures. Drawing `unit_variant` parts is Inferred; the proof render does not establish it | Engine evidence. The C13c proof capture does not settle it |
 | 4 | Empire faction texture selection and faction colour | Not decided. No tint region identified in the line infantry diffuse; no tint rule applied (section 15.9) | Capture or review of the normal and gloss maps |
-| 5 | `.anim` body layout | Header census only (first f32 20.0) | C13d |
+| 5 | Resolved: `.anim` body layout | Frame-rate-first layout read (section 17.1); version 1, 28-byte, and no-bone-name variants unsupported (section 17.2) | Measured on both installs (OP #1201) |
 | 6 | Attachment of equipment records to joints or attach points, and their transforms | Imported hidden with a diagnostic; names, codes, and item geometry recorded (section 15.8) | OP #1204 |
 | 7 | Engine confirmation of override order, idle and march selection, and the movie pack tie-break | Rules in sections 4 and 6 are Inferred | Engine evidence or a capture |
 | 8 | Meaning of the six trailing floats of each rigid vertex | Consumed, not stored | A decoded use in a later phase |
@@ -269,7 +279,7 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 17 | Cause of the vertex fault in `south_euro_townhall_piece01_destruct03_lod01.rigid_model` | Failed with `InvalidDataException` | Origin of the source file (Inferred to be corrupt data) |
 | 18 | Content of the 224 high-entropy weighted files in `patch`, `patch2`, `patch3`, and `patch4` (entropy 7.998 to 8.000 bits per byte; possibly encrypted downloadable content, Inferred) | Unsupported. Not decrypted or analysed. 221 are referenced by unit tables, and 56 units have no loadable soldier model (section 15.7) | A readable copy or published format description, outside C13b |
 | 19 | Equipment code values (`euro_equipment` codes 0, 1, 2, 3, 13, 29, 30; Napoleon cutlass records carry 2) | Recorded; not used | OP #1204 |
-| 20 | Influence reduction on animation: dropped weight up to 0.29 and engine skinning from one bind position | Reduction kept with one diagnostic per file (section 15.5) | OP #1201 |
+| 20 | Resolved with a limitation: influence reduction on animation, dropped weight up to 0.29 and engine skinning from one bind position | Reduction kept. Elephant meshes on their own skeleton reach 197 mm in one clip (section 17.7) | Measured by probe (OP #1201) |
 | 21 | Part `Episodic_American_Chief_hand01` in `episodic_american_chief_lod1` and `_lod2` has 0 vertices and 0 indices | Skipped with `part_has_no_geometry`; cause Unknown | Source review |
 | 22 | Napoleon elephant pose: the install has no elephant weighted mesh | Not exercised | An install or mesh with an elephant weighted mesh |
 | 23 | Selection weights: none stored in VRNT, so the pick is uniform | Uniform pick per seed, unit, soldier, and slot (Inferred; section 16) | Engine evidence, or a source that stores weights |
@@ -999,3 +1009,183 @@ sequenceDiagram
 
 - OP #1205: VMPF format 2 equipment library and equipment attachment.
 - OP #1323: normal, gloss, and BGRA texture binding.
+
+---
+
+## 17. C13d animation clips
+
+`WarscapeAnimationImporter` (format id `WARSCAPE_ANIM`) imports the frame-rate-first `.anim` clips of both titles as `ImportedAnimation`. Each bone gets translation x, y, z and quaternion channels, as offsets on a reference bind (section 17.3). The importer is registered in `ExternalFormatFactory.TryCreateAnimationImporter`. The SHOGUN 2 `ANIM` importer is unchanged. Implemented under [OP #1201](https://projects.reid-corp.com/work_packages/1201). Animated proofs (OP #1204, OP #1205) and equipment attachment are outside this section.
+
+### 17.1 Layout
+
+Measured: every parsed clip in both titles uses this layout, with zero bytes left over.
+
+| Field | Type | Content | Label |
+|---|---|---|---|
+| Frame rate | f32 | 20.0 in every parsed file | Measured |
+| Duration | f32 | Seconds. Frame count is duration x frame rate + 1 | Measured |
+| Bone count | u32 | Bones in file order | Measured |
+| Bone | u16 length, UTF-16 name, i32 parent | Parent is -1 for a root | Measured |
+| Frame count | u32 | Records per bone | Measured |
+| Records | 10 f32 per bone per frame, frame-major | Translation x, y, z; quaternion x, y, z, w; three trailing f32 (section 17.5) | Measured |
+| Event block | u32 event count; per event a u32 string count; per string a u16 length and UTF-16 | Reported, not used (section 17.4) | Measured |
+
+The ticket's "40 to 114 trailing bytes" are this event block: 4 bytes when empty, up to 1,432 bytes.
+
+Common event names: `IMPACT_TIME`, `IMPACT_POSITION`, `FIRE_TIME`, `FIRE_POSITION*`, `FACE_UP`, `FACE_DOWN`, `DISTANCE`, `ON_BONE2`, `ON_BONE3`, `OFF_BONE2`, `OFF_BONE3`, `FUSE_POSITION`. The importer reports them through the `events_unused` diagnostic, with the first string of each event, distinct.
+
+### 17.2 Variants and rejections
+
+Measured: two further layouts appear in both installs. Each is consumed exactly and is unsupported. A version word of 1 (the SHOGUN 2 layout) is rejected as well.
+
+| Layout | Files per title | Reason |
+|---|---|---|
+| 28-byte records, same header and event block | 27 | `records_28_byte` |
+| No bone names: i32 parents, 28-byte records, no event block | 4 | `no_bone_names` |
+| Version word 1 (SHOGUN 2 layout) | none in the installs | `version_1` |
+
+Measured: 22 clips per title have zero bones (`no_bones`). A file that no layout consumes exactly is `unrecognised_layout`. `WarscapeAnimLayout.Detect` walks each candidate from offset 0 and accepts it only when the walk ends at EOF. Every count is checked against the bytes that remain before anything is allocated.
+
+### 17.3 Bind rule
+
+Each channel is an offset from the bind: offset = local x inverse(bind). At runtime, offset x bind reproduces the authored local. The bind is chosen in this order, over the references human, horse, camel, and elephant (section 15.4):
+
+1. Exact: the first reference whose bone table equals the clip's (canonical names and parent indices). No diagnostic.
+2. Partial: else the first reference where every clip bone exists by canonical name, with the same canonical parent name (or both are roots), and every clip parent precedes its child. The bind has one bone per clip bone, in clip order, with the clip's parent indices. Each bone's translation, rotation, scale, and local matrix are copied from the reference bone of that name. Diagnostic `partial_reference_skeleton`, slot `family: absent reference bones`.
+3. Own frame 0: else the clip's frame 0 through `Shogun2SkeletonImporter.CreateSkeleton`. Diagnostic `no_reference_skeleton`.
+
+Inferred: the runtime poses the 41-bone model from its reference bind. A clip bound to its own frame 0 applies offsets relative to a pose the runtime does not use as bind, so it plays wrongly. The partial rule keeps the reference bind for the bones the clip drives.
+
+Measured: `BuildAnimation` is unchanged. Its only warning, `non_unit_scale`, is forwarded per warning. A successful import also records `frame_vector_unused` (slot: bones x frames x 3 f32) and, when events exist, `events_unused`.
+
+Failures are listed in section 10. The synthetic tests cover the partial rule with a reference holding one extra bone, and the fallback to own frame 0 when a parent name differs.
+
+### 17.4 Census
+
+Measured on the installs, with the importer's own classification:
+
+| Item | Empire | Napoleon | Label |
+|---|---|---|---|
+| `.anim` files | 3,788 | 3,814 | Measured |
+| Imported | 3,733 | 3,760 | Measured |
+| Full bind (exact bone table) | 3,620 | 3,647 | Measured |
+| Partial bind | 53 | 53 | Measured |
+| Own frame 0 | 60 | 60 | Measured |
+| Unsupported: `no_bones` | 22 | 22 | Measured |
+| Unsupported: `records_28_byte` | 27 | 27 | Measured |
+| Unsupported: `no_bone_names` | 4 | 4 | Measured |
+| Failed | 2 | 1 | Measured |
+| Frame 0 trailing vectors not 0.001 | 0 | 0 | Measured |
+
+Measured: own frame 0 covers the engine rigs (`animations/engine`), the ship rigs (`animations/campaignpieces`), and artillery and episodic clips. Partial binds cover the men and horse clips.
+
+Failed clips, Empire:
+
+- `animations/men/campaign/cam_thugee/cam_t_matched_stab.anim`: 15 non-finite floats (`non_finite`).
+- `animations/men/musket/mus_stand_trained/mus_t_idle_6_alt1.anim`: values up to about 1.5e23 and a zero-length quaternion (`invalid_quaternion`).
+
+Failed clips, Napoleon: `animations/men/campaign/cam_thugee/cam_t_matched_stab.anim` (`non_finite`).
+
+Measured against the independent probe: partial 53 and own frame 0 60 match in both titles. The probe's breakdown of the partial group and the two 41-bone reparented clips in the own frame 0 group were not checked clip by clip in the repository.
+
+### 17.5 Conventions and the third vector
+
+Measured:
+
+- Translation is in source metres. The quaternion is x, y, z, w as stored.
+- Local is rotation then translation (row vector). World is local x parent world.
+- Engine space is (z, -x, y), applied by conjugation (`Shogun2SkeletonImporter`).
+- tpose frame 0 against `unitmodels/euro_line_infantry_lod1.variant_weighted_mesh`: influence disagreement p99 0.0175 m (largest 0.0246 m over 1,422 vertices). Control with the quaternion read as w, x, y, z: p99 0.44 m. Control with the quaternion conjugated: p99 0.27 m.
+- `animations/reference/tpose.anim` imports as identity offsets on all 41 bones and all frames.
+- `mus_t_idle_1` frame 0, tolerance 3 mm: LeftHand (0.097, 0.269, 1.021) m; Weapon1 (0.107, 0.180, 1.346) m.
+- `mus_t_walk_100`, 27 frames: LeftFoot Y > 0 and RightFoot Y < 0 on every frame; Head Z > 1.5 on every frame; the forward-most foot is LeftFoot on some frames and RightFoot on others.
+
+Third vector (Inferred; purpose Unknown):
+
+- Frame 0 holds (0.001, 0.001, 0.001) in every Records40 file.
+- In later frames it tracks 0.001 minus the bone's world displacement since the previous frame. Correlation is 0.993 to 0.995 over 248 sampled moving EMPIRE clips, and the walk clip gives 0.993. The mean relative residual is about 10 percent.
+- The purpose is Unknown. A motion-blur or velocity value is plausible. It is not used for posing. `AnimFile.GetFrameRateFirstVector` exposes it, and the importer records it as `frame_vector_unused`.
+
+### 17.6 Root motion
+
+Measured: `mus_t_walk_100` moves Hips 1.300 m in world X from its first to its last frame, over 1.3 s. This motion is authored in the root keys. The importer never edits keys.
+
+### 17.7 Influence reduction on animation
+
+Measured by probe, not by a repository test: per-influence positions against engine skinning (one bind position, four joints), sampled at four frames of trained idle and walk.
+
+| Mesh | Result |
+|---|---|
+| `euro_line_infantry` | Largest error 0.28 mm |
+| Other human meshes with more than four joints | At most 2.2 mm (Empire) and 0.13 mm (Napoleon) |
+| Elephant meshes on their own skeleton, run-to-walk clip | 197 mm largest, 123 mm p99; bind influences already disagree by up to 87 mm |
+| Camel | 7.4 mm |
+
+Decision: the reduction is kept. The elephant error is a limitation of the reduction. It is not corrected in C13d.
+
+### 17.8 Component flow
+
+```mermaid
+flowchart LR
+  install["Operator install: data/*.pack"]
+  fs["PackFileSystem: mounted packs"]
+  entry["WarscapeAnimationImporter.ImportAnimation"]
+  layout["WarscapeAnimLayout.Detect: Records40, Records28, NoBoneNames, Unrecognised"]
+  reader["AnimFile.Read: frame-rate-first parse and parent checks"]
+  validate["ValidateClip: zero frames, non-finite values, quaternion length"]
+  refs["WarscapeWeightedReferences.For: human, horse, camel, elephant"]
+  resolve["ResolveBind: exact, then partial, then own frame 0"]
+  partial["TryPartialBind: reference bones by canonical name"]
+  own["Shogun2SkeletonImporter.CreateSkeleton: clip frame 0"]
+  build["Shogun2AnimationImporter.BuildAnimation: offsets on the bind"]
+  vector["AnimFile.GetFrameRateFirstVector: not used for posing"]
+  diag["ExternalImportDiagnostics: reasons and slots"]
+  anim["ImportedAnimation: TRS channels per bone"]
+  install --> fs --> entry --> layout --> reader --> validate --> refs --> resolve
+  resolve --> partial --> build
+  resolve --> own --> build
+  build --> anim
+  resolve --> diag
+  reader --> vector --> diag
+  anim --> next["C1 and C2 animation consumers"]
+```
+
+### 17.9 Import sequence
+
+```mermaid
+sequenceDiagram
+  participant Caller
+  participant Importer as WarscapeAnimationImporter
+  participant Layout as WarscapeAnimLayout
+  participant Clip as AnimFile
+  participant Refs as WarscapeWeightedReferences
+  participant Shogun as Shogun2AnimationImporter
+  participant Diag as ExternalImportDiagnostics
+  Caller->>Importer: ImportAnimation(name, context)
+  alt empty name or missing entry
+    Importer-->>Caller: null
+  else entry found
+    Importer->>Importer: read bytes, version word 1 gives version_1
+    Importer->>Layout: Detect(bytes)
+    alt Records28, NoBoneNames, or Unrecognised
+      Importer-->>Caller: NotSupportedException or InvalidDataException
+    else Records40
+      Importer->>Clip: Read(stream, path)
+      Note over Importer,Clip: parent cycle or range errors rethrown as InvalidDataException
+      Importer->>Importer: ValidateClip
+      Importer->>Refs: For(context.FileSystem)
+      Importer->>Importer: ResolveBind: exact, then TryPartialBind, then CreateSkeleton
+      Importer->>Shogun: BuildAnimation(clip, bind, diagnostics)
+      Shogun-->>Importer: ImportedAnimation and warnings
+      Importer->>Diag: Add partial_reference_skeleton or no_reference_skeleton
+      Importer->>Diag: Add frame_vector_unused and events_unused
+      Importer-->>Caller: ImportedAnimation
+    end
+  end
+```
+
+### 17.10 Open items
+
+- Animated proofs: Empire (OP #1204) and Napoleon (OP #1205).
+- Elephant reduction limitation (section 17.7).
+- Equipment attachment (section 15.8, OP #1204).

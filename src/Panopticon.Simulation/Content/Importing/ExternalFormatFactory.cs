@@ -75,6 +75,10 @@ internal static class ExternalFormatFactory
         {
             importer = new ThreeKingdomsAnimationImporter();
         }
+        else if (formatId == WarscapeAnimationImporter.FormatId)
+        {
+            importer = new WarscapeAnimationImporter(options.Diagnostics);
+        }
         else if (formatId == RonAnimationImporter.FormatId)
         {
             importer = new RonAnimationImporter(options.Diagnostics);
