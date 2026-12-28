@@ -323,7 +323,7 @@ The deep dive's phase split (section 9) is the plan; no separate plan file.
 |---|---|---|
 | [c9-total-war-3k-models.md §9](../deep-dives/c9-total-war-3k-models.md#9-phase-split) | C9a | PFH5 packs and DB unit binding (`OP #1207`, then `OP #1208`) |
 | [c9-total-war-3k-models.md §9](../deep-dives/c9-total-war-3k-models.md#9-phase-split) | C9b | Static RMV2 parts and materials (`OP #1209`) |
-| [c9-total-war-3k-models.md §9](../deep-dives/c9-total-war-3k-models.md#9-phase-split) | C9c | Skeleton and version 7 clip import, table and fragment readers, slot resolution (`OP #1210`); local animated proof recorded (partial male body and horse; C9d composition pending) |
+| [c9-total-war-3k-models.md §9](../deep-dives/c9-total-war-3k-models.md#9-phase-split) | C9c | Skeleton and version 7 clip import, table and fragment readers, slot resolution (`OP #1210`); local animated proof recorded (partial male body and horse) |
 | [c9-total-war-3k-models.md §9](../deep-dives/c9-total-war-3k-models.md#9-phase-split) | C9d | Composite soldiers and rider and mount pairing (`OP #1211`) |
 
 ## Track C · C10a-C10d : AoE3 DE Granny models
@@ -348,6 +348,19 @@ Source of truth: [c12-total-war-shogun2-models.md](../deep-dives/c12-total-war-s
 | [c12-total-war-shogun2-models.md §9](../deep-dives/c12-total-war-shogun2-models.md#9-phase-split) | C12a | Packs, LZ4, and DB tables (`WI-C12a-01`, then `WI-C12a-02`) |
 | [c12-total-war-shogun2-models.md §9](../deep-dives/c12-total-war-shogun2-models.md#9-phase-split) | C12b | Static models and parts (`WI-C12b-02` in parallel with C12a; `WI-C12b-01` after `WI-C12a-01`, then `WI-C12b-03..05`) |
 | [c12-total-war-shogun2-models.md §9](../deep-dives/c12-total-war-shogun2-models.md#9-phase-split) | C12c | Clips, skins, composition, and tables (`WI-C12c-01` after `WI-C12a-01`, then `WI-C12c-02..05`, then `WI-C12c-06`) |
+
+## Track C · C13a-C13d : Empire and Napoleon models
+
+Source of truth: [deep-dives/c13-empire-napoleon-models.md](../deep-dives/c13-empire-napoleon-models.md) :
+[Architecture diagrams §12](../deep-dives/c13-empire-napoleon-models.md#12-architecture-diagrams).
+The deep dive's phase split (section 8) is the plan; no separate plan file.
+
+| Plan | Sub-phase | Scope |
+|---|---|---|
+| [c13-empire-napoleon-models.md §8](../deep-dives/c13-empire-napoleon-models.md#8-phases) | C13a | PFH0 packs and precedence, DB tables and text grammar, unit bindings (`OP #1198`, `OP #1200`) |
+| [c13-empire-napoleon-models.md §8](../deep-dives/c13-empire-napoleon-models.md#8-phases) | C13b | Rigid models and DDS materials (`OP #1199`); Empire weighted soldier meshes (`OP #1202`) |
+| [c13-empire-napoleon-models.md §8](../deep-dives/c13-empire-napoleon-models.md#8-phases) | C13c | Napoleon soldier composition from VRNT version 0 and VMPF version 0 (`OP #1203`) |
+| [c13-empire-napoleon-models.md §8](../deep-dives/c13-empire-napoleon-models.md#8-phases) | C13d | Animation clips (`OP #1201`) and the Empire and Napoleon animated proofs (`OP #1204`, `OP #1205`) |
 
 ## Track G · G1 : High-DPI drawable & resolution correctness
 

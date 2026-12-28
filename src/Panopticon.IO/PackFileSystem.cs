@@ -5,11 +5,14 @@ namespace Panopticon.IO;
 /// <summary>
 /// A read-only file system over the .pack files directly under a data directory.
 /// Packs mount in load order: base type ascending, then file name (case-insensitive, ordinal
-/// tie-breaker). A later pack overrides an earlier entry with the same normalized path.
+/// tie-breaker). PFH0 packs also move after the PFH0 packs they depend on within the same base type;
+/// see <see cref="PackLoadOrder"/>. A later pack overrides an earlier entry with the same normalized path.
 /// </summary>
 public sealed class PackFileSystem : FileSystem
 {
     private readonly PackDirectory _rootDirectory = new PackDirectory();
+    private readonly List<PackFile> _packs = new List<PackFile>();
+    private readonly List<PackDiagnostic> _diagnostics = new List<PackDiagnostic>();
 
     public PackFileSystem(string dataDirectory)
     {
@@ -17,7 +20,10 @@ public sealed class PackFileSystem : FileSystem
 
         try
         {
-            foreach (var pack in ReadPacks(dataDirectory))
+            var (packs, diagnostics) = PackLoadOrder.Order(ReadPacks(dataDirectory));
+            _packs.AddRange(packs);
+            _diagnostics.AddRange(diagnostics);
+            foreach (var pack in _packs)
             {
                 AddPack(pack);
             }
@@ -28,6 +34,12 @@ public sealed class PackFileSystem : FileSystem
             throw;
         }
     }
+
+    /// <summary>Packs in mount order. Later packs override earlier entries with the same path.</summary>
+    public IReadOnlyList<PackFile> Packs => _packs;
+
+    /// <summary>Dependency problems found while ordering PFH0 packs. Empty when every dependency resolves.</summary>
+    public IReadOnlyList<PackDiagnostic> Diagnostics => _diagnostics;
 
     private List<PackFile> ReadPacks(string dataDirectory)
     {

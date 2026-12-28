@@ -26,8 +26,14 @@ public sealed class FragmentFile
     /// <summary>Slots by name, compared case-insensitively. Each slot holds its variants in file order.</summary>
     public IReadOnlyDictionary<string, FragmentSlot> Slots { get; }
 
-    /// <summary>Parses a fragment file. Unknown slot attributes and malformed lines throw <see cref="InvalidDataException"/> naming the path and line.</summary>
+    /// <summary>Parses a SHOGUN 2 fragment file. Equivalent to <see cref="Parse(string, string, AnimationTextDialect)"/> with <see cref="AnimationTextDialect.Shogun2"/>.</summary>
     public static FragmentFile Parse(string text, string path)
+    {
+        return Parse(text, path, AnimationTextDialect.Shogun2);
+    }
+
+    /// <summary>Parses a fragment file in the given dialect. Unknown slot attributes and malformed lines throw <see cref="InvalidDataException"/> naming the path and line.</summary>
+    public static FragmentFile Parse(string text, string path, AnimationTextDialect dialect)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentException.ThrowIfNullOrEmpty(path);
@@ -52,7 +58,7 @@ public sealed class FragmentFile
                 continue;
             }
 
-            var clip = ParseClip(cursor, slotToken, slot);
+            var clip = ParseClip(cursor, slotToken, slot, dialect);
             if (cancelled.Contains(slot))
             {
                 throw cursor.Error(slotToken, $"slot '{slot}' has a clip line after cancel in the same file");
@@ -81,7 +87,7 @@ public sealed class FragmentFile
         return new FragmentFile(path, slots);
     }
 
-    private static FragmentClip ParseClip(AnimationTextSyntax.Cursor cursor, AnimationTextSyntax.Token slotToken, string slot)
+    private static FragmentClip ParseClip(AnimationTextSyntax.Cursor cursor, AnimationTextSyntax.Token slotToken, string slot, AnimationTextDialect dialect)
     {
         var keyword = cursor.Next();
         if (!AnimationTextSyntax.IsWord(keyword, "filename"))
@@ -100,7 +106,7 @@ public sealed class FragmentFile
         var flags = new Dictionary<string, bool>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var attributes = 0;
-        while (TakeAttributeSeparator(cursor, pathToken.Line, attributes == 0))
+        while (TakeAttributeSeparator(cursor, pathToken.Line, attributes == 0, dialect))
         {
             attributes++;
             var nameToken = cursor.Next();
@@ -148,11 +154,19 @@ public sealed class FragmentFile
     }
 
     /// <summary>
-    /// The data writes the first attribute after the path with whitespace only; later attributes follow a comma. A comma
+    /// SHOGUN 2: the first attribute after the path follows with whitespace only; later attributes follow a comma. A comma
     /// that ends its line is also in the data, and it ends the clip: the next line starts the next slot.
+    /// Empire and Napoleon: each attribute may follow the previous value with whitespace, a comma, or both, and a clip
+    /// continues only while the next word is on the same line.
     /// </summary>
-    private static bool TakeAttributeSeparator(AnimationTextSyntax.Cursor cursor, int pathLine, bool first)
+    private static bool TakeAttributeSeparator(AnimationTextSyntax.Cursor cursor, int pathLine, bool first, AnimationTextDialect dialect)
     {
+        if (dialect == AnimationTextDialect.Empire)
+        {
+            cursor.TryTake(",");
+            return cursor.NextIsWordOnLine(cursor.LastConsumedLine);
+        }
+
         if (first && cursor.NextIsWordOnLine(pathLine))
         {
             return true;
