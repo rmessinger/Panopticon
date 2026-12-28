@@ -93,6 +93,29 @@ public static class EmpireDbSchema
         new("hit_points", DbColumnType.Int32),
     });
 
+    /// <summary>
+    /// Faction identity and colours, keyed by <c>key</c>. Version 1. The 45 binary columns are listed in the order the
+    /// installed table decodes to its exact end; the two trailing localised fields of the RPFM definition are not stored.
+    /// </summary>
+    public static DbSchema Factions { get; } = new("factions_tables", 1, new DbColumn[]
+    {
+        new("key", DbColumnType.StringU16), new("index", DbColumnType.Int32), new("subculture", DbColumnType.StringU16), new("category", DbColumnType.StringU16),
+        new("screen_name", DbColumnType.StringU16), new("screen_adjective", DbColumnType.StringU16), new("name_group", DbColumnType.StringU16), new("skin", DbColumnType.StringU16),
+        new("ui_skin", DbColumnType.OptionalStringU16), new("is_rebel", DbColumnType.Boolean), new("mp_available", DbColumnType.Boolean), new("mp_available_naval", DbColumnType.Boolean),
+        new("icon_path_units", DbColumnType.StringU16), new("flags_path", DbColumnType.StringU16), new("republican_flag_path", DbColumnType.OptionalStringU16), new("same_gov_type_revolution_flag_path", DbColumnType.OptionalStringU16),
+        new("primary_colour_r", DbColumnType.Single), new("primary_colour_g", DbColumnType.Single), new("primary_colour_b", DbColumnType.Single),
+        new("alt_primary_colour_r", DbColumnType.Single), new("alt_primary_colour_g", DbColumnType.Single), new("alt_primary_colour_b", DbColumnType.Single),
+        new("secondary_colour_r", DbColumnType.Single), new("secondary_colour_g", DbColumnType.Single), new("secondary_colour_b", DbColumnType.Single),
+        new("alt_secondary_colour_r", DbColumnType.Single), new("alt_secondary_colour_g", DbColumnType.Single), new("alt_secondary_colour_b", DbColumnType.Single),
+        new("uniform_colour_r", DbColumnType.Single), new("uniform_colour_g", DbColumnType.Single), new("uniform_colour_b", DbColumnType.Single),
+        new("alt_uniform_colour_r", DbColumnType.Single), new("alt_uniform_colour_g", DbColumnType.Single), new("alt_uniform_colour_b", DbColumnType.Single),
+        new("military_group", DbColumnType.StringU16), new("settler_rebellion_faction", DbColumnType.OptionalStringU16),
+        new("rebel_colour_r", DbColumnType.Single), new("rebel_colour_g", DbColumnType.Single), new("rebel_colour_b", DbColumnType.Single),
+        new("movie_death_event", DbColumnType.OptionalStringU16), new("audio_faction_string", DbColumnType.StringU16),
+        new("mp_use_republic_early", DbColumnType.Boolean), new("mp_use_republic_late", DbColumnType.Boolean),
+        new("unit_regiment_name_group", DbColumnType.StringU16), new("ship_name_group", DbColumnType.StringU16),
+    });
+
     /// <summary>The schemas keyed by the <c>db\&lt;name&gt;</c> directory that holds the table files.</summary>
     public static IReadOnlyDictionary<string, DbSchema> Tables { get; } = new Dictionary<string, DbSchema>(StringComparer.Ordinal)
     {
@@ -104,10 +127,11 @@ public static class EmpireDbSchema
         ["warscape_equipment_themes_tables"] = WarscapeEquipmentThemes,
         ["anim_reference_poses_tables"] = AnimReferencePoses,
         ["battle_entities_tables"] = BattleEntities,
+        ["factions_tables"] = Factions,
     };
 
     /// <summary>Returns the schema for the <c>db\&lt;name&gt;</c> directory <paramref name="tableName"/>, for example <c>units_tables</c>.</summary>
-    /// <returns>True and the schema when the directory is one of the 8 tables; false otherwise.</returns>
+    /// <returns>True and the schema when the directory is one of the 9 tables; false otherwise.</returns>
     public static bool TryGet(string tableName, [MaybeNullWhen(false)] out DbSchema schema)
     {
         ArgumentNullException.ThrowIfNull(tableName);

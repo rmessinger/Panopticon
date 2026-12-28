@@ -33,7 +33,7 @@ public sealed class EmpireUnitBindingInstalledTests
             Assert.Equal(schema.Version, table.Version);
         }
 
-        Assert.Equal(8, EmpireDbSchema.Tables.Count);
+        Assert.Equal(9, EmpireDbSchema.Tables.Count);
     }
 
     [EmpireFact]

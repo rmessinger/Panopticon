@@ -79,7 +79,11 @@ internal static class WarscapeWeightedTextures
 
         string glossPath = baseName + GlossSuffix;
         string? gloss = fileSystem.GetFile(glossPath) is null ? null : glossPath;
-        if (gloss is not null)
+        if (gloss is null)
+        {
+            Warn(diagnostics, "missing_gloss_map", lodPath, $"gloss '{glossPath}'");
+        }
+        else
         {
             Warn(diagnostics, "gloss_map_unmapped", lodPath, $"gloss '{glossPath}'");
         }

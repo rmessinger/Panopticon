@@ -36,6 +36,7 @@ internal sealed class EmpireSoldierComposer
     private const string HumanFamily = "human";
     private const string PrimaryWeaponSlot = "primary_weapon";
     private const string RecordPrefix = "rigid_equip_";
+    private const string GlossSuffix = "_gloss_map.dds";
 
     private readonly FileSystem _fileSystem;
     private readonly ExternalImportDiagnostics? _diagnostics;
@@ -43,6 +44,7 @@ internal sealed class EmpireSoldierComposer
     private readonly WarscapeWeightedModelImporter _importer;
     private readonly AssetImportContext _context;
     private readonly WarscapeTextureResolver _textures = new();
+    private readonly WarscapeFactionTint _factionTint;
     private readonly Dictionary<string, ImportedModel> _models = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WarscapeWeightedMeshFile> _files = new(StringComparer.OrdinalIgnoreCase);
 
@@ -55,6 +57,7 @@ internal sealed class EmpireSoldierComposer
         _resolver = new WarscapeUnitResolver(fileSystem, WarscapeTitle.Empire);
         _importer = new WarscapeWeightedModelImporter(diagnostics);
         _context = new AssetImportContext(fileSystem, language: null);
+        _factionTint = new WarscapeFactionTint(fileSystem, diagnostics);
     }
 
     /// <summary>
@@ -62,7 +65,12 @@ internal sealed class EmpireSoldierComposer
     /// <see cref="InvalidDataException"/> with the unit key when the unit does not bind, a part or record is missing,
     /// or the primary weapon item has no record.
     /// </summary>
-    public EmpireComposedSoldier Compose(string unitKey, int soldierIndex, int seed, bool includeWeapon = true)
+    /// <param name="faction">
+    /// EMPIRE faction key (a <c>factions</c> row). The soldier parts' base colour is tinted with that faction's uniform
+    /// colour through their gloss map. Null composes the plain diffuse. An unknown faction, a missing table, or a gloss
+    /// map that cannot be read is a diagnostic; the model still composes untinted. Rigid equipment is never tinted.
+    /// </param>
+    public EmpireComposedSoldier Compose(string unitKey, int soldierIndex, int seed, bool includeWeapon = true, string? faction = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(unitKey);
         ArgumentOutOfRangeException.ThrowIfNegative(soldierIndex);
@@ -99,6 +107,8 @@ internal sealed class EmpireSoldierComposer
         }
 
         var modelName = $"{unitKey}#{soldierIndex}#{seed}#{(includeWeapon ? "armed" : "unarmed")}";
+        var baseName = WarscapeWeightedTextureIndex.For(_fileSystem).BaseFor(path);
+        _factionTint.Apply(subObjects, modelName, baseName + GlossSuffix, faction);
         var model = new ImportedModel(modelName, human.Skeleton, subObjects, source.SkeletonOrigin, source.EnabledFeatureGates);
 
         EmpireWeaponPick? weapon = null;

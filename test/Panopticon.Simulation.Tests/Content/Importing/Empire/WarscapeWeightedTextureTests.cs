@@ -214,6 +214,23 @@ public sealed class WarscapeWeightedTextureTests
         return SyntheticDdsBuilder.Build(4, 4, Dxt5FourCc, payload);
     }
 
+    [Fact]
+    public void LodWithoutAGlossFileRecordsMissingGlossMapNamingTheExpectedPath()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        string baseName = WarscapeWeightedTextureIndex.For(fileSystem).BaseFor(ModelPath);
+        fileSystem.AddFile(baseName + "_diffuse.dds", SyntheticDdsBuilder.Build(4, 4, DxtOne, SyntheticDdsBuilder.BuildPayload(4, 4, 8)));
+        var diagnostics = new ExternalImportDiagnostics();
+
+        WarscapeWeightedTextureBinding binding = WarscapeWeightedTextures.Bind(fileSystem, new WarscapeTextureResolver(), ModelPath, diagnostics);
+
+        Assert.Null(binding.GlossPath);
+        ExternalImportDiagnostic missing = Assert.Single(diagnostics.Entries, entry => entry.Reason == "missing_gloss_map");
+        Assert.Equal($"gloss '{baseName}_gloss_map.dds'", missing.Slot);
+        Assert.Equal(ModelPath, missing.Path);
+        Assert.DoesNotContain(diagnostics.Entries, entry => entry.Reason == "gloss_map_unmapped");
+    }
+
     private static WarscapeSyntheticContent Content(params string[] bases)
     {
         var content = new WarscapeSyntheticContent(WarscapeTitle.Empire);
