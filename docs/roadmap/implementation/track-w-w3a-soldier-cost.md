@@ -1108,3 +1108,41 @@ One case can differ and is not tested: an object destroyed without dying (a sale
 | `Panopticon.Tools.ReplaySketch.Tests`, Release, `Category!=Interactive` | 578 passed, 0 failed |
 | `dotnet format src/Panopticon.sln --verify-no-changes` | Exit 0 |
 | `python3 scripts/check_brace_newline.py .` | Exit 0 |
+
+## OP #1319 results
+
+Base is `cdf858f25`, which includes the OP #1235 attack grid; the fix is `b64aad272`. Release builds, cores 2 to 7, base and fix runs interleaved.
+
+### Change
+
+`AIUpdate` called `Stop()` when a soldier with no route finished turning. `Stop()` also ends attack-move and removes the soldier from its attack-move squad. The soldier now keeps both and only clears its movement state. Units that are not on attack-move still call `Stop()`.
+
+The probe orders attack-move without routes, so almost every soldier reached this code. In a normal game only an attack-move order with no route, or with a route that holds only its start point, reaches it. That comes from reading the code and was not measured.
+
+### Outcome
+
+Probe: seed 7, 10,000 soldiers, 300 measured frames, attack-move at frame 150. Repeat runs of each build give the same counts.
+
+| Metric | Base | Fix |
+|---|---|---|
+| Casualties | 757 | 1,493 |
+| Survivors | 9,243 | 8,507 |
+| Survivors holding a target | 8,928 | 370 |
+
+In a separate run of the base code at `c479bb8e4`, 8,815 of 8,928 held targets were already dead.
+
+### Frame time
+
+10,000 soldiers, mean ms per frame.
+
+| Case | Base runs | Base mean | Fix runs | Fix mean |
+|---|---|---|---|---|
+| Attack-move, 30 frames | 26.9, 26.2, 27.1 | 26.7 | 26.3, 26.8, 26.3 | 26.5 |
+| 300 frames, attack-move at 150 | 19.0, 18.6, 18.9 | 18.8 | 13.5, 13.1, 13.2 | 13.3 |
+| The same runs, frames after the order | 30.1, 28.9, 29.9 | 29.6 | 18.4, 18.3, 18.2 | 18.3 |
+
+The same comparison on the older base `8d505ced8`, without the attack grid, gave the same outcomes and 55.2 to 46.9 ms for the frames after the order.
+
+### Effect on earlier results
+
+Attack-move timings and outcomes recorded above for #1237, #1241, #1242, #1293 and #1235 come from builds where most soldiers stopped fighting after their first target. The exception is the #1235 set that was run with this defect disabled. Compare new attack-move results only with a base that includes this fix. Stationary results are not affected.
