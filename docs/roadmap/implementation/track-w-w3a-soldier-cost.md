@@ -109,7 +109,7 @@ These rows predate the later result sections. After OP #1293 the 160,000-soldier
 
 - `HordeUpdate` pass: answered from a value grid since OP #1293, about 23 ms per frame at 160k against 560 ms before; see OP #1293 results.
 - Update loop body: about 96.5 ms per frame at 160k for the `AIUpdate` wakes after OP #1293 slept the two idle modules that woke every frame. Longer sleeps for `AIUpdate` or merging helper modules change update timing and need a decision.
-- Attack-move acquisition: one search visits every object in the touched quadtree nodes, 1.9 ms at 10k and 50 ms at 160k, every 10 frames per searching unit. `FindNearbyInto` can replace the iterator path; a range-bounded index or early-exit nearest search needs a design.
+- Attack-move acquisition: answered from a per-owner grid since OP #1235, see OP #1235 results. `AcquireAttackMoveTarget` falls from 26% to 1% of profiled thread time at 10k. Weapon logic is now the larger attack-move cost.
 - Quadtree stale entries: `GameLogic.CreateObject` inserts each object before it is positioned and `Quadtree.Update` removes by current bounds, so every object keeps a second entry near the map origin. Entries are exactly twice the object count (21,086 against 10,553 at 10k). A fix changes query results; tracked as OP #1228.
 - Spawn and teardown at scale: 160,000 soldiers take about 185 s to spawn and two minutes to dispose. `GameLogic` calls `_objects.Contains` on every `SetWakeFrame`, a linear scan.
 - `GameObject.LogicTick` boxes an enumerator per object per frame (`ActiveWeaponSet.Weapons.Any`).
@@ -1016,3 +1016,93 @@ At 40,000 soldiers the stationary mean projects to 5.14 days per seed on base an
 | `python3 scripts/check_brace_newline.py .` | 7 findings, the same 7 as at `4e8ee04f9`, none new |
 
 The MCP run for this branch is cited in the pull request.
+
+## OP #1235 results
+
+Goal: fewer brute-force target searches in attack-move without changing outcomes. Status: met for target searches. Attack-move searches no longer query the quadtree, and state hashes and outcomes are identical to the base. Event-driven reaction is not part of this change. Raw JSON, logs, hash files, profiles and patches: `~/log/wp1235-v2`.
+
+### Change
+
+`AttackAwarenessGrid` is a derived grid per owning player, kept by `HordeNeighbourQuadtree` at every quadtree insert, remove, update and owner change. Spotter, solo, member and contact searches scan only the layers of enemy players, so friendly units are not visited. Cadence, ranges, target rule and tie-break are unchanged. A candidate is accepted by the same filter, weapon range test and quadtree predicate (`QuadtreeNode.IsMatch`) as before.
+
+- Cell size 128. Radii above 32 go to one overflow list per layer.
+- No player id limit.
+- Objects the quadtree refuses (outside its bounds) are kept apart. A search that could reach one falls back to the quadtree, which may still return it through a stale entry (OP #1228).
+- Not persisted. Load rebuilds the grid through the quadtree inserts.
+- The `HordeNeighbourIndex` cell code is not shared: that index holds only `HordeUpdate` owners in 8-unit cells.
+
+### Limits of the attack-move numbers
+
+- OP #1319: a soldier with no route calls `Stop()` after turning to face its target, which ends attack-move. In a traced base run (seed 7, 10k), 8814 of the 8815 soldiers still holding a dead target at frame 299 had attack-move off and searched no further. Attack-move runs on the shipped code therefore measure a mostly idle army after the first engagement.
+- Sustained-combat rows below come from throwaway builds with that cancellation disabled (`stop-cancel-counterfactual.patch`). The patch is not part of this change.
+- OP #1320: `--state-hash` changes outcomes. The base and the grid build both report 755 casualties with it and 757 without.
+- Seeds 7, 1 and 13 give identical outcomes on the base, so the scenario does not vary by seed.
+
+### Measurement
+
+Release, `taskset` cores 2 to 7, base and grid build interleaved. Base `c479bb8e4`, grid build `e720ced2a`. Runs that overlapped other host load were repeated and the originals excluded. 1-minute load average at the start and end of the reported runs: at most 2.9, including the load of the runs themselves. Unless noted: 10k runs use `--count 10000`, stationary runs seed 1 with 30 measured frames.
+
+| Case | Build | Per-run mean ms | Mean ms | Mean of medians ms | Per-run max ms |
+|---|---|---|---|---|---|
+| 10k attack-move, 30 frames | base | 61.3670, 61.8735, 57.8593 | 60.3666 | 59.5676 | 87.8, 80.1, 84.1 |
+| 10k attack-move, 30 frames | grid | 25.6301, 26.1430, 26.2363 | 26.0031 | 22.1695 | 61.3, 56.7, 55.7 |
+| 10k, 300 frames, attack-move at 150 | base | 32.2568, 35.2185 | 33.7377 | 22.8055 | 568.4, 601.2 |
+| 10k, 300 frames, attack-move at 150 | grid | 18.2819, 21.3555 | 19.8187 | 18.3353 | 157.6, 161.4 |
+| Sustained combat, 10k, 300 frames | base, throwaway | 28.1805, 28.3926, 28.3100 | 28.2944 | 31.1304 | 426.9, 454.4, 431.9 |
+| Sustained combat, 10k, 300 frames | grid, throwaway | 12.9590, 13.0926, 13.5857 | 13.2124 | 11.0443 | 163.4, 151.1, 168.9 |
+| 40k attack-move, 30 frames | base | 2002.4816 | 2002.4816 | 1905.2058 | 2901.7 |
+| 40k attack-move, 30 frames | grid | 129.3304 | 129.3304 | 119.7944 | 246.6 |
+| 40k stationary | base | 35.3263, 35.4231, 36.4054 | 35.7183 | 34.3379 | 71.9, 72.8, 72.3 |
+| 40k stationary | grid | 35.6420, 35.7173, 35.4578 | 35.6057 | 34.0703 | 71.8, 72.3, 74.4 |
+| 160k stationary | base | 156.3062 | 156.3062 | 148.8974 | 236.8 |
+| 160k stationary | grid | 156.8915 | 156.8915 | 155.4255 | 206.5 |
+
+The 10k attack-move mean falls 57% over 30 frames, 41% over 300 frames and 53% in sustained combat. Stationary cost is unchanged and 160k stays within the 186.67 ms budget.
+
+### Searches and grid cost
+
+Searches per measured frame. The base runs the same searches as quadtree queries: cadence and targets are identical, so the counts are inferred from the instrumented grid build.
+
+| Case | Spotter | Solo | Member | Contact | Quadtree queries, base | Quadtree queries, grid | Grid search ms | Grid upkeep calls | Grid upkeep ms |
+|---|---|---|---|---|---|---|---|---|---|
+| 10k attack-move, 30 frames | 101.4 | 0 | 425.6 | 18.7 | 545.7 | 0 | 1.88 | 1910.5 | 0.096 |
+| 10k, 300 frames | 39.1 | 0 | 110.7 | 5.5 | 155.2 | 0 | 0.91 | 720.4 | 0.048 |
+| Sustained combat | 55.3 | 0 | 384.5 | 47.7 | 487.6 | 0 | 0.90 | 308.8 | 0.020 |
+| 40k stationary | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 254.6 | 0.014 |
+
+Grid timings come from separate `--awareness-timing` runs.
+
+Cell size sweep (10k, 300 frames, two runs each, pre-commit build), grid search ms per frame: 32: 1.28, 1.23; 64: 1.38, 1.01; 128: 0.96, 1.03; 256: 1.05, 0.89. Upkeep ms per frame: 32: 0.055, 0.058; 64: 0.055, 0.055; 128: 0.049, 0.049; 256: 0.042, 0.044. Differences are near noise; 128 was chosen.
+
+### Profile
+
+Sampled profiles of the busiest thread, 10k attack-move from frame 0, 300 frames, including spawn.
+
+| Component | Base | Grid |
+|---|---|---|
+| Thread span | 26.0 s | 19.0 s |
+| `AIUpdate.AcquireAttackMoveTarget` | 6.80 s | 0.21 s |
+| `WeaponStateMachine.Update` | 5.49 s | 5.52 s |
+| `GameLogic.CreateObject` (spawn) | 4.40 s | 4.32 s |
+
+### Equivalence evidence
+
+Seed 7, 10k, 300 measured frames, attack-move at frame 150. Comparison excludes `skirmishSettings`.
+
+| Comparison | Result |
+|---|---|
+| `c479bb8e4` against the grid build | 0 differing hash lines of 300; identical outcomes and target map |
+| `8d505ced8` against this branch at `3a97518e5` | 0 differing hash lines of 300; identical outcomes and target map |
+| Sustained combat, throwaway base against throwaway grid | 0 differing hash lines of 300; identical outcomes and target map, with and without `--state-hash` |
+
+`AttackAwarenessGridTests` compares the grid search with the quadtree search over random spawns, moves, stale colliders, teleports, deaths, destroys, owner changes and out-of-bounds positions, and covers a player id of 64 and save/load.
+
+### Validation at `3a97518e5`
+
+| Command | Result |
+|---|---|
+| `Panopticon.Simulation.Tests`, Release, `Category!=Interactive` | 6541 passed, 9 failed, 47 skipped |
+| Failing tests | Exactly TF-01 to TF-09 in `test/known-failures.json` |
+| `Panopticon.Tools.ReplaySketch.Tests`, Release, `Category!=Interactive` | 578 passed, 0 failed |
+| `dotnet format src/Panopticon.sln --verify-no-changes` | Exit 0 |
+| `python3 scripts/check_brace_newline.py .` | Exit 0 |
