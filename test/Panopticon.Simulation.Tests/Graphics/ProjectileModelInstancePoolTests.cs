@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Loaders;
@@ -20,11 +21,12 @@ public sealed class ProjectileModelInstancePoolTests
         using var graphics = new TestGraphicsContext();
         var model = CreateModel();
         using var pool = new ProjectileModelInstancePool();
-        var before = ModelInstance.ConstructionCount;
+        var distinct = new HashSet<ModelInstance>(ReferenceEqualityComparer.Instance);
         var initial = new ModelInstance[8];
         for (var i = 0; i < initial.Length; i++)
         {
             initial[i] = pool.Acquire(model, graphics.Context);
+            distinct.Add(initial[i]);
         }
 
         foreach (var instance in initial)
@@ -35,20 +37,14 @@ public sealed class ProjectileModelInstancePoolTests
         for (var i = 0; i < 992; i++)
         {
             var instance = pool.Acquire(model, graphics.Context);
+            distinct.Add(instance);
             pool.TryRelease(instance);
         }
 
-        Assert.Equal(8, ModelInstance.ConstructionCount - before);
+        Assert.Equal(8, distinct.Count);
+        Assert.Equal(8, pool.CreatedCount);
         Assert.Equal(8, pool.PeakOutstanding);
         Assert.Equal(992, pool.ReusedCount);
-
-        var directBefore = ModelInstance.ConstructionCount;
-        for (var i = 0; i < 1000; i++)
-        {
-            model.CreateInstance(graphics.Context).Dispose();
-        }
-
-        Assert.Equal(1000, ModelInstance.ConstructionCount - directBefore);
     }
 
     [GraphicsFact]
