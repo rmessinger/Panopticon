@@ -45,7 +45,7 @@ public abstract record W3dChunk(W3dChunkType ChunkType)
     internal long StartPosition { get; private set; }
     internal long EndPosition { get; private set; }
 
-    internal void WriteTo(BinaryWriter writer)
+    internal virtual void WriteTo(BinaryWriter writer)
     {
         writer.Write((uint)ChunkType);
 
@@ -96,14 +96,43 @@ public abstract record W3dContainerChunk(W3dChunkType ChunkType) : W3dChunk(Chun
     {
         while (reader.BaseStream.Position < endPosition)
         {
-            var chunkType = reader.ReadUInt32AsEnum<W3dChunkType>();
+            var chunkType = (W3dChunkType)reader.ReadUInt32();
             parseCallback(chunkType);
         }
     }
 
-    internal static Exception CreateUnknownChunkException(W3dChunkType chunkType)
+    internal static W3dUnknownChunk SkipUnknownChunk(
+        BinaryReader reader,
+        W3dParseContext context,
+        W3dChunkType chunkType,
+        bool isPreserved = false)
     {
-        return new InvalidDataException($"Unrecognised chunk: {chunkType}");
+        var offset = reader.BaseStream.Position - sizeof(uint);
+        var rawSizeWord = reader.ReadUInt32();
+        var size = rawSizeWord & 0x7FFFFFFF;
+        var chunkPath = context.CurrentChunkPath;
+        var chunkId = $"0x{(uint)chunkType:X4}";
+
+        if (reader.BaseStream.Position + size > context.CurrentEndPosition)
+        {
+            throw new InvalidDataException(
+                $"Unknown chunk {chunkId} at offset {offset} in '{chunkPath}' declares {size} bytes, past the end of its parent.");
+        }
+
+        var data = reader.ReadBytes((int)size);
+        if (data.Length < size)
+        {
+            throw new EndOfStreamException(
+                $"Unknown chunk {chunkId} at offset {offset} in '{chunkPath}' is truncated: read {data.Length} of {size} bytes.");
+        }
+
+        context.AddDiagnostic(
+            new W3dParseDiagnostic("W3D001", chunkPath, offset, $"Unknown chunk {chunkId} ({size} bytes)")
+            {
+                IsPreserved = isPreserved
+            });
+
+        return new W3dUnknownChunk((uint)chunkType, rawSizeWord, data);
     }
 }
 
@@ -172,7 +201,8 @@ public abstract record W3dListContainerChunk<TItem>(W3dChunkType ChunkType, IRea
         {
             if (chunkType != itemType)
             {
-                throw CreateUnknownChunkException(chunkType);
+                SkipUnknownChunk(reader, context, chunkType);
+                return;
             }
 
             items.Add(parseItem(reader, context));

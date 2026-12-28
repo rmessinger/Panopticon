@@ -27,7 +27,8 @@ public sealed record W3dSoundRObj(W3dSoundRObjHeader Header, W3dSoundRObjDefinit
                         break;
 
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

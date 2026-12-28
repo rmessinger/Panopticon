@@ -39,7 +39,8 @@ public sealed record W3dCollection(
                         transformNode = W3dCollectionTransformNode.Parse(reader, context);
                         break;
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

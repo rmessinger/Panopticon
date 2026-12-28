@@ -30,7 +30,8 @@ public sealed record W3dAnimation(W3dAnimationHeader Header, IReadOnlyList<W3dAn
                         break;
 
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

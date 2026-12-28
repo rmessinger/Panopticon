@@ -37,7 +37,8 @@ public sealed record W3dDazzle(W3dDazzleName Name, W3dDazzleTypeName? TypeName) 
                         break;
 
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

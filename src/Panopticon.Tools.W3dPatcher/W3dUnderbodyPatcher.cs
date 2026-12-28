@@ -18,6 +18,13 @@ public static class W3dUnderbodyPatcher
 
     public static W3dFile Patch(W3dFile file, byte greyLevel = DefaultGrey)
     {
+        var unpreserved = file.Diagnostics.FirstOrDefault(d => !d.IsPreserved);
+        if (unpreserved != null)
+        {
+            throw new InvalidOperationException(
+                $"'{file.FilePath}' contains a nested unknown chunk that cannot be preserved: {unpreserved.Message} in '{unpreserved.ChunkPath}' at offset {unpreserved.Offset}.");
+        }
+
         var body = file.RenderableObjects.OfType<W3dMesh>()
             .OrderByDescending(m => m.Header.NumVertices)
             .FirstOrDefault()
@@ -70,7 +77,10 @@ public static class W3dUnderbodyPatcher
             [$"{body.Header.ContainerName}.{MeshName}"] = underbody
         };
 
-        return new W3dFile(file.FilePath, chunks, renderableObjects, renderableObjectsByName, file.Hierarchy, patchedHlod);
+        return new W3dFile(file.FilePath, chunks, renderableObjects, renderableObjectsByName, file.Hierarchy, patchedHlod)
+        {
+            Diagnostics = file.Diagnostics
+        };
     }
 
     private static W3dFile PatchSingleMeshFile(W3dFile file, W3dMesh body, W3dMesh underbody)
@@ -117,6 +127,7 @@ public static class W3dUnderbodyPatcher
             underbody,
             hLod
         };
+        chunks.AddRange(file.Chunks.OfType<W3dUnknownChunk>());
 
         var renderableObjects = new List<W3dChunk>
         {
@@ -130,7 +141,10 @@ public static class W3dUnderbodyPatcher
             [underbodySubObjectName] = underbody
         };
 
-        return new W3dFile(file.FilePath, chunks, renderableObjects, renderableObjectsByName, hierarchy, hLod);
+        return new W3dFile(file.FilePath, chunks, renderableObjects, renderableObjectsByName, hierarchy, hLod)
+        {
+            Diagnostics = file.Diagnostics
+        };
     }
 
     private static int FindLastMeshIndex(IReadOnlyList<W3dChunk> chunks)
