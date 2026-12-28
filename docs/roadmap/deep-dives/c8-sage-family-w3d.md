@@ -106,7 +106,7 @@ Unknown chunks and their handling are described in section 6.
 | Generals | 4561 | 4561 | 4500 | 0 | 8 |
 | Zero Hour | 4436 | 4431 | 4394 | 5 | 13 |
 | BFME | 5914 | 5913 | 5730 | 1 | 10 |
-| BFME2 | 12747 | 12738 | 12077 | 9 | 76 |
+| BFME2 | 12747 | 12738 | 12079 | 9 | 74 |
 | RotWK | 1867 | 1866 | 1679 | 1 | 30 |
 
 - Generals counts cover all archives in the install, not `W3D.big` alone.
@@ -168,12 +168,12 @@ Whole-model and animation conversion failures, measured 2026-12-28 by the corpus
 | `skin-bone-out-of-range` | 0 | 0 | 0 | 5 | 15 |
 | `unsupported-detail-blend` | 0 | 0 | 1 | 2 | 0 |
 | `unsupported-multi-frame-texture` | 0 | 0 | 1 | 1 | 0 |
-| `unordered-keyframes` | 0 | 0 | 0 | 2 | 0 |
+| `unordered-keyframes` | 0 | 0 | 0 | 0 | 0 |
 | `shdmesh-render-object` | 0 | 0 | 3 | 3 | 0 |
 | `shader-family` | 0 | 0 | 0 | 0 | 0 |
 | `multi-shader-material` | 0 | 0 | 0 | 0 | 0 |
 | `ws-classic-env` | 0 | 0 | 0 | 0 | 0 |
-| Total | 8 | 13 | 10 | 76 | 30 |
+| Total | 8 | 13 | 10 | 74 | 30 |
 
 - The earlier 4.1 measurement did not cover whole-model composition or animation conversion. The
   failures above predate C8a.
@@ -184,7 +184,7 @@ Whole-model and animation conversion failures, measured 2026-12-28 by the corpus
 - After OP #565, 69 BFME2 meshes and 1 RotWK mesh use the `Simple` fallback with a `W3D200` warning.
 - `skybox01` uses detail colour function `DetailAlt` (10), which `MapDetailColorFunc` does not map.
 - `unsupported-multi-frame-texture`: `gbliteball`.
-- `unordered-keyframes`: `iubzrkr_lita`, `iusiegball_atka`.
+- `unordered-keyframes`: none after OP #571. `iubzrkr_lita` and `iusiegball_atka` failed before the bit 15 fix (section 4.2).
 - Missing data: in six sampled files, the named render objects are absent even ignoring case
   (sampled, not all). Of eight sampled missing hierarchies, seven are in no install's archives.
   `uiter_local_skl` exists under `data/english/art/w3d/` (Zero Hour), which the W3D path resolver
@@ -193,7 +193,7 @@ Whole-model and animation conversion failures, measured 2026-12-28 by the corpus
 Compressed visibility (OP #569):
 
 - (measured) Every `.w3d` scanned: BFME has 2283 compressed visibility channels in 673 animations, BFME2 3371 in 1349, RotWK 2 in 2. Generals and Zero Hour have none, so their output is unchanged.
-- (measured) The corpus test converts animations only from files without render objects, so it counts 923 BFME, 1920 BFME2, and 2 RotWK imported channels. The rest are in files with render objects, apart from `iusiegball_atka` (BFME2), which fails conversion (`unordered-keyframes`).
+- (measured) The corpus test converts animations only from files without render objects, so it counts 923 BFME, 1923 BFME2, and 2 RotWK imported channels. The rest are in files with render objects. `iusiegball_atka` (BFME2) converts after OP #571; it failed before the bit 15 fix.
 - (measured) Bit 31 of the time code is the value. Seven animation names carry bit data both compressed and uncompressed. Six of them match on 28 channels, frame for frame under the importer's rule (10668 frames). The seventh, `GBFARM_SKL.GBFARM_IDLA` (4 channels on pivots 4 to 7), has no uncompressed channel with the same pivot and type. Inverting the bit (flipping each datum, keeping the default) mismatches 9128 of the 10668 frames. `W3dTimeCodedBitDatum` is unchanged.
 - (documented) EA's GPL Generals source (`motchan.cpp`, `TimeCodedBitChannelClass::Get_Bit`) reads bit 31 the same way (`W3D_TIMECODED_BIT_MASK` is 0x80000000 in `w3d_file.h`) and holds the value until the next time code.
 - (measured) That source returns the first datum's value for frames before the first time code; the importer uses the channel default. They differ on 4 BFME2 channels (`mumumakildieaa`, `mumumakildieca`, `mumumakilvdiafa`, `mumumakilvdicfa`: one datum at frame 385, default visible). Under the source's rule those channels differ from their uncompressed BFME twins on 1540 frames (4 x 385). The twins stay visible until frame 385, so the default is used.
@@ -209,6 +209,40 @@ Compressed visibility (OP #569):
 | Multi-LOD `HLod` (38 BFME2 files) | `W3dModelImporter` imports `Lods[0]` |
 | BFME2 sub-directory model paths | `PathResolvers.Bfme2W3d` (`art/w3d/<first two letters>/`) |
 | Compressed visibility bit channels | Imported by `ConvertCompressed` (OP #569) |
+
+(measured, OP #571) `SageW3dAnimationCorpusTests` checks every file with an animation chunk, with or without render objects. No clip is excluded. Checks on imported keys: at least one keyframe; non-decreasing times; times within [0, duration]; quaternion length within 1e-3 of 1; finite translation values. The one-tick tolerance was not needed (0 keyframes in any game). All checks pass in all three games.
+
+- BFME: 2661 clips, 146,209 channels. No motion channels and no delta-coded channels.
+- RotWK: 925 clips, 50,048 channels. No motion channels and no delta-coded channels.
+- BFME2: 6151 clips, 337,903 channels. Motion channels checked, by delta type: TimeCoded 42,430 (2683 clips), Delta4 141,513 (3850 clips), Delta8 39,320 (2876 clips).
+- BFME2 adaptive-delta flavor 1: `dudain_atka`, `dudain_atnb`, `dudain_chra`, `dudain_idla`, and `dudain_runb` convert, have Flavor AdaptiveDelta4, have adaptive-delta channels, and pass all checks.
+- BFME2 clips that failed before the bit 15 fix (below) now convert: `aubomship_a`, `autransship_a`, `eubomship_a`, `mugrond_dieb`, `iubzrkr_lita`, and `iusiegball_atka`. The manifest has no `unordered-keyframes` entries.
+
+(measured, OP #571) Raw delta-decoded quaternion length, read from the source before renormalisation. Each route is checked against a limit of 0.125 (adaptive), 0.06 (Delta4), and 0.02 (Delta8):
+
+| Route | Keys | Over 1e-3 | Over 1e-2 | Largest error (clip, pivot, key) |
+|---|---|---|---|---|
+| Motion `Delta4` | 5,447,388 | 623,788 | 8461 | 0.054 (`gubanner_atnb`, 35, 83) |
+| Motion `Delta8` | 542,855 | 121,655 | 9 | 0.018 (`rupsnt_3_diea`, 18, 46) |
+| Adaptive delta flavor 1 | 11,308 | 1116 | 123 | 0.118 (`dudain_runb`, 9, 47) |
+
+- (measured) Uncompressed, time-coded, and time-coded motion keys are all within 1e-3 (BFME2 time-coded motion: 80,700 keys, largest error 0).
+- (measured) Mean error falls with key index: on Delta4 (BFME2) it is 0.00065 over keys 1 to 16 and 0.00015 past key 256.
+- (measured) Where the error exceeds 1e-3, it is at most 1.15 times the norm of the largest quantisation steps (filter table value x scale, x 1/16 for 8-bit) used so far in the channel: 1.15 Delta4, 1.13 Delta8, 0.45 adaptive. On Delta4, 8321 of the 8461 keys over 1e-2 are within half the norm of the current and previous block steps.
+- (measured) 2069 delta-coded clips have a same-name time-coded or uncompressed twin. In 1906 of them at least 98 percent of the non-`Delta8` channels agree with the twin in median. In those clips, 99.7 to 100 percent of decoded samples (Delta4 and Delta8, rotation and translation) are within one step of the twin, with a floor of 0.002 for rotation components and 0.01 source units for translation. Delta4 channels take part in the selection, so the `Delta8` figures are the independent check. 3 `Delta8` rotation and 11 `Delta8` translation channels disagree; in the one inspected (`mugblnswrd_flyb`, pivot 17) the stored first key already differs, so the authored data differs.
+- (inferred) The drift is quantisation, not a decoder fault. The importer renormalises delta-decoded quaternions (adaptive flavor 1, motion Delta4 and Delta8). The codec and parser output stay raw. A zero-length decoded quaternion stays as decoded; none occurs in any game. Time-coded and uncompressed keys stay as authored.
+
+(measured, OP #571) Flagged keys on imported channels, type 15 excluded, over every `.w3d`. The importer ignores the flag in both forms and interpolates:
+
+| Form | Generals | Zero Hour | BFME | BFME2 | RotWK |
+|---|---|---|---|---|---|
+| 32-bit time-coded, keys (channels, files) | 0 | 0 | 1986 (707, 81) | 2434 (551, 66) | 204 (95, 24) |
+| 16-bit motion, keys (channels, files) | 0 | 0 | 0 | 8 (8, 6) | 0 |
+
+- (measured) The six OP #572 proof clips (`gumaarms_flla`, `mumumakil_idla`, `mumumakil_runa`, `aucrshp_s1_idla`, `kuorcrider_gbda`, `kuorcrider_idla`) have no flagged key. The section 5 example `kutsling_idla` (RotWK) has 10 flagged 32-bit keys.
+- (measured) Generals and Zero Hour have no delta-coded channels, no 16-bit motion channels, and no flagged 32-bit keys, so neither fix changes their output.
+
+(measured, OP #571) Bit 15 of the 16-bit motion time code: time-coded motion channels in 46 BFME2 files hold 86 time codes with bit 15 set. With the bit masked, every affected channel (71) has strictly increasing frames below the frame count. Before the fix, `W3dMotionChannelTimeCodedData` read bit 15 as part of the frame number. That failed `iubzrkr_lita`, `iusiegball_atka` (the former `unordered-keyframes` manifest entries), `aubomship_a`, `autransship_a`, `eubomship_a`, and `mugrond_dieb` with the ordering error. (inferred, by analogy with bit 31 of the 32-bit form) The bit marks non-interpolated movement. `W3dMotionChannelTimeCodedData` keeps the flag per key and writes the original bytes back. Fixed under OP #571.
 
 ### 4.3 Bone-range failures
 
@@ -456,8 +490,8 @@ Cards: [`WI-C8a-01`](https://projects.reid-corp.com/work_packages/561) to
 
 - The RotWK-over-BFME2 layering is exercised by the corpus test. The BFME texture resolvers were
   exercised on a real install by the C8b proof (OP #566).
-- Motion channels may encode root motion; C8c records whether pivot 0 channels (446 in BFME2) move
-  the root.
+- (measured, OP #571) Pivot 0 motion channels: 446 BFME2 clips (of 6151 checked) carry at least one motion channel on pivot 0. All 446 are channel type 15 (`UnknownBfme`), which `W3dAnimationImporter` skips. None is a translation or rotation channel.
+- (measured, OP #571) Root motion: no checked clip has a pivot 0 translation channel (BFME 2661 clips, BFME2 6151, RotWK 925), and no pivot 0 rotation changes, so pivot 0 carries no root motion and there are no example clips.
 - (measured) Bit 31 of a compressed bit channel time code is the value; see section 4.1.
 - `W3dChunkHeader.Parse` computes `HasSubChunks` after masking the size, so it is always false.
   Raw unknown chunks keep the original size word instead of relying on it.
