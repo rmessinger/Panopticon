@@ -67,10 +67,8 @@ Only `Mods.BuiltIn` references the BFME projects; ReplaySketch, WorldBuilder, an
 reference `Mods.Generals` only. No document records a BFME boot.
 
 Zero Hour already boots (`GeneralsZeroHourDefinition`, H2a records zero import diagnostics). The
-Generals and Zero Hour `Probe` methods check lowercase `generals.exe`, while both installs ship
-`Generals.exe`, so the Launcher's directory probe fails on Linux. The environment locator skips
-`Probe` and is unaffected. The default `IGameDefinition.Probe` used by the BFME family is also
-case-sensitive; the BFME installs happen to match. C8a makes all probes case-insensitive.
+All `Probe` methods match install files case-insensitively through `InstallationFileProbe`, so the
+shipped `Generals.exe` is found on Linux.
 
 Environment variables for the environment locator: `BFME_PATH`, `BFME2_PATH`, `BFME2_ROTWK_PATH`
 (requires `BFME2_PATH` for its base game), and `CNC_GENERALS_ZH_PATH` (requires
@@ -458,5 +456,5 @@ sequenceDiagram
 | Shader-material sets `NormalMapped`, `Simple` only | `src/Panopticon.Simulation/Graphics/Shaders/ShaderResourceManager.cs:79-89` |
 | Compressed bit channels ignored | `W3dAnimationImporter.cs:196-274` (no `TimeCodedBitChannels` read) |
 | Secondary position skinning | `W3dMeshConverter.cs:94`, `src/Panopticon.Simulation/Assets/Shaders/Mesh.h:100` |
-| Case-sensitive launcher probes | `src/Panopticon.Simulation/IGameDefinition.cs:42`, `src/Panopticon.Mods.Generals/GeneralsDefinition.cs:51`, `GeneralsZeroHourDefinition.cs:55` |
+| Case-insensitive install probes | `src/Panopticon.Simulation/Data/InstallationFileProbe.cs` |
 | Proof scenario and texture install pattern | `src/Panopticon.Tools.TestHarness/Ee2NifProofScenario.cs:427`, `Ee2TexcacheTextureInstaller.cs` |
