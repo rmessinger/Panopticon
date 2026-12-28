@@ -59,7 +59,8 @@ internal static class HarnessScenarioCatalog
             or BuiltInScenario.RonBhaProof
             or BuiltInScenario.RiseOfLegendsBh3Proof
             or BuiltInScenario.RiseOfLegendsBhaProof
-            or BuiltInScenario.ThreeKingdomsStaticProof;
+            or BuiltInScenario.ThreeKingdomsStaticProof
+            or BuiltInScenario.WarscapeStaticProof;
         var profiles = scenario == BuiltInScenario.ScenarioCapture ? CaptureProfileLoader.EmbeddedCaptureProfileNames().ToArray()
             : scenario is BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? new[] { "vr-terrain-grazing.json", "vr-terrain-default.json" } : [];
         var input = scenario is BuiltInScenario.ScenarioCapture or BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? HarnessProfileInput.FileOrEmbedded
@@ -76,6 +77,7 @@ internal static class HarnessScenarioCatalog
         if (scenario == BuiltInScenario.RonBhaProof) codes[5] = "untextured import, absent capture, or coverage, motion, determinism, or GIF failure";
         if (scenario == BuiltInScenario.RiseOfLegendsBh3Proof) codes[5] = "untextured import, absent capture, or overwrite guard failure";
         if (scenario == BuiltInScenario.ThreeKingdomsStaticProof) codes[5] = "missing texture, absent capture, or overwrite guard failure";
+        if (scenario == BuiltInScenario.WarscapeStaticProof) { codes[1] = "setup error: no title install configured"; codes[5] = "missing diffuse texture, import or materialization failure, absent capture, or overwrite guard failure"; }
         if (scenario == BuiltInScenario.RiseOfLegendsBhaProof) codes[5] = "untextured import, absent capture, or missing animation target, attachment resolution, coverage, motion, determinism, GIF, or scale-still failure";
         var summary = scenario switch
         {
@@ -100,6 +102,7 @@ internal static class HarnessScenarioCatalog
             BuiltInScenario.RonBhaProof => "Capture installed RoN BHA animation clips as textured frame sequences and GIFs through RonUnitCatalog, RonModelImporter, and RonAnimationImporter.",
             BuiltInScenario.RiseOfLegendsBh3Proof => "Capture installed Rise of Legends units textured in bind pose through RiseOfLegendsUnitCatalog and RiseOfLegendsModelImporter, plus grounded scale comparisons beside a Generals Ranger.",
             BuiltInScenario.ThreeKingdomsStaticProof => "Capture installed Three Kingdoms felt helmet and horse body textures, scale comparisons beside a Generals Ranger, and separate closeups.",
+            BuiltInScenario.WarscapeStaticProof => "Capture installed EMPIRE and NAPOLEON legacy rigid models textured, one title per fresh Game, from fixed views.",
             BuiltInScenario.RiseOfLegendsBhaProof => "Capture installed Rise of Legends idle and walk BHA clips as textured frame sequences and GIFs through RiseOfLegendsUnitCatalog, RiseOfLegendsAnimationImporter.ImportStance, and ModelInstance playback, plus posed idle-frame-0 scale stills beside a Generals Ranger.",
             _ => $"Capture and validate {id.Replace("Proof", string.Empty, StringComparison.Ordinal)} rendering features.",
         };

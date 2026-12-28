@@ -249,6 +249,65 @@ public sealed class WarscapeUnitResolverSyntheticTests
     }
 
     [Fact]
+    public void MissingEquipmentThemeRowGivesAReasonNamingTheTheme()
+    {
+        var content = WarscapeSyntheticContent.Standard(WarscapeTitle.Empire);
+        content.AddRow(content.Schemas.Units, ("key", "orphan_unit"), ("class", "infantry_line"));
+        content.AddStatsRow("orphan_unit", "trained", "euroline", "ghost_theme");
+
+        WarscapeTestHelpers.Mount(fileSystem =>
+        {
+            var result = new WarscapeUnitResolver(fileSystem, WarscapeTitle.Empire).Resolve("orphan_unit");
+
+            Assert.False(result.IsBound);
+            Assert.Null(result.Value);
+            Assert.Equal("equipment theme 'ghost_theme' has no warscape_equipment_themes row", result.Reason);
+        }, content);
+    }
+
+    [Fact]
+    public void EquipmentKeyWithoutItemRowGivesAReasonNamingTheKey()
+    {
+        var content = WarscapeSyntheticContent.Standard(WarscapeTitle.Empire);
+        content.AddRow(content.Schemas.EquipmentThemes, ("theme", "orphan_theme"), ("primary_weapon", "orphan_primary"));
+        content.AddRow(content.Schemas.Units, ("key", "orphan_unit"), ("class", "infantry_line"));
+        content.AddStatsRow("orphan_unit", "trained", "euroline", "orphan_theme");
+
+        WarscapeTestHelpers.Mount(fileSystem =>
+        {
+            var result = new WarscapeUnitResolver(fileSystem, WarscapeTitle.Empire).Resolve("orphan_unit");
+
+            Assert.False(result.IsBound);
+            Assert.Null(result.Value);
+            Assert.Equal("equipment key 'orphan_primary' has no warscape_equipment_items row", result.Reason);
+        }, content);
+    }
+
+    [Fact]
+    public void SkeletonTypeOtherThanManBindsWithoutAReferencePose()
+    {
+        var content = WarscapeSyntheticContent.Standard(WarscapeTitle.Empire);
+        content.AddText("animations/animation_tables/animation_tables.txt", WarscapeSyntheticContent.Crlf(
+            "version 1",
+            "animation_table man_musket",
+            "{",
+            "\tskeleton_type\thorse",
+            "\tfragment\tman_common_fragment",
+            "\tfragment\tmusket_fragment",
+            "}"));
+
+        WarscapeTestHelpers.Mount(fileSystem =>
+        {
+            var result = new WarscapeUnitResolver(fileSystem, WarscapeTitle.Empire).Resolve(Unit);
+
+            Assert.True(result.IsBound, result.Reason);
+            Assert.Equal("horse", result.Value!.SkeletonType);
+            Assert.Null(result.Value.ReferencePose);
+            Assert.Equal("STAND_TRAINED_IDLE_1", result.Value.Idle.Slot);
+        }, content);
+    }
+
+    [Fact]
     public void TwoIndependentResolutionsAreEqual()
     {
         string first = string.Empty;

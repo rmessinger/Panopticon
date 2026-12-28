@@ -6,6 +6,7 @@ using Panopticon.Content.Importing.RiseOfLegends;
 using Panopticon.Content.Importing.Ron;
 using Panopticon.Content.Importing.Shogun2;
 using Panopticon.Content.Importing.ThreeKingdoms;
+using Panopticon.Content.Importing.Warscape;
 
 namespace Panopticon.Content.Importing;
 
@@ -32,6 +33,10 @@ internal static class ExternalFormatFactory
         else if (formatId == ThreeKingdomsModelImporter.FormatId)
         {
             importer = new ThreeKingdomsModelImporter(options.Diagnostics);
+        }
+        else if (formatId == WarscapeRigidModelImporter.FormatId)
+        {
+            importer = new WarscapeRigidModelImporter(options.Diagnostics);
         }
         else if (formatId == RonModelImporter.FormatId)
         {

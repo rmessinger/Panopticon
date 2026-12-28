@@ -27,7 +27,7 @@ C13a supports:
 - PFH0 pack enumeration with the precedence rule (sections 3 and 4);
 - DB table reads for the unit-binding subset and the text grammar for animation tables and fragments (sections 5 and 6).
 
-C13b supports `.rigid_model` meshes, DDS materials, and Empire `.variant_weighted_mesh` soldier meshes through C1 and C3.
+C13b supports `.rigid_model` meshes and their DDS materials through C1 and C3 (section 14, implemented under OP #1199). Empire `.variant_weighted_mesh` soldier meshes are not yet supported (OP #1202).
 
 C13c supports Napoleon soldier composition from `.unit_variant` (VRNT version 0) and `.variant_part_mesh` (VMPF version 0).
 
@@ -200,7 +200,7 @@ Counts are effective entries. They are counted, not decoded (Measured).
 
 | Format | Header | Empire | Napoleon |
 |---|---|---|---|
-| `.rigid_model` | u32 leading value, range 1 to 41, meaning Unknown; value 1 in 1,763 (Empire) and 2,299 (Napoleon) entries; then `0x12345678` | 4,102 (4,097 with magic) | 4,796 (4,791 with magic) |
+| `.rigid_model` | u32 mesh count (section 14.1), range 1 to 41; value 1 in 1,763 (Empire) and 2,299 (Napoleon) entries; then `0x12345678` | 4,102 (4,097 with magic) | 4,796 (4,791 with magic) |
 | `.variant_weighted_mesh` | `0x12345678`, then u32 1 | 1,261 (1,014 with magic, 247 without; the no-magic meaning is Unknown) | 286 (268 with magic, 18 without) |
 | `.variant_part_mesh` | `VMPF`, u32 0 | 0 | 299 |
 | `.unit_variant` | `VRNT`, u32 0 | 0 | 3,126 |
@@ -228,13 +228,23 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 
 | # | Question | Provisional behaviour | Settled by |
 |---|---|---|---|
-| 1 | Meaning of the `.rigid_model` leading u32 (1 to 41) | Not interpreted | A decoded use of the field in C13b |
+| 1 | Resolved: the `.rigid_model` leading u32 is the mesh count (section 14.1) | Not applicable | Exact byte consumption of every v4 and v5 file (Measured) |
 | 2 | Meaning of weighted meshes without the `0x12345678` magic (247 Empire, 18 Napoleon) | Not decided | C13b proof |
 | 3 | Which Napoleon mesh path the game draws | Not decided | C13c proof capture |
 | 4 | Empire faction texture selection | Not decided | C13b proof capture |
 | 5 | `.anim` body layout | Header census only (first f32 20.0) | C13d |
 | 6 | Mapping of equipment names to model files | Names only | C13c |
 | 7 | Engine confirmation of override order, idle and march selection, and the movie pack tie-break | Rules in sections 4 and 6 are Inferred | Engine evidence or a capture |
+| 8 | Meaning of the six trailing floats of each rigid vertex | Consumed, not stored | A decoded use in a later phase |
+| 9 | Meaning of the fourth string of each rigid mesh (usually empty; sometimes ambient-occlusion names or `test_white`) | Kept as `UnknownName`, not used | A render check of ambient-occlusion use |
+| 10 | Layouts of `.rigid_model` versions 1 to 3 (50 Empire and 32 Napoleon non-naval files) | Rejected with `NotSupportedException` | Sample reads of those files |
+| 11 | Gloss map meaning (green as specular intensity and blue as a tint mask, Inferred) | Recorded, not bound | A capture with and without a gloss rule |
+| 12 | Normal map channel remap for X in red and Y in alpha (Measured on samples) | Recorded, not bound; no existing C3 remap fits | A C3 channel remap, outside C13b |
+| 13 | Red and blue order of 32-bit BGRA DDS in the C3 upload | Not bound; `unsupported_dds_bgra` diagnostic | A decoder fix, outside C13b |
+| 14 | Handedness of rigid models: source left-handed Y up, engine `(z, -x, y)` | Measured: the signpost painting renders with its source texture's orientation (row 16); `Shogun2AxisSystem` applied | Resolved for rigid models; skeleton check under OP #1202 remains for weighted meshes |
+| 15 | Source units as metres (Inferred) and the 2.474 units per metre proof calibration (Inferred) | The importer applies no scale | A measured reference object |
+| 16 | Resolved: the painted board in the `WarscapeStaticProof` signpost render matches `signpost_diffuse.dds` in orientation, unmirrored and upright | Measured by comparison with the source texture | Not open |
+| 17 | Cause of the vertex fault in `south_euro_townhall_piece01_destruct03_lod01.rigid_model` | Failed with `InvalidDataException` | Origin of the source file (Inferred to be corrupt data) |
 
 ---
 
@@ -266,6 +276,13 @@ flowchart LR
   fs --> anim
   anim --> resolver
   resolver --> outcome --> next
+  rigidimp["WarscapeRigidModelImporter.ImportModel"]
+  rigidfile["WarscapeRigidModelFile.Read: mesh records and bounds"]
+  rigidmat["WarscapeMaterialConverter.Convert"]
+  rigidtex["WarscapeTextureResolver: name rules and DDS probe"]
+  rigidmodel["ImportedModel: one sub-object per mesh record"]
+  fs --> rigidimp --> rigidfile --> rigidmat --> rigidtex
+  rigidimp --> rigidmodel --> next
 ```
 
 ### 12.2 Key types
@@ -296,6 +313,17 @@ classDiagram
   WarscapeUnitResolver --> WarscapeTables
   WarscapeUnitResolver ..> BindingOutcome~T~
   WarscapeUnitResolver ..> WarscapeVariantBinder
+  class WarscapeRigidModelFile
+  class WarscapeRigidMesh
+  class WarscapeRigidModelImporter
+  class WarscapeMaterialConverter
+  class WarscapeTextureResolver
+  class ImportedModel
+  WarscapeRigidModelFile "1" --> "many" WarscapeRigidMesh : Meshes
+  WarscapeRigidModelImporter ..> WarscapeRigidModelFile : Read
+  WarscapeRigidModelImporter ..> WarscapeMaterialConverter : Convert
+  WarscapeMaterialConverter ..> WarscapeTextureResolver : Find and Probe
+  WarscapeRigidModelImporter ..> ImportedModel : returns
 ```
 
 ### 12.3 Unit-binding sequence
@@ -337,6 +365,48 @@ sequenceDiagram
   end
 ```
 
+### 12.4 Rigid-model import sequence
+
+The sequence follows the method names in the C13b importer and its helpers.
+
+```mermaid
+sequenceDiagram
+  participant Caller
+  participant Importer as WarscapeRigidModelImporter
+  participant Pack as FileSystem
+  participant File as WarscapeRigidModelFile
+  participant Converter as WarscapeMaterialConverter
+  participant Resolver as WarscapeTextureResolver
+  Caller->>Importer: ImportModel(path, context)
+  alt path under rigidmodels/naval
+    Importer-->>Caller: NotSupportedException, ship content out of scope
+  else other path
+    Importer->>Pack: GetFile(path)
+    alt file absent
+      Pack-->>Importer: null
+      Importer-->>Caller: null
+    else file present
+      Importer->>File: Read(bytes, path)
+      alt signature or version rejected
+        File-->>Importer: NotSupportedException or InvalidDataException
+        Importer-->>Caller: exception with path
+      else parsed
+        File-->>Importer: mesh records and bounds
+        Importer->>Importer: check referenced vertices against bounds
+        loop each mesh record
+          Importer->>Converter: Convert(mesh, path, index)
+          Converter->>Resolver: Find(diffuse name, model path)
+          Resolver->>Pack: candidate paths and base-name index
+          Resolver-->>Converter: pack path or null
+          Converter->>Resolver: Probe(path)
+          Resolver-->>Converter: Supported, Unsupported, or UnsupportedBgra
+        end
+        Importer-->>Caller: ImportedModel with one sub-object per record
+      end
+    end
+  end
+```
+
 ---
 
 ## 13. Sources
@@ -347,4 +417,118 @@ sequenceDiagram
   - `src/Panopticon.FileFormats.Pack/PackFile.cs`, `PackLoadOrder.cs`, `DbSchema.cs`, `EmpireDbSchema.cs`, `NapoleonDbSchema.cs`, `PackDiagnostic.cs`;
   - `src/Panopticon.IO/PackFileSystem.cs` (base-type convention);
   - `src/Panopticon.FileFormats.Shogun2/VrntFile.cs`, `AnimationTableSet.cs`, `FragmentFile.cs`, `AnimationTextDialect.cs`;
-  - `src/Panopticon.Simulation/Content/Importing/Warscape/` (`WarscapeUnitResolver.cs`, `WarscapeTables.cs`, `WarscapeSchemas.cs`, `WarscapeVariantBinder.cs`, `WarscapeAnimationBinder.cs`, `BindingOutcome.cs`).
+  - `src/Panopticon.Simulation/Content/Importing/Warscape/` (`WarscapeUnitResolver.cs`, `WarscapeTables.cs`, `WarscapeSchemas.cs`, `WarscapeVariantBinder.cs`, `WarscapeAnimationBinder.cs`, `BindingOutcome.cs`);
+  - C13b rigid models: `src/Panopticon.FileFormats.Pack/WarscapeRigid*.cs` (reader and record types); `src/Panopticon.Simulation/Content/Importing/Warscape/WarscapeRigidModelImporter.cs`, `WarscapeMaterialConverter.cs`, `WarscapeTextureResolver.cs`; `src/Panopticon.Simulation/Content/Importing/ExternalFormatFactory.cs` (`WARSCAPE_RIGID`); `src/Panopticon.Simulation/Data/Dds/DdsFile.cs` (probe);
+  - axis and index helpers reused from `src/Panopticon.Simulation/Content/Importing/Shogun2/Shogun2AxisSystem.cs` and `Rmv2ModelImporter.cs`;
+  - proof: `src/Panopticon.Tools.TestHarness/WarscapeStaticProofScenario.cs`.
+
+---
+
+## 14. C13b rigid models
+
+Status: `.rigid_model` meshes and DDS materials are implemented under [OP #1199](https://projects.reid-corp.com/work_packages/1199) on branch `track-c13-b-group-2-static-models`. Weighted soldier meshes are not covered here.
+
+### 14.1 File layout
+
+Measured by exact byte consumption on every version 4 and 5 file of both titles. Versions 1 to 3 exist; their layouts are Unknown (section 11).
+
+| Field | Encoding | Meaning | Label |
+|---|---|---|---|
+| Mesh count | u32, at least 1 | Number of mesh records. Replaces the former unknown leading value | Measured |
+| Magic | u32 `0x12345678` | Starts each record; offset 4 holds the first | Measured |
+| Version | u32, 4 or 5 | Both versions share one layout | Measured |
+| Diffuse, normal, gloss | u8 flag, u16 count, UTF-16LE characters, no terminator | Flag 0 is a bare name, 1 is a path such as `RigidModels\DummyTextures\dummy_normal` | Measured |
+| Fourth string | u16 count, UTF-16LE | Usually empty; also ambient-occlusion names or `test_white` | Measured layout; meaning Unknown |
+| Float parameters | u32 n, then n times (u16 name, f32) | n is 0 to 18 in the corpus | Measured |
+| Vector parameters | u32 m, then m times (u16 name, 4 f32) | Same name encoding | Measured |
+| Vertices | u32 count, then 80 bytes each | f32 position 3, normal 3, uv 2, tangent 3, binormal 3, then 6 f32 | Measured layout; the 6 trailing floats are Unknown |
+| Indices | u32 count (multiple of 3), then u32 each | Every index is below the vertex count | Measured |
+| Bounds | 6 f32 after the last record | Min xyz, then max xyz, once per file | Measured |
+
+Implementation checks: the reader rejects a zero mesh count, a texture flag above 1, any count or length that exceeds the remaining bytes, parameter counts above 64, an index count that is not a multiple of 3, an index at or above the vertex count, truncated bounds, and trailing bytes after the bounds.
+
+Offset 4 without `0x12345678` is reported as "no signature" (5 files per title, Measured). Versions 1 to 3 are reported as "layout not established" (Measured: 50 Empire and 32 Napoleon non-naval files).
+
+LODs: Measured: the file has no LOD table. Each LOD is a separate `_lodNN` file.
+
+### 14.2 Coordinates and scale
+
+- Source space: left-handed, Y up (Reference: `Shogun2AxisSystem`).
+- Engine space: `(z, -x, y)` for positions, normals, tangents, and binormals (Reference: `Shogun2AxisSystem`). Measured for rigid models: the signpost painting renders with the orientation of its source texture (section 11, row 16).
+- Winding: the basis has determinant -1, so each triangle's last two indices swap (Reference: `Rmv2ModelImporter.ConvertIndices`). Measured: the triangle cross product agrees with the stored vertex normals in over 99.8 percent of triangles.
+- UV: `(u, 1 - v)` (Reference: `Rmv2ModelImporter.ToEngineUv`); the shader flips v again.
+- Bounds: Measured: stored bounds equal the vertex minimum and maximum within 0.001 in all but a few files. Bounds may be larger than the vertices.
+- Scale: Measured extents are consistent with metres (a cart about 1.7 x 1.9 x 3.2, a signpost 4.1 tall). That source units are metres is Inferred. Proofs multiply by 2.474 engine units per metre, the THREE KINGDOMS calibration (Inferred). The importer applies no scale.
+
+### 14.3 Importer
+
+Format id `WARSCAPE_RIGID`. The model name is the pack virtual path (Implementation).
+
+- Paths starting `rigidmodels/naval/` (either slash, any case) throw `NotSupportedException` ("ship content is out of scope") before parsing. Measured: 36 files per title.
+- A referenced vertex whose position is non-finite, or lies outside the stored bounds by more than 0.01 on any axis, throws `InvalidDataException` naming the mesh and vertex. Unreferenced vertices are not checked. Measured: one Empire file fails this way, `rigidmodels/buildings/south_euro_townhall/south_euro_townhall_piece01_destruct03_lod01.rigid_model`, at mesh 4, vertex 1138, Z about -5.8e17. The cause is Inferred to be corrupt source data.
+- One `ImportedSubObject` per mesh record, under the default skeleton `[Default]` with parent bone 0. Names are `path.index`, which keeps them unique. A record with no vertices or indices gets `mesh_has_no_geometry` and is skipped.
+- `ImportSkeleton` returns null; rigid models carry no skeleton.
+- Materials: metallic 0, roughness 1, base colour from the diffuse texture. Alpha mode is Mask with cutoff 0.5 when the model file name or the diffuse file name contains `alpha` (case-insensitive), otherwise Opaque.
+
+### 14.4 Materials and textures
+
+Only the diffuse slot is bound. Name resolution is case-insensitive (Implementation, `WarscapeTextureResolver`):
+
+1. A name with a path separator: that path, then the path with `.dds` appended.
+2. A bare name: the model directory, then `textures` and `aaa_textures` under it, then the same three under each ancestor up to the pack root, nearest first.
+3. Fallback for any name not resolved above: every `.dds` file, matched by base name. One match wins. Several matches: the one sharing the longest directory prefix with the model. A tie leaves the name unresolved.
+
+The base-name index is built once per importer instance. Each DDS is probed once with `DdsFile.FromStream`. DXT1, DXT3, and DXT5 bind. Unreadable formats and 32-bit uncompressed files with red mask `0x00FF0000` do not bind.
+
+Diagnostics use status `ImportedWithDiagnostics`. The reason is the diagnostic code, and the detail is in `Slot`. Counts are diagnostic entries from the installed census (Measured).
+
+| Reason | Condition | Empire | Napoleon |
+|---|---|---|---|
+| `missing_texture` | Diffuse name empty or unresolved; no base colour | 61 | 98 |
+| `unsupported_dds` | DDS unreadable, or luminance, FourCC 36, 24-bit, BC7, or another format the decoder does not take | 0 | 0 |
+| `unsupported_dds_bgra` | 32-bit uncompressed DDS with red mask `0x00FF0000` | 80 | 83 |
+| `normal_map_layout_unmapped` | Normal name present; recorded, not bound | 13,489 | 14,866 |
+| `gloss_map_unmapped` | Gloss name present; recorded, not bound | 13,489 | 14,866 |
+| `mesh_has_no_geometry` | Record with no vertices or indices | 0 | 0 |
+
+Normal maps (Measured on sampled textures): X in red, Y in alpha, green 0 (DXT5). No existing C3 channel remap fits (Reference: `ImportedChannelRemap`). The name is kept in the material property `WarscapeNormal`, and the slot is not bound.
+
+Gloss maps are kept in `WarscapeGloss` and not bound. Green looks like specular intensity and blue like a tint mask (Inferred). No tint rule is applied.
+
+32-bit BGRA DDS: the C3 upload swaps red and blue for this layout (Reference: the existing C3 path, which C13b does not change). The decoder is not fixed here.
+
+### 14.5 Census
+
+`EmpireRigidModelInstalledTests` and `NapoleonRigidModelInstalledTests` (Interactive) import every `.rigid_model` in an install and assert these counts. With `PANOPTICON_CENSUS_OUT` set, each run also writes a per-file report.
+
+| Outcome | Empire | Napoleon |
+|---|---|---|
+| Files | 4,102 | 4,796 |
+| Imported | 4,010 | 4,723 |
+| Unsupported: ship (`rigidmodels/naval/`) | 36 | 36 |
+| Unsupported: version 1 to 3 | 50 | 32 |
+| Unsupported: no signature at offset 4 | 5 | 5 |
+| Failed | 1 | 0 |
+
+All values Measured. The failed Empire file is the one in section 14.3. Diagnostic totals are in section 14.4.
+
+Out of scope: `.rigid_spline` is a different format (1,215 Empire and 1,090 Napoleon files, Measured count) and is not decoded. Ships are excluded by path. `.variant_weighted_mesh` is not decoded here.
+
+### 14.6 Proof scenario
+
+The `WarscapeStaticProof` scenario captures one textured model per title into `artifacts/proofs/c13b/`: Empire `prop_town_signpost` (front, painting, three-quarter) and Napoleon `nsc_crate_of_muskets` (front, three-quarter). Each title runs in a fresh game. Scale is the calibration in section 14.2.
+
+```sh
+CNC_GENERALS_PATH='<Generals install>' \
+EMPIRE_TOTAL_WAR_PATH='<Empire install>' \
+NAPOLEON_TOTAL_WAR_PATH='<Napoleon install>' \
+dotnet run --project src/Panopticon.Tools.TestHarness --no-build -- --headless --built-in-scenario WarscapeStaticProof
+```
+
+A title whose variable is unset is skipped. With no title configured the run exits 1. A missing diffuse, a failed import or materialization, or an existing output file exits 5. Measured: two runs produced identical PNG bytes. The painted board matches its source texture in orientation, unmirrored and upright (Measured; section 11, row 16).
+
+### 14.7 Source geometry notes
+
+- Measured, source data: the musket mesh of `nsc_crate_of_muskets` has 87 vertices reaching up to 0.064 below the crate base (source y = -0.064, against -0.001 for the base). Two musket ends therefore show under the crate in the proof renders. The importer does not clamp them, since the stored data is the source.
+- Independent visual review of the proof renders found no other geometry defect (review, not automated).
+- The signpost's blank face is the empty-frame region of the source atlas (Measured by inspection of `signpost_diffuse.dds`).
