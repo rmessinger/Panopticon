@@ -582,7 +582,7 @@ internal static class ThreeKingdomsAnimatedProof
     }
 
     /// <summary>Steps a fresh animation instance from its start to <paramref name="seconds"/>, so each frame depends only on its time.</summary>
-    private static void PlayToTime(ModelInstance instance, ModelAnimation animation, float seconds)
+    internal static void PlayToTime(ModelInstance instance, ModelAnimation animation, float seconds)
     {
         var clamped = Math.Clamp(seconds, 0f, (float)animation.Duration.TotalSeconds);
         var animationInstance = instance.CreateAnimationInstance(
@@ -602,7 +602,7 @@ internal static class ThreeKingdomsAnimatedProof
         }
     }
 
-    private static bool RenderGif(string frameDirectory, string gifPath, ITestHarnessReporter reporter)
+    internal static bool RenderGif(string frameDirectory, string gifPath, ITestHarnessReporter reporter, int loop = -1)
     {
         var startInfo = new ProcessStartInfo("ffmpeg") { UseShellExecute = false };
         foreach (var argument in new[]
@@ -613,7 +613,7 @@ internal static class ThreeKingdomsAnimatedProof
                      "-pattern_type", "glob",
                      "-i", Path.Combine(frameDirectory, "frame-*.png"),
                      "-vf", FfmpegFilter,
-                     "-loop", "-1",
+                     "-loop", loop.ToString(CultureInfo.InvariantCulture),
                      gifPath,
                  })
         {

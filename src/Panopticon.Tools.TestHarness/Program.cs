@@ -632,6 +632,12 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.EmpireAnimatedProof)
+        {
+            Environment.ExitCode = EmpireAnimatedProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
         var plan = ScenarioBuilder.BuildReplayRun(installation, config, reporter);
         if (plan == null)
         {
