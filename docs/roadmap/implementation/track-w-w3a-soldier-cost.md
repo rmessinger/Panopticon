@@ -1215,3 +1215,39 @@ A game run by `SimulationHost` now creates no particle systems, tracers or proje
 - The second 40,000-soldier run and the first 160,000-soldier run after the change contain slow stretches that the repeats do not show. The cause is unknown.
 - In a 10,000-soldier save every chunk is byte-identical except the particle system chunk.
 - The two 160,000-soldier runs before the change were made in the morning, the others in the afternoon.
+
+## OP #1332 results
+
+Measured 2026-12-28 with the same setup as the OP #1331 results. The attack grid search now visits the nearest cells first and stops when no unvisited cell can hold a nearer enemy. It returns the same target as before.
+
+Mean ms per frame for the frames after the order, each run:
+
+| Soldiers | Neither change | OP #1332 only | OP #1331 only | Both |
+|---|---|---|---|---|
+| 40,000 | 95.7, 98.4, 92.6 | 89.4, 86.2 | 67.9, 112.5, 59.4 | 55.4, 53.4 |
+| 160,000 | 1,169.0, 1,199.2 | 896.8, 908.1 | 872.2, 774.3, 761.3 | 414.6, 410.5 |
+
+Cases without sustained combat, 30 measured frames:
+
+| Case | Neither change | Both |
+|---|---|---|
+| 10,000 soldiers, attack-move | 27.7, 25.7, 26.2 | 23.2, 21.8, 23.0 |
+| 160,000 soldiers, stationary | 158.6 | 160.7 |
+
+- Casualties are identical in every build: 14,438 at 40,000 soldiers and 42,209 at 160,000.
+- In a 300-frame battle with 40,000 soldiers, each search reads about 34 entries instead of 383. At 160,000 soldiers over 900 frames it reads 81.
+
+With both changes, 160,000-soldier combat takes about 412 ms per frame, or 31 days per 6.48M frames. The budget is 186.67 ms. About a tenth of a 60-hour battle, roughly 6 hours, could be combat of this intensity within 14 days. 40,000-soldier combat takes about 54 ms, or 4 days.
+
+### Largest remaining costs
+
+Share of simulation time at 160,000 soldiers with both changes, in two 45-second windows of one 900-frame battle:
+
+| Cost | First window | Second window |
+|---|---|---|
+| Attack grid search | 22% | 9% |
+| Update loop itself, outside the modules it calls | 31% | 24% |
+| Waking the slow-death module when a soldier dies | 10% | 4% |
+| Destroying and deleting dead soldiers | Not in the listed costs | 38% |
+
+The costs of dying and deletion come largely from scans of whole object lists for each soldier. OP #1341 covers them.
