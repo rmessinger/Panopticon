@@ -82,6 +82,20 @@ internal static class SageTextureInstaller
     }
 
     /// <summary>
+    /// Texture loader for the source files, in the host's colour space. Game sets its own strategy's
+    /// ColourSpace from its graphics settings before it creates loaders, so the source strategy must
+    /// do the same; otherwise colour textures skip sRGB decoding. Sets <paramref name="strategy"/>.ColourSpace.
+    /// </summary>
+    internal static OnDemandTextureLoader CreateSourceLoader(OnDemandAssetLoadStrategy strategy, ColourSpaceMode colourSpace)
+    {
+        ArgumentNullException.ThrowIfNull(strategy);
+
+        strategy.ColourSpace = colourSpace;
+        return strategy.CreateTextureLoader()
+            ?? throw new InvalidOperationException("The load strategy has no texture loader.");
+    }
+
+    /// <summary>
     /// Loads each name from the source file system and registers it under every requested role.
     /// A name already present in the store is a collision with an earlier load (for example a host
     /// texture), so it is reported rather than reused. Names are matched case-insensitively,
@@ -98,8 +112,7 @@ internal static class SageTextureInstaller
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(strategy);
 
-        var loader = strategy.CreateTextureLoader()
-            ?? throw new InvalidOperationException("The load strategy has no texture loader.");
+        var loader = CreateSourceLoader(strategy, game.GraphicsSettings.ColourSpaceMode);
         var hostContext = game.AssetStore.LoadContext;
         var sourceContext = new AssetLoadContext(
             sourceFileSystem,

@@ -8,11 +8,13 @@ using System.Text;
 using Panopticon.Content;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.Units.Materialization;
+using Panopticon.Content.Importing.W3d;
 using Panopticon.Content.Loaders;
 using Panopticon.Data;
 using Panopticon.FileFormats.W3d;
 using Panopticon.Graphics;
 using Panopticon.Graphics.Shaders;
+using Panopticon.Graphics.Util;
 using Panopticon.IO;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
@@ -70,13 +72,23 @@ internal static class SageW3dProofScenario
         ("three-quarter", ThreeQuarterOrbitRadians, ThreeQuarterElevationRadians),
     ];
 
-    private sealed record GameSpec(string Key, SageGame Game, string EnvironmentVariable, string[] Models);
+    /// <summary>
+    /// Lit-side view for aucorship and wbcave_d2a: the opposite orbit of the three-quarter view. From this
+    /// side the camera faces both materials of wbcave_d2a; the three-quarter view shows only one face-on side.
+    /// </summary>
+    private const float LitOrbitRadians = -ThreeQuarterOrbitRadians;
 
+    private sealed record GameSpec(string Key, SageGame Game, string EnvironmentVariable, string[] Models, string[] Supplementary);
+
+    /// <summary>
+    /// Supplementary models exercise the shader-material paths (NormalMapped, Simple fallback). They are captured
+    /// alone, never join the scale comparison, and never share a capture with the Ranger.
+    /// </summary>
     private static readonly GameSpec[] Games =
     [
-        new("bfme", SageGame.Bfme, "BFME_PATH", ["gumaarms_skn", "mumumakil_skn", "gusiegtreb_skn"]),
-        new("bfme2", SageGame.Bfme2, "BFME2_PATH", ["gumaarms_skn", "aucorship", "aucrshp_s1_skn"]),
-        new("rotwk", SageGame.Bfme2Rotwk, "BFME2_ROTWK_PATH", ["kuorcrider_skn", "kutsling_skn"]),
+        new("bfme", SageGame.Bfme, "BFME_PATH", ["gumaarms_skn", "mumumakil_skn", "gusiegtreb_skn"], []),
+        new("bfme2", SageGame.Bfme2, "BFME2_PATH", ["gumaarms_skn", "aucorship", "aucrshp_s1_skn"], ["gumaarms_sknl", "wbcave_d2a"]),
+        new("rotwk", SageGame.Bfme2Rotwk, "BFME2_ROTWK_PATH", ["kuorcrider_skn", "kutsling_skn"], ["kupetrary_skn"]),
     ];
 
     /// <summary>
@@ -123,6 +135,27 @@ internal static class SageW3dProofScenario
     {
         return Games.FirstOrDefault(candidate => candidate.Game == game)?.Models
             ?? throw new ArgumentOutOfRangeException(nameof(game), game, "Not a proof game.");
+    }
+
+    /// <summary>Supplementary shader-material model names for a BFME-family game; empty for BFME.</summary>
+    internal static IReadOnlyList<string> SupplementaryModelNames(SageGame game)
+    {
+        return Games.FirstOrDefault(candidate => candidate.Game == game)?.Supplementary
+            ?? throw new ArgumentOutOfRangeException(nameof(game), game, "Not a proof game.");
+    }
+
+    /// <summary>Views captured for a model: the shared views, plus the lit-side view for aucorship.</summary>
+    private static IEnumerable<(string Name, float Orbit, float Elevation)> ViewsFor(GameSpec spec, string modelName)
+    {
+        foreach (var view in Views)
+        {
+            yield return view;
+        }
+
+        if (spec.Game == SageGame.Bfme2 && modelName is "aucorship" or "wbcave_d2a")
+        {
+            yield return ("three-quarter-lit", LitOrbitRadians, ThreeQuarterElevationRadians);
+        }
     }
 
     /// <summary>BFME uses the flat art/w3d layout; BFME2 and Rise of the Witch-king the two-letter one.</summary>
@@ -342,6 +375,7 @@ internal static class SageW3dProofScenario
 
         using var game = new Game(generals, config.Renderer, new Configuration { NoAudio = true }, null);
         var host = game.AssetStore.LoadContext;
+        var linearHost = game.GraphicsSettings.ColourSpaceMode == ColourSpaceMode.Linear;
 
         var rangerModel = game.AssetStore.Models.GetByName(RangerModelName);
         if (rangerModel is null)
@@ -359,7 +393,7 @@ internal static class SageW3dProofScenario
         var modelResolver = ModelResolverFor(spec.Game);
 
         var imports = new List<(string Name, ImportedModel Imported)>();
-        foreach (var name in spec.Models)
+        foreach (var name in spec.Models.Concat(spec.Supplementary))
         {
             var imported = importer.ImportModel(name, importContext)
                 ?? throw new InvalidOperationException($"{spec.Key}: import returned null for '{name}'.");
@@ -450,9 +484,11 @@ internal static class SageW3dProofScenario
             }
 
             report.Add($"  families: {string.Join(", ", families)}");
+            report.AddRange(DescribeMeshes(sourceFileSystem, modelResolver, subject.Name, subject.Imported!));
             report.Add($"  textures: {(textures.Count == 0 ? "none" : string.Join("; ", textures))}");
+            report.Add($"  bound-formats (plain role): {BoundFormats(game, subject, linearHost, failures, spec.Key)}");
 
-            foreach (var (viewName, orbit, elevation) in Views)
+            foreach (var (viewName, orbit, elevation) in ViewsFor(spec, subject.Name))
             {
                 var fileName = $"{spec.Key}-{subject.Name}-{viewName}.png";
                 var path = Path.Combine(outputDirectory, fileName);
@@ -483,7 +519,8 @@ internal static class SageW3dProofScenario
         }
 
         // One scale comparison per game: this game's models and the Ranger, lined up on Y with origins on the ground.
-        var scaleSubjects = subjects.Append(ranger).ToList();
+        var supplementary = new HashSet<string>(spec.Supplementary, StringComparer.OrdinalIgnoreCase);
+        var scaleSubjects = subjects.Where(subject => !supplementary.Contains(subject.Name)).Append(ranger).ToList();
         var gap = ScaleGapFraction * scaleSubjects.Max(subject => subject.AllBounds.Max.Z - subject.AllBounds.Min.Z);
         var placed = LayOutScale(scaleSubjects, gap);
         var union = placed
@@ -853,11 +890,125 @@ internal static class SageW3dProofScenario
         return result;
     }
 
+    /// <summary>
+    /// Per visible mesh: resolved families, fixed-function vertex material colours read from the W3D file,
+    /// and the converter's own W3D200 fallback diagnostics for the file's shader materials.
+    /// </summary>
+    private static List<string> DescribeMeshes(FileSystem fileSystem, IPathResolver resolver, string name, ImportedModel imported)
+    {
+        var file = LoadW3d(fileSystem, resolver, name);
+        var raw = new Dictionary<string, W3dMesh>(StringComparer.OrdinalIgnoreCase);
+        foreach (var mesh in file.RenderableObjects.OfType<W3dMesh>())
+        {
+            raw.TryAdd(mesh.Header.MeshName, mesh);
+        }
+
+        var lines = new List<string>();
+        foreach (var subObject in imported.SubObjects)
+        {
+            if (subObject.RenderObject is not ImportedMesh mesh)
+            {
+                continue;
+            }
+
+            var families = mesh.Materials.Select(material => material.ShaderFamily).Distinct(StringComparer.Ordinal).ToList();
+            lines.Add($"  mesh {subObject.DisplayName}: family={string.Join("+", families)} materials={mesh.Materials.Count}");
+            if (!raw.TryGetValue(subObject.DisplayName, out var w3dMesh))
+            {
+                throw new InvalidDataException($"'{name}': imported mesh '{subObject.DisplayName}' has no raw W3D mesh.");
+            }
+
+            if (families.Contains(ImportedMaterial.FixedFunctionFamily))
+            {
+                var ids = w3dMesh.MaterialPasses
+                    .SelectMany(pass => pass.VertexMaterialIds?.Items ?? Array.Empty<uint>())
+                    .Distinct()
+                    .OrderBy(id => id)
+                    .ToList();
+                foreach (var id in ids)
+                {
+                    var info = w3dMesh.VertexMaterials!.Items[(int)id].Info;
+                    lines.Add($"    vertex-material {id}: ambient={Colour(info.Ambient.ToVector3())} diffuse={Colour(info.Diffuse.ToVector3())}");
+                }
+            }
+
+            foreach (var diagnostic in W3dMaterialConverter.Convert(w3dMesh).Diagnostics)
+            {
+                lines.Add($"  {diagnostic}");
+            }
+        }
+
+        return lines;
+    }
+
+    private static string Colour(Vector3 value)
+    {
+        return $"({Fixed(value.X)},{Fixed(value.Y)},{Fixed(value.Z)})";
+    }
+
     private static string CheckLine(Check check)
     {
         return $"capture {check.FileName} ({check.View}): expected-rows={Row(check.ExpectedTop)}..{Row(check.ExpectedBottom)} " +
             $"measured-rows={check.MeasuredTop}..{check.MeasuredBottom} tolerance={Fixed(check.Tolerance)} px " +
             $"result={(check.Passed ? "pass" : "fail")}";
+    }
+
+    /// <summary>
+    /// Format of each texture property's plain-role binding. Under a linear host every texture property
+    /// except NormalMap must be an sRGB format: the engine's on-demand loader decodes colour textures as sRGB
+    /// there. NormalMap is looked up under the data role and must be bound and non-sRGB.
+    /// </summary>
+    private static string BoundFormats(
+        Game game,
+        ProofSubject subject,
+        bool linearHost,
+        List<string> failures,
+        string key)
+    {
+        var entries = new List<string>();
+        var seen = new HashSet<(string Property, string Texture)>();
+        foreach (var (property, textureName) in TexturePropertiesOf(subject.Imported!))
+        {
+            if (!seen.Add((property, textureName)))
+            {
+                continue;
+            }
+
+            var isNormalMap = property == "NormalMap";
+            var role = isNormalMap ? OnDemandTextureLoader.DataRole : string.Empty;
+            var format = game.AssetStore.Textures.FindLoaded(textureName, role)?.Texture.Format.ToString() ?? "unbound";
+            entries.Add(isNormalMap ? $"{property} {textureName}[data]={format}" : $"{property} {textureName}={format}");
+            if (isNormalMap)
+            {
+                if (format == "unbound" || format.EndsWith("_SRgb", StringComparison.Ordinal))
+                {
+                    failures.Add($"{key} {subject.Name}: normal map '{textureName}' (data role) is {format}; expected a non-sRGB format.");
+                }
+            }
+            else if (linearHost && !format.EndsWith("_SRgb", StringComparison.Ordinal))
+            {
+                failures.Add($"{key} {subject.Name}: texture '{textureName}' ({property}) is bound as {format} under a linear host; expected an sRGB format.");
+            }
+        }
+
+        return entries.Count == 0 ? "none" : string.Join("; ", entries);
+    }
+
+    private static IEnumerable<(string Property, string Texture)> TexturePropertiesOf(ImportedModel model)
+    {
+        foreach (var mesh in MeshesOf(model))
+        {
+            foreach (var material in mesh.Materials)
+            {
+                foreach (var property in material.Properties)
+                {
+                    if (property.Kind == ImportedMaterialPropertyKind.TextureName)
+                    {
+                        yield return (property.Name, property.TextureName);
+                    }
+                }
+            }
+        }
     }
 
     private static IEnumerable<ImportedMesh> MeshesOf(ImportedModel model)

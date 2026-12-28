@@ -105,13 +105,15 @@ Unknown chunks and their handling are described in section 6.
 |---|---|---|---|---|---|
 | Generals | 4561 | 4561 | 4500 | 0 | 8 |
 | Zero Hour | 4436 | 4431 | 4394 | 5 | 13 |
-| BFME | 5914 | 5913 | 5729 | 1 | 11 |
-| BFME2 | 12747 | 12738 | 12072 | 9 | 149 |
-| RotWK | 1867 | 1866 | 1676 | 1 | 34 |
+| BFME | 5914 | 5913 | 5730 | 1 | 10 |
+| BFME2 | 12747 | 12738 | 12077 | 9 | 76 |
+| RotWK | 1867 | 1866 | 1679 | 1 | 30 |
 
 - Generals counts cover all archives in the install, not `W3D.big` alone.
 - Zero Hour excludes the nested `ZH_Generals/` Generals copy.
-- Shader-family files are counted as both converted and conversion failures.
+- Before OP #565, shader-family files were counted as both converted and conversion failures. The
+  Converted column is the 2026-12-28 measurement after OP #565. The earlier values were 5729 (BFME),
+  12072 (BFME2), and 1676 (RotWK). Generals (4500) and Zero Hour (4394) are unchanged.
 
 Parse failures by reason:
 
@@ -134,20 +136,20 @@ Corrections to earlier results:
 - `sfe_menuspells` exists only in BFME, BFME2, and RotWK.
 - `npc14b` and `npc15b` are in no install.
 - Roundtrip-only exclusions: `bbbags`, `psupplies04`, `wbcave_d2a`, and `wbcave_d2c` (BFME2);
-  `kbpostgaten_al` and `kbpostgaten_am` (RotWK). All six parse, and all six are conversion failures
-  in section 4.1.
+  `kbpostgaten_al` and `kbpostgaten_am` (RotWK). All six parse. Before OP #565, all six were conversion failures
+  (multi-shader-material, section 4.1).
 
 ### 4.1 Conversion hazards
 
-Measured on 2026-10-18 over files that parse, against the W3D adapters as they were then. The
-conversion code is unchanged since. The shader-family, multi-id, and `WsClassicEnv` counts were
-re-measured on 2026-12-28 (table below).
+Measured on 2026-10-18 over files that parse, against the W3D adapters as they were then. OP #565
+changed the conversion code afterwards. The three hazard rows marked fixed are now zero. The
+whole-model totals below were re-measured on 2026-12-28.
 
 | Hazard | Where it fails today | Count |
 |---|---|---|
-| Shader-material families `Default.fx`, `DefaultW3D.fx`, `WaterShader.FX` | `ShaderResourceManager.GetShaderMaterialResources` throws `KeyNotFoundException`; `.FX` also escapes the case-sensitive `.fx` strip | 70 meshes in 69 files (68 BFME2, 1 RotWK) |
-| More than one shader-material id per pass | `W3dMaterialConverter` throws `NotSupportedException` | 6 files: 4 BFME2 (`bbbags`, `psupplies04`, `wbcave_d2a`, `wbcave_d2c`), 2 RotWK (`kbpostgaten_al`, `kbpostgaten_am`) |
-| `WsClassicEnv` texture mapping | `MapTextureMappingType` throws `ArgumentOutOfRangeException` | 3 files: `sfe_menuspells` in BFME, BFME2, and RotWK |
+| Shader-material families `Default.fx`, `DefaultW3D.fx`, `WaterShader.FX` (fixed by OP #565) | Previously `ShaderResourceManager.GetShaderMaterialResources` threw `KeyNotFoundException`, and `.FX` escaped the case-sensitive `.fx` strip. Now resolved case-insensitively, with the `Simple` fallback and a `W3D200` warning | Before OP #565: 70 meshes in 69 files (68 BFME2, 1 RotWK). Now 0 failures |
+| More than one shader-material id per pass (fixed by OP #565) | Previously `W3dMaterialConverter` threw `NotSupportedException`. Per-face ids are now converted | Before OP #565: 6 files, 4 BFME2 (`bbbags`, `psupplies04`, `wbcave_d2a`, `wbcave_d2c`) and 2 RotWK (`kbpostgaten_al`, `kbpostgaten_am`). Now 0 failures |
+| `WsClassicEnv` texture mapping (fixed by OP #565) | Previously `MapTextureMappingType` threw `ArgumentOutOfRangeException`. Now mapped to `WsEnvironment` (`W3dMaterialConverter.cs:695`) | Before OP #565: 3 files, `sfe_menuspells` in BFME, BFME2, and RotWK. Now 0 failures |
 | Compressed visibility bit channels | silently dropped by `ConvertCompressed` | 673 BFME, 1349 BFME2, 2 RotWK animations |
 | Channel type 15 | skipped in all three channel paths | 1878 BFME, 44,161 BFME2, 1424 RotWK channels |
 
@@ -167,14 +169,18 @@ Whole-model and animation conversion failures, measured 2026-12-28 by the corpus
 | `unsupported-multi-frame-texture` | 0 | 0 | 1 | 1 | 0 |
 | `unordered-keyframes` | 0 | 0 | 0 | 2 | 0 |
 | `shdmesh-render-object` | 0 | 0 | 3 | 3 | 0 |
-| `shader-family` | 0 | 0 | 0 | 68 | 1 |
-| `multi-shader-material` | 0 | 0 | 0 | 4 | 2 |
-| `ws-classic-env` | 0 | 0 | 1 | 1 | 1 |
-| Total | 8 | 13 | 11 | 149 | 34 |
+| `shader-family` | 0 | 0 | 0 | 0 | 0 |
+| `multi-shader-material` | 0 | 0 | 0 | 0 | 0 |
+| `ws-classic-env` | 0 | 0 | 0 | 0 | 0 |
+| Total | 8 | 13 | 10 | 76 | 30 |
 
 - The earlier 4.1 measurement did not cover whole-model composition or animation conversion. The
   failures above predate C8a.
 - Shader family is detected by family name, because the lookup needs a graphics device.
+- Before OP #565 the totals were 8, 13, 11, 149, and 34. The three zeroed reasons then held
+  shader-family 68 BFME2 and 1 RotWK, multi-shader-material 4 BFME2 and 2 RotWK, and
+  ws-classic-env 1 each in BFME, BFME2, and RotWK.
+- After OP #565, 69 BFME2 meshes and 1 RotWK mesh use the `Simple` fallback with a `W3D200` warning.
 - `skybox01` uses detail colour function `DetailAlt` (10), which `MapDetailColorFunc` does not map.
 - `unsupported-multi-frame-texture`: `gbliteball`.
 - `unordered-keyframes`: `iubzrkr_lita`, `iusiegball_atka`.
@@ -288,6 +294,93 @@ All paths are inside each game's `W3D.big`.
 
 The BFME2 corsair ship is also the reference hull for [Track E](../track-e-naval-warfare.md).
 
+### Proof results (C8b)
+
+Scenario `SageW3dProof` (`src/Panopticon.Tools.TestHarness/SageW3dProofScenario.cs`). Each model is
+captured alone, front and three-quarter, in bind pose. The Generals Ranger (`AIRNGR_SKN`) appears
+only in one scale comparison per game. No scale change is applied. `aucorship` and `wbcave_d2a`
+also get a lit-side three-quarter view. Shader-material models are listed separately below.
+
+| Game | Model | Height (source units) | Ratio to Ranger |
+|---|---|---|---|
+| BFME | `gumaarms_skn` | 21.68 | 1.48 |
+| BFME | `mumumakil_skn` | 129.40 | 8.86 |
+| BFME | `gusiegtreb_skn` | 23.27 | 1.59 |
+| BFME2 | `gumaarms_skn` | 21.68 | 1.48 |
+| BFME2 | `aucorship` | 117.77 | 8.06 |
+| BFME2 | `aucrshp_s1_skn` | 92.55 | 6.34 |
+| RotWK | `kuorcrider_skn` | 38.02 | 2.60 |
+| RotWK | `kutsling_skn` | 39.77 | 2.72 |
+
+Heights exclude additive effect meshes. The ratio is the height divided by the Ranger height of
+14.6085 source units. With effect meshes included: BFME `gusiegtreb_skn` 39.75 (2.72) with the
+`FIREPLANE` effect mesh, and RotWK `kutsling_skn` 42.67 (2.92) with the `FORGED_BLADE` effect mesh.
+
+Supplementary shader-material models, captured alone and not in the scale comparison:
+
+| Game | Model | Height (source units) | Ratio to Ranger | Shader path |
+|---|---|---|---|---|
+| BFME2 | `gumaarms_sknl` | 21.56 | 1.48 | Simple fallback |
+| BFME2 | `wbcave_d2a` | 20.19 | 1.38 | Per-face ids, two materials: `WBStone_D1` and `WBCave_D1` |
+| RotWK | `kupetrary_skn` | 39.71 | 2.72 | NormalMapped |
+
+BFME has no shader-material model. The near-black patches on `wbcave_d2a` are inferred to come from
+the capture rig having no ambient light (software render). `wbcave_d2a` is a partial piece, not a
+whole cave.
+
+- (measured) Under the default settings (coverage-preserving alpha test with 4x MSAA), the sail on
+  `aucrshp_s1_skn` lets the clear colour through. `CoverageMipBuilder` multiplies each mip level's
+  alpha by one factor, which can be below 1, so fully opaque texels drop to about 75 percent. Legacy
+  alpha cutoff or 1x MSAA removes it on the sail. Tracked in the known limitations below.
+- (measured) The wolf rider floats above the wolf in bind pose only. Frame 0 of `kuorcrider_idla`
+  moves the rider pelvis from Z 27.78 to 14.81 source units, onto the wolf.
+- (measured) `aucrshp_s1_skn` is a thin sail, so its front view is edge-on. The Mumakil trunk
+  (-6.18), the ship hull (-12.47), and the sail (-33.13) extend below the ground origin as authored.
+
+### Renderer fixes (OP #565)
+
+Two fixes were made under [OP #565](https://projects.reid-corp.com/work_packages/565). They replace
+the earlier statement that C8b does not change the renderer.
+
+- (measured) `Simple.frag` flips V before the texture transform, as `NormalMapped` does. Before this
+  fix, Simple meshes rendered mirrored in V, measured on the shield of `gumaarms_sknl`,
+  `cah_skycard`, and `skydomedrkcloud`.
+- (measured) `ShaderMaterialShaderResources` loads `NormalMap` under the data role, so a linear host
+  no longer decodes normal maps as sRGB. Before this fix, sRGB decoding produced abrupt black bands
+  on `kupetrary_skn`.
+- (measured by code search and corpus scan) Only `W3dMaterialConverter` emits the `Simple` and `NormalMapped` families.
+  Generals, Zero Hour, and BFME have no shader materials, so both fixes reach only BFME2 and RotWK
+  shader-material models. Normal-mapped model files: BFME2 2261, RotWK 621.
+
+### Capture evidence (C8b)
+
+- Valid: `c8b-20261228-131442-*` (27 PNGs and a report) in `/mnt/pit2/Network Storage/temp/`, from
+  two byte-identical runs.
+- Superseded, kept in place: `c8b-20261228-120047-*`, where the proof installer's loader skipped sRGB
+  decoding of colour textures; and `c8b-20261228-124020-*`, where Simple meshes were mirrored in V
+  and normal maps were decoded as sRGB. In that run, 7 captures of `gumaarms_sknl`, `kupetrary_skn`,
+  and `wbcave_d2a` differ from the valid run, and the other 20 are byte-identical to it.
+
+### Known limitations (C8b)
+
+- [OP #1333](https://projects.reid-corp.com/work_packages/1333), tangent and bitangent order.
+  (measured) The normal maps and the file's tangents use swapped axes. (inferred) The sign, which
+  assumes rivets stick out. (unknown) What the original game's shader does.
+- [OP #1334](https://projects.reid-corp.com/work_packages/1334), see-through alpha-tested surfaces at
+  4x MSAA with the coverage-preserving alpha test. (measured) The sail on `aucrshp_s1_skn`, the
+  `aucorship` rails, and the trebuchet crew on BFME `gusiegtreb_skn`. The trebuchet crew is gone at
+  1x MSAA; the other see-through pixels there are the additive fire. The Generals alpha-tested palm
+  `PTPalm01` shows the same, but that measurement was taken before the colour-space fix.
+- [OP #1335](https://projects.reid-corp.com/work_packages/1335), dark hull. (measured) `AUBOAT`'s
+  vertex-material ambient is 0,0,0. In the three-quarter view, 57.6 percent of subject pixels are
+  near black (max channel below 8), and 10.8 percent with ambient set to 1. (inferred) That is why
+  its unlit faces render nearly black under the single-light capture rig. (unknown) How the original
+  game treats material ambient.
+- [OP #1336](https://projects.reid-corp.com/work_packages/1336), cutout mips for very large textures.
+  (measured) `CoverageMipBuilder.cs:51-54` throws for a 6750x1875 sky texture. The proof installer
+  would preload that texture under the cutout role, while the engine requests that role only for
+  alpha-tested materials. (unknown) The size at which the throw starts.
+
 ## 6. Decisions
 
 - Native W3D variant, not a C1 importer. The existing reader parses 99.9% of the corpus and the
@@ -311,7 +404,7 @@ The BFME2 corsair ship is also the reference hull for [Track E](../track-e-naval
 | Phase | Deliverable | Proof |
 |---|---|---|
 | C8a | Case-insensitive launcher probes, skipped unknown chunks with diagnostics, fail-soft importers, golden corpus manifest and installed corpus test | Every archive yields exactly the manifest's parse and conversion failures; Generals and Zero Hour output unchanged |
-| C8b | Shader-material family resolution, per-face shader-material ids, `WsClassicEnv`, per-game texture loading, team-color decision, `SHDMESH` decision | Static captures of the section 5 models beside a Generals Ranger; section 4.1 mesh hazards removed from the manifest |
+| C8b | Shader-material family resolution, per-face shader-material ids, `WsClassicEnv`, per-game texture loading, team-color decision, `SHDMESH` decision | Static bind-pose captures of each section 5 model alone, plus one scale comparison per game with a Generals Ranger; section 4.1 mesh hazards removed from the manifest |
 | C8c | Compressed visibility bit channels, channel 15 decision, adaptive-delta and motion-channel verification | Gondor soldier, Mumakil, and wolf rider cycles bind with no missing targets and capture deterministically |
 
 Cards: [`WI-C8a-01`](https://projects.reid-corp.com/work_packages/561) to
@@ -320,8 +413,8 @@ Cards: [`WI-C8a-01`](https://projects.reid-corp.com/work_packages/561) to
 
 ## 8. Risks
 
-- The RotWK-over-BFME2 layering is exercised by the corpus test. The BFME texture resolvers remain
-  untested on a real install.
+- The RotWK-over-BFME2 layering is exercised by the corpus test. The BFME texture resolvers were
+  exercised on a real install by the C8b proof (OP #566).
 - Motion channels may encode root motion; C8c records whether pivot 0 channels (446 in BFME2) move
   the root.
 - `W3dTimeCodedBitDatum` reads the value from bit 31 of the time code with a `TODO: Verify` note;
@@ -415,7 +508,7 @@ classDiagram
   }
   class SageTextureInstaller {
     new
-    Install(game, fileSystem, strategy, names)
+    Install(game, sourceFileSystem, strategy, resolver, language, names)
   }
   class OnDemandAssetLoadStrategy {
     CreateW3d(w3dResolver, textureResolver)
@@ -463,7 +556,7 @@ C8b and C8c proof, models from a BFME-family install rendered by a Generals `Gam
 sequenceDiagram
   participant S as SageW3dProofScenario
   participant G as Game
-  participant B as BigFileSystem
+  participant B as CompositeFileSystem
   participant MI as W3dModelImporter
   participant MC as W3dMaterialConverter
   participant TI as SageTextureInstaller
@@ -471,7 +564,7 @@ sequenceDiagram
   participant AI as W3dAnimationImporter
   participant CAP as StandaloneModelCapture
   S->>G: new Game(Generals installation)
-  S->>B: new BigFileSystem(BFME_PATH, BFME2_PATH, or BFME2_ROTWK_PATH root)
+  S->>B: installation.CreateFileSystem() for the BFME-family install
   S->>MI: ImportModel(name, AssetImportContext(B))
   MI->>MC: shader family, per-face runs, mappings
   MC-->>MI: ImportedMaterial with family NormalMapped or Simple
@@ -485,7 +578,7 @@ sequenceDiagram
     S->>AI: ImportAnimation(skeleton.clip, context)
     AI-->>S: ImportedAnimation with transform and visibility channels
   end
-  S->>CAP: Capture beside Generals Ranger
+  S->>CAP: Capture each model alone, then one scale comparison per game with Generals Ranger
 ```
 
 ## Appendix: current-code grounding
@@ -496,11 +589,17 @@ sequenceDiagram
 | `HasSubChunks` computed after masking | `src/Panopticon.FileFormats.W3d/W3dChunkHeader.cs:15` |
 | Fail-soft parse, one diagnostic and null asset | `src/Panopticon.Simulation/Content/Importing/W3d/W3dFileReader.cs:20`, called by `W3dModelImporter.cs:230` (`FindAndParseFile`) and `W3dAnimationImporter.cs:49` |
 | Installed corpus test against golden manifest | `test/Panopticon.Simulation.Tests/Data/W3d/SageW3dCorpusTests.cs`, `SageW3dCorpusManifest.cs`, `SageW3dCorpus.json` |
-| Single shader-material id only | `src/Panopticon.Simulation/Content/Importing/W3d/W3dMaterialConverter.cs:41` |
-| Case-sensitive `.fx` strip | `W3dMaterialConverter.cs:61` |
-| `WsClassicEnv` unmapped | `W3dMaterialConverter.cs:536` |
-| Shader-material sets `NormalMapped`, `Simple` only | `src/Panopticon.Simulation/Graphics/Shaders/ShaderResourceManager.cs:79-89` |
+| Per-face shader-material ids: one id, or one per triangle, split into runs | `src/Panopticon.Simulation/Content/Importing/W3d/W3dMaterialConverter.cs:55-56` (single-pass dispatch), `:88-91` (count check), `:160` (`GetShaderMaterialRuns`) |
+| Case-insensitive family names and `.fx` strip | `W3dMaterialConverter.cs:65-80` (`ResolveShaderFamily`; `OrdinalIgnoreCase` at `:67` and `:73`) |
+| Simple fallback with `W3D200` warning | `W3dMaterialConverter.cs:44` (code), `:117` (warning), `:188` (`CreateSimpleFallbackProperties`) |
+| `WsClassicEnv` mapped to `WsEnvironment` | `W3dMaterialConverter.cs:680` (`MapTextureMappingType`), `:695` (`WsClassicEnv` case) |
+| Shader-material sets `NormalMapped`, `Simple` only | `src/Panopticon.Simulation/Graphics/Shaders/ShaderResourceManager.cs:87-91` |
+| `Simple` flips V before the texture transform (OP #565) | `src/Panopticon.Simulation/Assets/Shaders/Simple.frag:26-27` |
+| `NormalMap` loaded under the data role (OP #565) | `src/Panopticon.Simulation/Graphics/Shaders/ShaderMaterialShaderResources.cs:274-277` |
+| Proof installer roles: plain, opaque, cutout, data | `src/Panopticon.Tools.TestHarness/SageTextureInstaller.cs:31-38` (`RequestedRoles`) |
+| Cutout mip throw for large textures (OP #1336) | `src/Veldrid.ImageSharp/CoverageMipBuilder.cs:51-54` |
 | Compressed bit channels ignored | `W3dAnimationImporter.cs:196-274` (no `TimeCodedBitChannels` read) |
 | Secondary position skinning | `W3dMeshConverter.cs:94`, `src/Panopticon.Simulation/Assets/Shaders/Mesh.h:100` |
 | Case-insensitive install probes | `src/Panopticon.Simulation/Data/InstallationFileProbe.cs` |
 | Proof scenario and texture install pattern | `src/Panopticon.Tools.TestHarness/Ee2NifProofScenario.cs:427`, `Ee2TexcacheTextureInstaller.cs` |
+| C8b proof scenario and texture installer | `src/Panopticon.Tools.TestHarness/SageW3dProofScenario.cs:291` (`Run`), `src/Panopticon.Tools.TestHarness/SageTextureInstaller.cs:104` (`Install`) |

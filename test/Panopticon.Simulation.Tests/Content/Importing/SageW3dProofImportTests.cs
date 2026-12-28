@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Panopticon.Content;
 using Panopticon.Content.Importing;
@@ -50,6 +51,112 @@ public sealed class SageW3dProofImportTests
     }
 
     [GameFact(SageGame.Bfme2, RequiresGraphicsDevice = true)]
+    public void Bfme2WbcaveMaterialsCarryDistinctDiffuseTextures()
+    {
+        var installation = InstalledFilesTestData.GetInstallation(SageGame.Bfme2);
+        using var fileSystem = installation.CreateFileSystem();
+        var strategy = installation.Game.CreateAssetLoadStrategy();
+        using var graphics = new TestGraphicsContext(fileSystem, strategy);
+
+        var imported = strategy.ModelImporter.ImportModel("wbcave_d2a", new AssetImportContext(fileSystem, SageW3dProofScenario.Language));
+        Assert.NotNull(imported);
+        var model = ImportedModelMaterializer.MaterializeModel(imported, graphics.Context);
+        Assert.Equal(imported.SubObjects.Count, model.SubObjects.Length);
+
+        var mesh = Assert.Single(imported.SubObjects.Select(subObject => subObject.RenderObject).OfType<ImportedMesh>());
+        Assert.Equal(2, mesh.Materials.Count);
+        Assert.All(mesh.Materials, material => Assert.Equal("NormalMapped", material.ShaderFamily));
+
+        var perMaterial = mesh.Materials
+            .Select(material => TextureNamesOf(material).OrderBy(name => name, StringComparer.Ordinal).ToArray())
+            .ToList();
+        Assert.NotEqual(perMaterial[0], perMaterial[1]);
+        var all = perMaterial.SelectMany(names => names).ToList();
+        Assert.Contains("WBStone_D1.tga", all, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("WBCave_D1.tga", all, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [GameFact(SageGame.Bfme2Rotwk, RequiresGraphicsDevice = true)]
+    public void RotwkKupetraryMaterializesNormalMappedMeshes()
+    {
+        var installation = InstalledFilesTestData.GetInstallation(SageGame.Bfme2Rotwk);
+        using var fileSystem = installation.CreateFileSystem();
+        var strategy = installation.Game.CreateAssetLoadStrategy();
+        using var graphics = new TestGraphicsContext(fileSystem, strategy);
+
+        var imported = strategy.ModelImporter.ImportModel("kupetrary_skn", new AssetImportContext(fileSystem, SageW3dProofScenario.Language));
+        Assert.NotNull(imported);
+        var model = ImportedModelMaterializer.MaterializeModel(imported, graphics.Context);
+        Assert.Equal(imported.SubObjects.Count, model.SubObjects.Length);
+
+        var meshes = imported.SubObjects.Select(subObject => subObject.RenderObject).OfType<ImportedMesh>().ToList();
+        Assert.Equal(3, meshes.Count);
+        Assert.All(meshes.SelectMany(mesh => mesh.Materials), material => Assert.Equal("NormalMapped", material.ShaderFamily));
+
+        var all = meshes.SelectMany(mesh => mesh.Materials).SelectMany(TextureNamesOf).ToList();
+        Assert.Contains("KUPetrary.tga", all, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("KUPetrary_Normal.tga", all, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [GameFact(SageGame.Bfme2, RequiresGraphicsDevice = true)]
+    public void Bfme2InstallerLoadsDiffuseAsSrgbUnderLinearHost()
+    {
+        var installation = InstalledFilesTestData.GetInstallation(SageGame.Bfme2);
+        using var fileSystem = installation.CreateFileSystem();
+        var strategy = installation.Game.CreateAssetLoadStrategy();
+
+        var loader = SageTextureInstaller.CreateSourceLoader(strategy, ColourSpaceMode.Linear);
+        using var graphics = new TestGraphicsContext(fileSystem, strategy);
+        var loaded = loader.Load("WBStone_D1.tga", string.Empty, graphics.Context);
+
+        Assert.NotNull(loaded);
+        Assert.EndsWith("_SRgb", loaded.Texture.Format.ToString());
+    }
+
+    [GameFact(SageGame.Bfme2, RequiresGraphicsDevice = true)]
+    public void Bfme2InstalledNormalMapsBindDataRoleUnormUnderLinearHost()
+    {
+        Assert.Contains(OnDemandTextureLoader.DataRole, SageTextureInstaller.RequestedRoles);
+
+        var installation = InstalledFilesTestData.GetInstallation(SageGame.Bfme2);
+        using var fileSystem = installation.CreateFileSystem();
+        var strategy = installation.Game.CreateAssetLoadStrategy();
+        strategy.ColourSpace = ColourSpaceMode.Linear;
+        using var graphics = new TestGraphicsContext(fileSystem, strategy);
+
+        var imported = strategy.ModelImporter.ImportModel("wbcave_d2a", new AssetImportContext(fileSystem, SageW3dProofScenario.Language));
+        Assert.NotNull(imported);
+        ImportedModelMaterializer.MaterializeModel(imported, graphics.Context);
+
+        var normalMaps = imported.SubObjects
+            .Select(subObject => subObject.RenderObject)
+            .OfType<ImportedMesh>()
+            .SelectMany(mesh => mesh.Materials)
+            .SelectMany(material => material.Properties)
+            .Where(property => property.Kind == ImportedMaterialPropertyKind.TextureName && property.Name == "NormalMap")
+            .Select(property => property.TextureName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        Assert.NotEmpty(normalMaps);
+
+        foreach (var name in normalMaps)
+        {
+            var bound = graphics.Context.AssetStore.Textures.FindLoaded(name, OnDemandTextureLoader.DataRole);
+            Assert.NotNull(bound);
+            Assert.False(
+                bound.Texture.Format.ToString().EndsWith("_SRgb", StringComparison.Ordinal),
+                $"Normal map '{name}' is bound as {bound.Texture.Format} under a linear host; expected a data (UNorm) format.");
+        }
+    }
+
+    private static IEnumerable<string> TextureNamesOf(ImportedMaterial material)
+    {
+        return material.Properties
+            .Where(property => property.Kind == ImportedMaterialPropertyKind.TextureName)
+            .Select(property => property.TextureName);
+    }
+
+    [GameFact(SageGame.Bfme2, RequiresGraphicsDevice = true)]
     public void Bfme2WbspdptMeshFamiliesFollowDefaultFxPerMesh()
     {
         AssertMeshFamilies(SageGame.Bfme2, "wbspdpt_skn", meshCount: 6, simpleMeshes: ["SPI PIT", "ROCK"]);
@@ -75,7 +182,7 @@ public sealed class SageW3dProofImportTests
         var context = new AssetImportContext(fileSystem, SageW3dProofScenario.Language);
         var resolver = SageTextureInstaller.ResolverFor(game);
 
-        foreach (var name in SageW3dProofScenario.ModelNames(game))
+        foreach (var name in SageW3dProofScenario.ModelNames(game).Concat(SageW3dProofScenario.SupplementaryModelNames(game)))
         {
             var imported = importer.ImportModel(name, context);
             Assert.NotNull(imported);
