@@ -23,6 +23,9 @@ public sealed record SoldierCostProbeOptions
 
     public string? JsonPath { get; init; }
 
+    /// <summary>Destination of one full save written after the measured frames; null leaves the save off.</summary>
+    public string? SavePath { get; init; }
+
     public int AttackMoveAt { get; init; } = -1;
 
     public string? StateHashPath { get; init; }

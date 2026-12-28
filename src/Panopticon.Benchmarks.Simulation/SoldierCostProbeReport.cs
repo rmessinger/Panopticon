@@ -116,6 +116,23 @@ public sealed class SoldierCostProbeReport
 
     public double RetainedPerSoldierBytes { get; set; }
 
+    // Save fields are null unless --save is set. A failed save leaves the numeric fields null and sets SaveError.
+
+    /// <summary>Size of the full save on disk.</summary>
+    public long? SaveBytes { get; set; }
+
+    /// <summary>Time to persist and flush the full save, in milliseconds.</summary>
+    public double? SaveMs { get; set; }
+
+    /// <summary>Save size divided by live soldiers at the save; null when none are alive.</summary>
+    public double? SaveBytesPerSoldier { get; set; }
+
+    /// <summary>Process peak working set sampled after the save.</summary>
+    public long? SavePeakBytes { get; set; }
+
+    /// <summary>Exception type and message when the save failed.</summary>
+    public string? SaveError { get; set; }
+
     // Outcome fields are null unless --outcomes is set. Captured after the last measured frame and before forced scans.
 
     /// <summary>Measured frames stepped before the outcome capture.</summary>

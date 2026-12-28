@@ -59,6 +59,7 @@ public static class SoldierCostProbe
           --outcomes              After measured frames and before forced scans, record survival and raw weapon targets
           --awareness-cell <f>    AttackAwarenessGrid cell size in world units, set before the game is created (default 128)
           --awareness-timing      Time attack-grid searches and maintenance over the measured frames (default off)
+          --save <path>           Write one full save after the measured frames and report its size and write time (default off)
           --json <path>           JSON report destination
           --help                  Print this usage
         """;
@@ -87,7 +88,7 @@ public static class SoldierCostProbe
     [
         "--count", "--range", "--extent", "--seed", "--warmup-frames", "--measured-frames",
         "--scan-samples", "--hold-seconds", "--json", "--attack-move-at", "--state-hash", "--state-dump", "--dump-frames",
-        "--awareness-cell",
+        "--awareness-cell", "--save",
     ];
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -218,6 +219,7 @@ public static class SoldierCostProbe
                 "--state-dump" => options with { StateDumpPath = value },
                 "--dump-frames" => options with { DumpFrames = ParseFrameRange(option, value) },
                 "--awareness-cell" => options with { AwarenessCellSize = ParseFloat(option, value) },
+                "--save" => options with { SavePath = value },
                 _ => throw new ArgumentException($"Unknown option '{option}'."),
             };
         }
@@ -542,6 +544,12 @@ public static class SoldierCostProbe
         if (units.Count > 0)
         {
             ReportQuadtree(report, "frames", CountQuadtree(game, units[0]));
+        }
+
+        // After the peak sample above, and before MeasureAcquisition, whose forced scans change weapon targets.
+        if (options.SavePath is not null)
+        {
+            RunSave(report, game, units, options.SavePath);
         }
 
         MeasureAcquisition(game, units, options.ScanSamples, report);
@@ -919,7 +927,7 @@ public static class SoldierCostProbe
             var unit = ordered[i];
             unitIds[i] = unit.Id.Index;
             targetIds[i] = CurrentTargetObjectId(unit);
-            if (unit.IsEffectivelyDead || unit.IsDestroyed)
+            if (!IsAlive(unit))
             {
                 casualties++;
             }
@@ -940,6 +948,55 @@ public static class SoldierCostProbe
         report.OutcomeTargetIds = targetIds;
         Line($"outcome measuredFrames={measuredFrames} hostFrame={hostFrame} logicFrame={logicFrame} "
             + $"survivors={report.OutcomeSurvivors} casualties={casualties} engagedSurvivors={engagedSurvivors}");
+    }
+
+    private static bool IsAlive(GameObject unit) => !(unit.IsEffectivelyDead || unit.IsDestroyed);
+
+    /// <summary>
+    /// Writes one full save through <see cref="StateWriter"/> to <paramref name="path"/> and records its size, write time,
+    /// bytes per live soldier and process peak. Failures are recorded in <see cref="SoldierCostProbeReport.SaveError"/>.
+    /// </summary>
+    private static void RunSave(SoldierCostProbeReport report, Game game, IReadOnlyList<GameObject> units, string path)
+    {
+        try
+        {
+            var fullPath = Path.GetFullPath(path);
+            var directory = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var start = Stopwatch.GetTimestamp();
+            long bytes;
+            using (var stream = new FileStream(fullPath, FileMode.Create, FileAccess.Write))
+            {
+                using (var writer = new StateWriter(stream, game))
+                {
+                    SaveFile.Persist(writer);
+                }
+
+                stream.Flush();
+                bytes = stream.Length;
+            }
+
+            var ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            var liveSoldiers = units.Count(IsAlive);
+            var (peakBytes, _) = ProcessMemory();
+            report.SaveBytes = bytes;
+            report.SaveMs = ms;
+            report.SaveBytesPerSoldier = liveSoldiers == 0 ? null : (double)bytes / liveSoldiers;
+            report.SavePeakBytes = peakBytes;
+            var perSoldier = report.SaveBytesPerSoldier is { } value
+                ? value.ToString("F1", CultureInfo.InvariantCulture)
+                : "NA";
+            Line($"save bytes={bytes} ms={ms:F3} bytesPerLiveSoldier={perSoldier} peakBytes={peakBytes}");
+        }
+        catch (Exception ex)
+        {
+            report.SaveError = $"{ex.GetType().Name}: {ex.Message}";
+            Line($"save error={report.SaveError}");
+        }
     }
 
     /// <summary>
