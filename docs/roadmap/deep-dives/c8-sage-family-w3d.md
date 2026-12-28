@@ -239,6 +239,8 @@ Compressed visibility (OP #569):
 | 32-bit time-coded, keys (channels, files) | 0 | 0 | 1986 (707, 81) | 2434 (551, 66) | 204 (95, 24) |
 | 16-bit motion, keys (channels, files) | 0 | 0 | 0 | 8 (8, 6) | 0 |
 
+[OP #1338](https://projects.reid-corp.com/work_packages/1338) tracks holding flagged keys instead of interpolating them.
+
 - (measured) The six OP #572 proof clips (`gumaarms_flla`, `mumumakil_idla`, `mumumakil_runa`, `aucrshp_s1_idla`, `kuorcrider_gbda`, `kuorcrider_idla`) have no flagged key. The section 5 example `kutsling_idla` (RotWK) has 10 flagged 32-bit keys.
 - (measured) Generals and Zero Hour have no delta-coded channels, no 16-bit motion channels, and no flagged 32-bit keys, so neither fix changes their output.
 
@@ -426,6 +428,30 @@ the earlier statement that C8b does not change the renderer.
   would preload that texture under the cutout role, while the engine requests that role only for
   alpha-tested materials. (unknown) The size at which the throw starts.
 
+### Proof results (C8c)
+
+(measured, OP #572) After the static captures, the `SageW3dProof` scenario captures six clips. Each channel is bound to a model bone by pivot name, and a channel whose pivot has no bone of that name fails the run. Frame i is one fresh animation instance advanced once to i / 30 s. Each clip runs twice, each pass in a fresh `Game`.
+
+| Game | Model | Clip | Frames | Channels | Visibility channels | Two-bone vertices | Seam (source units) |
+|---|---|---|---|---|---|---|---|
+| BFME | `gumaarms_skn` | `gumaarms_flla` | 17 | 33 | 0 | 0 | 0.0000 |
+| BFME | `mumumakil_skn` | `mumumakil_idla` | 91 | 71 | 4 | 254 (`MUMAKIL_MESH`) | 0.0000 |
+| BFME | `mumumakil_skn` | `mumumakil_runa` | 25 | 83 | 4 | 254 (`MUMAKIL_MESH`) | 0.0001 |
+| BFME2 | `aucrshp_s1_skn` | `aucrshp_s1_idla` | 91 | 4 | 0 | 0 | 0.0012 |
+| RotWK | `kuorcrider_skn` | `kuorcrider_gbda` | 41 | 68 | 0 | 241 (`BROWNWOLF01`), 144 (`OBJDEFAULT`) | 0.1286 |
+| RotWK | `kuorcrider_skn` | `kuorcrider_idla` | 108 | 66 | 0 | 241 (`BROWNWOLF01`), 144 (`OBJDEFAULT`) | 0.4265 |
+
+- (measured) Missing bone targets: zero in all six clips. Seam is the largest posed-vertex distance between frame 0 and the last frame. Pivot 0 does not move in any clip, so none has root motion through pivot 0. Clips play as authored.
+- (measured) The BFME clips are time-coded, the RotWK clips are uncompressed, and only `aucrshp_s1_idla` uses delta-coded motion channels (Delta4).
+- (measured) The two passes match byte for byte, as do two full runs in separate processes. The 27 static captures are byte-identical to the C8b run `20261228-131442`.
+- (measured) In the captures of both RotWK clips the rider sits on the wolf. The bind pose floats the rider (see above).
+- (measured) `gumaarms_flla` and `kuorcrider_gbda` are the looping `PASSENGER` state clips (unit grabbed and held), not ground movement cycles. The shipped `INI.big` declares `AnimationState = PASSENGER` for them: in BFME for `GUMAArms_FLLA` (named `Grabbed` in one block and `FLLA` in the others), and in RotWK for `KUOrcRider_GBDA` (`Grabbed`). (inferred) This explains the flailing soldier and the wolf's front paws hanging below its hind paws. In `kuorcrider_idla` the paws are level.
+- (measured) No skinned mesh's bind-pose box left the camera frustum on any frame, so no camera fit was widened for OP #1324. This is the proof's own box test, not the engine cull path.
+- (measured) `aucrshp_s1_skn` shows spar tips detached from the sail cloth. A software rasterisation of the raw mesh and `aucorshipw.dds`, without the engine, shows the same, so they are in the asset. (unknown) Whether the original game shows them. The see-through cloth is [OP #1334](https://projects.reid-corp.com/work_packages/1334), also present in the C8b bind-pose capture.
+- (measured) Independent visual review: eight of the nine clip views were judged ok or ok with remarks. The sail view was judged a defect because of the detached tips above. The reviewer saw no texture swimming, popping or jumps, and could not verify foot planting without a ground plane.
+
+Evidence is in `/mnt/pit2/Network Storage/temp/`: `c8c-20261228-145330-<game>-<model>-<clip>[-side].gif`, the first, middle, and last stills with the same prefix, the proof report, and all frames under `frames/c8c-20261228-145330/`.
+
 ## 6. Decisions
 
 - Native W3D variant, not a C1 importer. The existing reader parses 99.9% of the corpus and the
@@ -500,7 +526,7 @@ Investigated under OP #570 with a throwaway reader over every `.w3d` in the inst
 - (documented) EA's GPL Generals `w3d_file.h` defines no channel type 15.
 - (unknown) How the BFME engines apply partial values: per mesh, inherited by child pivots, or blended with material alpha.
 
-Decision: C8 keeps skipping type 15. The on/off state is imported from the visibility bit channels (OP #569), so the skip loses partial fades only. Decoding them needs a per-pivot alpha in the runtime and shaders, an engine change outside C8c. A follow-up ticket is proposed. C8c proofs accept the skip.
+Decision: C8 keeps skipping type 15. The on/off state is imported from the visibility bit channels (OP #569), so the skip loses partial fades only. Decoding them needs a per-pivot alpha in the runtime and shaders, an engine change outside C8c. [OP #1339](https://projects.reid-corp.com/work_packages/1339) tracks partial fades. C8c proofs accept the skip.
 
 ## 7. Phase split
 
@@ -679,6 +705,8 @@ sequenceDiagram
   opt C8c animated capture
     S->>AI: ImportAnimation(skeleton.clip, context)
     AI-->>S: ImportedAnimation with transform and visibility channels
+    S->>S: bind channels to bones by pivot name, fail on a missing bone
+    S->>CAP: capture each frame, fresh animation instance advanced to the frame time
   end
   S->>CAP: Capture each model alone, then one scale comparison per game with Generals Ranger
 ```

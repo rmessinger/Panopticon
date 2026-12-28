@@ -1010,6 +1010,12 @@ Stamps for C8b evidence:
 - `20261228-120047`: superseded, kept in place. The proof installer's loader skipped sRGB decoding of colour textures.
 - `20261228-124020`: superseded, kept in place. Simple meshes were mirrored in V and normal maps were decoded as sRGB. Fixed under OP #565.
 
+### Animated captures (C8c)
+
+The same scenario then captures six clips into `artifacts/proofs/sage-w3d-proof/animated/`: one frame directory and one GIF per clip and view, and the first, middle, and last three-quarter stills. A missing bone target, a failed silhouette check, or a frame difference between the two passes gives exit code 5. GIFs need `ffmpeg`. Publish with the prefix `c8c-<stamp>-`, frames under `frames/c8c-<stamp>/`. Results: [C8 deep dive, section 5](roadmap/deep-dives/c8-sage-family-w3d.md#proof-results-c8c).
+
+Stamp `20261228-145330` is valid: two byte-identical runs.
+
 ## History
 
 Past session transcripts are stored in `~/.local/share/opencode/opencode.db` (SQLite, `part`
