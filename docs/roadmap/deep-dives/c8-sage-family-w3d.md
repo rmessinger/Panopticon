@@ -129,7 +129,7 @@ Corrections to earlier results:
 
 - `SHDMESH` walls `gbmtwalld`, `gbmtwalldramp`, and `gbmtwalle` (BFME and BFME2) parse and roundtrip.
   They fail only at conversion (`shdmesh-render-object`, section 4.1). Identification as the late-W3D
-  shader mesh is inferred from the chunk layout, not documented.
+  shader mesh is inferred from the chunk layout, not documented. Layout and decision: section 4.4.
 - `mbtrollpit_v1` is not a corrupt animation. See section 4.3.
 - `sfe_menuspells` exists only in BFME, BFME2, and RotWK.
 - `npc14b` and `npc15b` are in no install.
@@ -225,6 +225,52 @@ Inferred:
 Unknown:
 
 - How the original engine treats an out-of-range bone index.
+
+### 4.4 `SHDMESH` walls
+
+Measured 2026-12-28 with a throwaway reader over `gbmtwalld`, `gbmtwalldramp`, and `gbmtwalle`. The
+files are byte-identical between BFME and BFME2. RotWK's own archives hold no copy.
+
+Each file holds a `0x0100` hierarchy, ordinary `0x0000` meshes, one top-level `0x0B00` chunk (the
+main wall body), and an HLod naming all of them. In `gbmtwalld`, the HLod names `RBMTWALLDPTOP`,
+`RBMTWALLDADD`, and `RBMTWALLD`; `RBMTWALLD` is the `0x0B00` one.
+
+| Chunk | Size (bytes) | Content |
+|---|---|---|
+| `0x0B01` | name length + 1 | `<container>.<mesh>` |
+| `0x0B02` | 80 | u32 0, u32 `0x8000` (meaning unknown), u32 triangle count, u32 vertex count, u32 1, five zero u32, bounding box min and max (float3 each), sphere centre (float3), sphere radius |
+| `0x0B03` | variable | exporter user text |
+| `0x0B20` | container | geometry and material |
+| `0x0B21` | 56 | u32 triangle count, u32 vertex count, two zero u32, then the same box and sphere |
+| `0x0B40` | container | material |
+| `0x0B41` | 4 | u32 4 (shader class, inferred) |
+| `0x0B42` | container | two chunks: `0x16490430` (16 bytes, name `UnNamed`) and `0x16490450` (69 bytes) holding records of `u8 id, u8 size, data`: 0 diffuse texture `GBMT01.tga`, 1 bump texture `GBMT01_bump.tga`, 2 and 3 float3 colours, 4 two floats (meaning of records 2 to 4 inferred: diffuse colour, specular colour, bump parameters) |
+| `0x0B43` | vertices x 12 | positions |
+| `0x0B44` | vertices x 12 | unit normals |
+| `0x0B47` | vertices x 8 | UV coordinates |
+| `0x0B49` | vertices x 12 | tangent (inferred) |
+| `0x0B4A` | vertices x 12 | bitangent (inferred) |
+| `0x0B4B` | vertices x 12 | third basis vector, median dot product with the normal 1.0 (inferred: tangent cross bitangent) |
+| `0x0B45` | triangles x 6 | three u16 vertex indices per triangle |
+
+Chunks `0x0B21` to `0x0B45` are children of `0x0B20`. Chunks `0x0B41` and `0x0B42` are children of
+`0x0B40`.
+
+Counts (triangles / vertices): `gbmtwalld` 54 / 77, `gbmtwalldramp` 10 / 20, `gbmtwalle` 63 / 89.
+Triangle winding is counter-clockwise about the vertex normal in 123 of 127 triangles.
+
+`gbmtwalleramp` has no `0x0B00` chunk. It is the ramp of wall E, built from ordinary meshes (body
+plus `P1` and `P2`), with the same `GBMT01.tga` texture. It does not replace any of the three files.
+
+References (names only): in BFME, BFME2, and RotWK, only `data\ini\object\obsolete\obsolete.ini` names
+the models, through the objects `MTWallD`, `MTWallE`, and `MTWallDRamp` (display name
+`OBJECT:Obsolete`). No map names those objects or models (155 BFME, 120 BFME2, and 109 RotWK map
+entries, decompressed). The same scan does find `GondorTrebuchet` in BFME2 maps. Whether the engine
+loads `obsolete.ini` is unknown.
+
+Decision: not imported. The `shdmesh-render-object` manifest entries (3 BFME, 3 BFME2) are permanent,
+because only obsolete objects reference the models and no map places them. The layout above is
+sufficient for an `ImportedMesh` import if a use appears.
 
 ## 5. Proof assets
 
