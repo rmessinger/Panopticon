@@ -207,6 +207,9 @@ public sealed class Game : DisposableBase, IGame
 
     public float LogicUpdateScaleFactor { get; set; } = 1f;
 
+    /// <inheritdoc/>
+    public bool PresentationEffectsEnabled { get; set; } = true;
+
     /// <summary>
     /// The renderer-free logic stepper (A1-3). Owns the fixed-rate logic and scripting step
     /// previously embedded in <see cref="Update"/>.

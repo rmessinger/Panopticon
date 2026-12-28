@@ -106,7 +106,8 @@ public class SlavedUpdateModule : UpdateModule
                                 _particleTemplate,
                                 transform);
 
-                            particleSystem.Activate();
+                            // Null when effects are off.
+                            particleSystem?.Activate();
                         }
 
                         var weldDuration = GameEngine.GameLogic.Random.NextLogicFrameSpan(_moduleData.RepairMinWeldTime, _moduleData.RepairMaxWeldTime);

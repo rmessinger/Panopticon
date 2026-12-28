@@ -97,6 +97,13 @@ public interface IGame
     float LogicUpdateScaleFactor { get; set; }
 
     /// <summary>
+    /// Whether visual effects (particle systems, tracers, projectile streams) are created.
+    /// Headless hosts turn this off, since nothing draws them. Implementers that do not store
+    /// it ignore assignments and report true.
+    /// </summary>
+    bool PresentationEffectsEnabled { get => true; set { } }
+
+    /// <summary>
     /// Is the game running logic updates?
     /// Automatically starts and stops the map timer.
     /// </summary>

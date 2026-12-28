@@ -75,6 +75,9 @@ internal sealed class TracerManager : RenderObject
         _renderBucket = scene.RenderScene.CreateRenderBucket("Tracers", 16);
     }
 
+    /// <summary>Number of live tracers, for tests.</summary>
+    internal int Count => _tracers.Count;
+
     internal void Create(
         in Vector3 position,
         in Vector3 direction,
@@ -84,7 +87,7 @@ internal sealed class TracerManager : RenderObject
         float speed,
         float decayAt)
     {
-        if (_tracers.Count >= MaxTracers)
+        if (!_scene.Game.PresentationEffectsEnabled || _tracers.Count >= MaxTracers)
         {
             return;
         }
@@ -112,7 +115,7 @@ internal sealed class TracerManager : RenderObject
     /// </summary>
     internal void CreateTracking(GameObject projectile, in ColorRgb color, float length, float width)
     {
-        if (_tracers.Count >= MaxTracers)
+        if (!_scene.Game.PresentationEffectsEnabled || _tracers.Count >= MaxTracers)
         {
             return;
         }
