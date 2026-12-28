@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Panopticon.Content;
 using Panopticon.Content.Importing;
+using Panopticon.Content.Importing.W3d;
 using Panopticon.Content.Loaders;
 using Panopticon.Data;
 using Panopticon.Graphics;
@@ -172,6 +174,104 @@ public sealed class SageW3dProofImportTests
     public void RotwkKbpostgatenMaterializesPerFaceNormalMapped()
     {
         AssertMaterializes(SageGame.Bfme2Rotwk, "kbpostgaten_al", "NormalMapped", materialCount: 2);
+    }
+
+    [GameFact(SageGame.Bfme)]
+    public void BfmeAnimatedClipsBindByPivotName()
+    {
+        AssertAnimatedClipsBind(SageGame.Bfme);
+    }
+
+    [GameFact(SageGame.Bfme2)]
+    public void Bfme2AnimatedClipsBindByPivotName()
+    {
+        AssertAnimatedClipsBind(SageGame.Bfme2);
+    }
+
+    [GameFact(SageGame.Bfme2Rotwk)]
+    public void RotwkAnimatedClipsBindByPivotName()
+    {
+        AssertAnimatedClipsBind(SageGame.Bfme2Rotwk);
+    }
+
+    [GameFact(SageGame.Bfme)]
+    public void BfmeMumakilMeshHasSecondBoneWeights()
+    {
+        AssertHasSecondBoneWeights(SageGame.Bfme, "mumumakil_skn", "MUMAKIL_MESH");
+    }
+
+    [GameFact(SageGame.Bfme2Rotwk)]
+    public void RotwkBrownWolfMeshHasSecondBoneWeights()
+    {
+        AssertHasSecondBoneWeights(SageGame.Bfme2Rotwk, "kuorcrider_skn", "BROWNWOLF01");
+    }
+
+    [Fact]
+    public void BindToPivotNamesThrowsForOutOfRangePivotAndUnknownName()
+    {
+        var keyframes = new[] { ImportedKeyframe.FromFloat(TimeSpan.Zero, 1f) };
+        var outOfRange = new ImportedAnimation(
+            "skl.clip",
+            TimeSpan.FromSeconds(1),
+            [new ImportedAnimationChannel(5, ImportedAnimationChannelType.TranslationX, keyframes)]);
+        var outOfRangeError = Assert.Throws<InvalidDataException>(
+            () => SageW3dAnimatedProof.BindToPivotNames(outOfRange, ["ROOT"], ["ROOT"]));
+        Assert.Contains("skl.clip", outOfRangeError.Message, StringComparison.Ordinal);
+        Assert.Contains("pivot 5", outOfRangeError.Message, StringComparison.Ordinal);
+
+        var unknown = new ImportedAnimation(
+            "skl.clip",
+            TimeSpan.FromSeconds(1),
+            [new ImportedAnimationChannel(0, ImportedAnimationChannelType.TranslationX, keyframes)]);
+        var unknownError = Assert.Throws<InvalidDataException>(
+            () => SageW3dAnimatedProof.BindToPivotNames(unknown, ["ROOT"], ["OTHER"]));
+        Assert.Contains("skl.clip", unknownError.Message, StringComparison.Ordinal);
+        Assert.Contains("'ROOT'", unknownError.Message, StringComparison.Ordinal);
+    }
+
+    private static void AssertAnimatedClipsBind(SageGame game)
+    {
+        var entries = SageW3dAnimatedProof.Plan.Where(entry => entry.Game == game).ToList();
+        Assert.NotEmpty(entries);
+
+        var installation = InstalledFilesTestData.GetInstallation(game);
+        using var fileSystem = installation.CreateFileSystem();
+        var strategy = installation.Game.CreateAssetLoadStrategy();
+        var context = new AssetImportContext(fileSystem, SageW3dProofScenario.Language);
+        var resolver = SageW3dProofScenario.ModelResolverFor(game);
+
+        foreach (var entry in entries)
+        {
+            var imported = strategy.ModelImporter.ImportModel(entry.Model, context);
+            Assert.NotNull(imported);
+            var clip = new W3dAnimationImporter(resolver).ImportAnimation($"{entry.Skeleton}.{entry.Clip}", context);
+            Assert.NotNull(clip);
+
+            var pivots = SageW3dAnimatedProof.ReadPivotNames(fileSystem, resolver, entry.Skeleton);
+            var bones = imported.Skeleton.Bones.Select(bone => bone.Name).ToList();
+            var bound = SageW3dAnimatedProof.BindToPivotNames(clip, pivots, bones);
+
+            Assert.Equal(clip.Channels.Count, bound.Channels.Count);
+            Assert.All(bound.Channels, channel =>
+            {
+                Assert.Equal(ImportedAnimationTargetKind.BoneName, channel.Target.Kind);
+                Assert.Contains(channel.Target.BoneName, bones, StringComparer.OrdinalIgnoreCase);
+            });
+        }
+    }
+
+    private static void AssertHasSecondBoneWeights(SageGame game, string modelName, string meshName)
+    {
+        var installation = InstalledFilesTestData.GetInstallation(game);
+        using var fileSystem = installation.CreateFileSystem();
+        var importer = installation.Game.CreateAssetLoadStrategy().ModelImporter;
+        var imported = importer.ImportModel(modelName, new AssetImportContext(fileSystem, SageW3dProofScenario.Language));
+        Assert.NotNull(imported);
+
+        var mesh = Assert.IsType<ImportedMesh>(
+            Assert.Single(imported.SubObjects, subObject => subObject.DisplayName == meshName).RenderObject);
+        Assert.True(mesh.IsSkinned);
+        Assert.Contains(mesh.Vertices, vertex => vertex.BoneWeight1 > 0f);
     }
 
     private static void AssertProofModelsImport(SageGame game)
