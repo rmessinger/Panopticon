@@ -626,6 +626,12 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.NapoleonCompositionProof)
+        {
+            Environment.ExitCode = NapoleonCompositionProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
         var plan = ScenarioBuilder.BuildReplayRun(installation, config, reporter);
         if (plan == null)
         {

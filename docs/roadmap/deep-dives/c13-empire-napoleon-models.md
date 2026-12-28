@@ -29,7 +29,7 @@ C13a supports:
 
 C13b supports `.rigid_model` meshes and their DDS materials through C1 and C3 (section 14, implemented under OP #1199). It also imports `.variant_weighted_mesh` soldier and mount meshes in bind pose, for both titles (section 15, implemented under OP #1202).
 
-C13c supports Napoleon soldier composition from `.unit_variant` (VRNT version 0) and `.variant_part_mesh` (VMPF version 0).
+C13c supports Napoleon soldier composition from `.unit_variant` (VRNT version 0) and `.variant_part_mesh` (VMPF version 0). Implemented under [OP #1203](https://projects.reid-corp.com/work_packages/1203) on branch `track-c13-c-group-3-napoleon-composition`; ticket closure is pending. Details in section 16.
 
 C13d supports `.anim` clips as C1 channels, bound through C2, for the proof units.
 
@@ -140,11 +140,15 @@ Data links (Measured):
 - `man_animations_table` names a table in `animations/animation_tables/animation_tables.txt`.
 - Fragments carry `blend_in_time`, weapon flags, and `equipment_usage`.
 
+Measured (Napoleon, section 16):
+
+- Each `uniforms` row names `variantmodels/units/<filename>.soldier.unit_variant` by unit and faction. All 1,120 rows compose.
+- Every VRNT part choice resolves to a `.variant_part_mesh` and a diffuse texture: 0 unresolved part meshes and 0 stems without diffuse.
+
 Inferred:
 
 - Texture suffixes `_diffuse`, `_normal`, and `_gloss_map` apply to `texture_filename_base`.
-- Napoleon: `variantmodels/units/<uniforms.filename>.soldier.unit_variant`, where the filename comes from `uniforms` by unit and faction.
-- `.variant_part_mesh` extension and texture suffixes, including `[NN]` indices and `_colour_mask`, apply to VRNT paths.
+- `[NN]` indices and `_colour_mask` apply to VRNT texture stems. 39 stems have no colour mask.
 - `skeleton_type` `man` maps to reference pose key `human`.
 - A later fragment overrides an earlier one.
 - Trained units use `STAND_TRAINED_IDLE_1` and `WALK_TRAINED_1`. Untrained units use `STAND_IDLE_1` and `WALK_1`.
@@ -177,7 +181,7 @@ Napoleon `Inf_Line_French_Fusiliers`:
 
 - Theme `france_musket`.
 - Uniform file `variantmodels/units/france_inf_line_french_fusiliers.soldier.unit_variant`, VRNT version 0, read by the SHOGUN 2 `VrntFile` reader. It has 8 part choices (hands 1, Heads 1, belts 2, Hats 2, Legs 1, Torsos 1) and 26 equipment choices. Equipment entries are names only (Measured).
-- That the game draws the `unit_variant` parts is Inferred.
+- The composer draws the `unit_variant` parts, a Measured result for the composed model (section 16). That the game draws them is Inferred.
 
 ---
 
@@ -189,10 +193,10 @@ Phase ticket: [OP #1192](https://projects.reid-corp.com/work_packages/1192).
 |---|---|---|---|
 | C13a | [OP #1198](https://projects.reid-corp.com/work_packages/1198), [OP #1200](https://projects.reid-corp.com/work_packages/1200) | PFH0 packs and precedence (sections 3, 4), DB tables and text grammar (section 5), unit bindings (section 6) | C1 |
 | C13b | [OP #1199](https://projects.reid-corp.com/work_packages/1199), [OP #1202](https://projects.reid-corp.com/work_packages/1202) | `.rigid_model` meshes and DDS materials (#1199); Empire `.variant_weighted_mesh` soldier meshes (#1202) | C13a, C3 |
-Status: C13b rigid models (OP #1199) and weighted meshes (OP #1202) are implemented on branch `track-c13-b-group-2-static-models`. Ticket closure is pending.
-
 | C13c | [OP #1203](https://projects.reid-corp.com/work_packages/1203) | Napoleon soldier composition from VRNT version 0 and VMPF version 0 | C13b |
 | C13d | [OP #1201](https://projects.reid-corp.com/work_packages/1201), [OP #1204](https://projects.reid-corp.com/work_packages/1204), [OP #1205](https://projects.reid-corp.com/work_packages/1205) | `.anim` clips (#1201); Empire animated proof (#1204); Napoleon animated proof (#1205) | C13a-C13c, C2 |
+
+Status: C13b rigid models (OP #1199) and weighted meshes (OP #1202) are implemented on branch `track-c13-b-group-2-static-models`. C13c Napoleon composition (OP #1203) is implemented on branch `track-c13-c-group-3-napoleon-composition`. Ticket closure is pending for C13b and C13c.
 
 ---
 
@@ -229,6 +233,16 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | Weighted: part with no vertices or no indices | `part_has_no_geometry` diagnostic; part skipped |
 | Weighted: equipment record | Imported hidden with `equipment_records_hidden`; geometry-less records get `equipment_has_no_geometry` |
 | Weighted: unit with no loadable soldier model at any LOD | `InvalidDataException` naming unit and file; no substitute model (section 15.7) |
+| Napoleon composition: required part fails | `InvalidDataException` or `NotSupportedException` naming unit, slot, and mesh path; the unit is not composed |
+| Napoleon: missing part mesh or slot without a diffuse texture | `InvalidDataException` naming unit, slot, and path |
+| Napoleon: joint fit or bone range failure | `InvalidDataException` naming the file and part |
+| Napoleon: trailing bytes after the VMPF layout | `InvalidDataException` naming the file |
+| Napoleon: VMPF version other than 0 | `InvalidDataException` naming the file |
+| Napoleon: VMPF vertex format 2 (equipment library) | `NotSupportedException`; OP #1205 |
+| Napoleon: rigid part without a matching attachment | `InvalidDataException` naming unit, slot, and part |
+| Napoleon: uniform has no faction colour row | `faction_colours_missing` diagnostic; the part renders untinted |
+| Napoleon: skeleton type other than `man` | No reference pose; the composer throws `InvalidDataException` naming the skeleton type |
+| Napoleon: normal or gloss map named on a part | `normal_gloss_unbound` diagnostic once per model; not bound (OP #1323) |
 
 ---
 
@@ -237,8 +251,8 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | # | Question | Provisional behaviour | Settled by |
 |---|---|---|---|
 | 1 | Resolved: the `.rigid_model` leading u32 is the mesh count (section 14.1) | Not applicable | Exact byte consumption of every v4 and v5 file (Measured) |
-| 2 | Meaning of weighted meshes without the `0x12345678` magic (247 Empire, 18 Napoleon) | Headerless layout read (10 Empire, 5 Napoleon). The 224 high-entropy Empire files are unsupported and not analysed. The 13 unrecognised payloads per title are unsupported (section 15.6) | Decryption or source review of the high-entropy group, outside C13b |
-| 3 | Which Napoleon mesh path the game draws | Not decided | C13c proof capture |
+| 2 | Meaning of weighted meshes without the `0x12345678` magic (247 Empire, 18 Napoleon) | Headerless layout read (10 Empire, 5 Napoleon). The 224 high-entropy Empire files are unsupported and not analysed. The 13 unrecognised payloads per title are unsupported (section 15.6) | A readable copy or published format description of the high-entropy group, outside C13b |
+| 3 | Which Napoleon mesh path the game draws | Not decided. Evidence: the French fusiliers' `warscape_animated` LODs name `UnitModels/Euro_line_Infantry_LOD1` to `LOD4.variant_weighted_mesh`, shared with Empire (section 7). The `unit_variant` names French-specific parts, and per-faction atlases pack their textures. Drawing `unit_variant` parts is Inferred; the proof render does not establish it | Engine evidence. The C13c proof capture does not settle it |
 | 4 | Empire faction texture selection and faction colour | Not decided. No tint region identified in the line infantry diffuse; no tint rule applied (section 15.9) | Capture or review of the normal and gloss maps |
 | 5 | `.anim` body layout | Header census only (first f32 20.0) | C13d |
 | 6 | Attachment of equipment records to joints or attach points, and their transforms | Imported hidden with a diagnostic; names, codes, and item geometry recorded (section 15.8) | OP #1204 |
@@ -247,17 +261,21 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 9 | Meaning of the fourth string of each rigid mesh (usually empty; sometimes ambient-occlusion names or `test_white`) | Kept as `UnknownName`, not used | A render check of ambient-occlusion use |
 | 10 | Layouts of `.rigid_model` versions 1 to 3 (50 Empire and 32 Napoleon non-naval files) | Rejected with `NotSupportedException` | Sample reads of those files |
 | 11 | Gloss map meaning (green as specular intensity and blue as a tint mask, Inferred) | Recorded, not bound | A capture with and without a gloss rule |
-| 12 | Normal map channel remap for X in red and Y in alpha (Measured on samples) | Recorded, not bound; no existing C3 remap fits | A C3 channel remap, outside C13b |
-| 13 | Red and blue order of 32-bit BGRA DDS in the C3 upload | Not bound; `unsupported_dds_bgra` diagnostic | A decoder fix, outside C13b |
+| 12 | Normal map channel remap for X in red and Y in alpha (Measured on samples) | Recorded, not bound; no existing C3 remap fits | OP #1323 |
+| 13 | Red and blue order of 32-bit BGRA DDS in the C3 upload | Not bound; `unsupported_dds_bgra` diagnostic | OP #1323 |
 | 14 | Handedness of rigid models: source left-handed Y up, engine `(z, -x, y)` | Measured: the signpost painting renders with its source texture's orientation (row 16); `Shogun2AxisSystem` applied | Resolved for rigid models. Weighted meshes use the same map; the Left* joint names and the cross-belt check agree (section 15.3, Inferred from joint names) |
 | 15 | Source units as metres (Inferred) and the 2.474 units per metre proof calibration (Inferred) | The importer applies no scale | A measured reference object |
 | 16 | Resolved: the painted board in the `WarscapeStaticProof` signpost render matches `signpost_diffuse.dds` in orientation, unmirrored and upright | Measured by comparison with the source texture | Not open |
 | 17 | Cause of the vertex fault in `south_euro_townhall_piece01_destruct03_lod01.rigid_model` | Failed with `InvalidDataException` | Origin of the source file (Inferred to be corrupt data) |
-| 18 | Content of the 224 high-entropy weighted files in `patch`, `patch2`, `patch3`, and `patch4` (entropy 7.998 to 8.000 bits per byte; possibly encrypted downloadable content, Inferred) | Unsupported. Not decrypted or analysed. 221 are referenced by unit tables, and 56 units have no loadable soldier model (section 15.7) | Decryption or source review, outside C13b |
+| 18 | Content of the 224 high-entropy weighted files in `patch`, `patch2`, `patch3`, and `patch4` (entropy 7.998 to 8.000 bits per byte; possibly encrypted downloadable content, Inferred) | Unsupported. Not decrypted or analysed. 221 are referenced by unit tables, and 56 units have no loadable soldier model (section 15.7) | A readable copy or published format description, outside C13b |
 | 19 | Equipment code values (`euro_equipment` codes 0, 1, 2, 3, 13, 29, 30; Napoleon cutlass records carry 2) | Recorded; not used | OP #1204 |
 | 20 | Influence reduction on animation: dropped weight up to 0.29 and engine skinning from one bind position | Reduction kept with one diagnostic per file (section 15.5) | OP #1201 |
 | 21 | Part `Episodic_American_Chief_hand01` in `episodic_american_chief_lod1` and `_lod2` has 0 vertices and 0 indices | Skipped with `part_has_no_geometry`; cause Unknown | Source review |
 | 22 | Napoleon elephant pose: the install has no elephant weighted mesh | Not exercised | An install or mesh with an elephant weighted mesh |
+| 23 | Selection weights: none stored in VRNT, so the pick is uniform | Uniform pick per seed, unit, soldier, and slot (Inferred; section 16) | Engine evidence, or a source that stores weights |
+| 24 | Colour channel mapping and tint rule: mask R, G, B to colours 1, 2, 3; blend rule | Shogun 2 shader rule applied (Inferred; section 16) | Engine evidence or a reference image of a known faction |
+| 25 | Runtime use of the colour mask atlases (`variantmodels/units/atlas/*.atlas`) | Not used by the composer; a batching table is Inferred | Engine evidence |
+| 26 | Equipment attachment in unit variants (equipment choices are names only; nothing is attached) | Names recorded, not attached | OP #1205 |
 
 ---
 
@@ -832,4 +850,152 @@ Not judgeable from these captures: backs, undersides, far sides, motion, and z-f
 
 ### 15.11 Deferred
 
-Artillery `.rigid_model_animation` and `.animatable_rigid_model` files are deferred and will be ticketed separately.
+Artillery `.rigid_model_animation` and `.animatable_rigid_model` files are deferred to [OP #1322](https://projects.reid-corp.com/work_packages/1322). Normal, gloss, and BGRA texture binding is [OP #1323](https://projects.reid-corp.com/work_packages/1323).
+
+---
+
+## 16. C13c Napoleon composition
+
+### 16.1 Entry points
+
+- `NapoleonSoldierComposer`: composes one soldier from a unit binding, under the rules below.
+- `NapoleonVariantPartLoader`: loads VMPF version 0 parts, checks trailing bytes, and runs the joint fit.
+- `NapoleonUniformColours`: faction colour triples for a uniform.
+- `WarscapeVariantSelection`: pure seeded pick. Intended for reuse by OP #1204. Empire selection is not implemented.
+- `WarscapeAtlasFile` (`src/Panopticon.FileFormats.Pack/`): reads `.atlas` files. The composer does not use it.
+- `VrntFile` and `VmpfFile` (SHOGUN 2 readers): additive members only, `EmptySlotNames` and `TrailingByteCount`.
+
+### 16.2 File layouts
+
+VRNT version 0 (Measured: all 3,126 files parse exactly to end of file):
+
+- Header: 20 bytes.
+- Category record: 528 bytes. A 512-byte UTF-16 category name, u32 slot id, u32 0, u32 choice count, u32 first mesh. The slot id equals the category position in all but 14 of 27,184 category records.
+- Mesh record: 1,026 bytes. A 512-byte mesh path, a 512-byte texture stem, and a u16 flag. The flag is 0 for all 21,229 part records and 1 for all 12,760 equipment records.
+- No weights are stored.
+
+VMPF version 0 (Measured: formats 0 and 1 are read by the existing reader and consume each file exactly to end of file. The reader accepts versions 0, 2, and 3; the composer accepts version 0 only):
+
+- Format 0 (rigid): 64-byte vertex stride.
+- Format 1 (skinned): 40-byte vertex stride, two influences, no second tangent or binormal.
+- No skeleton name is stored.
+- 294 files hold four parts with non-increasing index counts (levels of detail; part 0 is used). 3 files hold one part.
+- Format 2 (2 files, `variantmodels/equipment`): the layout differs from the SHOGUN 2 format 2 that `VmpfFile` reads, and the NAPOLEON path does not use that reader branch. Probed layout (Measured by probe; not implemented): per part, an 80-byte name, i32 -1, u32 vertex count, u32 index count, 64-byte vertices, and u16 indices; then the parameters; no trailing skeleton name. The two files hold 150 and 34 parts. The composer rejects format 2 with `NotSupportedException` before reading parts (OP #1205).
+
+Counts: 299 = 267 skinned + 30 rigid + 2 format 2.
+
+### 16.3 Joint order and fit
+
+- Parts bind by joint index to `animations/reference/tpose.anim` (41 bones, `human` reference). Measured.
+- The composer fits each skinned part it loads. For each vertex with two influences, the distance between the two influence positions in the reference pose is measured. The 99th percentile over the part must be at most 0.25 m, or the composer throws `InvalidDataException` naming the file and part. A bone index outside the reference also throws `InvalidDataException`.
+- Measured on part 0 of the 267 skinned files: 195 have two-influence vertices, with a per-file 99th percentile median of 0.0001 m and a maximum of 0.0299 m. The other 72 have no two-influence vertices and pass on bone range only.
+- Control probe (Measured): a shifted joint map on the French coat gives 1.97 m.
+
+### 16.4 Selection and equipment
+
+- Seed: FNV-1a 32 over the UTF-8 text `{seed}|{unitKey}|{soldierIndex}|{slot}`, with the unit key and slot lowercased. The hash seeds `System.Random`, and the pick is `Next(count)` over the slot's part choices.
+- The pick is uniform (Inferred: no weights are stored).
+- Every slot with part choices contributes one part. Slots with no part choices are recorded as empty.
+- Equipment choices are recorded by name for each slot, including mixed slots. Nothing is attached.
+
+### 16.5 Texture variants
+
+- 9 of 299 part stems have only indexed diffuse files (`stem[NN]_diffuse.dds`). One index is chosen per (seed, unit, soldier, stem), so parts that share a stem share an index. The index rule is Inferred. A plain `stem_diffuse.dds` wins over indexed files. Synthetic tests cover both rules (`NapoleonTextureVariantTests`).
+- 39 stems have no colour mask. Parts without a mask draw their diffuse only, untinted.
+
+### 16.6 Rigid parts (plumes)
+
+- All 30 rigid parts are plumes. Each is placed through the attachment named after its slot (`Plumes`, case-insensitive) on the picked hat. The attachment matrix is transposed, then the attachment's bone reference world is applied. The attachment's bone is 19, Head.
+- Measured: all 1,131 variants with a Plumes slot have the attachment on every hat choice (1,148 hat choices). A missing attachment throws `InvalidDataException`.
+- The attachment semantics are Inferred from names and the render and bounds check.
+
+### 16.7 Faction colour and tint
+
+- Mask: `<stem>_colour_mask.dds` (DXT1). Colours come from `uniform_to_faction_colours` (1,026 rows). A uniform row for the faction wins; otherwise the `faction_uniform_colours` row for the faction (73 rows) supplies the colours.
+- Coverage (Measured, 1,120 uniforms rows): 1,023 have a uniform row, 97 use the faction row, and 0 have neither.
+- Mask R, G, and B select colours 1, 2, and 3 (Inferred). The blend rule is the SHOGUN 2 shader rule applied to NAPOLEON (Inferred). Baked per texture through `Shogun2TintBakeCache`.
+- French fusiliers (Measured): colour 1 (49, 65, 100), colour 2 (170, 0, 0), colour 3 (255, 255, 255).
+- A missing faction colour row renders the part untinted with a `faction_colours_missing` diagnostic.
+
+### 16.8 Colour mask atlases
+
+- Layout (Measured): u32 1, u32 0, u32 count, then count records of 1,048 bytes. Each record holds a 512-byte source stem, a 512-byte source file or `BlankTexture` (none), and six f32 values: u, v, width, height, source width, source height.
+- 304 files (76 names, each as colour mask, diffuse, gloss, and normal) hold 16,262 entries. 304 matching DDS atlas textures exist.
+- 182 entries over 30 distinct source paths do not resolve. All are colour masks. Examples: `variantmodels/unitparts/euro/hands/gloves_1/tex/texture_colour_mask.dds` (71 entries) and `gloves_2` (29 entries).
+- Runtime use is Unknown. A batching table is Inferred. The composer does not use atlases.
+
+### 16.9 Normal and gloss maps
+
+Named material properties only. A `normal_gloss_unbound` diagnostic is written once per model when any part names them. Not bound (OP #1323).
+
+### 16.10 Census
+
+Installed tests: `NapoleonVariantCensusInstalledTests` and `NapoleonRowComposeInstalledTests` (Interactive). All values Measured.
+
+| Census | Total | Outcome |
+|---|---|---|
+| `unit_variant` | 3,126 files | 3,126 parsed to end of file and composable: 21,229 part choices and 12,760 equipment choices; 0 unresolved part meshes; 0 stems without diffuse |
+| `variant_part_mesh` | 299 files | 267 skinned, 30 rigid, 2 format 2; 297 load; 0 joint fit failures |
+| `atlas` | 304 files | 304 parsed; 16,262 entries; 182 unresolved entries over 30 paths |
+| Part stems | 299 distinct | 9 indexed only; 39 without colour mask |
+| Uniforms rows | 1,120 rows | 1,120 compose (soldier 0, seed 0) |
+
+### 16.11 Proof
+
+Scenario `NapoleonCompositionProof` (TestHarness, headless): unit `Inf_Line_French_Fusiliers`, faction `france`, seed 1. Figures are drawn at `WarscapeStaticProofScenario.MetreCalibration` (2.474 engine units per metre, Inferred calibration, section 14.2). Each figure is placed by model origin, and the lowest vertex must lie within 0.05 m of its origin. Two runs produced byte-identical PNG files (Measured).
+
+Captures, stamp 20261227T213248, in `artifacts/proofs/c13c/` (not committed):
+
+- `fusilier-front` and `fusilier-side`: soldier 0.
+- `squad-front`: soldiers 0 to 5 at 2.0 m spacing, 3072 by 768 pixels. Each figure is 400 px tall. Gaps between neighbouring figures are 12.0 to 12.5 px.
+- `squad-heads`: the same six at 0.65 m spacing, 3840 by 768 pixels, framed on hats and faces. The shoulders and upper arms cross the bottom edge.
+- `fusilier-scale-beside-generals-ranger`: long lens, with a near-plane check.
+
+Scale pair (run log, Measured): soldier world height 5.139 engine units (2.077 m source at 2.474 per metre); Generals Ranger `AIRNGR_SKN` 4.453 engine units at scale 1; world height ratio 1.154; measured pixel ratio 1.148 (318 px to 277 px) in this render. The Ranger's height is in engine units, so the ratio depends on the Inferred calibration.
+
+Squad: five distinct pick signatures across soldiers 0 to 5. Both shako styles and both belt styles occur.
+
+Review (independent, blind, not an engine check): soldier captures PASS or PASS WITH NOTES. Notes: the eyes look staring, with white slivers under the shako brims; a thin belt strip stands off the back in profile; the ground line crosses the soles by a few pixels (perspective, Inferred). The scale pair was marked FAIL for the Generals Ranger alone: a long one-sided extension with no distinct feet. That is the unchanged reference model, and the extension is its rifle (Inferred, as in section 15.10). Backs, undersides, and motion are not judgeable from these captures.
+
+### 16.12 Composition sequence
+
+The sequence follows the method names in `NapoleonSoldierComposer`, `WarscapeUnitResolver`, and the helpers.
+
+```mermaid
+sequenceDiagram
+  participant Caller
+  participant Composer as NapoleonSoldierComposer
+  participant Resolver as WarscapeUnitResolver
+  participant Binder as WarscapeVariantBinder
+  participant Selection as WarscapeVariantSelection
+  participant Loader as NapoleonVariantPartLoader
+  participant Colours as NapoleonUniformColours
+  participant Tint as Shogun2TintBakeCache
+  Caller->>Composer: Compose(unitKey, faction, soldierIndex, seed)
+  Composer->>Resolver: Resolve(unitKey, faction)
+  Note over Resolver,Binder: Resolve binds the unit_variant path, read as VRNT version 0 by VrntFile
+  Resolver->>Binder: Bind(unit_variant path)
+  Binder-->>Resolver: UnitVariantBinding
+  alt unit not bound, no reference pose, or no uniform variant
+    Resolver-->>Composer: BindingOutcome with reason
+    Composer-->>Caller: InvalidDataException naming unit
+  else bound
+    Resolver-->>Composer: binding with reference pose and variant
+    Composer->>Colours: Find(faction, uniform name)
+    loop each slot with part choices
+      Composer->>Selection: Pick(seed, unitKey, soldierIndex, slot, count)
+    end
+    loop each selected part
+      Composer->>Loader: Load VMPF version 0, trailing bytes checked
+      Loader->>Loader: joint fit, 99th percentile at most 0.25 m
+      Composer->>Tint: GetOrBake(diffuse, colour mask, tint)
+    end
+    Composer->>Composer: place rigid parts on the picked hat attachment
+    Composer-->>Caller: NapoleonComposedSoldier with ImportedModel
+  end
+```
+
+### 16.13 Open items
+
+- OP #1205: VMPF format 2 equipment library and equipment attachment.
+- OP #1323: normal, gloss, and BGRA texture binding.

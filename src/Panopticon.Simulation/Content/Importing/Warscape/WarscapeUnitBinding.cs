@@ -26,4 +26,5 @@ internal sealed record WarscapeUnitBinding(
     string SkeletonType,
     IReadOnlyList<string> Fragments,
     ClipSlotBinding Idle,
-    ClipSlotBinding March);
+    ClipSlotBinding March,
+    string? ReferencePoseDiagnostic);

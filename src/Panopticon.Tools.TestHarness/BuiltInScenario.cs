@@ -37,6 +37,7 @@ public enum BuiltInScenario
     ThreeKingdomsStaticProof,
     ThreeKingdomsSquadProof,
     WarscapeStaticProof,
+    NapoleonCompositionProof,
 }
 
 

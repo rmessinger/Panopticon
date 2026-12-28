@@ -52,5 +52,12 @@ internal sealed record VariantChoiceBinding(string Name, BoundFile? Mesh, IReadO
 /// <summary>One named slot of a unit variant file.</summary>
 internal sealed record VariantSlotBinding(string Name, IReadOnlyList<VariantChoiceBinding> Choices);
 
-/// <summary>A unit variant file and its slots.</summary>
-internal sealed record UnitVariantBinding(BoundFile File, IReadOnlyList<VariantSlotBinding> Slots);
+/// <summary>
+/// A unit variant file, its slots, the uniform name that selected it (empty when the binder was called without one),
+/// and the names of zero-choice slots, which carry no files.
+/// </summary>
+internal sealed record UnitVariantBinding(
+    BoundFile File,
+    IReadOnlyList<VariantSlotBinding> Slots,
+    string UniformName,
+    IReadOnlyList<string> EmptySlotNames);

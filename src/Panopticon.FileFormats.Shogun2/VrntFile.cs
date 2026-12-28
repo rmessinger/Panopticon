@@ -27,11 +27,12 @@ public sealed class VrntFile
     private const int FixedStringBytes = 512;
     private const int FixedStringUnits = FixedStringBytes / 2;
 
-    private VrntFile(string path, int version, IReadOnlyList<VrntSlot> slots)
+    private VrntFile(string path, int version, IReadOnlyList<VrntSlot> slots, IReadOnlyList<string> emptySlotNames)
     {
         Path = path;
         Version = version;
         Slots = slots;
+        EmptySlotNames = emptySlotNames;
     }
 
     /// <summary>Path used in error messages.</summary>
@@ -42,6 +43,9 @@ public sealed class VrntFile
 
     /// <summary>Non-empty categories in file order.</summary>
     public IReadOnlyList<VrntSlot> Slots { get; }
+
+    /// <summary>Names of categories with zero choices, in file order. Unnamed empty categories are omitted.</summary>
+    public IReadOnlyList<string> EmptySlotNames { get; }
 
     /// <summary>
     /// Reads the whole stream and parses it. Any malformed header, table, or string throws
@@ -109,6 +113,7 @@ public sealed class VrntFile
 
         var meshCount = meshBytes / MeshRecordSize;
         var slots = new List<VrntSlot>();
+        var emptySlotNames = new List<string>();
         var nextMesh = 0L;
         for (var c = 0L; c < categoryCount; c++)
         {
@@ -118,6 +123,11 @@ public sealed class VrntFile
             var firstMesh = (long)ReadUInt32(data, record + 524);
             if (choiceCount == 0)
             {
+                if (name.Length > 0)
+                {
+                    emptySlotNames.Add(name);
+                }
+
                 continue;
             }
 
@@ -154,7 +164,7 @@ public sealed class VrntFile
             throw Fail(path, meshOffset, $"categories reference {nextMesh} meshes but the table holds {meshCount}");
         }
 
-        return new VrntFile(path, version, slots);
+        return new VrntFile(path, version, slots, emptySlotNames);
     }
 
     /// <summary>

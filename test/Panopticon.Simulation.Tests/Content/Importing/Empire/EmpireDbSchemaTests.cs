@@ -91,7 +91,7 @@ public sealed class EmpireDbSchemaTests
     public void TablesDictionariesHoldEveryTableAndTryGetRejectsOthers()
     {
         Assert.Equal(8, EmpireDbSchema.Tables.Count);
-        Assert.Equal(9, NapoleonDbSchema.Tables.Count);
+        Assert.Equal(11, NapoleonDbSchema.Tables.Count);
         Assert.Same(EmpireDbSchema.Units, EmpireDbSchema.Tables["units_tables"]);
         Assert.Same(NapoleonDbSchema.Units, NapoleonDbSchema.Tables["units_tables"]);
         Assert.Same(NapoleonDbSchema.Uniforms, NapoleonDbSchema.Tables["uniforms_tables"]);

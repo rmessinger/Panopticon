@@ -78,6 +78,24 @@ public static class NapoleonDbSchema
         new("uniform_name", DbColumnType.StringU16), new("faction", DbColumnType.StringU16), new("filename", DbColumnType.StringU16), new("unit", DbColumnType.StringU16),
     });
 
+    /// <summary>Faction colour triples per faction. Unversioned (version 0); three sRGB triples in slot order 0, 1, 2.</summary>
+    public static DbSchema FactionUniformColours { get; } = new("faction_uniform_colours_tables", 0, new DbColumn[]
+    {
+        new("faction", DbColumnType.StringU16),
+        new("Colour0R", DbColumnType.Int32), new("Colour0G", DbColumnType.Int32), new("Colour0B", DbColumnType.Int32),
+        new("Colour1R", DbColumnType.Int32), new("Colour1G", DbColumnType.Int32), new("Colour1B", DbColumnType.Int32),
+        new("Colour2R", DbColumnType.Int32), new("Colour2G", DbColumnType.Int32), new("Colour2B", DbColumnType.Int32),
+    });
+
+    /// <summary>Faction colour triples per uniform and faction. Unversioned (version 0); same triple layout as <see cref="FactionUniformColours"/>.</summary>
+    public static DbSchema UniformToFactionColours { get; } = new("uniform_to_faction_colours_tables", 0, new DbColumn[]
+    {
+        new("uniform_name", DbColumnType.StringU16), new("faction", DbColumnType.StringU16),
+        new("Colour0R", DbColumnType.Int32), new("Colour0G", DbColumnType.Int32), new("Colour0B", DbColumnType.Int32),
+        new("Colour1R", DbColumnType.Int32), new("Colour1G", DbColumnType.Int32), new("Colour1B", DbColumnType.Int32),
+        new("Colour2R", DbColumnType.Int32), new("Colour2G", DbColumnType.Int32), new("Colour2B", DbColumnType.Int32),
+    });
+
     /// <summary>The schemas keyed by the <c>db\&lt;name&gt;</c> directory that holds the table files.</summary>
     public static IReadOnlyDictionary<string, DbSchema> Tables { get; } = new Dictionary<string, DbSchema>(StringComparer.Ordinal)
     {
@@ -90,6 +108,8 @@ public static class NapoleonDbSchema
         ["anim_reference_poses_tables"] = AnimReferencePoses,
         ["battle_entities_tables"] = BattleEntities,
         ["uniforms_tables"] = Uniforms,
+        ["faction_uniform_colours_tables"] = FactionUniformColours,
+        ["uniform_to_faction_colours_tables"] = UniformToFactionColours,
     };
 
     /// <summary>Returns the schema for the <c>db\&lt;name&gt;</c> directory <paramref name="tableName"/>, for example <c>units_tables</c>.</summary>
