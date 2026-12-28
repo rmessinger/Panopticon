@@ -842,7 +842,10 @@ public static class SoldierCostProbe
         long Fallbacks,
         long SearchTicks,
         long MaintenanceTicks,
-        long MaintenanceCount);
+        long MaintenanceCount,
+        long EntriesRead,
+        long UnboundedEntriesRead,
+        long CellsVisited);
 
     private static AttackGridCounters CaptureAttackGrid(AttackAwarenessGrid grid)
     {
@@ -854,7 +857,10 @@ public static class SoldierCostProbe
             grid.QuadtreeFallbacks,
             grid.SearchTicks,
             grid.MaintenanceTicks,
-            grid.MaintenanceCount);
+            grid.MaintenanceCount,
+            grid.EntriesRead,
+            grid.UnboundedEntriesRead,
+            grid.CellsVisited);
     }
 
     private static void ReportAttackGrid(
@@ -870,6 +876,15 @@ public static class SoldierCostProbe
         report.AttackGridMemberPerFrame = (after.Member - before.Member) / frames;
         report.AttackGridContactPerFrame = (after.Contact - before.Contact) / frames;
         report.AttackGridQuadtreeFallbacksPerFrame = (after.Fallbacks - before.Fallbacks) / frames;
+        var searches = (after.Spotter - before.Spotter) + (after.Solo - before.Solo)
+            + (after.Member - before.Member) + (after.Contact - before.Contact);
+        var perSearch = searches == 0 ? (double?)null : (double)searches;
+        report.AttackGridEntriesReadPerSearch = perSearch is null ? null : (after.EntriesRead - before.EntriesRead) / perSearch;
+        report.AttackGridUnboundedReadsPerSearch = perSearch is null ? null : (after.UnboundedEntriesRead - before.UnboundedEntriesRead) / perSearch;
+        report.AttackGridCellsVisitedPerSearch = perSearch is null ? null : (after.CellsVisited - before.CellsVisited) / perSearch;
+        Line(
+            $"attack-grid perSearch searches={searches} entriesRead={report.AttackGridEntriesReadPerSearch:F2} "
+            + $"unboundedReads={report.AttackGridUnboundedReadsPerSearch:F2} cellsVisited={report.AttackGridCellsVisitedPerSearch:F2}");
         Line(
             $"attack-grid counts cell={report.AwarenessCellSize:F1} spotterPerFrame={report.AttackGridSpotterPerFrame:F3} "
             + $"soloPerFrame={report.AttackGridSoloPerFrame:F3} memberPerFrame={report.AttackGridMemberPerFrame:F3} "

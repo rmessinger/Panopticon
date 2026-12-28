@@ -29,11 +29,15 @@ public sealed class AttackAwarenessGrid
     internal const int Unindexed = -1;
     internal const float MaximumGridRadius = 32f;
 
+    // Largest XY distance between an entry's Translation and its stored centre for a bounded entry. Entries beyond it
+    // are scanned without bounds, so the result stays exact for any movement.
+    internal const float MaximumCentreOffset = 16f;
+
     // Absorbs float rounding in the cell and 2D reject arithmetic so a matching object is never pruned.
     private const float Slack = 1f;
     private const int OverflowCell = -2;
     private const int OutOfTreeCell = -3;
-    private const int StaleCell = -4;
+    internal const int UnboundedCell = -4;
     private const int InitialCellCapacity = 4;
     private const int SourceCount = 4;
 
@@ -45,9 +49,6 @@ public sealed class AttackAwarenessGrid
     private readonly int _rows;
     private readonly Dictionary<Player, Layer> _layers = new();
     private Layer? _ownerlessLayer;
-
-    // Largest XY distance between an entry's Translation and its stored centre at placement.
-    private float _placementOffset;
 
     public AttackAwarenessGrid(RectangleF bounds)
     {
@@ -78,11 +79,14 @@ public sealed class AttackAwarenessGrid
 
     public long EntriesRead { get; private set; }
 
+    // Translation reads of unbounded entries, a subset of EntriesRead.
+    public long UnboundedEntriesRead { get; private set; }
+
     // Off makes each search scan every cell within reach, for tests that compare against a full scan.
     internal bool Pruning { get; set; } = true;
 
-    // Refreshed entries lie within this distance of their Translation. Moved entries are scanned unbounded instead.
-    private float Allowance => _placementOffset + Slack;
+    // Bounded entries lie within this distance of their Translation. Unbounded entries are not bounded at all.
+    private float Allowance => MaximumCentreOffset + Slack;
 
     public interface IQuery
     {
@@ -107,19 +111,27 @@ public sealed class AttackAwarenessGrid
     }
 
     /// <summary>
-    /// Called when an object's transform changes. Its stored centre is stale until the next refresh, so the entry
-    /// moves to the stale list, which is scanned without the stored-centre bounds.
+    /// Called when an object's transform changes. A bounded entry whose Translation is now further than
+    /// <see cref="MaximumCentreOffset"/> from its stored centre moves to the unbounded list. Unbounded entries stay
+    /// there until the next refresh, and out-of-tree entries are unchanged.
     /// </summary>
     internal void MarkMoved(GameObject gameObject)
     {
         var layer = gameObject.AttackLayer;
-        if (layer == null || gameObject.AttackCell == StaleCell || gameObject.AttackCell == OutOfTreeCell)
+        var cell = gameObject.AttackCell;
+        if (layer == null || cell == OutOfTreeCell || cell == UnboundedCell)
+        {
+            return;
+        }
+
+        var stored = StorageAt(layer, cell).Entries![gameObject.AttackSlot];
+        if (WithinCentreOffset(gameObject.Translation, stored.X, stored.Y))
         {
             return;
         }
 
         var entry = TakeEntry(gameObject);
-        Append(layer, StaleCell, entry);
+        Append(layer, UnboundedCell, entry);
     }
 
     internal void SetOwner(GameObject gameObject)
@@ -240,11 +252,8 @@ public sealed class AttackAwarenessGrid
         }
 
         var sphere = rough.WorldBounds;
-        var offsetX = gameObject.Translation.X - sphere.Center.X;
-        var offsetY = gameObject.Translation.Y - sphere.Center.Y;
-        _placementOffset = MathF.Max(_placementOffset, MathF.Sqrt(offsetX * offsetX + offsetY * offsetY));
         var layer = LayerFor(gameObject.Owner);
-        var cell = outOfTree ? OutOfTreeCell : LocateCell(sphere.Center.X, sphere.Center.Y, sphere.Radius);
+        var cell = outOfTree ? OutOfTreeCell : LocateEntry(gameObject.Translation, sphere);
         var entry = new AttackGridEntry
         {
             Object = gameObject,
@@ -283,13 +292,13 @@ public sealed class AttackAwarenessGrid
         Append(layer, cell, entry);
     }
 
-    // Visits rings of cells outward from the cell holding the search centre. The stale and overflow lists are scanned
+    // Visits rings of cells outward from the cell holding the search centre. The unbounded and overflow lists are scanned
     // first, so a near hit there tightens the limit before any cell is visited. A ring stops the walk once no cell in
     // it or beyond can hold an object nearer than the best so far, or lies beyond the reach.
     private void ScanLayer<TQuery>(Layer layer, in BoundingSphere query, Vector3 centre, float reach, ref TQuery filter, ref NearestCandidate nearest)
         where TQuery : struct, IQuery
     {
-        ScanCell(ref layer.Stale, query, centre, bounded: false, ref filter, ref nearest);
+        ScanCell(ref layer.Unbounded, query, centre, bounded: false, ref filter, ref nearest);
         ScanCell(ref layer.Overflow, query, centre, bounded: true, ref filter, ref nearest);
 
         var center = new Vector2(query.Center.X, query.Center.Y);
@@ -407,6 +416,11 @@ public sealed class AttackAwarenessGrid
 
         var candidate = entry.Object;
         EntriesRead++;
+        if (!bounded)
+        {
+            UnboundedEntriesRead++;
+        }
+
         var distance = Vector3.DistanceSquared(centre, candidate.Translation);
         if (distance > nearest.DistanceSquared)
         {
@@ -527,12 +541,30 @@ public sealed class AttackAwarenessGrid
             return ref layer.Overflow;
         }
 
-        if (cell == StaleCell)
+        if (cell == UnboundedCell)
         {
-            return ref layer.Stale;
+            return ref layer.Unbounded;
         }
 
         return ref layer.Cells[cell];
+    }
+
+    private int LocateEntry(Vector3 translation, BoundingSphere sphere)
+    {
+        if (!WithinCentreOffset(translation, sphere.Center.X, sphere.Center.Y))
+        {
+            return UnboundedCell;
+        }
+
+        return LocateCell(sphere.Center.X, sphere.Center.Y, sphere.Radius);
+    }
+
+    // False for NaN, so a NaN position is treated as beyond the limit.
+    private static bool WithinCentreOffset(Vector3 translation, float x, float y)
+    {
+        var dx = translation.X - x;
+        var dy = translation.Y - y;
+        return dx * dx + dy * dy <= MaximumCentreOffset * MaximumCentreOffset;
     }
 
     private int LocateCell(float x, float y, float radius)
@@ -576,7 +608,7 @@ public sealed class AttackAwarenessGrid
 
         internal AttackGridCell Overflow;
 
-        internal AttackGridCell Stale;
+        internal AttackGridCell Unbounded;
 
         internal AttackGridCell OutOfTree;
 

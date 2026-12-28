@@ -290,18 +290,26 @@ public sealed class AttackAwarenessGridTests
 
         game.GameLogic.Update();
 
-        // Moves without UpdateColliders, so each stored centre stays where the object was refreshed.
-        var stale = 0;
+        // Moves without UpdateColliders, so each stored centre stays where the object was refreshed. Lengths cover
+        // no move, small moves, moves at the limit and large moves.
+        var moved = 0;
         foreach (var unit in game.Scene3D.GameObjects.Objects.Where(o => !o.IsDestroyed && !o.IsEffectivelyDead).ToList())
         {
-            var length = RandomFloat(random, 0f, 400f);
+            var length = (moved % 4) switch
+            {
+                0 => 0f,
+                1 => RandomFloat(random, 0f, AttackAwarenessGrid.MaximumCentreOffset),
+                2 => AttackAwarenessGrid.MaximumCentreOffset + RandomFloat(random, -0.5f, 0.5f),
+                _ => RandomFloat(random, 17f, 400f),
+            };
             var angle = RandomFloat(random, 0f, MathF.Tau);
             var step = new Vector3(MathF.Cos(angle), MathF.Sin(angle), 0f) * length;
             unit.UpdateTransform(unit.Translation + step, null);
-            stale++;
+            moved++;
         }
 
-        Assert.True(stale > 0, "No object was moved.");
+        Assert.True(moved > 0, "No object was moved.");
+        Assert.True(UnboundedCount(grid) > 0, "No moved object went to the unbounded list.");
 
         var meaningful = 0;
         foreach (var searcher in game.Scene3D.GameObjects.Objects.Where(IsArmedSearcher).ToList())
@@ -609,6 +617,58 @@ public sealed class AttackAwarenessGridTests
             .GetField("_ownerlessLayer", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(grid);
         return total + (ownerless?.Count ?? 0);
+    }
+
+    private static int UnboundedCount(AttackAwarenessGrid grid)
+    {
+        var layers = (IDictionary)typeof(AttackAwarenessGrid).GetField("_layers", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(grid)!;
+        var total = 0;
+        foreach (var layer in layers.Values)
+        {
+            total += ((AttackAwarenessGrid.Layer)layer!).Unbounded.Count;
+        }
+
+        return total;
+    }
+
+    // A move within the limit, or a turn in place, keeps the entry in its cell.
+    [GameFact(SageGame.CncGenerals)]
+    public void SmallMoveOrTurn_KeepsEntryInCell()
+    {
+        using var game = StartGame();
+        var owners = WireHostilities(game, includeExtraPlayer: false);
+        var unit = Spawn(game, InfantryName, owners[1], SpotterPosition);
+        var cell = unit.AttackCell;
+        Assert.NotEqual(AttackAwarenessGrid.UnboundedCell, cell);
+
+        unit.UpdateTransform(unit.Translation + new Vector3(3f, -2f, 0f), null);
+        Assert.Equal(cell, unit.AttackCell);
+
+        unit.UpdateTransform(unit.Translation, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1.2f));
+        Assert.Equal(cell, unit.AttackCell);
+    }
+
+    // A move beyond the limit moves the entry to the unbounded list until a refresh, and an owner change keeps it there.
+    [GameFact(SageGame.CncGenerals)]
+    public void LargeMove_GoesUnboundedUntilRefresh()
+    {
+        using var game = StartGame();
+        var owners = WireHostilities(game, includeExtraPlayer: false);
+        var grid = ((HordeNeighbourQuadtree)game.GameEngine.Quadtree).AttackGrid;
+        var unit = Spawn(game, InfantryName, owners[1], SpotterPosition);
+        var before = UnboundedCount(grid);
+
+        unit.UpdateTransform(unit.Translation + new Vector3(AttackAwarenessGrid.MaximumCentreOffset + 5f, 0f, 0f), null);
+        Assert.Equal(AttackAwarenessGrid.UnboundedCell, unit.AttackCell);
+        Assert.Equal(before + 1, UnboundedCount(grid));
+
+        unit.Owner = owners[0];
+        Assert.Equal(AttackAwarenessGrid.UnboundedCell, unit.AttackCell);
+        Assert.Equal(before + 1, UnboundedCount(grid));
+
+        unit.UpdateColliders();
+        Assert.NotEqual(AttackAwarenessGrid.UnboundedCell, unit.AttackCell);
+        Assert.Equal(before, UnboundedCount(grid));
     }
 
     private static bool IsArmedSearcher(GameObject o) => !o.IsDestroyed && !o.IsEffectivelyDead && o.AIUpdate != null && o.CurrentWeapon != null;
