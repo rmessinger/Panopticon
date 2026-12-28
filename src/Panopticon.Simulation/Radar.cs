@@ -1,9 +1,10 @@
 #nullable enable
 
 using System;
+using System.Collections;
 using System.Collections.Frozen;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
@@ -126,8 +127,96 @@ public sealed class Radar : IPersistableObject
     }
 }
 
-public sealed class RadarItemCollection : KeyedCollection<ObjectId, RadarItem>, IPersistableObject
+/// <summary>
+/// Radar items keyed by object id. Enumeration follows insertion order. Removal leaves a hole, and holes are compacted
+/// once they outnumber live items, so removal is O(1) amortized and the order is unchanged.
+/// </summary>
+public sealed class RadarItemCollection : IReadOnlyCollection<RadarItem>, IPersistableObject
 {
+    private readonly Dictionary<ObjectId, int> _slotByObjectId = new();
+    private RadarItem?[] _slots = [];
+    private int _slotCount;
+    private int _version;
+
+    public int Count => _slotByObjectId.Count;
+
+    public RadarItem this[ObjectId key]
+    {
+        get
+        {
+            if (!TryGetValue(key, out var item))
+            {
+                throw new KeyNotFoundException($"No radar item for object {key.Index}.");
+            }
+
+            return item;
+        }
+    }
+
+    public void Add(RadarItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        if (!_slotByObjectId.TryAdd(item.ObjectId, _slotCount))
+        {
+            throw new ArgumentException("An item with the same key has already been added.", nameof(item));
+        }
+
+        if (_slotCount == _slots.Length)
+        {
+            Array.Resize(ref _slots, Math.Max(4, _slots.Length * 2));
+        }
+
+        _slots[_slotCount++] = item;
+        _version++;
+    }
+
+    public bool Contains(ObjectId key) => _slotByObjectId.ContainsKey(key);
+
+    public bool TryGetValue(ObjectId key, [MaybeNullWhen(false)] out RadarItem item)
+    {
+        if (_slotByObjectId.TryGetValue(key, out var slot))
+        {
+            item = _slots[slot]!;
+            return true;
+        }
+
+        item = null;
+        return false;
+    }
+
+    public bool Remove(ObjectId key)
+    {
+        if (!_slotByObjectId.Remove(key, out var slot))
+        {
+            return false;
+        }
+
+        _slots[slot] = null;
+        _version++;
+
+        if ((_slotCount - _slotByObjectId.Count) * 2 > _slotCount)
+        {
+            Compact();
+        }
+
+        return true;
+    }
+
+    public void Clear()
+    {
+        Array.Clear(_slots, 0, _slotCount);
+        _slotByObjectId.Clear();
+        _slotCount = 0;
+        _version++;
+    }
+
+    public Enumerator GetEnumerator() => new(this);
+
+    IEnumerator<RadarItem> IEnumerable<RadarItem>.GetEnumerator() => GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
     public void Persist(StatePersister reader)
     {
         reader.PersistVersion(1);
@@ -158,7 +247,82 @@ public sealed class RadarItemCollection : KeyedCollection<ObjectId, RadarItem>, 
         reader.EndArray();
     }
 
-    protected override ObjectId GetKeyForItem(RadarItem item) => item.ObjectId;
+    private void Compact()
+    {
+        var write = 0;
+        for (var read = 0; read < _slotCount; read++)
+        {
+            var item = _slots[read];
+            if (item is null)
+            {
+                continue;
+            }
+
+            _slots[write] = item;
+            _slotByObjectId[item.ObjectId] = write;
+            write++;
+        }
+
+        Array.Clear(_slots, write, _slotCount - write);
+        _slotCount = write;
+    }
+
+    /// <summary>
+    /// Insertion-order enumerator. Throws if the collection changes during enumeration, as <see cref="List{T}"/> does.
+    /// </summary>
+    public struct Enumerator : IEnumerator<RadarItem>
+    {
+        private readonly RadarItemCollection _owner;
+        private readonly int _version;
+        private int _index;
+        private RadarItem? _current;
+
+        internal Enumerator(RadarItemCollection owner)
+        {
+            _owner = owner;
+            _version = owner._version;
+        }
+
+        public readonly RadarItem Current => _current!;
+
+        readonly object IEnumerator.Current => Current;
+
+        public bool MoveNext()
+        {
+            if (_version != _owner._version)
+            {
+                throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
+            }
+
+            while (_index < _owner._slotCount)
+            {
+                var item = _owner._slots[_index++];
+                if (item is not null)
+                {
+                    _current = item;
+                    return true;
+                }
+            }
+
+            _current = null;
+            return false;
+        }
+
+        public void Reset()
+        {
+            if (_version != _owner._version)
+            {
+                throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
+            }
+
+            _index = 0;
+            _current = null;
+        }
+
+        public readonly void Dispose()
+        {
+        }
+    }
 }
 
 public class RadarItem : IPersistableObject
