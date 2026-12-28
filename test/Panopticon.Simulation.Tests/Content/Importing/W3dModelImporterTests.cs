@@ -213,6 +213,24 @@ public sealed class W3dModelImporterTests
         fileSystem.AddFile(w3dFile.FilePath, stream.ToArray());
     }
 
+    private static void AddTruncatedFileToSystem(MemoryFileSystem fileSystem, W3dFile w3dFile)
+    {
+        using var stream = new MemoryStream();
+        w3dFile.WriteTo(stream);
+        var bytes = stream.ToArray();
+        fileSystem.AddFile(w3dFile.FilePath, bytes[..^8]);
+    }
+
+    private static void AddFileWithTopLevelUnknownChunk(MemoryFileSystem fileSystem, W3dFile w3dFile)
+    {
+        using var stream = new MemoryStream();
+        w3dFile.WriteTo(stream);
+
+        // Chunk type 0x0B00, size word 0x80000004, four payload bytes.
+        byte[] unknownChunk = [0x00, 0x0B, 0x00, 0x00, 0x04, 0x00, 0x00, 0x80, 1, 2, 3, 4];
+        fileSystem.AddFile(w3dFile.FilePath, [.. stream.ToArray(), .. unknownChunk]);
+    }
+
     [Fact]
     public void ImportModel_ResolvesFileThroughPathResolver()
     {
@@ -603,5 +621,93 @@ public sealed class W3dModelImporterTests
 
         Assert.NotNull(imported);
         Assert.Equal("[Default]", imported!.Name);
+    }
+
+    [Fact]
+    public void TruncatedModelFile_ImportModelReturnsNull()
+    {
+        var fileSystem = new MemoryFileSystem();
+        AddTruncatedFileToSystem(fileSystem, CreateFile(
+            renderablesByName: new Dictionary<string, W3dChunk>
+            {
+                ["TestContainer.MeshA"] = CreateMesh(),
+            },
+            filePath: "art/w3d/mymodel.w3d"));
+
+        var imported = CreateImporter().ImportModel("mymodel", CreateContext(fileSystem));
+
+        Assert.Null(imported);
+    }
+
+    [Fact]
+    public void TruncatedSkeletonFile_ImportSkeletonReturnsNull()
+    {
+        var fileSystem = new MemoryFileSystem();
+        AddTruncatedFileToSystem(fileSystem, CreateFile(
+            hierarchy: CreateHierarchyDef(name: "TestHierarchy"),
+            filePath: "art/w3d/TestHierarchy.w3d"));
+
+        var imported = CreateImporter().ImportSkeleton("TestHierarchy", CreateContext(fileSystem));
+
+        Assert.Null(imported);
+    }
+
+    [Fact]
+    public void ModelReferencingTruncatedSkeleton_ImportModelThrows()
+    {
+        var fileSystem = new MemoryFileSystem();
+        AddFileToSystem(fileSystem, CreateFile(
+            renderablesByName: new Dictionary<string, W3dChunk>
+            {
+                ["TestContainer.MeshA"] = CreateMesh(),
+            },
+            hlod: CreateHLod(
+                hierarchyName: "TestHierarchy",
+                subObjects: [new W3dHLodSubObject(BoneIndex: 0, Name: "TestContainer.MeshA")]),
+            filePath: "art/w3d/mymodel.w3d"));
+        AddTruncatedFileToSystem(fileSystem, CreateFile(
+            hierarchy: CreateHierarchyDef(name: "TestHierarchy"),
+            filePath: "art/w3d/TestHierarchy.w3d"));
+
+        Assert.Throws<InvalidDataException>(
+            () => CreateImporter().ImportModel("mymodel", CreateContext(fileSystem)));
+    }
+
+    [Fact]
+    public void ModelWithTopLevelUnknownChunk_ImportsAndReportsOneDiagnostic()
+    {
+        var fileSystem = new MemoryFileSystem();
+        AddFileWithTopLevelUnknownChunk(fileSystem, CreateFile(
+            renderablesByName: new Dictionary<string, W3dChunk>
+            {
+                ["TestContainer.MeshA"] = CreateMesh(),
+            },
+            filePath: "art/w3d/mymodel.w3d"));
+        var context = CreateContext(fileSystem);
+
+        var imported = CreateImporter().ImportModel("mymodel", context);
+
+        Assert.NotNull(imported);
+        Assert.Single(imported!.SubObjects);
+
+        Assert.True(W3dFileReader.TryRead(fileSystem.GetFile("art/w3d/mymodel.w3d")!, out var w3dFile));
+        var diagnostic = Assert.Single(w3dFile.Diagnostics);
+        Assert.Equal("W3D001", diagnostic.Code);
+    }
+
+    [Fact]
+    public void ParsedFileWithTwoRenderObjectsAndNoHlod_ImportModelThrows()
+    {
+        var fileSystem = new MemoryFileSystem();
+        AddFileToSystem(fileSystem, CreateFile(
+            renderablesByName: new Dictionary<string, W3dChunk>
+            {
+                ["TestContainer.MeshA"] = CreateMesh("MeshA"),
+                ["TestContainer.MeshB"] = CreateMesh("MeshB"),
+            },
+            filePath: "art/w3d/mymodel.w3d"));
+
+        Assert.Throws<InvalidDataException>(
+            () => CreateImporter().ImportModel("mymodel", CreateContext(fileSystem)));
     }
 }

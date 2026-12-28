@@ -80,7 +80,7 @@ public class W3dUnknownChunkTests
         var mesh = Serialize(CreateMesh());
         var truncated = mesh[..(mesh.Length - 8)];
 
-        Assert.ThrowsAny<Exception>(() => Parse(truncated));
+        Assert.Throws<EndOfStreamException>(() => Parse(truncated));
     }
 
     [Fact]

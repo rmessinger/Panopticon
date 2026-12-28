@@ -46,16 +46,10 @@ internal sealed class W3dAnimationImporter : IAnimationImporter
             }
         }
 
-        if (entry == null)
+        if (entry == null || !W3dFileReader.TryRead(entry, out var w3dFile))
         {
             Logger.Warn("Failed to load animation: " + key);
             return null;
-        }
-
-        W3dFile w3dFile;
-        using (var entryStream = entry.Open())
-        {
-            w3dFile = W3dFile.FromStream(entryStream, entry.FilePath);
         }
 
         var imported = Convert(w3dFile);
