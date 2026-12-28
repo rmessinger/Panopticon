@@ -161,10 +161,6 @@
         "reason": "bone-index-out-of-range"
       },
       {
-        "path": "art/w3d/sfe_menuspells.w3d",
-        "reason": "ws-classic-env"
-      },
-      {
         "path": "art/w3d/wispycloud.w3d",
         "reason": "unsupported-detail-blend"
       }
@@ -212,14 +208,6 @@
     ],
     "conversionFailures": [
       {
-        "path": "art/w3d/bb/bbbags.w3d",
-        "reason": "multi-shader-material"
-      },
-      {
-        "path": "art/w3d/bo/boatwakefx.w3d",
-        "reason": "shader-family"
-      },
-      {
         "path": "art/w3d/ch/chdw_dw_u_skn.w3d",
         "reason": "bone-index-out-of-range"
       },
@@ -242,10 +230,6 @@
       {
         "path": "art/w3d/ch/chss_ut_u_skn.w3d",
         "reason": "bone-index-out-of-range"
-      },
-      {
-        "path": "art/w3d/co/corsairwakefx.w3d",
-        "reason": "shader-family"
       },
       {
         "path": "art/w3d/du/duphalanx_temp.w3d",
@@ -312,10 +296,6 @@
         "reason": "skin-bone-out-of-range"
       },
       {
-        "path": "art/w3d/gu/gumaarms_sknl.w3d",
-        "reason": "shader-family"
-      },
-      {
         "path": "art/w3d/iu/iubzrkr_lita.w3d",
         "reason": "unordered-keyframes"
       },
@@ -330,10 +310,6 @@
       {
         "path": "art/w3d/iu/iusiegball_dskn.w3d",
         "reason": "missing-render-object"
-      },
-      {
-        "path": "art/w3d/li/livingmap.w3d",
-        "reason": "shader-family"
       },
       {
         "path": "art/w3d/mb/mbflavamoat_a.w3d",
@@ -440,10 +416,6 @@
         "reason": "missing-render-object"
       },
       {
-        "path": "art/w3d/ps/psupplies04.w3d",
-        "reason": "multi-shader-material"
-      },
-      {
         "path": "art/w3d/rb/rbgoldhall_a.w3d",
         "reason": "missing-hierarchy"
       },
@@ -528,280 +500,12 @@
         "reason": "bone-index-out-of-range"
       },
       {
-        "path": "art/w3d/sf/sfe_menuspells.w3d",
-        "reason": "ws-classic-env"
-      },
-      {
         "path": "art/w3d/sk/skybox01.w3d",
         "reason": "unsupported-detail-blend"
       },
       {
-        "path": "art/w3d/te/testwakefx.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wa/watercaribbean.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wa/watercaribbean2.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wa/watercorsair.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wa/waterfx_arnor.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wa/waterfxtest2.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wa/waterplanefx.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wa/waterplanepca.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wa/waterplanepca4.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wa/waterplanepcal.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wb/wbcave_d2a.w3d",
-        "reason": "multi-shader-material"
-      },
-      {
-        "path": "art/w3d/wb/wbcave_d2c.w3d",
-        "reason": "multi-shader-material"
-      },
-      {
-        "path": "art/w3d/wb/wbspdpt_skn.w3d",
-        "reason": "shader-family"
-      },
-      {
         "path": "art/w3d/wi/wispycloud.w3d",
         "reason": "unsupported-detail-blend"
-      },
-      {
-        "path": "art/w3d/wt/wtr_argonath.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_argonathl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_argonathm.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_arnor.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_arnorl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_arnorm.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_celduin.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_celduinl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_celduinm.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_default.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_dolgul.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_dolgul2.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_dolgul2l.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_dolgul2m.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_dolgull.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_dolgulm.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_ettenmoors.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_ettenmoorsl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_ettenmoorsm.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_forlindon.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_forlindonl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_gapofrohan.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_gapofrohanl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_gondor.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_gondorl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_ironhills.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_ironhillsl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_ironhillsm.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_mirkwood.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_mirkwoodl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_mirkwoodrv.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_mirkwoodrvl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_mmorgul.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_mmorgull.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_moat.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_moatcave.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_moatcavel.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_moatcavem.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_moatl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_moatm.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv01.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv01l.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv01m.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv02.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv02l.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv03.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv03l.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv03m.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv04.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv04l.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv_pond.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv_pondl.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/wt/wtr_riv_pondm.w3d",
-        "reason": "shader-family"
       },
       {
         "path": "art/w3d/wu/wumntgnt.w3d",
@@ -916,14 +620,6 @@
         "reason": "missing-render-object"
       },
       {
-        "path": "art/w3d/kb/kbpostgaten_al.w3d",
-        "reason": "multi-shader-material"
-      },
-      {
-        "path": "art/w3d/kb/kbpostgaten_am.w3d",
-        "reason": "multi-shader-material"
-      },
-      {
         "path": "art/w3d/kb/kbpostgatn_d2m.w3d",
         "reason": "missing-hierarchy"
       },
@@ -962,14 +658,6 @@
       {
         "path": "art/w3d/kb/kbwalln_d2m.w3d",
         "reason": "skin-bone-out-of-range"
-      },
-      {
-        "path": "art/w3d/li/livingmap.w3d",
-        "reason": "shader-family"
-      },
-      {
-        "path": "art/w3d/sf/sfe_menuspells.w3d",
-        "reason": "ws-classic-env"
       }
     ],
     "roundtripExclusions": [

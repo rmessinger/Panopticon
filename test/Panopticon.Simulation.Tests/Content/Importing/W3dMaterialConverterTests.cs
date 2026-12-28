@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.W3d;
 using Panopticon.FileFormats.W3d;
 using Panopticon.Graphics.Mathematics;
+using Panopticon.Graphics.Shaders;
 using Panopticon.Mathematics;
 using Xunit;
 
@@ -35,11 +38,11 @@ public sealed class W3dMaterialConverterTests
             SphRadius: 1.0f);
     }
 
-    private static W3dVertexMaterialInfo CreateVertexMaterialInfo()
+    private static W3dVertexMaterialInfo CreateVertexMaterialInfo(W3dVertexMappingType stage0Mapping = W3dVertexMappingType.Uv)
     {
         return new W3dVertexMaterialInfo(
             Attributes: W3dVertexMaterialFlags.None,
-            Stage0Mapping: W3dVertexMappingType.Uv,
+            Stage0Mapping: stage0Mapping,
             Stage1Mapping: W3dVertexMappingType.Uv,
             Ambient: new ColorRgb(10, 20, 30),
             Diffuse: new ColorRgb(40, 50, 60),
@@ -326,6 +329,246 @@ public sealed class W3dMaterialConverterTests
 
         var exception = Assert.Throws<NotSupportedException>(() => W3dMaterialConverter.Convert(mesh));
         Assert.Contains("TestMesh", exception.Message);
+    }
+
+    [Fact]
+    public void WaterShaderFallback_RendersAsSimpleWithDiagnostic()
+    {
+        var result = W3dMaterialConverter.Convert(CreateSingleShaderMaterialMesh(
+            "WaterShader.FX",
+            Texture("Texture_0", "water.tga"),
+            Vector4Property("ColorEmissive", new Vector4(0.5f, 0.25f, 0.125f, 1f)),
+            Vector4Property("TexCoordTransform_0", new Vector4(2f, 3f, 0.1f, 0.2f))));
+
+        var (material, part) = result.SingleZip();
+        Assert.Equal("Simple", material.ShaderFamily);
+        Assert.Null(material.FixedFunctionShading);
+        Assert.Equal(new[] { "Texture_0", "ColorEmissive", "TexCoordTransform_0" }, material.Properties.Select(p => p.Name));
+        Assert.Equal("water.tga", material.Properties[0].TextureName);
+        Assert.Equal(new Vector4(0.5f, 0.25f, 0.125f, 1f), material.Properties[1].Vector4Value);
+        Assert.Equal(new Vector4(2f, 3f, 0.1f, 0.2f), material.Properties[2].Vector4Value);
+        Assert.Equal(3u, part.IndexCount);
+        Assert.Equal(
+            new[] { "W3D200 TestMesh: shader family 'WaterShader.FX' rendered as Simple" },
+            result.Diagnostics);
+    }
+
+    [Fact]
+    public void DefaultW3dFallback_UsesSourceTextureAndReplacesBlackEmissive()
+    {
+        var result = W3dMaterialConverter.Convert(CreateSingleShaderMaterialMesh(
+            "DefaultW3D.fx",
+            Texture("Texture_0", "default.tga"),
+            Vector4Property("ColorEmissive", new Vector4(0f, 0f, 0f, 1f))));
+
+        var material = Assert.Single(result.Materials);
+        Assert.Equal("Simple", material.ShaderFamily);
+        Assert.Equal("default.tga", material.Properties[0].TextureName);
+        Assert.Equal(Vector4.One, material.Properties[1].Vector4Value);
+        Assert.Equal(new Vector4(1f, 1f, 0f, 0f), material.Properties[2].Vector4Value);
+        Assert.Single(result.Diagnostics);
+    }
+
+    [Fact]
+    public void Fallback_WithoutTextureProperty_UsesMissingTextureSentinel()
+    {
+        var result = W3dMaterialConverter.Convert(CreateSingleShaderMaterialMesh(
+            "Default.fx",
+            FloatProperty("BumpScale", 1.5f)));
+
+        var material = Assert.Single(result.Materials);
+        Assert.Equal(new[] { "Texture_0", "ColorEmissive", "TexCoordTransform_0" }, material.Properties.Select(p => p.Name));
+        Assert.Equal("missing-texture", material.Properties[0].TextureName);
+        Assert.Equal(Vector4.One, material.Properties[1].Vector4Value);
+    }
+
+    [Fact]
+    public void Fallback_NonBlackEmissive_IsKept()
+    {
+        var result = W3dMaterialConverter.Convert(CreateSingleShaderMaterialMesh(
+            "WaterShader.FX",
+            Texture("Texture_0", "None"),
+            Vector4Property("ColorEmissive", new Vector4(0.1f, 0f, 0f, 0f))));
+
+        var material = Assert.Single(result.Materials);
+        Assert.Equal("missing-texture", material.Properties[0].TextureName);
+        Assert.Equal(new Vector4(0.1f, 0f, 0f, 0f), material.Properties[1].Vector4Value);
+    }
+
+    [Fact]
+    public void Fallback_TexturePreference_IsTexture0ThenDiffuseThenSourceOrder()
+    {
+        var diffusePreferred = W3dMaterialConverter.Convert(CreateSingleShaderMaterialMesh(
+            "WaterShader.FX",
+            Texture("Other", "other.tga"),
+            Texture("DiffuseTexture", "diffuse.tga")));
+        Assert.Equal("diffuse.tga", Assert.Single(diffusePreferred.Materials).Properties[0].TextureName);
+
+        var sourceOrder = W3dMaterialConverter.Convert(CreateSingleShaderMaterialMesh(
+            "WaterShader.FX",
+            Texture("Texture_0", "None"),
+            Texture("Other", "other.tga")));
+        Assert.Equal("other.tga", Assert.Single(sourceOrder.Materials).Properties[0].TextureName);
+    }
+
+    [Theory]
+    [InlineData("NormalMapped.FX", "NormalMapped")]
+    [InlineData("simple.fx", "Simple")]
+    public void SupportedFamilyNames_ResolveWithoutFallback(string typeName, string expectedFamily)
+    {
+        var resolution = W3dMaterialConverter.ResolveShaderFamily(typeName);
+        Assert.Equal(new ShaderFamilyResolution(expectedFamily, IsFallback: false), resolution);
+
+        var result = W3dMaterialConverter.Convert(CreateSingleShaderMaterialMesh(typeName));
+
+        Assert.Equal(expectedFamily, Assert.Single(result.Materials).ShaderFamily);
+        Assert.Empty(result.Diagnostics);
+    }
+
+    [Fact]
+    public void PerFaceShaderMaterialIds_SplitIntoRunParts()
+    {
+        var mesh = CreateMesh(
+            CreateHeader(numTris: 3, numVertices: 3),
+            [CreateTriangle(0, 1, 2), CreateTriangle(0, 2, 1), CreateTriangle(1, 0, 2)],
+            [],
+            [],
+            [],
+            [CreatePass(
+                vertexMaterialIds: null,
+                shaderIds: null,
+                textureStages: [],
+                shaderMaterialIds: [0, 0, 1])],
+            shaderMaterials: new W3dShaderMaterials(
+            [
+                new W3dShaderMaterial(
+                    new W3dShaderMaterialHeader(Number: 0, TypeName: "NormalMapped.fx"),
+                    [Texture("Texture_0", "a.tga")]),
+                new W3dShaderMaterial(
+                    new W3dShaderMaterialHeader(Number: 1, TypeName: "NormalMapped.fx"),
+                    [Texture("Texture_0", "b.tga")]),
+            ]));
+
+        var result = W3dMaterialConverter.Convert(mesh);
+
+        Assert.Equal(2, result.MeshParts.Count);
+        Assert.Equal(2, result.Materials.Count);
+
+        Assert.Equal(0u, result.MeshParts[0].StartIndex);
+        Assert.Equal(6u, result.MeshParts[0].IndexCount);
+        Assert.Equal(0, result.MeshParts[0].MaterialIndex);
+        Assert.Equal("a.tga", result.Materials[0].Properties[0].TextureName);
+
+        Assert.Equal(6u, result.MeshParts[1].StartIndex);
+        Assert.Equal(3u, result.MeshParts[1].IndexCount);
+        Assert.Equal(1, result.MeshParts[1].MaterialIndex);
+        Assert.Equal("b.tga", result.Materials[1].Properties[0].TextureName);
+    }
+
+    [Fact]
+    public void ShaderMaterialIdCount_NeitherOneNorTriangleCount_Throws()
+    {
+        var mesh = CreateMesh(
+            CreateHeader(numTris: 3, numVertices: 3),
+            [CreateTriangle(0, 1, 2), CreateTriangle(0, 2, 1), CreateTriangle(1, 0, 2)],
+            [],
+            [],
+            [],
+            [CreatePass(
+                vertexMaterialIds: null,
+                shaderIds: null,
+                textureStages: [],
+                shaderMaterialIds: [0, 1])],
+            shaderMaterials: new W3dShaderMaterials([]));
+
+        var exception = Assert.Throws<InvalidDataException>(() => W3dMaterialConverter.Convert(mesh));
+        Assert.Contains("TestMesh", exception.Message);
+    }
+
+    [Fact]
+    public void WsClassicEnvVertexMaterial_MapsToWsEnvironment()
+    {
+        var mesh = CreateMesh(
+            CreateHeader(numTris: 1, numVertices: 3),
+            [CreateTriangle(0, 1, 2)],
+            [new W3dVertexMaterial(new W3dVertexMaterialName("mat0"), CreateVertexMaterialInfo(W3dVertexMappingType.WsClassicEnv), null, null)],
+            [CreateShader()],
+            [],
+            [CreatePass(vertexMaterialIds: [0], shaderIds: [0], textureStages: [])]);
+
+        var result = W3dMaterialConverter.Convert(mesh);
+
+        var shading = Assert.Single(result.Materials).FixedFunctionShading!;
+        Assert.Equal(ImportedTextureMappingType.WsEnvironment, shading.TextureMappingStage0.MappingType);
+    }
+
+    [GraphicsFact]
+    public void SupportedShaderFamilies_MatchShaderResourceManagerKeys()
+    {
+        using var graphics = new TestGraphicsContext();
+
+        var field = typeof(ShaderResourceManager).GetField("_shaderMaterialResources", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(field);
+        var dictionary = Assert.IsAssignableFrom<System.Collections.IDictionary>(field!.GetValue(graphics.ShaderResources));
+        var keys = dictionary.Keys.Cast<string>().OrderBy(k => k, StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(
+            W3dMaterialConverter.SupportedShaderFamilies.OrderBy(k => k, StringComparer.Ordinal).ToArray(),
+            keys);
+    }
+
+    [GraphicsFact]
+    public void SimpleFallbackMaterials_MaterializeThroughSimpleResources()
+    {
+        using var graphics = new TestGraphicsContext();
+        var simple = graphics.ShaderResources.GetShaderMaterialResources("Simple");
+
+        var materials = new[]
+        {
+            W3dMaterialConverter.Convert(CreateSingleShaderMaterialMesh(
+                "WaterShader.FX",
+                Texture("Texture_0", "water.tga"))).Materials[0],
+            W3dMaterialConverter.Convert(CreateSingleShaderMaterialMesh("Default.fx")).Materials[0],
+        };
+
+        foreach (var material in materials)
+        {
+            // GetCachedMaterial silently ignores constant members the Simple shader does not declare, so this
+            // checks that the fallback properties bind without throwing.
+            Assert.NotNull(simple.GetCachedMaterial(material, graphics.Context));
+        }
+    }
+
+    private static W3dShaderMaterialProperty Texture(string name, string value)
+    {
+        return new W3dShaderMaterialProperty(W3dShaderMaterialPropertyType.Texture, name, value, new W3dShaderMaterialPropertyValue());
+    }
+
+    private static W3dShaderMaterialProperty FloatProperty(string name, float value)
+    {
+        return new W3dShaderMaterialProperty(W3dShaderMaterialPropertyType.Float, name, "", new W3dShaderMaterialPropertyValue { Float = value });
+    }
+
+    private static W3dShaderMaterialProperty Vector4Property(string name, Vector4 value)
+    {
+        return new W3dShaderMaterialProperty(W3dShaderMaterialPropertyType.Vector4, name, "", new W3dShaderMaterialPropertyValue { Vector4 = value });
+    }
+
+    private static W3dMesh CreateSingleShaderMaterialMesh(string typeName, params W3dShaderMaterialProperty[] properties)
+    {
+        return CreateMesh(
+            CreateHeader(numTris: 1, numVertices: 3),
+            [CreateTriangle(0, 1, 2)],
+            [],
+            [],
+            [],
+            [CreatePass(vertexMaterialIds: null, shaderIds: null, textureStages: [], shaderMaterialIds: [0])],
+            shaderMaterials: new W3dShaderMaterials(
+            [
+                new W3dShaderMaterial(
+                    new W3dShaderMaterialHeader(Number: 0, TypeName: typeName),
+                    [.. properties]),
+            ]));
     }
 }
 

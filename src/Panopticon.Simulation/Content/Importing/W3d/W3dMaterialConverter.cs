@@ -19,7 +19,11 @@ internal sealed record W3dMaterialRun(
 
 internal sealed record W3dMaterialConversion(
     IReadOnlyList<ImportedMaterial> Materials,
-    IReadOnlyList<ImportedMeshPart> MeshParts);
+    IReadOnlyList<ImportedMeshPart> MeshParts,
+    IReadOnlyList<string> Diagnostics);
+
+/// <summary>Result of resolving a W3D shader-material type name to a shader family.</summary>
+internal sealed record ShaderFamilyResolution(string Family, bool IsFallback);
 
 /// <summary>
 /// Converts W3D material passes into CPU-only interchange values: shader-material versus
@@ -29,6 +33,23 @@ internal sealed record W3dMaterialConversion(
 /// </summary>
 internal static class W3dMaterialConverter
 {
+    /// <summary>
+    /// Shader families that have a shader set in Graphics/Shaders/ShaderResourceManager.cs. Any other
+    /// shader-material type name renders as <see cref="SimpleFamily"/> with a <see cref="FallbackDiagnosticCode"/> warning.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> SupportedShaderFamilies = ["NormalMapped", "Simple"];
+
+    internal const string SimpleFamily = "Simple";
+
+    internal const string FallbackDiagnosticCode = "W3D200";
+
+    /// <summary>Texture name used by a fallback material whose source has no usable texture property.</summary>
+    internal const string MissingTextureName = "missing-texture";
+
+    private const string FxSuffix = ".fx";
+
+    private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
+
     public static W3dMaterialConversion Convert(W3dMesh w3dMesh)
     {
         return w3dMesh.MaterialPasses.Count == 1 && w3dMesh.MaterialPasses[0].ShaderMaterialIds != null
@@ -36,50 +57,189 @@ internal static class W3dMaterialConverter
             : ConvertFixedFunction(w3dMesh);
     }
 
+    /// <summary>
+    /// Resolves a W3D shader-material type name (for example "NormalMapped.fx") to a supported shader family.
+    /// The ".fx" suffix and the family name are matched case-insensitively. Unknown names resolve to
+    /// <see cref="SimpleFamily"/> with <see cref="ShaderFamilyResolution.IsFallback"/> set.
+    /// </summary>
+    internal static ShaderFamilyResolution ResolveShaderFamily(string typeName)
+    {
+        var name = typeName.EndsWith(FxSuffix, StringComparison.OrdinalIgnoreCase)
+            ? typeName[..^FxSuffix.Length]
+            : typeName;
+
+        foreach (var family in SupportedShaderFamilies)
+        {
+            if (string.Equals(name, family, StringComparison.OrdinalIgnoreCase))
+            {
+                return new ShaderFamilyResolution(family, IsFallback: false);
+            }
+        }
+
+        return new ShaderFamilyResolution(SimpleFamily, IsFallback: true);
+    }
+
     private static W3dMaterialConversion ConvertShaderMaterial(W3dMesh w3dMesh, W3dMaterialPass w3dMaterialPass)
     {
-        if (w3dMaterialPass.ShaderMaterialIds!.Items.Length > 1)
+        var meshName = w3dMesh.Header.MeshName;
+        var shaderMaterialIds = w3dMaterialPass.ShaderMaterialIds!.Items;
+        var numTris = w3dMesh.Header.NumTris;
+
+        if (shaderMaterialIds.Length != 1 && shaderMaterialIds.Length != numTris)
         {
-            throw new NotSupportedException(
-                $"Mesh '{w3dMesh.Header.MeshName}' has more than one shader material.");
+            throw new InvalidDataException(
+                $"Mesh '{meshName}' has {shaderMaterialIds.Length} shader material ids; expected 1 or {numTris} (one per triangle).");
         }
 
         if (w3dMesh.ShaderMaterials is null)
         {
             throw new InvalidDataException(
-                $"Mesh '{w3dMesh.Header.MeshName}' references shader materials but has no shader materials chunk.");
+                $"Mesh '{meshName}' references shader materials but has no shader materials chunk.");
         }
 
-        var shaderMaterialID = w3dMaterialPass.ShaderMaterialIds.Items[0];
-        var w3dShaderMaterial = w3dMesh.ShaderMaterials.Items[(int)shaderMaterialID];
-
-        var properties = w3dShaderMaterial.Properties
-            .Select(p => ConvertShaderMaterialProperty(w3dMesh.Header.MeshName, p))
-            .ToArray();
-
-        var material = new ImportedMaterial(
-            w3dShaderMaterial.Header.TypeName.Replace(".fx", string.Empty),
-            ImportedCullMode.Back,
-            depthWriteEnabled: true,
-            depthComparison: ImportedDepthComparison.LessEqual,
-            blendEnabled: false,
-            sourceBlendFactor: ImportedBlendFactor.One,
-            destinationColorBlendFactor: ImportedBlendFactor.Zero,
-            destinationAlphaBlendFactor: ImportedBlendFactor.Zero,
-            fixedFunctionShading: null,
-            properties);
-
+        var materials = new List<ImportedMaterial>();
+        var meshParts = new List<ImportedMeshPart>();
+        var diagnostics = new List<string>();
+        var reportedFallbacks = new HashSet<uint>();
         var textureCoordinates = CopyTexCoords(w3dMaterialPass.TexCoords, w3dMesh.Header.NumVertices);
 
-        var meshPart = new ImportedMeshPart(
-            textureCoordinates,
-            null,
-            startIndex: 0,
-            indexCount: (uint)w3dMesh.Triangles.Items.Length * 3,
-            blendEnabled: false,
-            materialIndex: 0);
+        foreach (var run in GetShaderMaterialRuns(shaderMaterialIds, numTris))
+        {
+            var w3dShaderMaterial = w3dMesh.ShaderMaterials.Items[(int)run.ShaderMaterialID];
+            var resolution = ResolveShaderFamily(w3dShaderMaterial.Header.TypeName);
 
-        return new W3dMaterialConversion([material], [meshPart]);
+            IReadOnlyList<ImportedMaterialProperty> properties;
+            if (resolution.IsFallback)
+            {
+                if (reportedFallbacks.Add(run.ShaderMaterialID))
+                {
+                    var diagnostic =
+                        $"{FallbackDiagnosticCode} {meshName}: shader family '{w3dShaderMaterial.Header.TypeName}' rendered as {SimpleFamily}";
+                    Logger.Warn(diagnostic);
+                    diagnostics.Add(diagnostic);
+                }
+
+                properties = CreateSimpleFallbackProperties(w3dShaderMaterial.Properties);
+            }
+            else
+            {
+                properties = w3dShaderMaterial.Properties
+                    .Select(p => ConvertShaderMaterialProperty(meshName, p))
+                    .ToArray();
+            }
+
+            materials.Add(new ImportedMaterial(
+                resolution.Family,
+                ImportedCullMode.Back,
+                depthWriteEnabled: true,
+                depthComparison: ImportedDepthComparison.LessEqual,
+                blendEnabled: false,
+                sourceBlendFactor: ImportedBlendFactor.One,
+                destinationColorBlendFactor: ImportedBlendFactor.Zero,
+                destinationAlphaBlendFactor: ImportedBlendFactor.Zero,
+                fixedFunctionShading: null,
+                properties));
+
+            meshParts.Add(new ImportedMeshPart(
+                textureCoordinates,
+                null,
+                startIndex: run.StartFace * 3,
+                indexCount: run.FaceCount * 3,
+                blendEnabled: false,
+                materialIndex: materials.Count - 1));
+        }
+
+        return new W3dMaterialConversion(materials, meshParts, diagnostics);
+    }
+
+    private readonly record struct ShaderMaterialRun(uint StartFace, uint FaceCount, uint ShaderMaterialID);
+
+    /// <summary>
+    /// One id covers every triangle. Otherwise consecutive triangles with equal ids form one run.
+    /// </summary>
+    private static IReadOnlyList<ShaderMaterialRun> GetShaderMaterialRuns(uint[] ids, uint numTris)
+    {
+        if (ids.Length == 1)
+        {
+            return [new ShaderMaterialRun(0, numTris, ids[0])];
+        }
+
+        var runs = new List<ShaderMaterialRun>();
+        var start = 0;
+        while (start < ids.Length)
+        {
+            var end = start + 1;
+            while (end < ids.Length && ids[end] == ids[start])
+            {
+                end++;
+            }
+
+            runs.Add(new ShaderMaterialRun((uint)start, (uint)(end - start), ids[start]));
+            start = end;
+        }
+
+        return runs;
+    }
+
+    /// <summary>
+    /// Simple's resource set requires Texture_0, and its shader reads TexCoordTransform_0 (zeros collapse the UVs),
+    /// so both are always emitted.
+    /// </summary>
+    private static IReadOnlyList<ImportedMaterialProperty> CreateSimpleFallbackProperties(
+        IReadOnlyList<W3dShaderMaterialProperty> sourceProperties)
+    {
+        var textureName = SelectFallbackTextureName(sourceProperties);
+
+        // DefaultW3D.fx carries ColorEmissive 0,0,0, which would render black.
+        var sourceEmissive = FindVector4(sourceProperties, "ColorEmissive");
+        var colorEmissive = sourceEmissive is { } emissive && (emissive.X != 0 || emissive.Y != 0 || emissive.Z != 0)
+            ? emissive
+            : Vector4.One;
+
+        var texCoordTransform = FindVector4(sourceProperties, "TexCoordTransform_0") ?? new Vector4(1, 1, 0, 0);
+
+        return
+        [
+            ImportedMaterialProperty.FromTextureName("Texture_0", textureName),
+            ImportedMaterialProperty.FromVector4("ColorEmissive", colorEmissive),
+            ImportedMaterialProperty.FromVector4("TexCoordTransform_0", texCoordTransform),
+        ];
+    }
+
+    /// <summary>
+    /// Texture_0, then DiffuseTexture, then the first other texture property in source order.
+    /// Empty and "None" names are skipped.
+    /// </summary>
+    private static string SelectFallbackTextureName(IReadOnlyList<W3dShaderMaterialProperty> sourceProperties)
+    {
+        var usable = sourceProperties
+            .Where(p => p.PropertyType == W3dShaderMaterialPropertyType.Texture && IsUsableTextureName(p.StringValue))
+            .ToList();
+
+        var chosen = usable.FirstOrDefault(p => p.PropertyName == "Texture_0")
+            ?? usable.FirstOrDefault(p => p.PropertyName == "DiffuseTexture")
+            ?? usable.FirstOrDefault();
+
+        return chosen?.StringValue ?? MissingTextureName;
+    }
+
+    private static bool IsUsableTextureName(string? textureName)
+    {
+        return !string.IsNullOrWhiteSpace(textureName)
+            && !string.Equals(textureName, "None", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Vector4? FindVector4(IReadOnlyList<W3dShaderMaterialProperty> sourceProperties, string propertyName)
+    {
+        foreach (var property in sourceProperties)
+        {
+            if (property.PropertyType == W3dShaderMaterialPropertyType.Vector4 && property.PropertyName == propertyName)
+            {
+                return property.Value.Vector4;
+            }
+        }
+
+        return null;
     }
 
     private static ImportedMaterialProperty ConvertShaderMaterialProperty(
@@ -207,7 +367,7 @@ internal static class W3dMaterialConverter
             }
         }
 
-        return new W3dMaterialConversion(materials, meshParts);
+        return new W3dMaterialConversion(materials, meshParts, []);
     }
 
     /// <summary>
@@ -532,7 +692,7 @@ internal static class W3dMaterialConverter
             W3dVertexMappingType.Grid => ImportedTextureMappingType.Grid,
             W3dVertexMappingType.Random => ImportedTextureMappingType.Random,
             W3dVertexMappingType.BumpEnv => ImportedTextureMappingType.BumpEnv,
-            W3dVertexMappingType.WsEnvironment => ImportedTextureMappingType.WsEnvironment,
+            W3dVertexMappingType.WsEnvironment or W3dVertexMappingType.WsClassicEnv => ImportedTextureMappingType.WsEnvironment,
             _ => throw new ArgumentOutOfRangeException(nameof(value)),
         };
     }
