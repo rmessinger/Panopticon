@@ -225,7 +225,10 @@ public static class MapPackageConverter
         }
 
         var sourceLabel = context?.Identity?.Name ?? Path.GetFileName(packageDirectory);
-        var legacyReader = new LegacyMapReader(mapFile, sourceLabel);
+        var legacyReader = new LegacyMapReader(mapFile, sourceLabel)
+        {
+            EmbedSidesListNames = context?.Generated is not null,
+        };
         var interchange = legacyReader.Read();
 
         if (interchange.Objects is not null)

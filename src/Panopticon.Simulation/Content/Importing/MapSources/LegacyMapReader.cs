@@ -56,6 +56,9 @@ public sealed class LegacyMapReader : IMapReader
 
     private readonly string _sourceLabel;
 
+    /// <summary>Appends the SidesList name-table trailer; set only by generated-package saves whose names are authoritative.</summary>
+    internal bool EmbedSidesListNames { get; init; }
+
     public LegacyMapReader(MapFile mapFile, string? sourceLabel = null)
     {
         ArgumentNullException.ThrowIfNull(mapFile);
@@ -550,7 +553,7 @@ public sealed class LegacyMapReader : IMapReader
 
         if (_mapFile.SidesList is { } sidesList && IsSupportedSidesListVersion(sidesList.Version))
         {
-            sections.Add(Retain(sidesList, SidesList.AssetName, (writer, names) => sidesList.WriteTo(writer, names, mapHasAssetList)));
+            sections.Add(Retain(sidesList, SidesList.AssetName, (writer, names) => sidesList.WriteTo(writer, names, mapHasAssetList), EmbedSidesListNames));
         }
 
         if (_mapFile.LibraryMapLists is { } libraryMapLists)
@@ -662,18 +665,19 @@ public sealed class LegacyMapReader : IMapReader
     }
 
     /// <summary>Serializes one section exactly as the legacy writer frames it: version, back-patched size, payload.</summary>
-    private static RetainedSection Retain(Asset section, string sectionName, Action<BinaryWriter, AssetNameCollection> writeTo)
+    private static RetainedSection Retain(Asset section, string sectionName, Action<BinaryWriter, AssetNameCollection> writeTo, bool embedNames = false)
     {
+        // A fresh name table per section: nested name indices are container level in the legacy
+        // format and this section's bytes carry only the payload side of that boundary.
+        var names = new AssetNameCollection();
         using var stream = new MemoryStream();
 
         using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
         {
-            // A fresh name table per section: nested name indices are container level in the legacy
-            // format and this section's bytes carry only the payload side of that boundary.
-            writeTo(writer, new AssetNameCollection());
+            writeTo(writer, names);
         }
 
-        var bytes = stream.ToArray();
+        var bytes = embedNames ? RetainedSidesListNames.Append(stream.ToArray(), names) : stream.ToArray();
 
         return new RetainedSection(sectionName, section.Version, bytes, Convert.ToHexStringLower(SHA256.HashData(bytes)));
     }

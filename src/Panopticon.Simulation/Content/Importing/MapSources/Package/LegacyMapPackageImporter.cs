@@ -55,7 +55,7 @@ public sealed class LegacyMapPackageImporter
         }
 
         var sidesList = SidesList.CreateSkirmish(factionTemplateNames);
-        return Retain(sidesList, SidesList.AssetName, (writer, assetNames) => sidesList.WriteTo(writer, assetNames, mapHasAssetList: false));
+        return Retain(sidesList, SidesList.AssetName, (writer, assetNames) => sidesList.WriteTo(writer, assetNames, mapHasAssetList: false), embedNames: true);
     }
 
     public static MapPackageWriteResult Write(
@@ -368,16 +368,17 @@ public sealed class LegacyMapPackageImporter
     }
 
     /// <summary>Serializes one section the way the legacy writer frames it: a fresh name table, the payload, and the section version.</summary>
-    private static RetainedSection Retain(Asset section, string sectionName, Action<BinaryWriter, AssetNameCollection> writeTo)
+    private static RetainedSection Retain(Asset section, string sectionName, Action<BinaryWriter, AssetNameCollection> writeTo, bool embedNames = false)
     {
+        var names = new AssetNameCollection();
         using var stream = new MemoryStream();
 
         using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
         {
-            writeTo(writer, new AssetNameCollection());
+            writeTo(writer, names);
         }
 
-        var bytes = stream.ToArray();
+        var bytes = embedNames ? RetainedSidesListNames.Append(stream.ToArray(), names) : stream.ToArray();
 
         return new RetainedSection(sectionName, section.Version, bytes, Convert.ToHexStringLower(SHA256.HashData(bytes)));
     }
