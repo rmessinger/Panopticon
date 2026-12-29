@@ -650,6 +650,18 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.EmpireEquipmentProof)
+        {
+            Environment.ExitCode = EmpireEquipmentProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
+        if (config.Scenario == BuiltInScenario.NapoleonEquipmentProof)
+        {
+            Environment.ExitCode = NapoleonEquipmentProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
         if (config.Scenario == BuiltInScenario.WarscapeTextureProof)
         {
             Environment.ExitCode = WarscapeTextureProofScenario.Run(installation, config, reporter);

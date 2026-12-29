@@ -243,4 +243,107 @@ public sealed class EmpireAnimatedSoldierInstalledTests
             .ImportAnimation(path, new AssetImportContext(fileSystem, null));
         return animation ?? throw new InvalidDataException($"'{path}' is not in the packs.");
     }
+
+    [EmpireFact]
+    public void SoldiersCarryTheFourAmbientItemsAndNoOtherNonPrimaryItem()
+    {
+        using var fileSystem = EmpireInstall.CreateFileSystem();
+        var composer = new EmpireSoldierComposer(fileSystem, null);
+        var expectedBones = new Dictionary<string, uint>(StringComparer.Ordinal)
+        {
+            ["euro_ammobox"] = 0,
+            ["euro_backpack"] = 13,
+            ["euro_bag"] = 0,
+            ["euro_flask"] = 0,
+        };
+        for (var soldier = 0; soldier < SoldierCount; soldier++)
+        {
+            var plain = composer.Compose(UnitKey, soldier, seed: 1, includeEquipment: false);
+            var equipped = composer.Compose(UnitKey, soldier, seed: 1, includeEquipment: true);
+
+            Assert.Equal(plain.Parts, equipped.Parts);
+            Assert.Equal(plain.Weapon, equipped.Weapon);
+            Assert.Equal(expectedBones.Keys.OrderBy(k => k, StringComparer.Ordinal),
+                equipped.Equipment.Select(pick => pick.Item).OrderBy(k => k, StringComparer.Ordinal));
+            Assert.All(equipped.Equipment, pick =>
+            {
+                Assert.Equal("ambient", pick.Slot);
+                Assert.True(pick.Attached);
+                Assert.Equal((uint?)expectedBones[pick.Item], pick.Bone);
+            });
+            Assert.Equal(plain.Model.SubObjects.Count + expectedBones.Count, equipped.Model.SubObjects.Count);
+        }
+    }
+
+    [EmpireFact]
+    public void BritainTintReachesSoldierPartsAndLeavesEquipmentUntinted()
+    {
+        using var fileSystem = EmpireInstall.CreateFileSystem();
+        var plain = new EmpireSoldierComposer(fileSystem, null).Compose(UnitKey, 0, seed: 1, includeWeapon: true, faction: null, includeEquipment: true);
+        var diagnostics = new ExternalImportDiagnostics();
+        var tinted = new EmpireSoldierComposer(fileSystem, diagnostics).Compose(UnitKey, 0, seed: 1, includeWeapon: true, faction: "britain", includeEquipment: true);
+
+        Assert.Equal(plain.Model.SubObjects.Select(sub => sub.FullName), tinted.Model.SubObjects.Select(sub => sub.FullName));
+        var attached = new HashSet<string>(StringComparer.Ordinal) { Assert.IsType<EmpireWeaponPick>(tinted.Weapon).RecordName };
+        foreach (var pick in tinted.Equipment.Where(pick => pick.Attached))
+        {
+            attached.Add(pick.Name!);
+        }
+
+        Assert.Equal(1 + 4, attached.Count);
+        var tintedParts = 0;
+        for (var i = 0; i < tinted.Model.SubObjects.Count; i++)
+        {
+            ImportedSubObject plainSub = plain.Model.SubObjects[i];
+            ImportedSubObject tintSub = tinted.Model.SubObjects[i];
+            var plainSource = SourceKey(BaseColourSource(plainSub));
+            var tintSource = BaseColourSource(tintSub);
+            Assert.NotNull(tintSource);
+            if (attached.Contains(tintSub.DisplayName))
+            {
+                Assert.Equal(ImportedImageSourceKind.VirtualPath, tintSource.Kind);
+                Assert.Equal(plainSource, SourceKey(tintSource));
+            }
+            else if (plainSource != SourceKey(tintSource))
+            {
+                tintedParts++;
+            }
+        }
+
+        _output.WriteLine($"[empire] britain: {tintedParts} of {SlotCount} soldier parts differ from the faction null base colour.");
+        Assert.True(tintedParts > 0, "no soldier part has a base colour that differs from the faction null composition.");
+
+        foreach (var entry in diagnostics.Entries)
+        {
+            Assert.False(entry.Reason.StartsWith("faction", StringComparison.Ordinal), $"faction diagnostic '{entry.Reason}'.");
+            Assert.NotEqual("missing_texture", entry.Reason);
+            Assert.NotEqual("unsupported_dds", entry.Reason);
+            if (entry.Reason.Contains("gloss", StringComparison.Ordinal))
+            {
+                Assert.Equal("gloss_map_unmapped", entry.Reason);
+            }
+        }
+    }
+
+    private static ImportedImageSource? BaseColourSource(ImportedSubObject sub)
+    {
+        if (sub.RenderObject is not ImportedMesh mesh || mesh.Materials.Count == 0)
+        {
+            return null;
+        }
+
+        return mesh.Materials[0].PbrMetallicRoughness?.BaseColorTexture?.ImageSource;
+    }
+
+    private static string SourceKey(ImportedImageSource? source)
+    {
+        if (source is null)
+        {
+            return "none";
+        }
+
+        return source.Kind == ImportedImageSourceKind.VirtualPath
+            ? "path:" + source.VirtualPath
+            : "bytes:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source.EmbeddedBytes.Span));
+    }
 }

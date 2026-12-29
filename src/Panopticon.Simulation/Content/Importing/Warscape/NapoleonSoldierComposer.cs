@@ -25,7 +25,7 @@ internal sealed record NapoleonWeaponPick(string Name, string PartName, uint Bon
 
 /// <summary>
 /// A composed soldier: the model, its picks in slot order, zero-choice slot names, equipment names, the unit binding,
-/// and the attached primary weapon or null.
+/// the attached primary weapon or null, and the equipment picks (empty unless equipment was attached).
 /// </summary>
 internal sealed record NapoleonComposedSoldier(
     ImportedModel Model,
@@ -33,7 +33,8 @@ internal sealed record NapoleonComposedSoldier(
     IReadOnlyList<string> EmptySlots,
     IReadOnlyList<NapoleonEquipmentRecord> Equipment,
     WarscapeUnitBinding Binding,
-    NapoleonWeaponPick? Weapon);
+    NapoleonWeaponPick? Weapon,
+    IReadOnlyList<WarscapeEquipmentPick> EquipmentPicks);
 
 /// <summary>
 /// Builds one NAPOLEON soldier in bind pose from a unit variant (VRNT) and its part meshes (VMPF version 0). Each slot with
@@ -74,6 +75,7 @@ internal sealed class NapoleonSoldierComposer
     private const string WeaponPickKey = "equipment:primary_weapon";
     private const string WeaponPartSuffix = "_lod1";
     private const string WeaponModelSuffix = "#weapon";
+    private const string EquipmentModelSuffix = "#equipment";
 
     private static readonly Regex BracketIndex = new(@"\[\d+\]$", RegexOptions.CultureInvariant);
 
@@ -86,6 +88,7 @@ internal sealed class NapoleonSoldierComposer
     private readonly AssetImportContext _context;
     private readonly Dictionary<string, ReferencePose> _references = new(StringComparer.OrdinalIgnoreCase);
     private WarscapeEquipmentLibraryFile? _library;
+    private List<NapoleonLibraryPart>? _equipmentParts;
 
     public NapoleonSoldierComposer(FileSystem fileSystem, ExternalImportDiagnostics? diagnostics)
     {
@@ -104,7 +107,17 @@ internal sealed class NapoleonSoldierComposer
     /// choices, picked by seed) is attached to its library bone and the model name gets a weapon suffix. Only the
     /// primary weapon is attached; the other equipment stays names only.
     /// </summary>
-    public NapoleonComposedSoldier Compose(string unitKey, string faction, int soldierIndex, int seed, bool attachWeapon = false)
+    /// <param name="attachEquipment">
+    /// When true, the equipment the theme draws is attached after the primary weapon, and the model name gets an
+    /// <c>#equipment</c> suffix. See <see cref="NapoleonEquipmentResolver"/>. False leaves the output unchanged.
+    /// </param>
+    public NapoleonComposedSoldier Compose(
+        string unitKey,
+        string faction,
+        int soldierIndex,
+        int seed,
+        bool attachWeapon = false,
+        bool attachEquipment = false)
     {
         ArgumentNullException.ThrowIfNull(unitKey);
         ArgumentNullException.ThrowIfNull(faction);
@@ -131,7 +144,9 @@ internal sealed class NapoleonSoldierComposer
         var reference = LoadReference(binding.ReferencePose.File.Path);
         var tint = NapoleonUniformColours.Find(_fileSystem, faction, variant.UniformName, _diagnostics);
         var weaponName = attachWeapon ? PrimaryWeaponName(unitKey, variant, soldierIndex, seed) : null;
-        var modelName = $"{variant.File.Path}#{soldierIndex}#{seed}" + (weaponName is null ? string.Empty : WeaponModelSuffix);
+        var modelName = $"{variant.File.Path}#{soldierIndex}#{seed}"
+            + (weaponName is null ? string.Empty : WeaponModelSuffix)
+            + (attachEquipment ? EquipmentModelSuffix : string.Empty);
 
         var equipment = new List<NapoleonEquipmentRecord>();
         var selected = new List<PartChoice>();
@@ -223,8 +238,129 @@ internal sealed class NapoleonSoldierComposer
             weapon = new NapoleonWeaponPick(weaponName, part.Name, (uint)part.BoneIndex);
         }
 
+        var equipmentPicks = new List<WarscapeEquipmentPick>();
+        if (attachEquipment)
+        {
+            var reported = new HashSet<string>(StringComparer.Ordinal);
+            if (weaponName is not null)
+            {
+                // The primary weapon's diagnostics already cover the mesh texture set.
+                reported.Add(NapoleonEquipmentResolver.LibraryMesh);
+            }
+
+            var materials = new Dictionary<string, ImportedMaterial>(StringComparer.Ordinal);
+            foreach (var resolution in NapoleonEquipmentResolver.Resolve(binding, EquipmentParts(unitKey), seed, soldierIndex))
+            {
+                equipmentPicks.Add(resolution.Pick);
+                if (!resolution.Pick.Attached)
+                {
+                    _diagnostics?.Add(
+                        ExternalImportStatus.ImportedWithDiagnostics,
+                        resolution.Pick.Reason!,
+                        modelName,
+                        unitKey: unitKey,
+                        slot: resolution.Detail);
+                    continue;
+                }
+
+                var part = resolution.Part!;
+                if (!materials.TryGetValue(part.Library, out var material))
+                {
+                    var textures = new PartTextures(
+                        new BoundFile(NapoleonEquipmentResolver.DiffuseFor(part.Library), WarscapeBindingSource.Inferred),
+                        null,
+                        null,
+                        null);
+                    (material, _, _) = BuildMaterial(textures, tint: null, modelName, tangentsStored: false);
+                    materials[part.Library] = material;
+                    TextureSetDiagnostics(modelName, part.Library, reported);
+                }
+
+                var vertices = part.Part.Vertices;
+                var item = new WarscapeEquipmentItem(
+                    resolution.Pick.Name!,
+                    (uint)part.Part.BoneIndex,
+                    vertices.Select(v => v.Position).ToArray(),
+                    vertices.Select(v => v.Normal).ToArray(),
+                    vertices.Select(v => v.TextureCoordinates).ToArray(),
+                    part.Part.Indices.Select(i => (uint)i).ToArray(),
+                    material);
+                model = WarscapeEquipmentAttachment.Attach(model, item, reference.SourceWorlds);
+            }
+        }
+
         var picks = loaded.Select(p => new NapoleonPartPick(p.Slot, p.ChoiceIndex, p.MeshPath, p.DiffusePath, p.Tinted)).ToList();
-        return new NapoleonComposedSoldier(model, picks, variant.EmptySlotNames, equipment, binding, weapon);
+        return new NapoleonComposedSoldier(model, picks, variant.EmptySlotNames, equipment, binding, weapon, equipmentPicks);
+    }
+
+    /// <summary>
+    /// Normal and gloss files of a library's texture set, each reported once per model. Normals and gloss maps are not
+    /// bound: a normal reports <c>normal_map_tangent_missing</c> and a gloss map <c>gloss_map_unmapped</c>.
+    /// </summary>
+    private void TextureSetDiagnostics(string modelName, string library, ISet<string> reported)
+    {
+        if (!reported.Add(library))
+        {
+            return;
+        }
+
+        var stem = "variantmodels/equipment/" + NapoleonEquipmentResolver.TextureStem(library);
+        var normal = stem + NormalSuffix;
+        var gloss = stem + GlossSuffix;
+        if (_fileSystem.GetFile(normal) is not null)
+        {
+            _diagnostics?.Add(ExternalImportStatus.ImportedWithDiagnostics, TangentMissingReason, modelName, slot: $"equipment normal '{normal}'");
+        }
+
+        if (_fileSystem.GetFile(gloss) is not null)
+        {
+            _diagnostics?.Add(ExternalImportStatus.ImportedWithDiagnostics, GlossUnmappedReason, modelName, slot: $"equipment gloss '{gloss}'");
+        }
+    }
+
+    /// <summary>
+    /// Parts of both equipment libraries, mesh first. A missing library file contributes no parts, so its items are
+    /// unresolved. A file that fails to parse throws, naming the unit.
+    /// </summary>
+    private List<NapoleonLibraryPart> EquipmentParts(string unitKey)
+    {
+        if (_equipmentParts is not null)
+        {
+            return _equipmentParts;
+        }
+
+        var parts = new List<NapoleonLibraryPart>();
+        foreach (var path in new[] { NapoleonEquipmentResolver.LibraryMesh, NapoleonEquipmentResolver.LibraryMesh2 })
+        {
+            var entry = _fileSystem.GetFile(path);
+            if (entry is null)
+            {
+                continue;
+            }
+
+            byte[] data;
+            using (var stream = entry.Open())
+            using (var buffer = new MemoryStream())
+            {
+                stream.CopyTo(buffer);
+                data = buffer.ToArray();
+            }
+
+            WarscapeEquipmentLibraryFile file;
+            try
+            {
+                file = WarscapeEquipmentLibraryFile.Read(data, path);
+            }
+            catch (InvalidDataException exception)
+            {
+                throw new InvalidDataException($"unit '{unitKey}': {exception.Message}", exception);
+            }
+
+            parts.AddRange(file.Parts.Select(p => new NapoleonLibraryPart(path, p)));
+        }
+
+        _equipmentParts = parts;
+        return parts;
     }
 
     /// <summary>
