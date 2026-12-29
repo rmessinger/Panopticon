@@ -321,10 +321,7 @@ public sealed class DistanceBandedAttackMoveTests
         return targets;
     }
 
-    /// <summary>
-    /// Enables attack-move with a route. A unit without a route clears its attack-move flag on its first update,
-    /// which real attack-move orders never hit because they always carry a route.
-    /// </summary>
+    /// <summary>Enables attack-move with a route, as real attack-move orders do.</summary>
     private static void StartAttackMove(AIUpdate ai)
     {
         ai.SetTargetPoint(ai.ParentGameObject.Translation + new Vector3(0f, 400f, 0f));
