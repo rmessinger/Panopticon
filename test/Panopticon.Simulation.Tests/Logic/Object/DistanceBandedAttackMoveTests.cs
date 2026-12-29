@@ -259,6 +259,23 @@ public sealed class DistanceBandedAttackMoveTests
         Assert.Equal(0, options.ScanSamples);
     }
 
+    [Fact]
+    public void SoldierCostProbe_SaveOption_DefaultsToNullAndTakesPath()
+    {
+        Assert.Null(SoldierCostProbe.ParseOptions(["--count", "0"])!.SavePath);
+
+        var options = SoldierCostProbe.ParseOptions(["--save", "/tmp/opencode/wp883.sav", "--count", "5"])!;
+        Assert.Equal("/tmp/opencode/wp883.sav", options.SavePath);
+        Assert.Equal(5, options.Count);
+    }
+
+    [Fact]
+    public void SoldierCostProbe_SaveOption_RequiresValue()
+    {
+        Assert.Throws<ArgumentException>(() => SoldierCostProbe.ParseOptions(["--save"]));
+        Assert.Throws<ArgumentException>(() => SoldierCostProbe.ParseOptions(["--save", "--count", "5"]));
+    }
+
     /// <summary>
     /// Places two enemies at equal distance from one unit, creating the west or the east one first. Returns whether
     /// the chosen target is the west enemy and whether the west enemy holds the lower ObjectId.

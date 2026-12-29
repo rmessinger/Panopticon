@@ -1146,3 +1146,52 @@ The same comparison on the older base `8d505ced8`, without the attack grid, gave
 ### Effect on earlier results
 
 Attack-move timings and outcomes recorded above for #1237, #1241, #1242, #1293 and #1235 come from builds where most soldiers stopped fighting after their first target. The exception is the #1235 set that was run with this defect disabled. Compare new attack-move results only with a base that includes this fix. Stationary results are not affected.
+
+## OP #883 combat results
+
+Measured 2026-12-28 at `20d98f4f8`, which includes OP #1293, OP #1235 and OP #1319. Release build, cores 2 to 7, quiet host, two runs per case.
+
+### Setup
+
+The soldier-cost probe with seed 1 on the 1.37 km square map, weapon range 1,200 m, 900 measured frames. Both sides get an attack-move order at measured frame 30. Repeat runs give the same casualties. The probe can now also write a save after the last frame (`--save`) and report its size and write time.
+
+The map is far denser than the Sedan battlefield, so the combat figures are a demanding case and not a forecast.
+
+### Frame time
+
+The budget is 186.67 ms per frame, which is 14 days for a battle of 6.48 million frames.
+
+| Soldiers | Case | Mean ms, run 1 | Mean ms, run 2 | Days per seed | Peak memory |
+|---|---|---|---|---|---|
+| 40,000 | Combat, frames after the order | 92.6 | 92.8 | 7 | 10.83 GiB |
+| 160,000 | Stationary, 30 frames | 158.7 | 158.9 | 12 | 29.04 GiB |
+| 160,000 | Combat, frames after the order | 1,169.0 | 1,199.2 | 89 | 39.40 GiB |
+
+At 160,000 soldiers the 95th percentile is 2,044 and 2,111 ms and the slowest frame 3,300 and 3,837 ms. 42,209 soldiers died and 117,791 survived. At 40,000 soldiers 14,438 died and 25,562 survived.
+
+Stationary frames leave about 28 ms of the budget. At these figures about 2.7% of a battle could be combat of this intensity within 14 days, or about 1.6 hours of a 60-hour battle.
+
+### Save size
+
+| Soldiers | Survivors | Save size | Write time |
+|---|---|---|---|
+| 40,000 | 25,562 | 1.39 GB | 4.4 s |
+| 160,000 | 117,791 | 4.55 GB | 13.6 s |
+
+The 2026-12-19 stationary save at 160,000 soldiers was 0.38 GB.
+
+### Largest costs
+
+Share of simulation time in sampled profiles of 160,000-soldier combat. The first profile covers a whole 250-frame run. The other two are 45-second windows from a 900-frame run.
+
+| Cost | First 250 frames | Middle window | Later window |
+|---|---|---|---|
+| Nearest-enemy search in the attack grid | 45% | 33% | 25% |
+| Copying list entries while effects are created | 19% | 24% | 45% |
+
+Two causes were found.
+
+- Visual effects are created but never removed when the simulation runs without a display. Each new one is inserted into a sorted render list that only grows. The 40,000-soldier save holds more than 700,000 particle systems. OP #1331 covers the fix.
+- The attack grid search visits every cell in weapon range instead of stopping at the nearest enemy. OP #1332 covers the fix.
+
+320,000 soldiers were not run.
