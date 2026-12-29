@@ -29,17 +29,24 @@ internal static class WarscapeMaterialConverter
         int meshIndex,
         AssetImportContext context,
         WarscapeTextureResolver resolver,
-        ExternalImportDiagnostics? diagnostics)
+        ExternalImportDiagnostics? diagnostics,
+        string? textureDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(mesh);
         ArgumentNullException.ThrowIfNull(modelPath);
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(resolver);
 
+        // Textures resolve from the directory when given (one model file can serve several texture sets); the
+        // model path still names the file in diagnostics and decides alpha.
+        string resolveFrom = textureDirectory is null
+            ? modelPath
+            : WarscapePaths.Combine(Normalize(textureDirectory).TrimEnd('/'), Path.GetFileName(Normalize(modelPath)));
+
         var properties = new List<ImportedMaterialProperty>();
         string diffuseName = Normalize(mesh.Diffuse.Name);
         ImportedTextureBinding? baseColour = ResolveDiffuse(
-            diffuseName, modelPath, meshIndex, context, resolver, diagnostics);
+            diffuseName, resolveFrom, modelPath, meshIndex, context, resolver, diagnostics);
         if (diffuseName.Length > 0)
         {
             properties.Add(ImportedMaterialProperty.FromTextureName(DiffusePropertyName, diffuseName));
@@ -50,7 +57,7 @@ internal static class WarscapeMaterialConverter
         if (normalName.Length > 0)
         {
             properties.Add(ImportedMaterialProperty.FromTextureName(NormalPropertyName, normalName));
-            normal = ResolveNormal(normalName, modelPath, meshIndex, context, resolver, diagnostics);
+            normal = ResolveNormal(normalName, resolveFrom, modelPath, meshIndex, context, resolver, diagnostics);
         }
 
         string glossName = Normalize(mesh.Gloss.Name);
@@ -74,6 +81,7 @@ internal static class WarscapeMaterialConverter
 
     private static ImportedTextureBinding? ResolveDiffuse(
         string diffuseName,
+        string resolveFrom,
         string modelPath,
         int meshIndex,
         AssetImportContext context,
@@ -81,7 +89,7 @@ internal static class WarscapeMaterialConverter
         ExternalImportDiagnostics? diagnostics)
     {
         string slot = $"mesh {meshIndex} diffuse '{diffuseName}'";
-        string? path = diffuseName.Length == 0 ? null : resolver.Find(diffuseName, modelPath, context.FileSystem);
+        string? path = diffuseName.Length == 0 ? null : resolver.Find(diffuseName, resolveFrom, context.FileSystem);
         if (path is null)
         {
             Warn(diagnostics, "missing_texture", modelPath, slot);
@@ -106,6 +114,7 @@ internal static class WarscapeMaterialConverter
 
     private static ImportedTextureBinding? ResolveNormal(
         string normalName,
+        string resolveFrom,
         string modelPath,
         int meshIndex,
         AssetImportContext context,
@@ -113,7 +122,7 @@ internal static class WarscapeMaterialConverter
         ExternalImportDiagnostics? diagnostics)
     {
         string slot = $"mesh {meshIndex} normal '{normalName}'";
-        string? path = resolver.Find(normalName, modelPath, context.FileSystem);
+        string? path = resolver.Find(normalName, resolveFrom, context.FileSystem);
         if (path is null)
         {
             Warn(diagnostics, "missing_normal_map", modelPath, slot);

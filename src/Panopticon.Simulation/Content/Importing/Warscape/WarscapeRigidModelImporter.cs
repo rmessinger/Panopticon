@@ -20,8 +20,8 @@ internal sealed class WarscapeRigidModelImporter : IModelImporter
 {
     public const string FormatId = "WARSCAPE_RIGID";
 
-    private const string ShipPathPrefix = "rigidmodels/naval/";
-    private const string ShipMessage = "ship content is out of scope";
+    internal const string ShipPathPrefix = "rigidmodels/naval/";
+    internal const string ShipMessage = "ship content is out of scope";
     private const int MaxVertices = ushort.MaxValue;
     private const float BoundsTolerance = 0.01f;
 
@@ -68,11 +68,36 @@ internal sealed class WarscapeRigidModelImporter : IModelImporter
 
     private ImportedModel BuildModel(string path, WarscapeRigidModelFile file, AssetImportContext context)
     {
-        // Validate every record before any diagnostic is written, so a failing file records nothing.
-        var selected = new List<int>(file.Meshes.Count);
-        for (int meshIndex = 0; meshIndex < file.Meshes.Count; meshIndex++)
+        var parentBones = new int[file.Meshes.Count];
+        List<ImportedSubObject> subObjects = BuildSubObjects(
+            path, file.Meshes, parentBones, file.Bounds, context, _textures, _diagnostics, textureDirectory: null);
+        return new ImportedModel(
+            path,
+            CreateDefaultSkeleton(),
+            subObjects,
+            ImportedSkeletonOrigin.Default,
+            context.EnabledFeatureGates);
+    }
+
+    /// <summary>
+    /// Validates every mesh record, then converts the ones with geometry into sub-objects parented to
+    /// <paramref name="parentBones"/>[mesh]. Validation runs before any diagnostic is written, so a failing file records
+    /// nothing. <paramref name="bounds"/> is null for formats that store no bounds; positions are then checked for finiteness only.
+    /// </summary>
+    internal static List<ImportedSubObject> BuildSubObjects(
+        string path,
+        IReadOnlyList<WarscapeRigidMesh> meshes,
+        IReadOnlyList<int> parentBones,
+        WarscapeRigidBounds? bounds,
+        AssetImportContext context,
+        WarscapeTextureResolver textures,
+        ExternalImportDiagnostics? diagnostics,
+        string? textureDirectory)
+    {
+        var selected = new List<int>(meshes.Count);
+        for (int meshIndex = 0; meshIndex < meshes.Count; meshIndex++)
         {
-            WarscapeRigidMesh mesh = file.Meshes[meshIndex];
+            WarscapeRigidMesh mesh = meshes[meshIndex];
             if (mesh.Vertices.Count == 0 || mesh.Indices.Count == 0)
             {
                 continue;
@@ -85,7 +110,7 @@ internal sealed class WarscapeRigidModelImporter : IModelImporter
                     $"the runtime index format allows at most {MaxVertices}.");
             }
 
-            ValidateReferencedPositions(path, meshIndex, mesh, file.Bounds);
+            ValidateReferencedPositions(path, meshIndex, mesh, bounds);
             selected.Add(meshIndex);
         }
 
@@ -94,34 +119,29 @@ internal sealed class WarscapeRigidModelImporter : IModelImporter
             throw new NotSupportedException($"RIGID '{path}' has no mesh with geometry.");
         }
 
-        var subObjects = new List<ImportedSubObject>(file.Meshes.Count);
-        for (int meshIndex = 0; meshIndex < file.Meshes.Count; meshIndex++)
+        var subObjects = new List<ImportedSubObject>(selected.Count);
+        for (int meshIndex = 0; meshIndex < meshes.Count; meshIndex++)
         {
-            WarscapeRigidMesh mesh = file.Meshes[meshIndex];
+            WarscapeRigidMesh mesh = meshes[meshIndex];
             if (!selected.Contains(meshIndex))
             {
-                Warn(path, "mesh_has_no_geometry", $"mesh {meshIndex} has no vertices or indices");
+                diagnostics?.Add(ExternalImportStatus.ImportedWithDiagnostics, "mesh_has_no_geometry", path, slot: $"mesh {meshIndex} has no vertices or indices");
                 continue;
             }
 
             ImportedMaterial material = WarscapeMaterialConverter.Convert(
-                mesh, path, meshIndex, context, _textures, _diagnostics);
-            subObjects.Add(BuildSubObject(path, meshIndex, mesh, material));
+                mesh, path, meshIndex, context, textures, diagnostics, textureDirectory);
+            subObjects.Add(BuildSubObject(path, meshIndex, mesh, material, parentBones[meshIndex]));
         }
 
-        return new ImportedModel(
-            path,
-            CreateDefaultSkeleton(),
-            subObjects,
-            ImportedSkeletonOrigin.Default,
-            context.EnabledFeatureGates);
+        return subObjects;
     }
 
     /// <summary>
     /// Every vertex that an index references must lie inside the stored bounds, within a tolerance, and be finite.
     /// Unreferenced vertices are not checked. The bounds may be larger than the vertices.
     /// </summary>
-    private static void ValidateReferencedPositions(string path, int meshIndex, WarscapeRigidMesh mesh, WarscapeRigidBounds bounds)
+    private static void ValidateReferencedPositions(string path, int meshIndex, WarscapeRigidMesh mesh, WarscapeRigidBounds? bounds)
     {
         var referenced = new bool[mesh.Vertices.Count];
         foreach (uint index in mesh.Indices)
@@ -143,11 +163,11 @@ internal sealed class WarscapeRigidModelImporter : IModelImporter
                     $"RIGID '{path}' mesh {meshIndex} vertex {vertexIndex} has a non-finite position {position}.");
             }
 
-            if (!WithinBounds(position, bounds))
+            if (bounds is { } stored && !WithinBounds(position, stored))
             {
                 throw new InvalidDataException(
                     $"RIGID '{path}' mesh {meshIndex} vertex {vertexIndex} position {position} lies outside the stored bounds " +
-                    $"{bounds.Min} to {bounds.Max} by more than {BoundsTolerance}.");
+                    $"{stored.Min} to {stored.Max} by more than {BoundsTolerance}.");
             }
         }
     }
@@ -164,7 +184,12 @@ internal sealed class WarscapeRigidModelImporter : IModelImporter
         return value >= min - BoundsTolerance && value <= max + BoundsTolerance;
     }
 
-    private static ImportedSubObject BuildSubObject(string path, int meshIndex, WarscapeRigidMesh mesh, ImportedMaterial material)
+    internal static ImportedSubObject BuildSubObject(
+        string path,
+        int meshIndex,
+        WarscapeRigidMesh mesh,
+        ImportedMaterial material,
+        int parentBoneIndex)
     {
         var positions = new Vector3[mesh.Vertices.Count];
         var vertices = new ImportedVertex[mesh.Vertices.Count];
@@ -208,11 +233,11 @@ internal sealed class WarscapeRigidModelImporter : IModelImporter
         return new ImportedSubObject(
             $"{path}.{meshIndex}",
             $"mesh {meshIndex}",
-            0,
+            parentBoneIndex,
             importedMesh);
     }
 
-    private static WarscapeRigidModelFile ReadFile(FileSystemEntry entry, string path)
+    internal static WarscapeRigidModelFile ReadFile(FileSystemEntry entry, string path)
     {
         using Stream stream = entry.Open();
         using var memory = new MemoryStream();
@@ -220,17 +245,12 @@ internal sealed class WarscapeRigidModelImporter : IModelImporter
         return WarscapeRigidModelFile.Read(memory.ToArray(), path);
     }
 
-    private void Warn(string path, string reason, string slot)
-    {
-        _diagnostics?.Add(ExternalImportStatus.ImportedWithDiagnostics, reason, path, slot: slot);
-    }
-
-    private static string Normalize(string path)
+    internal static string Normalize(string path)
     {
         return path.Replace('\\', '/').Trim();
     }
 
-    private static ImportedSkeleton CreateDefaultSkeleton()
+    internal static ImportedSkeleton CreateDefaultSkeleton()
     {
         return new ImportedSkeleton(
             "[Default]",

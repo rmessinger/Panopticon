@@ -67,6 +67,8 @@ internal static class HarnessScenarioCatalog
             or BuiltInScenario.SageW3dProof
             or BuiltInScenario.EmpireEquipmentProof
             or BuiltInScenario.NapoleonEquipmentProof
+            or BuiltInScenario.EmpireArtilleryProof
+            or BuiltInScenario.NapoleonArtilleryProof
             or BuiltInScenario.WarscapeTextureProof;
         var profiles = scenario == BuiltInScenario.ScenarioCapture ? CaptureProfileLoader.EmbeddedCaptureProfileNames().ToArray()
             : scenario is BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? new[] { "vr-terrain-grazing.json", "vr-terrain-default.json" } : [];
@@ -91,6 +93,8 @@ internal static class HarnessScenarioCatalog
         if (scenario == BuiltInScenario.EmpireAnimatedProof) { codes[1] = "setup error: EMPIRE_TOTAL_WAR_PATH unset, NAPOLEON_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, bone target, pixel, near-plane, motion, or capture failure"; }
         if (scenario == BuiltInScenario.EmpireEquipmentProof) { codes[1] = "setup error: EMPIRE_TOTAL_WAR_PATH unset, NAPOLEON_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, equipment pick signature, pixel, near-plane, or capture failure"; }
         if (scenario == BuiltInScenario.NapoleonEquipmentProof) { codes[1] = "setup error: NAPOLEON_TOTAL_WAR_PATH unset, EMPIRE_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, equipment pick signature, pixel, near-plane, or capture failure"; }
+        if (scenario == BuiltInScenario.EmpireArtilleryProof) { codes[1] = "setup error: EMPIRE_TOTAL_WAR_PATH unset, NAPOLEON_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, clip binding, seam, texture, pixel, near-plane, or capture failure, or report failure"; }
+        if (scenario == BuiltInScenario.NapoleonArtilleryProof) { codes[1] = "setup error: NAPOLEON_TOTAL_WAR_PATH unset, EMPIRE_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, clip binding, seam, texture, pixel, near-plane, or capture failure, or report failure"; }
         if (scenario == BuiltInScenario.RiseOfLegendsBhaProof) codes[5] = "untextured import, absent capture, or missing animation target, attachment resolution, coverage, motion, determinism, GIF, or scale-still failure";
         var summary = scenario switch
         {
@@ -122,6 +126,8 @@ internal static class HarnessScenarioCatalog
             BuiltInScenario.SageW3dProof => "Capture eight BFME-family models (BFME, BFME2, Rise of the Witch-king) in bind pose with a long lens, plus one scale comparison per game beside a Generals Ranger, supplementary shader-material models (NormalMapped, Simple fallback) captured alone, and animated two-bone and compressed clips as byte-compared frames and GIFs.",
             BuiltInScenario.EmpireEquipmentProof => "Capture the EMPIRE euro_line_infantry soldier (faction britain, seed 1) with its tinted parts and untinted musket and attached equipment: bind stills from four sides, a close-up per attached item, rear idle and march GIFs, a six-soldier rear squad still, and an items table of body distances.",
             BuiltInScenario.NapoleonEquipmentProof => "Capture the NAPOLEON Inf_Line_French_Fusiliers soldier (faction france, seed 1) with its musket and attached equipment: bind stills from four sides, a close-up per attached item, rear idle and march GIFs, a six-soldier rear squad still, and an items table of body distances.",
+            BuiltInScenario.EmpireArtilleryProof => "Capture the EMPIRE 12_lber_land_cannon piece: front, side, three-quarter and barrel close-up stills; FIRE stills and a FIRE then RETURN_TO_FIRING_POSITION GIF on a fixed side camera; destruction stills and GIF; one scale capture beside a Generals Ranger; and a text report with source dimensions, wheel diameters, the resolved chain, and diagnostics.",
+            BuiltInScenario.NapoleonArtilleryProof => "Capture the NAPOLEON Art_Foot_French_12_lber piece: front, side, three-quarter and barrel close-up stills; FIRE stills and a FIRE then RETURN_TO_FIRING_POSITION GIF on a fixed side camera; destruction stills and GIF; one scale capture beside a Generals Ranger; and a text report with source dimensions, wheel diameters, the resolved chain, and diagnostics.",
             BuiltInScenario.WarscapeTextureProof => "Capture the EMPIRE and NAPOLEON texture bindings: composed bind-pose soldiers (seed 1, front and head-chest, britain and france faction colour) and three-quarter BGRA rigid models, with bound base colour and normal counts logged. C13E_VARIANT selects the with or without label.",
             BuiltInScenario.RiseOfLegendsBhaProof => "Capture installed Rise of Legends idle and walk BHA clips as textured frame sequences and GIFs through RiseOfLegendsUnitCatalog, RiseOfLegendsAnimationImporter.ImportStance, and ModelInstance playback, plus posed idle-frame-0 scale stills beside a Generals Ranger.",
             _ => $"Capture and validate {id.Replace("Proof", string.Empty, StringComparison.Ordinal)} rendering features.",

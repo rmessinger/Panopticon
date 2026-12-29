@@ -82,6 +82,13 @@ public static class EmpireDbSchema
         new("key", DbColumnType.StringU16), new("path", DbColumnType.StringU16), new("root_node", DbColumnType.StringU16),
     });
 
+    /// <summary>Artillery piece per <c>gun_type</c>: model, animation table, destruction pair, and engine type. Version 0.</summary>
+    public static DbSchema GunTypes { get; } = new("gun_types_tables", 0, new DbColumn[]
+    {
+        new("gun_type", DbColumnType.StringU16), new("battle_entity", DbColumnType.StringU16), new("model", DbColumnType.StringU16), new("gun_animations_table", DbColumnType.StringU16),
+        new("equipment_table", DbColumnType.StringU16), new("destroyed_model", DbColumnType.StringU16), new("destruction_animation", DbColumnType.StringU16), new("engine_type", DbColumnType.StringU16),
+    });
+
     /// <summary>Movement and shape of a man, horse, or artillery entity, keyed by the <c>man_entity</c> or <c>mount_entity</c> value of <c>unit_stats_land</c>. Version 0.</summary>
     public static DbSchema BattleEntities { get; } = new("battle_entities_tables", 0, new DbColumn[]
     {
@@ -127,6 +134,7 @@ public static class EmpireDbSchema
         ["warscape_equipment_themes_tables"] = WarscapeEquipmentThemes,
         ["anim_reference_poses_tables"] = AnimReferencePoses,
         ["battle_entities_tables"] = BattleEntities,
+        ["gun_types_tables"] = GunTypes,
         ["factions_tables"] = Factions,
     };
 

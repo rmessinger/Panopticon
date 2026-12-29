@@ -35,7 +35,9 @@ C13d supports frame-rate-first `.anim` clips of both titles as C1 animation chan
 
 The animated Empire and Napoleon infantry, each with its primary-weapon musket and its proof, are in sections 18 and 19 (OP #1204, OP #1205).
 
-Out of scope for this document: captures outside sections 18 and 19. Format census entries are counted, not decoded. Each phase owns its decoder details.
+Artillery pieces are in section 22 ([OP #1322](https://projects.reid-corp.com/work_packages/1322)): the `.animatable_rigid_model` and `.rigid_model_animation` readers and importers, the gun_types unit chain, the FIRE, RETURN_TO_FIRING_POSITION, and destruction clips, and the artillery proofs.
+
+Out of scope for this document: captures outside sections 18, 19, and 22. Format census entries are counted, not decoded, except the two artillery families in section 22. Each phase owns its decoder details.
 
 ---
 
@@ -204,7 +206,7 @@ Status: C13b rigid models (OP #1199) and weighted meshes (OP #1202) are implemen
 
 ## 9. Format census
 
-Counts are effective entries. They are counted, not decoded (Measured).
+Counts are effective entries. The `.animatable_rigid_model` and `.rigid_model_animation` rows are decoded by the section 22 readers. The other rows are counted, not decoded (Measured).
 
 | Format | Header | Empire | Napoleon |
 |---|---|---|---|
@@ -214,7 +216,8 @@ Counts are effective entries. They are counted, not decoded (Measured).
 | `.unit_variant` | `VRNT`, u32 0 | 0 | 3,126 |
 | `.anim` | first f32 20.0; frame-rate-first layout (section 17.1) | 3,788 | 3,814 |
 | `.atlas` | u32 1, u32 0 | 0 | 304 |
-| `.rigid_model_animation` | u32, then `0x12345678` | 704 (703 with magic) | 782 (782 with magic) |
+| `.animatable_rigid_model` | u32 part count, then `0x12345678` per part (section 22.2) | 160 | 95 |
+| `.rigid_model_animation` | u32 part count (0: clip only), then `0x12345678` per part, then an embedded `.anim` (section 22.2) | 704 (703 with magic) | 782 (782 with magic) |
 | `.dds` FourCC: DXT5 / DXT1 / none / DXT3 / other | | 6,597: 4,144 / 1,943 / 493 / 16 / 1 | 8,239: 4,850 / 2,406 / 835 / 145 / 3 |
 
 Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (Inferred). Napoleon has both. That the game draws the `unit_variant` parts is Inferred.
@@ -255,6 +258,23 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | `.anim`: parent cycle or parent index out of range | `InvalidDataException` from the reader |
 | `.anim`: partial reference bind | Imported; `partial_reference_skeleton` diagnostic (section 17.3) |
 | `.anim`: no reference bind | Imported on its own frame 0; `no_reference_skeleton` diagnostic (section 17.3) |
+| `.animatable_rigid_model`: part count 0 | `InvalidDataException` naming the file (section 22.2) |
+| `.animatable_rigid_model`: no `0x12345678` at offset 4 | `NotSupportedException` naming the file |
+| `.animatable_rigid_model` and `.rigid_model_animation`: part version other than 4 or 5 | `NotSupportedException` naming the file and part (layout not established) |
+| Rigid part: later signature not `0x12345678`, or bytes after the last part of `.animatable_rigid_model` | `InvalidDataException` naming the file |
+| `.animatable_rigid_model`: `ImportModel` without a skeleton | Imported on placeholder bones `part_bone_N`; `engine_skeleton_not_bound` diagnostic (section 22.1) |
+| `.animatable_rigid_model`: part bone index at or above the supplied skeleton's bone count | `InvalidDataException` naming the file and skeleton |
+| `.animatable_rigid_model`: placeholder bones above 4096 | `InvalidDataException` naming the file |
+| `.rigid_model_animation`: part count 0 | Valid. `ImportAnimation` imports the clip. `ImportModel` throws `NotSupportedException` ("clip only") |
+| `.rigid_model_animation`: embedded clip in the 28-byte or no-bone-name layout | `NotSupportedException` naming the layout |
+| `.rigid_model_animation`: embedded clip matches no layout | `InvalidDataException` naming the file |
+| `.rigid_model_animation`: part bone index not below the clip bone count | `InvalidDataException` naming the file, index, and count |
+| `.rigid_model_animation`: embedded clip with zero bones | `NotSupportedException` (`no_bones`) |
+| `.rigid_model_animation`: path under `rigidmodels/naval/` | `NotSupportedException` ("ship content is out of scope") before parsing |
+| Artillery: unit, unit_stats_land row, gun type, gun_types row, model or destruction row, LOD file, or animation table missing | Unbound outcome with a reason; no throw (section 22.5) |
+| Artillery: duplicate rows for one key, or more than one gun_types file | `InvalidDataException` naming the table or directory |
+| Artillery: destruction first LOD not a `.rigid_model_animation` file | Unbound outcome with a reason |
+| Artillery: optional slot FIRE, RETURN_TO_FIRING_POSITION, or STEP_FORWARD unbound | Listed in `UnboundSlots` with its reason; the other slots still bind |
 
 ---
 
@@ -313,6 +333,11 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 49 | Why the French shako sits over the eyes (its brim crosses them, and the whites show under it; Measured) | Rendered as stored; the textures are correct and the look is unchanged by this work (section 20.7). Cause Unknown | A game reference render of the same head and hat |
 | 50 | Musket lies flat at foot level in the bind pose (Measured in review) | Unchanged by this work; cause not established | Source review of the bind pose |
 | 51 | Sign of normal X on Napoleon variant parts in the original game (`variantmesh.fx` negates red; the importer does not) | `a*B + r*T + b*N` used (section 20.1). What the game shows is Unknown | French line fusiliers in game, close, chest visible, sun clearly from one side: can settle the X sign from the belt edges and button highlights, and possibly the lower buttons. It cannot settle the building map signs of row 47. OP #1342 |
+| 52 | Meaning of the six trailing floats of each part vertex in `.animatable_rigid_model` and `.rigid_model_animation` | Consumed, not stored. Three patterns in animatable files: (1, 1, 1, 1, 0, 0), (1, 0.1, 0.1, 0.1, 0, 0), and all zero (Measured). Same layout as row 8 | A decoded use in a later phase |
+| 53 | Layouts of part records at version 1 (Empire `enginemodels/naval_cannon_model`) and version 3 (6 Empire and 3 Napoleon reader rejections of `.rigid_model_animation`) | Rejected with `NotSupportedException` (section 22.2) | Sample reads of those files |
+| 54 | Bind of live engine clips: whether the game poses each engine clip from the STAND clip's frame 0 | The STAND frame 0 is the bind for every engine clip (Inferred; section 22.3) | Engine evidence, or a capture of a clip bound to its own frame 0 |
+| 55 | LOD order: whether LOD 1 is the first `warscape_animated_lod` row by filename | Inferred (section 22.5) | Engine evidence of LOD selection |
+| 56 | Destruction wreck support: whether destroyed pieces rest on the ground and overlap correctly in the last frames | Keys are authored and unmodified. Not judgeable from the low camera (section 22.8) | A capture from an elevated camera over the last frames |
 
 ---
 
@@ -883,9 +908,9 @@ Independent blind visual review: PASS WITH NOTES. Notes:
 
 Not judgeable from these captures: backs, undersides, far sides, motion, and z-fighting.
 
-### 15.11 Deferred
+### 15.11 Artillery
 
-Artillery `.rigid_model_animation` and `.animatable_rigid_model` files are deferred to [OP #1322](https://projects.reid-corp.com/work_packages/1322). Texture bindings are in section 20 ([OP #1323](https://projects.reid-corp.com/work_packages/1323)).
+Artillery `.rigid_model_animation` and `.animatable_rigid_model` files are in section 22 ([OP #1322](https://projects.reid-corp.com/work_packages/1322)). Texture bindings are in section 20 ([OP #1323](https://projects.reid-corp.com/work_packages/1323)).
 
 ---
 
@@ -1794,3 +1819,186 @@ The Napoleon copy of ammobox01 is vertex-identical to the Empire record and inte
 (c) Pre-existing compose failures, unchanged by equipment. Empire: 19 of 432 units fail on the primary weapon (no record), 56 on high-entropy model files, and 9 on a non-UTF-8 fragment. All 19 primary-weapon cases compose with the weapon off. Napoleon: 169 of 1120 uniforms rows fail on the primary weapon part (no `<name>_lod1` in the library). All 169 compose with the weapon off. The whole `Compose` call throws in each failing case.
 
 (d) Draw conditions are Unknown: which carried items the game draws, and under what conditions.
+
+---
+
+## 22. Artillery (OP #1322)
+
+Implementation: [OP #1322](https://projects.reid-corp.com/work_packages/1322). Covers the artillery pieces of both titles: the `.animatable_rigid_model` and `.rigid_model_animation` families, the gun_types unit chain, the intact piece, and the destroyed piece with its FIRE, RETURN_TO_FIRING_POSITION, and destruction clips. Textures bind as in section 20. The embedded and engine clips are read by the section 17 importer.
+
+### 22.1 Scope and entry points
+
+- Readers (`src/Panopticon.FileFormats.Pack/`): `WarscapeAnimatableModelFile` and `WarscapeRigidAnimationFile`. Shared part records: `WarscapeRigidPartRecords`, part type `WarscapeRigidPart`.
+- Importers (`src/Panopticon.Simulation/Content/Importing/Warscape/`): `WarscapeAnimatableModelImporter` (format id `WARSCAPE_ANIMATABLE`) and `WarscapeRigidAnimationImporter` (format id `WARSCAPE_RIGID_ANIMATION`). Both are registered in `ExternalFormatFactory`.
+- Composer: `WarscapeArtilleryComposer`. `Resolve` binds a unit to its pieces, `Compose` builds the intact piece, `ImportSlot` imports one animation slot, and `ComposeDestruction` builds the destroyed piece with its clip. Records: `WarscapeArtilleryRecords.cs`.
+- Census: `EmpireEngineModelInstalledTests` and `NapoleonEngineModelInstalledTests` (Interactive, through `WarscapeEngineModelCensus`).
+- Piece tests: `EmpireArtilleryInstalledTests` and `NapoleonArtilleryInstalledTests` (Interactive).
+- Proof: built-in scenarios `EmpireArtilleryProof` and `NapoleonArtilleryProof`. Shared core `WarscapeArtilleryProof`, GIFs from `WarscapeArtillerySequence`, text report from `WarscapeArtilleryReport`.
+
+### 22.2 File layouts
+
+Both families share the part records. Each part is read the same way in both.
+
+| Field | Encoding | Meaning | Label |
+|---|---|---|---|
+| Part count | u32 | Number of part records that follow. `.animatable_rigid_model`: 0 is invalid. `.rigid_model_animation`: 0 is valid and the file is the clip alone | Measured |
+| Signature | u32 `0x12345678` | Starts each part. Missing on part 0 gives `NotSupportedException`. Missing on a later part gives `InvalidDataException` | Measured |
+| Version | u32, 4 or 5 | Both versions share one layout. Other values give `NotSupportedException` | Measured |
+| Mesh body | As section 14.1: strings, float and vector parameters, vertices, indices | Vertices are 80 bytes: position 3, normal 3, uv 2, tangent 3, binormal 3, then 6 trailing floats. No bounds block | Measured |
+| Bone index | u32 | Bone the part follows (section 22.3). In `.rigid_model_animation` it is below the clip's bone count | Measured |
+| Clip | `.rigid_model_animation` only: the rest of the file | One frame-rate-first `.anim` clip (section 17.1) with 40-byte records. Frame rate is 20 in every file read. Frames equal duration x 20 + 1. The event block is included | Measured |
+| End of file | `.animatable_rigid_model`: directly after the last part | Trailing bytes give `InvalidDataException` | Measured |
+| Six trailing vertex floats | Consumed, not stored | Meaning Unknown (section 11, row 52). Animatable files show three patterns | Unknown |
+
+### 22.3 Parts, pivots, and time
+
+- Vertices are stored in the space of the part's bone. Parts are rigid, not skinned (Measured).
+- Pivot: the bone origin. World equals local times parent world (section 17.5, Measured).
+- Live guns: the file has no skeleton. The cannon's bones come from the engine clips: `bone_cannon_base`, `bone_chassis`, `bone_leftwheel`, `bone_rightwheel`, and `bone_barrel` (Measured). The STAND clip's frame 0 is the bind (Inferred; section 11, row 54). Each slot is imported against that bind, not against its own frame 0 (Measured: `WarscapeArtilleryComposer` passes the STAND skeleton to every slot).
+- Destruction files: the skeleton is the embedded clip's frame 0, and every bone is a root (Measured). Frame 0 reassembles the intact gun within 0.015 m (Measured on the two proof pieces).
+- Time: each frame holds translation and quaternion per bone (section 17.5). FIRE moves the root back 1.528 m. RETURN_TO_FIRING_POSITION (`cannon_anim_finishfire`) moves it from -1.528 m to 0 (Measured).
+- Culling: parts follow their bones, so culling bounds follow them. The bind-bounds limitation of skinned meshes (OP #1324) does not apply (Inferred).
+
+### 22.4 Census
+
+Counts are files (Measured). Reader and import outcomes are separate tallies of the census.
+
+`.animatable_rigid_model`
+
+| Outcome | Empire | Napoleon |
+|---|---|---|
+| Files | 160 | 95 |
+| Read | 158 | 95 |
+| Unsupported: no signature (`enginemodels/cannon_test_model`) | 1 | 0 |
+| Unsupported: version 1 (`enginemodels/naval_cannon_model`) | 1 | 0 |
+| Imported | 158 | 95 |
+
+`.rigid_model_animation`
+
+| Outcome | Empire | Napoleon |
+|---|---|---|
+| Files | 704 | 782 |
+| Reader: read | 698 | 779 |
+| Reader: unsupported, version 3 | 6 | 3 |
+| Import: imported | 649 | 742 |
+| Import: unsupported, ship (`rigidmodels/naval/`) | 51 | 37 |
+| Import: unsupported, no geometry (clip only) | 1 | 0 |
+| Import: unsupported, version 3 | 2 | 1 |
+| Import: failed | 1 | 2 |
+
+The Empire clip-only file is `enginemodels/field_cannon_24lb_destruction`. It has no parts, so it has no signature at offset 4. That is the 704 against 703 difference in section 9 (Measured).
+
+Failed files (Measured):
+
+- Empire: `rigidmodels/buildings/indian_hut04/indian_hut04_piece01_destruct01_anim.rigid_model_animation`. Non-unit quaternion, length 0.797, frame 14, bone 15.
+- Napoleon: `rigidmodels/campaignbuildings/buildings/eu/eu_rtimber2_timber_lumber_mill.rigid_model_animation` (duplicate bone names after canonicalization) and `rigidmodels/campaignbuildings/buildings/ott/ott_rgold1_gold_mine.rigid_model_animation` (zero quaternion, frame 219, bone 21).
+
+### 22.5 References and unit chain
+
+References (Measured). Only `warscape_animated_lod` names either family by filename.
+
+| Reference | Empire | Napoleon |
+|---|---|---|
+| Distinct `.animatable_rigid_model` named | 151 (9 files unreferenced) | 93 (2 unreferenced) |
+| Distinct `.rigid_model_animation` named | 653 (2 missing from the packs; 53 files unreferenced) | 753 (2 missing; 31 unreferenced) |
+
+Gun types (Measured): `gun_types` has 52 Empire rows and 62 Napoleon rows. Every model resolves to animatable files and every `destruction_animation` to a `.rigid_model_animation`. Buildings also use `.rigid_model_animation`. No projectile table names a file of either family (Measured). Some projectile table strings, such as `rocket` and `mortar`, equal model keys. Whether they select a model is Unknown.
+
+Animation tables by gun type, Empire / Napoleon rows (Measured): `engine_cannon` 24 / 36, `engine_naval_cannon` 18 / 17, `engine_mortar` 5 / 2, `engine_rocket` 4 / 7, `engine_puckle` 1 / 0.
+
+Chain, as resolved by `WarscapeArtilleryComposer` (Measured):
+
+1. `units.key` = `unit_stats_land.key`.
+2. `unit_stats_land.gun_type` selects the `gun_types` row.
+3. `gun_types.model` selects the `warscape_animated` row. Its `texture_filename_base` is the texture directory.
+4. `warscape_animated_lod` rows whose `animated` is the model, ordered by `filename`. LOD 1 is the first (Inferred; section 11, row 55).
+5. `gun_types.gun_animations_table` selects a table in `animation_tables.txt`. Slots STAND (required), FIRE, RETURN_TO_FIRING_POSITION, and STEP_FORWARD (optional).
+6. `gun_types.destruction_animation` selects a `warscape_animated` row with its own texture directory and LOD rows. Its first LOD must be a `.rigid_model_animation`.
+
+A missing row or file gives a reason, not an exception. The gun_types table is read by the composer, not by `WarscapeTables`, so content without it still loads.
+
+```mermaid
+flowchart LR
+  units["units row, key"] --> stats["unit_stats_land row, gun_type"]
+  stats --> gun["gun_types row"]
+  gun -->|"model"| model["warscape_animated row"]
+  model -->|"texture_filename_base"| tex["intact texture directory"]
+  model --> lods["warscape_animated_lod rows, LOD 1 first by filename"]
+  gun -->|"gun_animations_table"| table["animation_tables.txt table"]
+  table --> stand["STAND frame 0 bind, with FIRE, RETURN_TO_FIRING_POSITION, STEP_FORWARD"]
+  lods --> intact["Compose: animatable part records on the STAND skeleton"]
+  stand --> intact
+  stand --> slots["ImportSlot: each clip against the STAND skeleton"]
+  gun -->|"destruction_animation"| destr["warscape_animated row, destruction"]
+  destr -->|"texture_filename_base"| dtex["destruction texture directory"]
+  destr --> dlods["warscape_animated_lod rows, first LOD must be rigid_model_animation"]
+  dlods --> destroyed["ComposeDestruction: part records, embedded clip frame 0 as skeleton"]
+```
+
+Proof units (Measured):
+
+- Empire: unit `12_lber_land_cannon`, gun `cannon_12_pounder`, model `Field_Cannon_12lb`, textures `EngineModels/Textures`.
+- Napoleon: unit `Art_Foot_French_12_lber`, gun `cannon_12_pounder_France`, model `Field_Cannon_12lb_France`, textures `EngineModels/Textures_France`.
+
+The model file is shared by both factions. The texture directory selects the faction set: the French carriage is painted olive green and the black iron reads grey (visual observation in the proof renders).
+
+Attachments seen but not built (Measured): `unit_stats_land` `ammo_caisson_model` names the limber (`limber_model`); `gun_types` `equipment_table` names crew equipment, and `unit_stats_land` `man_animations_table` names crew clips under `animations/men/artillery/`; the FIRE clip carries `FIRE_POSITION` and `FUSE_POSITION` events for firing effects; horses and unit composition.
+
+### 22.6 Textures
+
+- Diffuse and normal bind under the section 20 rules. Gloss does not bind (`gloss_map_unmapped`, section 20.2) (Measured).
+- The texture directory of the intact piece is the model row's `texture_filename_base`. The destroyed piece uses the destruction row's (Measured; section 22.5).
+
+### 22.7 Proof
+
+Command, with each title's install alone:
+
+```sh
+CNC_GENERALS_PATH='<Generals install>' \
+EMPIRE_TOTAL_WAR_PATH='<Empire install>' \
+dotnet run --project src/Panopticon.Tools.TestHarness --no-build -- --headless --built-in-scenario EmpireArtilleryProof
+```
+
+Use `NapoleonArtilleryProof` with `NAPOLEON_TOTAL_WAR_PATH` in place of the Empire variable. Setting the other title's variable gives setup error 1.
+
+Output: `artifacts/proofs/c13g/<stamp>-<title>/`, with files `c13g-<stamp>-<title>-<subject>` and GIF frames under `frames/`.
+
+Topics (both titles, Measured). Each file is `c13g-<stamp>-<title>-<slug>` with `.png` for stills and `.gif` for GIFs. The report is `c13g-<stamp>-<title>-report.txt`:
+
+- Intact stills: `front`, `side`, `three-quarter`, `closeup-barrel`.
+- FIRE stills: `fire-first`, `fire-middle`, `fire-last`. GIF `fire-return`: FIRE then RETURN_TO_FIRING_POSITION on a fixed side camera.
+- Destruction stills: `destruction-first`, `destruction-middle`, `destruction-last`. GIF `destruction`.
+- Scale capture: `scale-beside-generals-ranger`.
+
+Two runs in separate processes are byte-identical. The Empire set is 143 files and the Napoleon set is 103 (Measured). Evidence stamps in the screenshot directory: file prefixes `c13g-20261229T002800-empire-` and `c13g-20261229T002902-napoleon-`.
+
+Source dimensions from the STAND pose, in source metres (Measured):
+
+| Measure | Empire | Napoleon |
+|---|---|---|
+| Length | 3.564 | 3.731 |
+| Width | 1.444 | 1.535 |
+| Height | 1.499 | 1.501 |
+| Wheel diameter | 1.499 | 1.498 |
+| Lowest point | 0.0016 | 0.0011 to 0.0044 |
+
+The dimensions are plausible for a real 12-pounder with a wheel near 1.5 m (Inferred). The 2.474 engine units per metre are applied only in the proof (Inferred; section 14.2). The importer applies no scale.
+
+Interactive piece tests (Interactive): `ProofPieceResolvesItsChainAndComposesOnTheStandBind`, `FireClipMovesTheRootBackAboutOneAndAHalfMetres`, `ReturnClipBindsToTheStandFrameZero`, and `DestroyedPieceFrameZeroMatchesTheIntactBounds`, in each title's artillery test class.
+
+An independent visual review, given no expected content, found no defect in assembly, texture orientation, winding, or motion. Its doubts are in section 22.8.
+
+### 22.8 Limits
+
+- Trailing vertex floats are Unknown (section 11, row 52). Layouts of versions 1 and 3 are Unknown (row 53).
+- STAND as the bind for every clip is Inferred (row 54). LOD order is Inferred (row 55).
+- Exact ground contact cannot be judged from pictures. The measured lows are in section 22.7.
+- Destruction wreck support and overlap in the last frames cannot be judged from the low camera. Keys are authored and unmodified (row 56).
+- No rear or underside view was captured. Fracture-face capping is unverified.
+- The destruction GIFs jump back to intact at the loop restart (visual review).
+- The close-up clips the near wheel (visual review).
+- STEP_FORWARD is bound but not captured (Measured).
+- The naval cannon, mortar, rocket, and puckle rigs are imported by the census but not composed or proven (Measured).
+- `ImportModel` on an `.animatable_rigid_model` without a skeleton uses placeholder bones `part_bone_N` and reports `engine_skeleton_not_bound`. The intact piece is built by `Compose`, not by this path (Measured).
+- One Napoleon naval destruction file holds a non-finite vertex. The ship rule excludes it (Measured).
+- Failed files are listed in section 22.4. Attachments not built are listed in section 22.5.

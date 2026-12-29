@@ -16,6 +16,17 @@ internal sealed record WarscapeSchemas(
     DbSchema AnimReferencePoses,
     DbSchema? Uniforms)
 {
+    /// <summary>The gun_types schema. Read by the artillery composer only; <see cref="WarscapeTables"/> does not require it.</summary>
+    public static DbSchema GunTypesFor(WarscapeTitle title)
+    {
+        return title switch
+        {
+            WarscapeTitle.Empire => EmpireDbSchema.GunTypes,
+            WarscapeTitle.Napoleon => NapoleonDbSchema.GunTypes,
+            _ => throw new ArgumentOutOfRangeException(nameof(title), title, "Unknown Warscape title."),
+        };
+    }
+
     public static WarscapeSchemas For(WarscapeTitle title)
     {
         return title switch
