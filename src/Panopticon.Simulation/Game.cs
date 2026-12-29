@@ -1603,29 +1603,32 @@ public sealed class Game : DisposableBase, IGame
         _cleanupStarted = true;
         try
         {
-            MapContent?.Dispose();
-            MapContent = null;
-            _modelProviders.Dispose();
-            base.Dispose(disposeManagedResources);
+            try
+            {
+                MapContent?.Dispose();
+                MapContent = null;
+                _modelProviders.Dispose();
+                base.Dispose(disposeManagedResources);
+            }
+            finally
+            {
+                if (_inputLoggerHandler != null)
+                {
+                    _inputLoggerHandler.Dispose();
+                    _inputLoggerHandler = null;
+                }
+
+                if (UPnP.Status == UPnPStatus.PortsForwarded)
+                {
+                    UPnP.RemovePortForwardingAsync().Wait();
+                }
+
+                GC.Collect();
+            }
         }
         catch (Exception cleanupFailure) when (idleFailure != null)
         {
             throw new AggregateException(idleFailure, cleanupFailure);
-        }
-        finally
-        {
-            if (_inputLoggerHandler != null)
-            {
-                _inputLoggerHandler.Dispose();
-                _inputLoggerHandler = null;
-            }
-
-            if (UPnP.Status == UPnPStatus.PortsForwarded)
-            {
-                UPnP.RemovePortForwardingAsync().Wait();
-            }
-
-            GC.Collect();
         }
 
         if (idleFailure != null)

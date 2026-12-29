@@ -177,6 +177,70 @@ public sealed class GameDisposeIdleFailureCleanupTests
         fixture.Game.Dispose();
     }
 
+    /// <summary>
+    /// A tail failure does not replace the idle failure: the aggregate carries both, and cleanup has completed.
+    /// </summary>
+    [GraphicsFact]
+    public void TailFailureAfterPersistentNonLostErrorKeepsBothFailures()
+    {
+        using var fixture = new GameFixture();
+        TailProbe.Install(fixture.Game, new FailingStream());
+
+        Device(fixture).TestQueueWaitIdleResult = VkResult.ErrorOutOfHostMemory;
+        Exception failure;
+        try
+        {
+            failure = Record.Exception(() => fixture.Game.Dispose());
+        }
+        finally
+        {
+            Device(fixture).TestQueueWaitIdleResult = null;
+        }
+
+        AggregateException aggregate = Assert.IsType<AggregateException>(failure);
+        Assert.Equal(2, aggregate.InnerExceptions.Count);
+        Assert.IsType<VeldridException>(aggregate.InnerExceptions[0]);
+        Assert.Contains("ErrorOutOfHostMemory", aggregate.InnerExceptions[0].Message);
+        Assert.IsType<InvalidOperationException>(aggregate.InnerExceptions[1]);
+        Assert.Contains("tail write failed", aggregate.InnerExceptions[1].Message);
+        Assert.True(fixture.Provider.IsDisposed);
+    }
+
+    /// <summary>
+    /// Writes fail, so the logger's final flush throws during the handler's disposal.
+    /// </summary>
+    private sealed class FailingStream : Stream
+    {
+        public override bool CanRead => false;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => true;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            throw new InvalidOperationException("tail write failed");
+        }
+    }
+
     private static VkGraphicsDevice Device(GameFixture fixture) => (VkGraphicsDevice)fixture.Game.GraphicsDevice;
 
     /// <summary>
@@ -212,11 +276,13 @@ public sealed class GameDisposeIdleFailureCleanupTests
             _logger = logger;
         }
 
-        public static TailProbe Install(Game game)
+        public static TailProbe Install(Game game) => Install(game, Stream.Null);
+
+        public static TailProbe Install(Game game, Stream writerStream)
         {
             // The logger's constructor creates a log file, so the handler and logger are built without constructors.
             object logger = RuntimeHelpers.GetUninitializedObject(typeof(InputLogger));
-            SetField(logger, "_writer", new StreamWriter(Stream.Null));
+            SetField(logger, "_writer", new StreamWriter(writerStream));
             object handler = RuntimeHelpers.GetUninitializedObject(typeof(InputLoggerMessageHandler));
             SetField(handler, "_logger", logger);
             SetField(game, "_inputLoggerHandler", handler);
