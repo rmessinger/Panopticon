@@ -299,7 +299,7 @@ public class Ee2ModelProviderTests
         return merged ?? throw new InvalidOperationException("Published model has no mesh.");
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Declared_model_scale_applies_once_to_importer_meters()
     {
         // The synthetic mesh spans one importer unit per axis, so the extent is the scale itself.
@@ -311,7 +311,7 @@ public class Ee2ModelProviderTests
         Assert.Equal(0.36501f, extent.Z, precision: 5);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Tile_extent_is_15_24_importer_units_at_the_reference_scale()
     {
         var published = PublishSynthetic(ReferenceRequest(0.36501));
@@ -325,7 +325,7 @@ public class Ee2ModelProviderTests
         Assert.Equal(metersPerTile, 15.24 * metersPerImporterUnit, precision: 3);
     }
 
-    [Fact]
+    [GraphicsFact]
     public void Null_model_scale_publishes_at_unit_scale()
     {
         var bounds = PublishSynthetic(ReferenceRequest(null)).Bounds;
