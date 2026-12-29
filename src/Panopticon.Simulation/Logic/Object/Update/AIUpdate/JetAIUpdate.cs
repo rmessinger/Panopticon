@@ -487,7 +487,7 @@ public sealed class JetAIUpdateModuleData : AIUpdateModuleData
             { "TakeoffSpeedForMaxLift", (parser, x) => x.TakeoffSpeedForMaxLift = parser.ParsePercentage() },
             { "TakeoffDistForMaxLift", (parser, x) => x.TakeoffDistForMaxLift = parser.ParsePercentage() },
             { "TakeoffPause", (parser, x) => x.TakeoffPause = parser.ParseTimeMillisecondsToLogicFrames() },
-            { "MinHeight", (parser, x) => x.MinHeight = parser.ParseInteger() },
+            { "MinHeight", (parser, x) => x.MinHeight = parser.ParseDistanceFloat() },
             { "NeedsRunway", (parser, x) => x.NeedsRunway = parser.ParseBoolean() },
             { "KeepsParkingSpaceWhenAirborne", (parser, x) => x.KeepsParkingSpaceWhenAirborne = parser.ParseBoolean() },
             { "SneakyOffsetWhenAttacking", (parser, x) => x.SneakyOffsetWhenAttacking = parser.ParseDistanceFloat() },
@@ -495,7 +495,7 @@ public sealed class JetAIUpdateModuleData : AIUpdateModuleData
             { "AttackLocomotorPersistTime", (parser, x) => x.AttackLocomotorPersistTime = parser.ParseInteger() },
             { "AttackersMissPersistTime", (parser, x) => x.AttackersMissPersistTime = parser.ParseInteger() },
             { "ReturnForAmmoLocomotorType", (parser, x) => x.ReturnForAmmoLocomotorType = parser.ParseEnum<LocomotorSetType>() },
-            { "ParkingOffset", (parser, x) => x.ParkingOffset = parser.ParseInteger() },
+            { "ParkingOffset", (parser, x) => x.ParkingOffset = parser.ParseDistanceFloat() },
             { "ReturnToBaseIdleTime", (parser, x) => x.ReturnToBaseIdleTime = parser.ParseTimeMillisecondsToLogicFrames() },
         });
 
@@ -525,13 +525,16 @@ public sealed class JetAIUpdateModuleData : AIUpdateModuleData
         set => KeepsParkingSpaceWhenAirborne = value;
     }
 
-    internal int ImportedMinHeight
+    internal float ImportedMinHeight
     {
         get => MinHeight;
         set => MinHeight = value;
     }
 
-    public int MinHeight { get; private set; }
+    /// <summary>
+    /// Minimum height above terrain, in metres.
+    /// </summary>
+    public float MinHeight { get; private set; }
 
     /// <summary>
     /// comanche (helicopter) does not need a runway
@@ -559,7 +562,7 @@ public sealed class JetAIUpdateModuleData : AIUpdateModuleData
     /// <summary>
     /// scooch it a little forward so the tail doesn't hit the doors
     /// </summary>
-    public int ParkingOffset { get; private set; }
+    public float ParkingOffset { get; private set; }
     /// <summary>
     /// if idle for this long, return to base, even if not out of ammo
     /// </summary>
