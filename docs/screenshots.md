@@ -965,6 +965,13 @@ The presentation yaw is -60 degrees about Z. The diagnostic changes no geometry,
 
 Limit: the diagnostic images show dependence on pose and sidedness only. They do not establish source-geometry causality on their own.
 
+## Recipe: generated road bend junction capture (headless)
+
+- `SedanRoadEndsCaptureTests` renders one package per run from `PANOPTICON_ROAD_ENDS_SHOTS`. Each shot may set `angle`, the camera yaw in radians, applied after the default angle and pitch. The default yaw is blocked by trees at most Sedan dirt bends; select a yaw with a clear junction view.
+- A junction directly under the camera shows no parallax. To capture a height step between adjoining rows, place the look-at a few metres along the lower piece; 5 m worked. Capture straight down at 60 game units and one oblique view at 120.
+- Frames at the 1x dirt bend are dark, with mean luma about 35 of 255, because the bank is shadowed. Gamma-0.45 copies aid review; retain raw frames as the record.
+- The capture uses `Category=Interactive` and writes local output only.
+
 ## History
 
 Past session transcripts are stored in `~/.local/share/opencode/opencode.db` (SQLite, `part`
