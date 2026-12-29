@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Reflection;
 using Panopticon.Content.Providers;
 using Panopticon.Data;
 using Panopticon.Graphics;
@@ -209,8 +210,10 @@ public sealed class TestGraphicsContextIdleFailureCleanupTests
 
         context.Dispose();
 
+        AssertCleaned(context);
         Assert.True(deferred.Disposed);
         context.Dispose();
+        AssertCleaned(context);
     }
 
     [GraphicsFact]
@@ -230,8 +233,10 @@ public sealed class TestGraphicsContextIdleFailureCleanupTests
             Device(context).TestQueueWaitIdleResult = null;
         }
 
+        AssertCleaned(context);
         Assert.True(deferred.Disposed);
         context.Dispose();
+        AssertCleaned(context);
     }
 
     [GraphicsFact]
@@ -253,9 +258,11 @@ public sealed class TestGraphicsContextIdleFailureCleanupTests
             Device(context).TestDeviceWaitIdleResult = null;
         }
 
+        AssertNotCleaned(context);
         Assert.False(deferred.Disposed);
 
         context.Dispose();
+        AssertCleaned(context);
         Assert.True(deferred.Disposed);
     }
 
@@ -277,6 +284,7 @@ public sealed class TestGraphicsContextIdleFailureCleanupTests
         }
 
         context.Dispose();
+        AssertCleaned(context);
         Assert.True(deferred.Disposed);
     }
 
@@ -299,11 +307,36 @@ public sealed class TestGraphicsContextIdleFailureCleanupTests
         }
 
         IdleFailureAssert.IsNonLostFailure(failure);
+        AssertCleaned(context);
         Assert.True(deferred.Disposed);
         context.Dispose();
     }
 
     private static VkGraphicsDevice Device(TestGraphicsContext context) => (VkGraphicsDevice)context.Device;
+
+    /// <summary>
+    /// Reads <see cref="DisposableBase.IsDisposed"/>, which is set only after the object's Dispose(bool) returns.
+    /// </summary>
+    private static bool IsDisposed(DisposableBase resource)
+    {
+        return (bool)typeof(DisposableBase)
+            .GetProperty("IsDisposed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .GetValue(resource)!;
+    }
+
+    private static void AssertCleaned(TestGraphicsContext context)
+    {
+        Assert.True(IsDisposed(context.ShaderResources));
+        Assert.True(IsDisposed(context.ShaderSetStore));
+        Assert.True(IsDisposed(context.StandardResources));
+    }
+
+    private static void AssertNotCleaned(TestGraphicsContext context)
+    {
+        Assert.False(IsDisposed(context.ShaderResources));
+        Assert.False(IsDisposed(context.ShaderSetStore));
+        Assert.False(IsDisposed(context.StandardResources));
+    }
 }
 
 internal sealed class TrackedDisposable : IDisposable
