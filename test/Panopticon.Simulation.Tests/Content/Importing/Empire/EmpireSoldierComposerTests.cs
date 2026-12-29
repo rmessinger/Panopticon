@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing;
+using Panopticon.Content.Importing.Shogun2;
 using Panopticon.Content.Importing.Warscape;
 using Panopticon.FileFormats.Pack;
 using Panopticon.Mathematics;
@@ -186,7 +187,7 @@ public sealed class EmpireSoldierComposerTests
     }
 
     [Fact]
-    public void AttachedBoundsContainEveryExistingSubObjectBox()
+    public void AttachedBoundsAreTheItemsOwnBindBox()
     {
         var skeleton = new ImportedSkeleton(
             "synthetic",
@@ -198,29 +199,33 @@ public sealed class EmpireSoldierComposerTests
         var head = new ImportedSubObject("head", "head", 0, TriangleMesh(skinned: true));
         var model = new ImportedModel("synthetic model", skeleton, [body, head], ImportedSkeletonOrigin.Referenced);
 
-        // The item sits at the origin, away from the body boxes: the bind box alone would not enclose the body.
+        var localPositions = new[] { Vector3.Zero, new Vector3(0.5f, 0f, 0f), new Vector3(0f, 0.25f, 0f) };
         var item = new WarscapeEquipmentItem(
             "far_item",
             1,
-            [Vector3.Zero, new Vector3(0.5f, 0f, 0f), new Vector3(0f, 0.25f, 0f)],
+            localPositions,
             [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
             [Vector2.Zero, Vector2.UnitX, Vector2.UnitY],
             [0u, 1u, 2u],
             TestMaterial());
-        var sourceWorlds = new List<Matrix4x4> { Matrix4x4.Identity, Matrix4x4.CreateTranslation(-5f, -5f, -5f) };
+        var sourceWorld = Matrix4x4.CreateTranslation(-5f, -5f, -5f);
+        var sourceWorlds = new List<Matrix4x4> { Matrix4x4.Identity, sourceWorld };
 
         var attached = WarscapeEquipmentAttachment.Attach(model, item, sourceWorlds);
-        var carried = attached.SubObjects[2].RenderObject.BoundingBox;
+        var attachedMesh = attached.SubObjects[2].RenderObject;
+        var carried = attachedMesh.BoundingBox;
 
         Assert.Equal(3, attached.SubObjects.Count);
-        foreach (ImportedSubObject existing in model.SubObjects)
-        {
-            var box = existing.RenderObject.BoundingBox;
-            Assert.True(Vector3.Min(carried.Min, box.Min) == carried.Min, $"{existing.DisplayName} min outside the attached bound");
-            Assert.True(Vector3.Max(carried.Max, box.Max) == carried.Max, $"{existing.DisplayName} max outside the attached bound");
-        }
 
-        var sphere = attached.SubObjects[2].RenderObject.BoundingSphere;
+        var engineVertices = localPositions
+            .Select(position => Shogun2AxisSystem.ToEnginePosition(Vector3.Transform(position, sourceWorld)))
+            .ToArray();
+        var expected = AxisAlignedBoundingBox.CreateFromPoints(engineVertices);
+        Assert.True(Vector3.Distance(expected.Min, carried.Min) <= Tolerance, $"min {carried.Min} != {expected.Min}");
+        Assert.True(Vector3.Distance(expected.Max, carried.Max) <= Tolerance, $"max {carried.Max} != {expected.Max}");
+
+        var sphere = attachedMesh.BoundingSphere;
+        Assert.True(Vector3.Distance(sphere.Center, expected.GetCenter()) <= Tolerance);
         Assert.True(Vector3.Distance(sphere.Center, carried.Max) <= sphere.Radius + Tolerance);
         Assert.True(Vector3.Distance(sphere.Center, carried.Min) <= sphere.Radius + Tolerance);
     }

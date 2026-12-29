@@ -5,6 +5,7 @@ using Panopticon.Content.Loaders;
 using Panopticon.Graphics.Animation;
 using Panopticon.Graphics.Rendering;
 using Panopticon.Graphics.Shaders;
+using Panopticon.Mathematics;
 using Veldrid;
 
 namespace Panopticon.Graphics;
@@ -179,6 +180,13 @@ internal sealed class ModelMeshInstance : DisposableBase
     private readonly float[] _morphWeights;
     private bool _morphDirty;
 
+    // Skinned meshes only. Morph-enabled instances own a copy that is rebuilt from MorphedVertices before the next query.
+    private readonly SkinnedMeshBounds _skinnedBounds;
+    private bool _skinnedBoundsDirty;
+    private int _posedPoseVersion = -1;
+    private bool _posedBoundsValid;
+    private AxisAlignedBoundingBox _posedBounds;
+
     public ModelMeshInstance(
         ModelMesh modelMesh,
         ModelInstance modelInstance,
@@ -217,6 +225,14 @@ internal sealed class ModelMeshInstance : DisposableBase
         else
         {
             _morphWeights = Array.Empty<float>();
+        }
+
+        if (modelMesh.SkinnedBounds != null)
+        {
+            _skinnedBounds = _morphTargetSet != null
+                ? modelMesh.SkinnedBounds.CreateCopy()
+                : modelMesh.SkinnedBounds;
+            _skinnedBoundsDirty = _morphTargetSet != null;
         }
 
         foreach (var modelMeshPart in modelMesh.MeshParts)
@@ -283,6 +299,47 @@ internal sealed class ModelMeshInstance : DisposableBase
         weights.CopyTo(_morphWeights);
         _morphTargetSet.Apply(_morphBaseVertices, _morphWeights, MorphedVertices);
         _morphDirty = true;
+        InvalidatePosedBounds();
+    }
+
+    private void InvalidatePosedBounds()
+    {
+        _skinnedBoundsDirty = _skinnedBounds != null;
+        _posedPoseVersion = -1;
+    }
+
+    /// <summary>
+    /// Model-space box of the skinned vertices as drawn: the current morph result under the current pose.
+    /// Cached per pose version. Returns false when the box is unknown (never posed, unboundable, or rigid).
+    /// </summary>
+    internal bool TryGetPosedModelBounds(out AxisAlignedBoundingBox bounds)
+    {
+        var poseVersion = ModelInstance.PoseVersion;
+        if (_skinnedBounds == null || poseVersion == 0)
+        {
+            bounds = SkinnedMeshBounds.Unbounded;
+            return false;
+        }
+
+        if (_posedPoseVersion != poseVersion)
+        {
+            if (_skinnedBoundsDirty)
+            {
+                _skinnedBounds.Rebuild(MorphedVertices);
+                _skinnedBoundsDirty = false;
+            }
+
+            _posedBoundsValid = _skinnedBounds.TryGetPosedBounds(ModelInstance.SkinningMatrices, out _posedBounds);
+            if (!_posedBoundsValid)
+            {
+                _posedBounds = SkinnedMeshBounds.Unbounded;
+            }
+
+            _posedPoseVersion = poseVersion;
+        }
+
+        bounds = _posedBounds;
+        return _posedBoundsValid;
     }
 
     internal int MorphWeightCount => _morphWeights.Length;
@@ -319,6 +376,7 @@ internal sealed class ModelMeshInstance : DisposableBase
         _morphTargetSet.DefaultWeights.AsSpan().CopyTo(_morphWeights);
         _morphTargetSet.Apply(_morphBaseVertices, _morphWeights, MorphedVertices);
         _morphDirty = true;
+        InvalidatePosedBounds();
     }
 
     /// <summary>

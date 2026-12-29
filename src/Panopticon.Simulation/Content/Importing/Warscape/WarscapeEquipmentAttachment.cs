@@ -15,6 +15,7 @@ namespace Panopticon.Content.Importing.Warscape;
 /// bone's source-space bind world, then to engine space, and is skinned with weight 1 to that bone. No other offset,
 /// rotation, or per-clip rule applies. A stored tangent or binormal goes through the same bone world as the normal, rotation
 /// only, then is normalized when non-zero. The attached sub-object is appended after the model's existing sub-objects.
+/// Its bounds are the item's own bind box; skinned culling uses the posed box, so the item needs no body-wide bound.
 /// </summary>
 internal static class WarscapeEquipmentAttachment
 {
@@ -41,8 +42,7 @@ internal static class WarscapeEquipmentAttachment
 
         var subObjects = new List<ImportedSubObject>(model.SubObjects.Count + 1);
         subObjects.AddRange(model.SubObjects);
-        var bodyBounds = model.SubObjects.Select(sub => sub.RenderObject.BoundingBox).ToList();
-        subObjects.Add(CreateSubObject(model.Name, item, sourceWorlds[(int)item.Bone], bodyBounds));
+        subObjects.Add(CreateSubObject(model.Name, item, sourceWorlds[(int)item.Bone]));
         return new ImportedModel(
             model.Name,
             model.Skeleton,
@@ -101,8 +101,7 @@ internal static class WarscapeEquipmentAttachment
     private static ImportedSubObject CreateSubObject(
         string modelName,
         WarscapeEquipmentItem item,
-        Matrix4x4 world,
-        IReadOnlyList<AxisAlignedBoundingBox> bodyBounds)
+        Matrix4x4 world)
     {
         int count = item.Positions.Count;
         var positions = new Vector3[count];
@@ -127,20 +126,8 @@ internal static class WarscapeEquipmentAttachment
         }
 
         ushort[] indices = Rmv2ModelImporter.ConvertIndices(item.Indices.Select(index => (ushort)index).ToArray());
-        // The renderer culls a mesh by its bind box, which here sits at the origin, so the item would vanish whenever the
-        // body leaves the view. The bound is the union of the body boxes and the item box, inflated by the item's largest
-        // extent on every side, so it covers the item wherever the hand carries it.
-        AxisAlignedBoundingBox itemBox = AxisAlignedBoundingBox.CreateFromPoints(positions);
-        var union = itemBox;
-        foreach (AxisAlignedBoundingBox body in bodyBounds)
-        {
-            union = new AxisAlignedBoundingBox(Vector3.Min(union.Min, body.Min), Vector3.Max(union.Max, body.Max));
-        }
-
-        Vector3 extent = itemBox.Max - itemBox.Min;
-        float largest = MathF.Max(extent.X, MathF.Max(extent.Y, extent.Z));
-        var bounds = new AxisAlignedBoundingBox(union.Min - new Vector3(largest), union.Max + new Vector3(largest));
-        Vector3 center = (bounds.Min + bounds.Max) / 2.0f;
+        AxisAlignedBoundingBox bounds = AxisAlignedBoundingBox.CreateFromPoints(positions);
+        Vector3 center = bounds.GetCenter();
         var sphere = new BoundingSphere(center, Vector3.Distance(center, bounds.Max));
         var meshPart = new ImportedMeshPart(
             uvs,
