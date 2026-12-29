@@ -82,6 +82,10 @@ public sealed class SleepyUpdateListTests : MockedGameTest
             }
             else if (live.Count > 0)
             {
+                // GameLogic hints the predicted successors before every due dispatch; the heap
+                // must still match the reference afterward.
+                list.PrefetchUpcoming(list.Peek().Priority >> 2);
+
                 if (!ReferenceEquals(reference[0], list.Peek()))
                 {
                     Assert.Fail($"seed {seed} op {op}: Peek returned a different module than the original heap");
@@ -216,6 +220,120 @@ public sealed class SleepyUpdateListTests : MockedGameTest
         AssertHeap(list);
     }
 
+    [Fact]
+    public void Predictor_ChoosesSmallerChild_AtEachLevel_TiesLeft()
+    {
+        // Packed keys (frame << 2 | phase). Indices 1/2 are the root's children, 3/4 the children
+        // of index 1, 5/6 the children of index 2; only indices 0-6 are read.
+        // 5 < 8: next is the right root child. 20 <= 21: its left child wins. 8 <= 20: second is the other root child.
+        Assert.Equal((2, 1), SleepyUpdateList.PredictNextTwoSuccessors([0, 8, 5, 12, 11, 20, 21]));
+
+        // 5 <= 9: next is the left root child. 12 > 11: its right child wins. 11 > 9: second is the other root child.
+        Assert.Equal((1, 2), SleepyUpdateList.PredictNextTwoSuccessors([0, 5, 9, 12, 11, 20, 21]));
+
+        // 12 <= 12: the child tie stays left, so second is index 3, not 4.
+        Assert.Equal((1, 3), SleepyUpdateList.PredictNextTwoSuccessors([0, 5, 20, 12, 12, 30, 31]));
+
+        // 8 > 6: the child tie breaks to the right child, and 6 < 8 makes it the second successor.
+        Assert.Equal((2, 5), SleepyUpdateList.PredictNextTwoSuccessors([0, 8, 5, 12, 11, 6, 21]));
+    }
+
+    [Fact]
+    public void Predictor_SecondTie_WhenNextIsLeftChild_ChoosesChild()
+    {
+        // next is 1 (5 <= 5, tie left). keys[child=3] == keys[other=2], so the child (3) wins second.
+        Assert.Equal((1, 3), SleepyUpdateList.PredictNextTwoSuccessors([0, 5, 5, 5, 11, 30, 31]));
+    }
+
+    [Fact]
+    public void Predictor_SecondTie_WhenNextIsRightChild_ChoosesOther()
+    {
+        // next is 2 (5 < 8); the other root child ties with next's smaller child (8 == 8), so the
+        // other root child (1) wins second.
+        Assert.Equal((2, 1), SleepyUpdateList.PredictNextTwoSuccessors([0, 8, 5, 12, 11, 20, 8]));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    public void PrefetchUpcoming_IsSemanticallyNoOp(int moduleCount)
+    {
+        var list = new SleepyUpdateList();
+        for (var i = 0; i < moduleCount; i++)
+        {
+            var module = CreateModule(i % 3);
+            module.NextCallFrame = Frame(1);
+            list.Add(module);
+        }
+
+        Assert.Equal(moduleCount, list.Count);
+        AssertHeap(list);
+        var before = SnapshotHeap(list);
+
+        // Hint with the root due (all wake frames are 1), with every successor in the future,
+        // and again across a forced collection.
+        var now = moduleCount > 0 ? list.Peek().Priority >> 2 : 0;
+        list.PrefetchUpcoming(now);
+        list.PrefetchUpcoming(0);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        list.PrefetchUpcoming(now);
+
+        var after = SnapshotHeap(list);
+        Assert.Equal(before.Length, after.Length);
+        for (var i = 0; i < before.Length; i++)
+        {
+            Assert.Same(before[i].Module, after[i].Module);
+            Assert.Equal(before[i], after[i]);
+        }
+
+        AssertHeap(list);
+    }
+
+    [Fact]
+    public void PrefetchUpcoming_WithNonNullOwners_IsSemanticallyNoOp()
+    {
+        var owner = new GameObject(
+            new ObjectDefinition("SleepyPrefetchOwner"), ZeroHour.GameEngine, new Player(1, null, default, ZeroHour));
+        var list = new SleepyUpdateList();
+        for (var i = 0; i < 9; i++)
+        {
+            var module = CreateOwnedModule(owner, i % 3);
+            module.NextCallFrame = Frame(1);
+            list.Add(module);
+        }
+
+        AssertHeap(list);
+        var before = SnapshotHeap(list);
+        Assert.All(before, entry => Assert.Same(owner, entry.Module.ParentGameObject));
+
+        var now = list.Peek().Priority >> 2;
+        list.PrefetchUpcoming(now);
+        list.PrefetchUpcoming(0);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        list.PrefetchUpcoming(now);
+
+        var after = SnapshotHeap(list);
+        Assert.Equal(before.Length, after.Length);
+        for (var i = 0; i < before.Length; i++)
+        {
+            Assert.Same(before[i].Module, after[i].Module);
+            Assert.Equal(before[i], after[i]);
+        }
+
+        AssertHeap(list);
+    }
+
     private static void AssertSameOrder(int seed, int op, SleepyUpdateList list, ReferenceSleepyList reference, List<UpdateModule> live)
     {
         if (list.Count != reference.Count)
@@ -263,6 +381,19 @@ public sealed class SleepyUpdateListTests : MockedGameTest
         }
     }
 
+    private static (UpdateModule Module, uint Priority, LogicFrame NextCallFrame, int SleepySlot, int IndexInLogic)[] SnapshotHeap(
+        SleepyUpdateList list)
+    {
+        var snapshot = new (UpdateModule Module, uint Priority, LogicFrame NextCallFrame, int SleepySlot, int IndexInLogic)[list.Count];
+        for (var i = 0; i < list.Count; i++)
+        {
+            var module = list[i];
+            snapshot[i] = (module, module.Priority, module.NextCallFrame, module.SleepySlot, module.IndexInLogic);
+        }
+
+        return snapshot;
+    }
+
     private static LogicFrame Frame(uint value) => new(value);
 
     private static LogicFrame RandomWakeFrame(Random random)
@@ -278,11 +409,16 @@ public sealed class SleepyUpdateListTests : MockedGameTest
 
     private UpdateModule CreateModule(int phase)
     {
+        return CreateOwnedModule(null!, phase);
+    }
+
+    private UpdateModule CreateOwnedModule(GameObject owner, int phase)
+    {
         return phase switch
         {
-            0 => new Order0Module(null!, ZeroHour.GameEngine),
-            1 => new Order1Module(null!, ZeroHour.GameEngine),
-            _ => new Order2Module(null!, ZeroHour.GameEngine),
+            0 => new Order0Module(owner, ZeroHour.GameEngine),
+            1 => new Order1Module(owner, ZeroHour.GameEngine),
+            _ => new Order2Module(owner, ZeroHour.GameEngine),
         };
     }
 
