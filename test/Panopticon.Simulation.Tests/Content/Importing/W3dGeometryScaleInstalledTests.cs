@@ -22,6 +22,7 @@ namespace Panopticon.Tests.Content.Importing;
 /// infantry bounds are not measured, since the skinned-mesh measurement is not validated here.
 /// Observed chassis ratios: Humvee 0.868, Crusader 0.965, BattleMaster 1.016.
 /// </summary>
+[Collection("SerialGameTests")]
 public sealed class W3dGeometryScaleInstalledTests(ITestOutputHelper output)
 {
     private const double MaxRatio = 1.5;

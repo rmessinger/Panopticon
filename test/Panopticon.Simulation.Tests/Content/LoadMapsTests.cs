@@ -8,6 +8,7 @@ using Xunit.Abstractions;
 
 namespace Panopticon.Tests.Content;
 
+[Collection("SerialGameTests")]
 public class LoadMapsTests
 {
     private readonly ITestOutputHelper _testOutputHelper;

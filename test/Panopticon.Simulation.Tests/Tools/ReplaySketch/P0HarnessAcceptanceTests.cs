@@ -34,6 +34,7 @@ public class P0_3_RuntimeObjectReferenceTests
 
 // ── P0-3 / P0-4: OrderType mapping ───────────────────────────────────────────
 
+[Collection("SerialGameTests")]
 public class P0_3_OrderTypeMappingTests
 {
     [Fact, Trait("Category", "Roadmap"), Trait("Category", "Interactive")]
@@ -182,6 +183,7 @@ public class P0_3_OrderTypeMappingTests
 
 // ── P0-4: Assertion layer ─────────────────────────────────────────────────────
 
+[Collection("SerialGameTests")]
 public class P0_4_AssertionLayerTests : MockedGameTest
 {
     [Fact, Trait("Category", "Roadmap"), Trait("Category", "Interactive")]
@@ -341,6 +343,7 @@ public class P0_4_AssertionLayerTests : MockedGameTest
 
 // ── P0-5: Run-and-assert entry point ─────────────────────────────────────────
 
+[Collection("SerialGameTests")]
 public class P0_5_RunAndAssertEntryPointTests
 {
     [Fact, Trait("Category", "Roadmap"), Trait("Category", "Interactive")]

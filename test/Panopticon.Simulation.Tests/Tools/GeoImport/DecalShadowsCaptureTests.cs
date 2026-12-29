@@ -16,6 +16,7 @@ using ImageSharpImage = SixLabors.ImageSharp.Image;
 
 namespace Panopticon.Tests.Tools.GeoImport;
 
+[Collection("SerialGameTests")]
 public sealed class DecalShadowsCaptureTests
 {
     private const int Size = 1600;

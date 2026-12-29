@@ -19,6 +19,7 @@ namespace Panopticon.Tests.Content.IniSessionReload;
 /// Hot reload here means session reload. No file watcher exists in src, so none is added; each test
 /// edits the scratch INI, builds a new session, and asserts the new session reflects the edit.
 /// </summary>
+[Collection("SerialGameTests")]
 public sealed class IniSessionReloadTests
 {
     private sealed record DefinitionFacts(string Side, float BuildCost, int WeaponSetCount);

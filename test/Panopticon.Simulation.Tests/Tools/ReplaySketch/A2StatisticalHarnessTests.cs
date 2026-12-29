@@ -21,6 +21,7 @@ namespace Panopticon.Tests.Tools.ReplaySketch;
 // mean, variance, confidence interval, and outliers. No assertion requires same-seed
 // agreement or state-hash parity between runs.
 
+[Collection("SerialGameTests")]
 public class A2StatisticalHarnessTests : MockedGameTest
 {
     // ── Aggregation and statistics on crafted run outputs ──────────────────────

@@ -17,6 +17,7 @@ namespace Panopticon.Tests.Tools.TestHarness;
 // and EMPIRE_EARTH_II_PATH.
 
 [Trait("Category", "Interactive")]
+[Collection("SerialGameTests")]
 public sealed class MassBattleBatchTests
 {
     private readonly ITestOutputHelper _output;

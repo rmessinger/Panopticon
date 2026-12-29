@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Panopticon.Tests.Data.Sav;
 
+[Collection("SerialGameTests")]
 public class SaveFileTests : IClassFixture<GameFixture>
 {
     // swap to the null skip message in order to run locally

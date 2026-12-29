@@ -11,6 +11,7 @@ using Xunit;
 
 namespace Panopticon.Tests.Logic;
 
+[Collection("SerialGameTests")]
 public sealed class ObjectKindIndexTests : MockedGameTest
 {
     [Fact]

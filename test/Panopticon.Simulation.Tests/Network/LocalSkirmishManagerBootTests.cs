@@ -45,6 +45,7 @@ public class LocalSkirmishManagerStartTests : MockedGameTest
 // Full headless boot through the LocalSkirmishManager -> StartGame -> first logic tick path.
 // Requires an installed game (map + INI assets); skips cleanly on CI without one, mirroring
 // the P0 harness interactive tests.
+[Collection("SerialGameTests")]
 public class LocalSkirmishManagerBootTests
 {
     private const string TestMap = "maps/alpine assault/alpine assault.map";
