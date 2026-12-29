@@ -515,8 +515,17 @@ public class GroupMovementTests : MockedGameTest
         GroupMovement.MoveSquad(navigation, new List<GameObject> { unit }, end);
 
         Assert.Equal(framesBefore, ai.Progress.FramesWithoutProgress);
-        Assert.True(ai.Navigation.TryBeginLocalRepathAttempt(framesBefore, 0, maxAttempts, out var gaveUpAfterOrder));
-        Assert.False(gaveUpAfterOrder);
+
+        // The restored budget is exactly maxAttempts again, and is still capped per order.
+        for (var i = 0; i < maxAttempts; i++)
+        {
+            Assert.True(ai.Navigation.TryBeginLocalRepathAttempt(framesBefore, 0, maxAttempts, out var gaveUpAfterOrder));
+            Assert.False(gaveUpAfterOrder);
+        }
+
+        Assert.False(ai.Navigation.TryBeginLocalRepathAttempt(framesBefore, 0, maxAttempts, out var gaveUpAgain));
+        Assert.True(gaveUpAgain);
+        Assert.Equal(framesBefore, ai.Progress.FramesWithoutProgress);
     }
 
     /// <summary>Pumps the async queue until every submitted request is terminal. Uses a real
