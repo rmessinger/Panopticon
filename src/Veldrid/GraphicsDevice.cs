@@ -847,11 +847,26 @@ namespace Veldrid
         /// </summary>
         public void Dispose()
         {
-            WaitForIdle();
+            Exception failure = WaitForIdleForDisposal();
+            FlushDeferredDisposals();
             PointSampler.Dispose();
             LinearSampler.Dispose();
             _aniso4xSampler?.Dispose();
             PlatformDispose();
+            if (failure != null)
+            {
+                throw failure;
+            }
+        }
+
+        /// <summary>
+        /// Waits for idle before disposal. Returns a failure to rethrow after cleanup, or throws when idle
+        /// cannot be confirmed and nothing may be destroyed yet.
+        /// </summary>
+        private protected virtual Exception WaitForIdleForDisposal()
+        {
+            WaitForIdleCore();
+            return null;
         }
 
 #if !EXCLUDE_D3D11_BACKEND
