@@ -125,6 +125,8 @@ public static class MassBattleRunner
             FrameDeployment(game, profile);
 
             var armyAiSides = ArmyAiSides.Resolve(game.Scene3D.Players, profile.Sides.Select(side => side.Id).ToArray());
+            // This runner is army-AI only, so blocked-unit resolution is always on here.
+            ArmyAiSides.EnableBlockedUnitResolution(game.Scene3D.Navigation);
 
             if (!MassBattleRosterSpawner.ImportEe2Content(game, profile, manifest, reporter))
             {
