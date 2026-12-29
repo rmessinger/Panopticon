@@ -116,6 +116,7 @@ namespace Veldrid.Vk
         private readonly object _submittedFencesLock = new object();
         private bool _deviceLost;
         private bool _deviceLossSurfaced;
+        private VkResult? _reportedIdleQueueResult;
 
         // Test seams: overrides applied after the real Vulkan call has run, so the GPU is never faulted.
         internal VkResult? TestQueueWaitIdleResult;
@@ -1161,7 +1162,7 @@ namespace Veldrid.Vk
             if (deviceResult == VkResult.Success)
             {
                 CheckSubmittedFences();
-                return QueueWaitException("vkQueueWaitIdle", queueResult);
+                return ReportQueueWaitFailureOnce(queueResult);
             }
 
             if (deviceResult == VkResult.ErrorDeviceLost)
@@ -1182,7 +1183,35 @@ namespace Veldrid.Vk
                 result = vkQueueWaitIdle(_graphicsQueue);
             }
 
-            return TestQueueWaitIdleResult ?? result;
+            result = TestQueueWaitIdleResult ?? result;
+            if (result == VkResult.Success)
+            {
+                lock (_submittedFencesLock)
+                {
+                    _reportedIdleQueueResult = null;
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Returns the queue error once per persistent occurrence. Disposal of a device owned by a caller that
+        /// already reported the same error must not report it again.
+        /// </summary>
+        private Exception ReportQueueWaitFailureOnce(VkResult result)
+        {
+            lock (_submittedFencesLock)
+            {
+                if (_reportedIdleQueueResult == result)
+                {
+                    return null;
+                }
+
+                _reportedIdleQueueResult = result;
+            }
+
+            return QueueWaitException("vkQueueWaitIdle", result);
         }
 
         private VkResult WaitDeviceIdleResult()

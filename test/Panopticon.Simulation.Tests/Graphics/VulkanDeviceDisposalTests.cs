@@ -310,6 +310,86 @@ public sealed class VulkanDeviceDisposalTests
         return ((ICollection)typeof(VkGraphicsDevice).GetField(fieldName, AnyInstance).GetValue(device)).Count;
     }
 
+    [GraphicsFact]
+    public void RepeatedPersistentQueueErrorIsReturnedOnceByCleanupWaits()
+    {
+        VkGraphicsDevice device = CreateDevice();
+        try
+        {
+            device.TestQueueWaitIdleResult = VkResult.ErrorOutOfHostMemory;
+            Assert.NotNull(device.WaitForIdleBeforeCleanup());
+            Assert.Null(device.WaitForIdleBeforeCleanup());
+            Assert.Null(device.WaitForIdleBeforeCleanup());
+        }
+        finally
+        {
+            device.TestQueueWaitIdleResult = null;
+            device.Dispose();
+        }
+    }
+
+    [GraphicsFact]
+    public void DifferentQueueErrorIsReturnedAgain()
+    {
+        VkGraphicsDevice device = CreateDevice();
+        try
+        {
+            device.TestQueueWaitIdleResult = VkResult.ErrorOutOfHostMemory;
+            Assert.NotNull(device.WaitForIdleBeforeCleanup());
+
+            device.TestQueueWaitIdleResult = VkResult.ErrorOutOfDeviceMemory;
+            Assert.NotNull(device.WaitForIdleBeforeCleanup());
+            Assert.Null(device.WaitForIdleBeforeCleanup());
+        }
+        finally
+        {
+            device.TestQueueWaitIdleResult = null;
+            device.Dispose();
+        }
+    }
+
+    [GraphicsFact]
+    public void SuccessfulQueueWaitRearmsPersistentError()
+    {
+        VkGraphicsDevice device = CreateDevice();
+        try
+        {
+            device.TestQueueWaitIdleResult = VkResult.ErrorOutOfHostMemory;
+            Assert.NotNull(device.WaitForIdleBeforeCleanup());
+
+            device.TestQueueWaitIdleResult = VkResult.Success;
+            Assert.Null(device.WaitForIdleBeforeCleanup());
+
+            device.TestQueueWaitIdleResult = VkResult.ErrorOutOfHostMemory;
+            Assert.NotNull(device.WaitForIdleBeforeCleanup());
+        }
+        finally
+        {
+            device.TestQueueWaitIdleResult = null;
+            device.Dispose();
+        }
+    }
+
+    [GraphicsFact]
+    public void ExplicitWaitStillThrowsForPersistentErrorAndDoesNotConsultTheRecord()
+    {
+        VkGraphicsDevice device = CreateDevice();
+        try
+        {
+            device.TestQueueWaitIdleResult = VkResult.ErrorOutOfHostMemory;
+            Assert.Throws<VeldridException>(() => device.WaitForIdle());
+            Assert.Throws<VeldridException>(() => device.WaitForIdle());
+
+            // The explicit waits did not record the error, so the first cleanup wait still reports it.
+            Assert.NotNull(device.WaitForIdleBeforeCleanup());
+        }
+        finally
+        {
+            device.TestQueueWaitIdleResult = null;
+            device.Dispose();
+        }
+    }
+
     private static VkGraphicsDevice CreateDevice()
     {
         return (VkGraphicsDevice)GraphicsDeviceUtility.CreateGraphicsDevice(null, null);

@@ -1607,6 +1607,13 @@ public sealed class Game : DisposableBase, IGame
             MapContent = null;
             _modelProviders.Dispose();
             base.Dispose(disposeManagedResources);
+        }
+        catch (Exception cleanupFailure) when (idleFailure != null)
+        {
+            throw new AggregateException(idleFailure, cleanupFailure);
+        }
+        finally
+        {
             if (_inputLoggerHandler != null)
             {
                 _inputLoggerHandler.Dispose();
@@ -1619,10 +1626,6 @@ public sealed class Game : DisposableBase, IGame
             }
 
             GC.Collect();
-        }
-        catch (Exception cleanupFailure) when (idleFailure != null)
-        {
-            throw new AggregateException(idleFailure, cleanupFailure);
         }
 
         if (idleFailure != null)

@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Panopticon.Content.Providers;
 using Panopticon.Data;
 using Panopticon.Graphics;
+using Panopticon.Input;
 using Panopticon.Mods.BuiltIn;
 using Panopticon.Tests.Content.Importing;
 using Veldrid;
@@ -93,8 +95,12 @@ public sealed class GameDisposeIdleFailureCleanupTests
         Assert.True(deferred.Disposed);
     }
 
+    /// <summary>
+    /// A persistent non-lost error is reported once, as the original exception. The device's own disposal wait
+    /// sees the same error again and must not report it a second time.
+    /// </summary>
     [GraphicsFact]
-    public void NonLostQueueErrorWithIdleConfirmedCleansUpThenThrows()
+    public void PersistentNonLostErrorIsReportedOnceAsTheOriginalException()
     {
         using var fixture = new GameFixture();
         var deferred = new TrackedDisposable();
@@ -111,13 +117,128 @@ public sealed class GameDisposeIdleFailureCleanupTests
             Device(fixture).TestQueueWaitIdleResult = null;
         }
 
-        IdleFailureAssert.IsNonLostFailure(failure);
+        VeldridException exception = Assert.IsType<VeldridException>(failure);
+        Assert.Contains("vkQueueWaitIdle returned ErrorOutOfHostMemory", exception.Message);
         Assert.True(fixture.Provider.IsDisposed);
         Assert.True(deferred.Disposed);
         fixture.Game.Dispose();
     }
 
+    /// <summary>
+    /// Game's tail (input logger, UPnP, GC) runs even when the device disposal fails.
+    /// </summary>
+    [GraphicsFact]
+    public void TailRunsAfterPersistentNonLostError()
+    {
+        using var fixture = new GameFixture();
+        TailProbe tail = TailProbe.Install(fixture.Game);
+
+        Device(fixture).TestQueueWaitIdleResult = VkResult.ErrorOutOfHostMemory;
+        try
+        {
+            Assert.IsType<VeldridException>(Record.Exception(() => fixture.Game.Dispose()));
+        }
+        finally
+        {
+            Device(fixture).TestQueueWaitIdleResult = null;
+        }
+
+        tail.AssertRan(fixture.Game);
+        fixture.Game.Dispose();
+    }
+
+    /// <summary>
+    /// A different error raised by the device's own disposal wait is reported too, and both appear in the
+    /// aggregate. The switch runs when the deferred disposal is flushed, which happens after the first wait.
+    /// </summary>
+    [GraphicsFact]
+    public void DistinctSubsequentErrorAggregatesBothAndTailRuns()
+    {
+        using var fixture = new GameFixture();
+        TailProbe tail = TailProbe.Install(fixture.Game);
+        fixture.Game.GraphicsDevice.DisposeWhenIdle(new SeamSwitch(Device(fixture), VkResult.ErrorOutOfDeviceMemory));
+
+        Device(fixture).TestQueueWaitIdleResult = VkResult.ErrorOutOfHostMemory;
+        Exception failure;
+        try
+        {
+            failure = Record.Exception(() => fixture.Game.Dispose());
+        }
+        finally
+        {
+            Device(fixture).TestQueueWaitIdleResult = null;
+        }
+
+        AggregateException aggregate = Assert.IsType<AggregateException>(failure);
+        Assert.Equal(2, aggregate.InnerExceptions.Count);
+        Assert.Contains("ErrorOutOfHostMemory", aggregate.InnerExceptions[0].Message);
+        Assert.Contains("ErrorOutOfDeviceMemory", aggregate.InnerExceptions[1].Message);
+        tail.AssertRan(fixture.Game);
+        fixture.Game.Dispose();
+    }
+
     private static VkGraphicsDevice Device(GameFixture fixture) => (VkGraphicsDevice)fixture.Game.GraphicsDevice;
+
+    /// <summary>
+    /// Sets the queue seam to a fixed result when disposed, so the result appears only during a later wait.
+    /// </summary>
+    private sealed class SeamSwitch : IDisposable
+    {
+        private readonly VkGraphicsDevice _device;
+        private readonly VkResult _next;
+
+        public SeamSwitch(VkGraphicsDevice device, VkResult next)
+        {
+            _device = device;
+            _next = next;
+        }
+
+        public void Dispose()
+        {
+            _device.TestQueueWaitIdleResult = _next;
+        }
+    }
+
+    /// <summary>
+    /// Installs an input logger handler on a Game without running any constructor that writes to disk, and reports
+    /// whether Game's disposal reached it.
+    /// </summary>
+    private sealed class TailProbe
+    {
+        private readonly object _logger;
+
+        private TailProbe(object logger)
+        {
+            _logger = logger;
+        }
+
+        public static TailProbe Install(Game game)
+        {
+            // The logger's constructor creates a log file, so the handler and logger are built without constructors.
+            object logger = RuntimeHelpers.GetUninitializedObject(typeof(InputLogger));
+            SetField(logger, "_writer", new StreamWriter(Stream.Null));
+            object handler = RuntimeHelpers.GetUninitializedObject(typeof(InputLoggerMessageHandler));
+            SetField(handler, "_logger", logger);
+            SetField(game, "_inputLoggerHandler", handler);
+            return new TailProbe(logger);
+        }
+
+        public void AssertRan(Game game)
+        {
+            Assert.Null(GetField(game, "_inputLoggerHandler"));
+            Assert.True((bool)GetField(_logger, "_disposed"));
+        }
+
+        private static void SetField(object target, string name, object value)
+        {
+            target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(target, value);
+        }
+
+        private static object GetField(object target, string name)
+        {
+            return target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target);
+        }
+    }
 
     /// <summary>
     /// A Game on the engine host with one ee2-shaped model provider loaded, so cleanup has an observable effect.
@@ -288,6 +409,9 @@ public sealed class TestGraphicsContextIdleFailureCleanupTests
         Assert.True(deferred.Disposed);
     }
 
+    /// <summary>
+    /// A persistent non-lost error is reported once, as the original exception, and cleanup still completes.
+    /// </summary>
     [GraphicsFact]
     public void NonLostQueueErrorWithIdleConfirmedCleansUpThenThrows()
     {
@@ -306,7 +430,8 @@ public sealed class TestGraphicsContextIdleFailureCleanupTests
             Device(context).TestQueueWaitIdleResult = null;
         }
 
-        IdleFailureAssert.IsNonLostFailure(failure);
+        VeldridException exception = Assert.IsType<VeldridException>(failure);
+        Assert.Contains("vkQueueWaitIdle returned ErrorOutOfHostMemory", exception.Message);
         AssertCleaned(context);
         Assert.True(deferred.Disposed);
         context.Dispose();
@@ -346,20 +471,5 @@ internal sealed class TrackedDisposable : IDisposable
     public void Dispose()
     {
         Disposed = true;
-    }
-}
-
-/// <summary>
-/// A persistent non-lost queue error is reported by the pre-cleanup wait and again by the device's own wait inside
-/// its Dispose, so the caller sees an AggregateException carrying the message twice. Accepting either shape keeps the
-/// test on the observable contract: the failure surfaces, and cleanup has already run.
-/// </summary>
-internal static class IdleFailureAssert
-{
-    public static void IsNonLostFailure(Exception failure)
-    {
-        Assert.NotNull(failure);
-        Assert.True(failure is VeldridException or AggregateException);
-        Assert.Contains("ErrorOutOfHostMemory", failure.Message);
     }
 }
