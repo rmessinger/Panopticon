@@ -405,11 +405,17 @@ public class W3dModelDraw : DrawModule
                 continue;
             }
 
-            particleSystems.Add(_gameEngine.ParticleSystems.Create(
+            var particleSystem = _gameEngine.ParticleSystems.Create(
                 particleSystemTemplate,
                 () => ref drawState.ParticleBoneTransforms[bone.Index],
                 GetPresentationScale,
-                () => drawState.ParticleAnchor()));
+                () => drawState.ParticleAnchor());
+
+            // Null when effects are off; the draw state then has nothing to finish.
+            if (particleSystem != null)
+            {
+                particleSystems.Add(particleSystem);
+            }
         }
 
         drawState.SetParticleSystems(particleSystems);

@@ -134,10 +134,16 @@ public sealed class SimulationHost
         }
     }
 
-    public SimulationHost(IGameEngine gameEngine, ISimulationDomainModel domainModel)
+    /// <param name="presentationEffectsEnabled">
+    /// Keeps visual effects (particles, tracers, projectile streams) on. Default off: the host
+    /// never draws, so effects would only accumulate. Pass true for a caller that renders the
+    /// hosted game during or after stepping.
+    /// </param>
+    public SimulationHost(IGameEngine gameEngine, ISimulationDomainModel domainModel, bool presentationEffectsEnabled = false)
     {
         _gameEngine = gameEngine;
         _game = gameEngine.Game;
+        _game.PresentationEffectsEnabled = presentationEffectsEnabled;
         _stepper = new LogicStepper(_game);
         _frameInterval = TimeSpan.FromMilliseconds(gameEngine.MsPerLogicFrame);
         DomainModel = domainModel;

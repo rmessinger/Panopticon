@@ -30,12 +30,22 @@ internal sealed class ParticleSystemManager : DisposableBase, IPersistableObject
         _renderBucket = scene.RenderScene.CreateRenderBucket("Particles", 15);
     }
 
+    private bool EffectsEnabled => _scene.Game.PresentationEffectsEnabled;
+
+    /// <summary>
+    /// Returns null when effects are off. Nothing is kept, since no update or render pass runs.
+    /// </summary>
     public ParticleSystem Create(
         FXParticleSystemTemplate template,
         ParticleSystem.GetMatrixReferenceDelegate getWorldMatrix,
         Func<float> getVisualScale = null,
         Func<Vector3> getPresentationAnchor = null)
     {
+        if (!EffectsEnabled)
+        {
+            return null;
+        }
+
         ParticleSystem result;
 
         _particleSystems.Add(
@@ -52,11 +62,19 @@ internal sealed class ParticleSystemManager : DisposableBase, IPersistableObject
         return result;
     }
 
+    /// <summary>
+    /// Returns null when effects are off; see the overload above.
+    /// </summary>
     public ParticleSystem Create(
         FXParticleSystemTemplate template,
         in Matrix4x4 worldMatrix,
         float burstScale = 1f)
     {
+        if (!EffectsEnabled)
+        {
+            return null;
+        }
+
         ParticleSystem result;
 
         _particleSystems.Add(
@@ -142,11 +160,21 @@ internal sealed class ParticleSystemManager : DisposableBase, IPersistableObject
                 {
                     var template = _loadContext.AssetStore.FXParticleSystemTemplates.GetByName(templateName);
 
-                    var particleSystem = Create(
-                        template,
-                        Matrix4x4.Identity); // TODO
+                    if (EffectsEnabled)
+                    {
+                        var particleSystem = Create(
+                            template,
+                            Matrix4x4.Identity); // TODO
 
-                    reader.PersistObject(particleSystem);
+                        reader.PersistObject(particleSystem);
+                    }
+                    else
+                    {
+                        // The record must still be consumed to keep the following chunks aligned.
+                        // The system is built only to read it, then dropped unregistered.
+                        using var detached = new ParticleSystem(template, _loadContext, Matrix4x4.Identity);
+                        reader.PersistObject(detached);
+                    }
                 }
 
                 reader.EndObject();

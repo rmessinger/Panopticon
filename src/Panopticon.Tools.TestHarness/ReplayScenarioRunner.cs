@@ -154,7 +154,11 @@ public static class ReplayScenarioRunner
         }
 
         var frameRect = new Mathematics.Rectangle(0, 0, 1024, 768);
-        var host = new SimulationHost(game.GameEngine, new RtsSimulationDomainModel(game.GameEngine));
+        // Capture mode renders the hosted game on the frame hook, so its effects stay on.
+        var host = new SimulationHost(
+            game.GameEngine,
+            new RtsSimulationDomainModel(game.GameEngine),
+            presentationEffectsEnabled: config.CaptureFrames);
 
         // Deferred orders inject before the frame that consumes them, matching the pre-Update
         // drain position of the previous loop; the countdown is per logic frame now, which is

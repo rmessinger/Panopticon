@@ -76,9 +76,12 @@ internal sealed class ProjectileStreamManager : RenderObject
         _renderBucket = scene.RenderScene.CreateRenderBucket("ProjectileStreams", 17);
     }
 
+    /// <summary>Number of live ribbons, for tests.</summary>
+    internal int Count => _ribbons.Count;
+
     internal void Create(GameObject projectile, W3dProjectileStreamDrawModuleData data, Texture texture)
     {
-        if (_ribbons.Count >= MaxRibbons || texture == null)
+        if (!_scene.Game.PresentationEffectsEnabled || _ribbons.Count >= MaxRibbons || texture == null)
         {
             return;
         }

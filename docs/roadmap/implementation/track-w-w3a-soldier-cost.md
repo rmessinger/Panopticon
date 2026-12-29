@@ -1195,3 +1195,23 @@ Two causes were found.
 - The attack grid search visits every cell in weapon range instead of stopping at the nearest enemy. OP #1332 covers the fix.
 
 320,000 soldiers were not run.
+
+## OP #1331 results
+
+Measured 2026-12-28 with the setup of the OP #883 combat results: seed 1, 900 measured frames, attack-move at measured frame 30, Release build, cores 2 to 7, quiet host. Means cover the frames after the order.
+
+A game run by `SimulationHost` now creates no particle systems, tracers or projectile streams unless the caller asks for them. Before, nothing removed them in such a run, so they piled up for as long as the battle lasted.
+
+| Soldiers | Measure | Before | After |
+|---|---|---|---|
+| 40,000 | Mean ms per frame, each run | 95.7, 98.4, 92.6 | 67.9, 112.5, 59.4 |
+| 160,000 | Mean ms per frame, each run | 1,169.0, 1,199.2 | 872.2, 774.3, 761.3 |
+| 40,000 | Peak memory | 10.85 GiB | 8.00 GiB |
+| 160,000 | Peak memory | 39.40 GiB | 29.91 GiB |
+| 40,000 | Save size | 1.39 GB | 0.07 GB |
+| 160,000 | Save size | 4.55 GB | 0.30 GB |
+
+- Casualties are identical before and after: 14,438 at 40,000 soldiers and 42,209 at 160,000.
+- The second 40,000-soldier run and the first 160,000-soldier run after the change contain slow stretches that the repeats do not show. The cause is unknown.
+- In a 10,000-soldier save every chunk is byte-identical except the particle system chunk.
+- The two 160,000-soldier runs before the change were made in the morning, the others in the afternoon.
