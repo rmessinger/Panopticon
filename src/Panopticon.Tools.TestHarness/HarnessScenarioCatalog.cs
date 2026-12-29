@@ -69,7 +69,8 @@ internal static class HarnessScenarioCatalog
             or BuiltInScenario.NapoleonEquipmentProof
             or BuiltInScenario.EmpireArtilleryProof
             or BuiltInScenario.NapoleonArtilleryProof
-            or BuiltInScenario.WarscapeTextureProof;
+            or BuiltInScenario.WarscapeTextureProof
+            or BuiltInScenario.WarscapeElephantProof;
         var profiles = scenario == BuiltInScenario.ScenarioCapture ? CaptureProfileLoader.EmbeddedCaptureProfileNames().ToArray()
             : scenario is BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? new[] { "vr-terrain-grazing.json", "vr-terrain-default.json" } : [];
         var input = scenario is BuiltInScenario.ScenarioCapture or BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? HarnessProfileInput.FileOrEmbedded
@@ -90,6 +91,7 @@ internal static class HarnessScenarioCatalog
         if (scenario == BuiltInScenario.NapoleonCompositionProof) { codes[1] = "setup error: NAPOLEON_TOTAL_WAR_PATH unset or no data directory"; codes[5] = "composition, texture, origin, pick-signature, near-plane, pixel-height, or capture failure"; }
         if (scenario == BuiltInScenario.NapoleonAnimatedProof) { codes[1] = "setup error: NAPOLEON_TOTAL_WAR_PATH unset, EMPIRE_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, bone target, pixel, near-plane, motion, or capture failure"; }
         if (scenario == BuiltInScenario.WarscapeTextureProof) { codes[1] = "setup error: EMPIRE_TOTAL_WAR_PATH or NAPOLEON_TOTAL_WAR_PATH unset, C13E_VARIANT invalid, or no data directory"; codes[5] = "missing or unbound base colour or normal map (variant with), missing texture, import, materialization, near-plane, or capture failure, or overwrite guard failure"; }
+        if (scenario == BuiltInScenario.WarscapeElephantProof) { codes[1] = "setup error: EMPIRE_TOTAL_WAR_PATH unset, no data directory, or output already exists"; codes[5] = "unit chain, import, clip binding, V1 engine check, near-plane, capture, or GIF failure"; }
         if (scenario == BuiltInScenario.EmpireAnimatedProof) { codes[1] = "setup error: EMPIRE_TOTAL_WAR_PATH unset, NAPOLEON_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, bone target, pixel, near-plane, motion, or capture failure"; }
         if (scenario == BuiltInScenario.EmpireEquipmentProof) { codes[1] = "setup error: EMPIRE_TOTAL_WAR_PATH unset, NAPOLEON_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, equipment pick signature, pixel, near-plane, or capture failure"; }
         if (scenario == BuiltInScenario.NapoleonEquipmentProof) { codes[1] = "setup error: NAPOLEON_TOTAL_WAR_PATH unset, EMPIRE_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, equipment pick signature, pixel, near-plane, or capture failure"; }
@@ -129,6 +131,7 @@ internal static class HarnessScenarioCatalog
             BuiltInScenario.EmpireArtilleryProof => "Capture the EMPIRE 12_lber_land_cannon piece: front, side, three-quarter and barrel close-up stills; FIRE stills and a FIRE then RETURN_TO_FIRING_POSITION GIF on a fixed side camera; destruction stills and GIF; one scale capture beside a Generals Ranger; and a text report with source dimensions, wheel diameters, the resolved chain, and diagnostics.",
             BuiltInScenario.NapoleonArtilleryProof => "Capture the NAPOLEON Art_Foot_French_12_lber piece: front, side, three-quarter and barrel close-up stills; FIRE stills and a FIRE then RETURN_TO_FIRING_POSITION GIF on a fixed side camera; destruction stills and GIF; one scale capture beside a Generals Ranger; and a text report with source dimensions, wheel diameters, the resolved chain, and diagnostics.",
             BuiltInScenario.WarscapeTextureProof => "Capture the EMPIRE and NAPOLEON texture bindings: composed bind-pose soldiers (seed 1, front and head-chest, britain and france faction colour) and three-quarter BGRA rigid models, with bound base colour and normal counts logged. C13E_VARIANT selects the with or without label.",
+            BuiltInScenario.WarscapeElephantProof => "Render one EMPIRE elephant twice from identical cameras (current skinning, full influence): a charge-attack ear and head closeup and whole-animal side view, a walk frame from the side, the walk clip as side and front GIFs, and the worst LOD3 death frame as a closeup and side view.",
             BuiltInScenario.RiseOfLegendsBhaProof => "Capture installed Rise of Legends idle and walk BHA clips as textured frame sequences and GIFs through RiseOfLegendsUnitCatalog, RiseOfLegendsAnimationImporter.ImportStance, and ModelInstance playback, plus posed idle-frame-0 scale stills beside a Generals Ranger.",
             _ => $"Capture and validate {id.Replace("Proof", string.Empty, StringComparison.Ordinal)} rendering features.",
         };

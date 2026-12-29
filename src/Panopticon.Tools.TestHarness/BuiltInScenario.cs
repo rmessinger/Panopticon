@@ -46,6 +46,7 @@ public enum BuiltInScenario
     NapoleonEquipmentProof,
     EmpireArtilleryProof,
     NapoleonArtilleryProof,
+    WarscapeElephantProof,
 }
 
 
