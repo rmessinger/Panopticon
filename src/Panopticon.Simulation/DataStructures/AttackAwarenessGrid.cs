@@ -29,10 +29,15 @@ public sealed class AttackAwarenessGrid
     internal const int Unindexed = -1;
     internal const float MaximumGridRadius = 32f;
 
+    // Largest XY distance between an entry's Translation and its stored centre for a bounded entry. Entries beyond it
+    // are scanned without bounds, so the result stays exact for any movement.
+    internal const float MaximumCentreOffset = 16f;
+
     // Absorbs float rounding in the cell and 2D reject arithmetic so a matching object is never pruned.
     private const float Slack = 1f;
     private const int OverflowCell = -2;
     private const int OutOfTreeCell = -3;
+    internal const int UnboundedCell = -4;
     private const int InitialCellCapacity = 4;
     private const int SourceCount = 4;
 
@@ -69,6 +74,20 @@ public sealed class AttackAwarenessGrid
 
     public long MaintenanceCount { get; private set; }
 
+    // Cells whose entries were scanned, and Translation reads, across all searches.
+    public long CellsVisited { get; private set; }
+
+    public long EntriesRead { get; private set; }
+
+    // Translation reads of unbounded entries, a subset of EntriesRead.
+    public long UnboundedEntriesRead { get; private set; }
+
+    // Off makes each search scan every cell within reach, for tests that compare against a full scan.
+    internal bool Pruning { get; set; } = true;
+
+    // Bounded entries lie within this distance of their Translation. Unbounded entries are not bounded at all.
+    private float Allowance => MaximumCentreOffset + Slack;
+
     public interface IQuery
     {
         bool Accept(GameObject candidate);
@@ -89,6 +108,30 @@ public sealed class AttackAwarenessGrid
         var start = Stopwatch.GetTimestamp();
         TakeEntry(gameObject);
         RecordMaintenance(start);
+    }
+
+    /// <summary>
+    /// Called when an object's transform changes. A bounded entry whose Translation is now further than
+    /// <see cref="MaximumCentreOffset"/> from its stored centre moves to the unbounded list. Unbounded entries stay
+    /// there until the next refresh, and out-of-tree entries are unchanged.
+    /// </summary>
+    internal void MarkMoved(GameObject gameObject)
+    {
+        var layer = gameObject.AttackLayer;
+        var cell = gameObject.AttackCell;
+        if (layer == null || cell == OutOfTreeCell || cell == UnboundedCell)
+        {
+            return;
+        }
+
+        var stored = StorageAt(layer, cell).Entries![gameObject.AttackSlot];
+        if (WithinCentreOffset(gameObject.Translation, stored.X, stored.Y))
+        {
+            return;
+        }
+
+        var entry = TakeEntry(gameObject);
+        Append(layer, UnboundedCell, entry);
     }
 
     internal void SetOwner(GameObject gameObject)
@@ -210,7 +253,7 @@ public sealed class AttackAwarenessGrid
 
         var sphere = rough.WorldBounds;
         var layer = LayerFor(gameObject.Owner);
-        var cell = outOfTree ? OutOfTreeCell : LocateCell(sphere.Center.X, sphere.Center.Y, sphere.Radius);
+        var cell = outOfTree ? OutOfTreeCell : LocateEntry(gameObject.Translation, sphere);
         var entry = new AttackGridEntry
         {
             Object = gameObject,
@@ -249,33 +292,95 @@ public sealed class AttackAwarenessGrid
         Append(layer, cell, entry);
     }
 
+    // Visits rings of cells outward from the cell holding the search centre. The unbounded and overflow lists are scanned
+    // first, so a near hit there tightens the limit before any cell is visited. A ring stops the walk once no cell in
+    // it or beyond can hold an object nearer than the best so far, or lies beyond the reach.
     private void ScanLayer<TQuery>(Layer layer, in BoundingSphere query, Vector3 centre, float reach, ref TQuery filter, ref NearestCandidate nearest)
         where TQuery : struct, IQuery
     {
-        var center = new Vector2(query.Center.X, query.Center.Y);
-        var minColumn = ColumnOf(center.X - reach);
-        var maxColumn = ColumnOf(center.X + reach);
-        var minRow = RowOf(center.Y - reach);
-        var maxRow = RowOf(center.Y + reach);
+        ScanCell(ref layer.Unbounded, query, centre, bounded: false, ref filter, ref nearest);
+        ScanCell(ref layer.Overflow, query, centre, bounded: true, ref filter, ref nearest);
 
-        for (var row = minRow; row <= maxRow; row++)
+        var center = new Vector2(query.Center.X, query.Center.Y);
+        var centreOffset = Vector2.Distance(new Vector2(centre.X, centre.Y), center);
+        var centreColumn = ColumnOf(centre.X);
+        var centreRow = RowOf(centre.Y);
+        var lastRing = Math.Max(
+            Math.Max(centreColumn, _columns - 1 - centreColumn),
+            Math.Max(centreRow, _rows - 1 - centreRow));
+
+        for (var ring = 0; ring <= lastRing; ring++)
         {
-            for (var column = minColumn; column <= maxColumn; column++)
+            var ringDistance = RingDistance(ring);
+            if (ringDistance - centreOffset > reach + Slack)
             {
-                ref var cell = ref layer.Cells[row * _columns + column];
-                if (cell.Count == 0 || !CellWithin(column, row, center, reach))
+                break;
+            }
+
+            if (Pruning && CannotBeat(ringDistance, nearest.DistanceSquared))
+            {
+                break;
+            }
+
+            ScanRing(layer, centreColumn, centreRow, ring, query, centre, center, reach, ref filter, ref nearest);
+        }
+    }
+
+    // Every cell in ring r lies at least (r - 1) cell widths from the centre cell, which contains the centre.
+    private float RingDistance(int ring) => MathF.Max(0f, (ring - 1) * _cellSize);
+
+    private void ScanRing<TQuery>(Layer layer, int centreColumn, int centreRow, int ring, in BoundingSphere query, Vector3 centre, Vector2 center, float reach, ref TQuery filter, ref NearestCandidate nearest)
+        where TQuery : struct, IQuery
+    {
+        for (var row = centreRow - ring; row <= centreRow + ring; row++)
+        {
+            if (row < 0 || row >= _rows)
+            {
+                continue;
+            }
+
+            // Top and bottom rows of the ring are whole. Rows between them contribute only their two side columns.
+            var wholeRow = row == centreRow - ring || row == centreRow + ring;
+            var step = wholeRow ? 1 : 2 * ring;
+            for (var column = centreColumn - ring; column <= centreColumn + ring; column += step)
+            {
+                if (column < 0 || column >= _columns)
                 {
                     continue;
                 }
 
-                ScanCell(ref cell, query, centre, ref filter, ref nearest);
+                ScanGridCell(layer, column, row, query, centre, center, reach, ref filter, ref nearest);
             }
         }
-
-        ScanCell(ref layer.Overflow, query, centre, ref filter, ref nearest);
     }
 
-    private static void ScanCell<TQuery>(ref AttackGridCell cell, in BoundingSphere query, Vector3 centre, ref TQuery filter, ref NearestCandidate nearest)
+    private void ScanGridCell<TQuery>(Layer layer, int column, int row, in BoundingSphere query, Vector3 centre, Vector2 center, float reach, ref TQuery filter, ref NearestCandidate nearest)
+        where TQuery : struct, IQuery
+    {
+        ref var cell = ref layer.Cells[row * _columns + column];
+        if (cell.Count == 0 || !CellWithin(column, row, center, reach))
+        {
+            return;
+        }
+
+        if (Pruning && CannotBeat(MathF.Sqrt(CellDistanceSquared(column, row, new Vector2(centre.X, centre.Y))), nearest.DistanceSquared))
+        {
+            return;
+        }
+
+        CellsVisited++;
+        ScanCell(ref cell, query, centre, bounded: true, ref filter, ref nearest);
+    }
+
+    // True when no object whose centre is at least 'distance' from the search centre can be strictly nearer than the
+    // best so far. Strict, because an equal distance with a lower ObjectId still wins.
+    private bool CannotBeat(float distance, float bestDistanceSquared)
+    {
+        var bound = distance - Allowance;
+        return bound > 0f && bound * bound > bestDistanceSquared;
+    }
+
+    private void ScanCell<TQuery>(ref AttackGridCell cell, in BoundingSphere query, Vector3 centre, bool bounded, ref TQuery filter, ref NearestCandidate nearest)
         where TQuery : struct, IQuery
     {
         if (cell.Count == 0)
@@ -286,11 +391,11 @@ public sealed class AttackAwarenessGrid
         var entries = cell.Entries!;
         for (var i = 0; i < cell.Count; i++)
         {
-            ScanEntry(in entries[i], query, centre, ref filter, ref nearest);
+            ScanEntry(in entries[i], query, centre, bounded, ref filter, ref nearest);
         }
     }
 
-    private static void ScanEntry<TQuery>(in AttackGridEntry entry, in BoundingSphere query, Vector3 centre, ref TQuery filter, ref NearestCandidate nearest)
+    private void ScanEntry<TQuery>(in AttackGridEntry entry, in BoundingSphere query, Vector3 centre, bool bounded, ref TQuery filter, ref NearestCandidate nearest)
         where TQuery : struct, IQuery
     {
         if (!MayTouch(in entry, query))
@@ -298,7 +403,24 @@ public sealed class AttackAwarenessGrid
             return;
         }
 
+        // Rejects on the stored centre before the candidate's Translation is read, which is a likely cache miss.
+        if (Pruning && bounded)
+        {
+            var dx = entry.X - centre.X;
+            var dy = entry.Y - centre.Y;
+            if (CannotBeat(MathF.Sqrt(dx * dx + dy * dy), nearest.DistanceSquared))
+            {
+                return;
+            }
+        }
+
         var candidate = entry.Object;
+        EntriesRead++;
+        if (!bounded)
+        {
+            UnboundedEntriesRead++;
+        }
+
         var distance = Vector3.DistanceSquared(centre, candidate.Translation);
         if (distance > nearest.DistanceSquared)
         {
@@ -419,7 +541,30 @@ public sealed class AttackAwarenessGrid
             return ref layer.Overflow;
         }
 
+        if (cell == UnboundedCell)
+        {
+            return ref layer.Unbounded;
+        }
+
         return ref layer.Cells[cell];
+    }
+
+    private int LocateEntry(Vector3 translation, BoundingSphere sphere)
+    {
+        if (!WithinCentreOffset(translation, sphere.Center.X, sphere.Center.Y))
+        {
+            return UnboundedCell;
+        }
+
+        return LocateCell(sphere.Center.X, sphere.Center.Y, sphere.Radius);
+    }
+
+    // False for NaN, so a NaN position is treated as beyond the limit.
+    private static bool WithinCentreOffset(Vector3 translation, float x, float y)
+    {
+        var dx = translation.X - x;
+        var dy = translation.Y - y;
+        return dx * dx + dy * dy <= MaximumCentreOffset * MaximumCentreOffset;
     }
 
     private int LocateCell(float x, float y, float radius)
@@ -437,16 +582,19 @@ public sealed class AttackAwarenessGrid
     private int RowOf(float y) => Math.Clamp((int)MathF.Floor((y - _originY) / _cellSize), 0, _rows - 1);
 
     // Edge cells extend outward, because clamped entries can lie beyond the grid.
-    private bool CellWithin(int column, int row, Vector2 center, float reach)
+    private bool CellWithin(int column, int row, Vector2 center, float reach) =>
+        CellDistanceSquared(column, row, center) <= reach * reach;
+
+    private float CellDistanceSquared(int column, int row, Vector2 point)
     {
         var minX = column == 0 ? float.NegativeInfinity : _originX + column * _cellSize;
         var maxX = column == _columns - 1 ? float.PositiveInfinity : _originX + (column + 1) * _cellSize;
         var minY = row == 0 ? float.NegativeInfinity : _originY + row * _cellSize;
         var maxY = row == _rows - 1 ? float.PositiveInfinity : _originY + (row + 1) * _cellSize;
 
-        var dx = MathF.Max(0f, MathF.Max(minX - center.X, center.X - maxX));
-        var dy = MathF.Max(0f, MathF.Max(minY - center.Y, center.Y - maxY));
-        return dx * dx + dy * dy <= reach * reach;
+        var dx = MathF.Max(0f, MathF.Max(minX - point.X, point.X - maxX));
+        var dy = MathF.Max(0f, MathF.Max(minY - point.Y, point.Y - maxY));
+        return dx * dx + dy * dy;
     }
 
     internal sealed class Layer
@@ -459,6 +607,8 @@ public sealed class AttackAwarenessGrid
         internal AttackGridCell[] Cells { get; }
 
         internal AttackGridCell Overflow;
+
+        internal AttackGridCell Unbounded;
 
         internal AttackGridCell OutOfTree;
 

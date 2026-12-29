@@ -203,6 +203,15 @@ public sealed class SoldierCostProbeReport
 
     public double? AttackGridQuadtreeFallbacksPerFrame { get; set; }
 
+    /// <summary>Mean entries whose Translation was read, per search over the measured frames.</summary>
+    public double? AttackGridEntriesReadPerSearch { get; set; }
+
+    /// <summary>Mean unbounded entries whose Translation was read, per search over the measured frames.</summary>
+    public double? AttackGridUnboundedReadsPerSearch { get; set; }
+
+    /// <summary>Mean cells whose entries were scanned, per search over the measured frames.</summary>
+    public double? AttackGridCellsVisitedPerSearch { get; set; }
+
     public double? AttackGridSearchMsPerFrame { get; set; }
 
     public double? AttackGridMaintenanceCallsPerFrame { get; set; }

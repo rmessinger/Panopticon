@@ -239,6 +239,12 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
     {
         _objectMoved = true;
         PartitionObject?.SetDirty();
+
+        // Stored colliders lag until the next refresh, so the attack grid must not trust the stored centre.
+        if (_gameEngine?.Quadtree is HordeNeighbourQuadtree indexed)
+        {
+            indexed.AttackGrid.MarkMoved(this);
+        }
     }
 
     // Doing this with a field and a property instead of an auto-property allows us to have a read-only public interface,
