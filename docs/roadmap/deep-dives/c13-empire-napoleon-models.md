@@ -312,6 +312,7 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 48 | Stored binormal on two-bone torso vertices of the French coat points against the UV gradient (43% of front chest triangles in the 1.25 to 1.35 m band; Measured) | Stored frame used. First bone, weighted blend, second bone, and no transform were tried; none explains it (section 20.1). Cause Unknown | Source review of the torso influences, or engine evidence of the tangent frame |
 | 49 | Why the French shako sits over the eyes (its brim crosses them, and the whites show under it; Measured) | Rendered as stored; the textures are correct and the look is unchanged by this work (section 20.7). Cause Unknown | A game reference render of the same head and hat |
 | 50 | Musket lies flat at foot level in the bind pose (Measured in review) | Unchanged by this work; cause not established | Source review of the bind pose |
+| 51 | Sign of normal X on Napoleon variant parts in the original game (`variantmesh.fx` negates red; the importer does not) | `a*B + r*T + b*N` used (section 20.1). What the game shows is Unknown | French line fusiliers in game, close, chest visible, sun clearly from one side: can settle the X sign from the belt edges and button highlights, and possibly the lower buttons. It cannot settle the building map signs of row 47. OP #1342 |
 
 ---
 
@@ -1536,9 +1537,13 @@ Implementation: C13 follow-up group 1, branch `track-c13-followup-group-1-textur
 
 Layout (Measured, from the shipped shaders `weighted.fx`, `variantmesh.fx`, `rigid.fx`, and `util.fx_fragment`):
 
-- X is red, along the stored tangent (+U).
+- X is red.
 - Y is alpha, along the stored binormal (+V of the stored UV).
 - Z is blue. The game reads it. The importer passes it through (`ImportedChannelRemap.NormalXInRedYInAlpha`).
+
+Net normal (a = alpha, r = red, b = blue; T, B = stored tangent and binormal). Measured: `weighted.fx` and `rigid.fx` compute `a*B + r*T + b*N`; `variantmesh.fx` computes `a*B - r*T + b*N`. The importer uses the first form for all three, so X on variant parts deliberately departs from `variantmesh.fx`. Measured: the stored frame follows +U (0.975) and +V (0.938) on single-bone triangles, and 480 of 512 maps have X and Y in the same sense, 12 the opposite, 20 undecided (measured at 1.5 px smoothing along the texture's U and V axes; the test cannot distinguish both axes flipped from neither). Negating X alone would break that relation on most maps; in renders it turns 13 of 14 buttons on the one proof soldier (`Inf_Line_French_Fusiliers`) sunken side to side. Inferred: the current sign is the better reading of most maps. Unknown: what the game shows, and whether its runtime vertex data or shader differs from the shipped files.
+
+Known limitations (OP #1342): the cross-belt's edges look sunken, because its red runs the other way. On the same soldier, 6 of the 14 buttons read raised side to side but sunken top to bottom with the current sign (8 read raised on both axes), cause unknown.
 
 Binding (Implementation, `WarscapeTextureResolver.BindNormal`): a map binds only when the DDS is DXT5 and its alpha is not constant 255. Otherwise the slot is unbound with `normal_map_layout_unmapped`.
 
@@ -1560,7 +1565,7 @@ Share of corners where the stored vector agrees with the UV gradient (dot greate
 | Napoleon proof soldier | 87.2% | 83.6% |
 | Napoleon plumes | 99.6% | 100% |
 
-On two-bone torso vertices of the French coat, the stored binormal can point against the UV gradient: 43% of front chest triangles in the 1.25 to 1.35 m band (Measured). First bone, weighted blend, second bone, and no transform were tried; none explains it. It is visible: the lowest lapel buttons shade upside down while the upper buttons shade as domes, with renders lit from above and from below (Measured in review). Cause Unknown (section 11, row 48).
+On two-bone torso vertices of the French coat, the stored binormal can point against the UV gradient: 43% of front chest triangles in the 1.25 to 1.35 m band (Measured). First bone, weighted blend, second bone, and no transform were tried; none explains it. Observed: some lower lapel buttons shade upside down in renders lit from above and from below. Whether the binormal causes this is Unknown (section 11, row 48, OP #1342).
 
 The equipment library weapon (vertex format 2) has no decoded tangent. Its normal map is not bound and records `normal_map_tangent_missing` (Measured, Implementation `NapoleonSoldierComposer`).
 
@@ -1630,3 +1635,5 @@ Blind review (independent, not automated):
 - Gloss channels R, G, and B are unbound (section 20.2).
 - The equipment library weapon normal map is unbound (section 20.1).
 - Empire faction colour strength: section 11, row 4.
+- Variant part X sign, cross-belt and button shading: section 11, row 51, and section 20.1 (OP #1342).
+- `eu_town_education_lvl3_religious.rigid_model` (Napoleon) lacks the same side wall on both side arms: it is absent from the mesh (Measured) and appears authored that way (Inferred). How the game shows it is Unknown.
