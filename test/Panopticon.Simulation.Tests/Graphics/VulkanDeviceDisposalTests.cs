@@ -236,6 +236,80 @@ public sealed class VulkanDeviceDisposalTests
     }
 #endif
 
+    [GraphicsFact]
+    public void LossAbandonsSubmittedStagingBufferAndSharedPoolWork()
+    {
+        VkGraphicsDevice device = CreateDevice();
+        DeviceBuffer buffer = device.ResourceFactory.CreateBuffer(new BufferDescription(64 * 1024, BufferUsage.VertexBuffer));
+        device.UpdateBuffer(buffer, 0, new byte[64 * 1024]);
+        device.DisposeWhenIdle(buffer);
+
+        Assert.NotEqual(0, DictionaryCount(device, "_submittedStagingBuffers"));
+        Assert.NotEqual(0, DictionaryCount(device, "_submittedSharedCommandPools"));
+
+        AssertLossDisposalAbandons(device);
+        Assert.Equal(0, DictionaryCount(device, "_submittedStagingBuffers"));
+        Assert.Equal(0, DictionaryCount(device, "_submittedSharedCommandPools"));
+        Assert.Equal(0, SubmittedCount(device));
+    }
+
+    [GraphicsFact]
+    public void LossAbandonsSubmittedStagingTextureWork()
+    {
+        VkGraphicsDevice device = CreateDevice();
+        Texture texture = device.ResourceFactory.CreateTexture(new TextureDescription(
+            256, 256, 1, 1, 1, PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Sampled, TextureType.Texture2D));
+        device.UpdateTexture(texture, new byte[256 * 256 * 4], 0, 0, 0, 256, 256, 1, 0, 0);
+        device.DisposeWhenIdle(texture);
+
+        Assert.NotEqual(0, DictionaryCount(device, "_submittedStagingTextures"));
+
+        AssertLossDisposalAbandons(device);
+        Assert.Equal(0, DictionaryCount(device, "_submittedStagingTextures"));
+        Assert.Equal(0, SubmittedCount(device));
+    }
+
+    [GraphicsFact]
+    public void LossAbandonsSubmittedCommandListUpdateWork()
+    {
+        VkGraphicsDevice device = CreateDevice();
+        DeviceBuffer buffer = device.ResourceFactory.CreateBuffer(new BufferDescription(64, BufferUsage.VertexBuffer));
+        CommandList cl = device.ResourceFactory.CreateCommandList();
+        cl.Begin();
+        cl.UpdateBuffer(buffer, 0, new byte[64]);
+        cl.End();
+        device.SubmitCommands(cl);
+        device.DisposeWhenIdle(cl);
+        device.DisposeWhenIdle(buffer);
+
+        Assert.NotEqual(0, SubmittedCount(device));
+
+        AssertLossDisposalAbandons(device);
+        Assert.Equal(0, SubmittedCount(device));
+    }
+
+    /// <summary>
+    /// Simulates a first-detected loss at disposal. The real wait has already confirmed idle, so the abandoned
+    /// work is genuinely complete; the failure is rethrown only after cleanup finishes.
+    /// </summary>
+    private static void AssertLossDisposalAbandons(VkGraphicsDevice device)
+    {
+        device.TestQueueWaitIdleResult = VkResult.ErrorDeviceLost;
+        try
+        {
+            Assert.Throws<VeldridException>(() => device.Dispose());
+        }
+        finally
+        {
+            device.TestQueueWaitIdleResult = null;
+        }
+    }
+
+    private static int DictionaryCount(VkGraphicsDevice device, string fieldName)
+    {
+        return ((ICollection)typeof(VkGraphicsDevice).GetField(fieldName, AnyInstance).GetValue(device)).Count;
+    }
+
     private static VkGraphicsDevice CreateDevice()
     {
         return (VkGraphicsDevice)GraphicsDeviceUtility.CreateGraphicsDevice(null, null);
@@ -277,13 +351,4 @@ public sealed class VulkanDeviceDisposalTests
         return typeof(VkGraphicsDevice).GetMethod(name, AnyInstance).Invoke(device, null);
     }
 
-    private sealed class TrackedDisposable : IDisposable
-    {
-        public bool Disposed { get; private set; }
-
-        public void Dispose()
-        {
-            Disposed = true;
-        }
-    }
 }

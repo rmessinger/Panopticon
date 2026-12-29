@@ -842,13 +842,25 @@ namespace Veldrid
         }
 
         /// <summary>
+        /// Waits for the device to become idle before dependent resources are destroyed, and flushes deferred disposals.
+        /// Returns null, or a failure to rethrow once cleanup has finished. Throws when idle cannot be confirmed;
+        /// in that case no resource may be destroyed, and the call may be retried.
+        /// </summary>
+        /// <returns>Null when idle is confirmed or the loss was already reported; otherwise the failure to rethrow.</returns>
+        public Exception WaitForIdleBeforeCleanup()
+        {
+            Exception failure = WaitForIdleForDisposal();
+            FlushDeferredDisposals();
+            return failure;
+        }
+
+        /// <summary>
         /// Frees unmanaged resources controlled by this device.
         /// All created child resources must be Disposed prior to calling this method.
         /// </summary>
         public void Dispose()
         {
-            Exception failure = WaitForIdleForDisposal();
-            FlushDeferredDisposals();
+            Exception failure = WaitForIdleBeforeCleanup();
             PointSampler.Dispose();
             LinearSampler.Dispose();
             _aniso4xSampler?.Dispose();
