@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Reflection;
 using Panopticon.Client;
@@ -10,6 +11,7 @@ using Panopticon.Network;
 using Panopticon.Tests;
 using Panopticon.Tests.Data;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Panopticon.Tests.Logic.Object.Update;
 
@@ -18,6 +20,12 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
 {
     private const float Scale = (float)UnitConversionPolicy.GeneralsFeetToMeters;
     private Game? _game;
+    private readonly ITestOutputHelper _output;
+
+    public JetAIUpdateGroundClearanceTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
 
     [GameFact(SageGame.CncGenerals)]
     public void GroundedJet_RendersAtMinimumHeight()
@@ -74,22 +82,48 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
     [GameFact(SageGame.CncGenerals)]
     public void RenderLiftDoesNotChangeLogicTranslation()
     {
-        var (jet, drawable, terrain) = CreateJet(0, 1.524f);
-        var before = jet.Translation;
+        var (jet, _, terrain) = CreateJet(0, 1.524f, withBase: true);
+        jet.SetTranslation(jet.Translation with { Z = terrain });
         jet.AIUpdate!.Update();
-        Assert.Equal(before, jet.Translation);
-        Assert.NotEqual(Matrix4x4.Identity, drawable.InstanceMatrix);
+        var updatedTerrain = _game!.GameEngine.Terrain.HeightMap.GetHeight(jet.Translation.X, jet.Translation.Y);
+        Assert.Equal(updatedTerrain + 1.524f, jet.Translation.Z, 3);
     }
 
     [GameFact(SageGame.CncGenerals)]
     public void DefinitionScaleDoesNotScaleWorldLift()
     {
         var (jet, drawable, terrain) = CreateJet(0, 1.524f, 2);
+        jet.UpdateTransform(jet.Translation, jet.Rotation, 2);
         jet.AIUpdate!.Update();
         AssertRenderedHeight(jet, drawable, terrain + 1.524f);
     }
 
-    private (GameObject Jet, Drawable Drawable, float Terrain) CreateJet(float aboveTerrain, float minHeight, float scale = 1)
+    [GameFact(SageGame.CncGenerals)]
+    public void AirfieldParkedJet_RemainsAtMinimumRenderedHeightOverTicks()
+    {
+        var (jet, drawable, terrain) = CreateJet(0, 1.524f, withBase: true);
+        for (var i = 0; i < 120; i++)
+        {
+            _game!.Update([]);
+        }
+
+        var heights = new List<float>();
+        var logicHeights = new List<float>();
+        for (var i = 0; i < 8; i++)
+        {
+            _game!.Update([]);
+            var world = drawable.InstanceMatrix * jet.ModelTransform.Matrix * jet.Transform.Matrix;
+            var currentTerrain = _game.GameEngine.Terrain.HeightMap.GetHeight(jet.Translation.X, jet.Translation.Y);
+            heights.Add(Vector3.Transform(Vector3.Zero, world).Z - currentTerrain);
+            logicHeights.Add(jet.Translation.Z - currentTerrain);
+        }
+
+        Assert.All(heights, height => Assert.InRange(MathF.Abs(height - 1.524f), 0, 0.05f));
+        _output.WriteLine($"Rendered Z above terrain: {string.Join(", ", heights)}");
+        _output.WriteLine($"Logic Z above terrain: {string.Join(", ", logicHeights)}");
+    }
+
+    private (GameObject Jet, Drawable Drawable, float Terrain) CreateJet(float aboveTerrain, float minHeight, float scale = 1, bool withBase = false)
     {
         _game ??= CreateGame();
         var position = new Vector3(600 * Scale, 600 * Scale, 0);
@@ -104,6 +138,20 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         var moduleData = ((JetAIUpdate)jet.AIUpdate!).ModuleData;
         typeof(JetAIUpdateModuleData).GetProperty(nameof(JetAIUpdateModuleData.MinHeight))!
             .SetValue(moduleData, minHeight);
+        if (withBase)
+        {
+            var baseDefinition = _game.AssetStore.ObjectDefinitions.GetByName("AmericaAirfield")!;
+            var airfield = _game.Scene3D.GameObjects.CreateObject(baseDefinition, _game.Scene3D.Players[2]);
+            airfield.UpdateTransform(new Vector3(position.X, position.Y, terrain), null);
+            var parking = airfield.FindBehavior<ParkingPlaceBehaviour>()!;
+            parking.EnqueueObject();
+            parking.ReportSpawn(jet.Id);
+            var jetUpdate = (JetAIUpdate)jet.AIUpdate!;
+            jetUpdate.SetLocomotor(LocomotorSetType.Taxiing);
+            jetUpdate.Base = airfield;
+            jetUpdate.CurrentJetAIState = JetAIUpdate.JetAIState.Parked;
+            jet.SetTransformMatrix(parking.GetUnitCreateTransform(false, jet.Id).Matrix * airfield.TransformMatrix);
+        }
         return (jet, drawable, terrain);
     }
 

@@ -182,7 +182,7 @@ public sealed class JetAIUpdate : AIUpdate
             var heightAboveTerrain = MathF.Max(0, translation.Z - renderTerrainHeight);
             var lift = MathF.Max(0, ModuleData.MinHeight - heightAboveTerrain);
             drawable.InstanceMatrix = lift > 0
-                ? Matrix4x4.CreateTranslation(0, 0, lift / GameObject.Definition.Scale)
+                ? Matrix4x4.CreateTranslation(0, 0, lift / GameObject.Transform.Scale)
                 : Matrix4x4.Identity;
         }
 
