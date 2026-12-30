@@ -1530,3 +1530,65 @@ Both the normal run and a `DOTNET_EnableHWIntrinsic=0` run passed 58 of 58 tests
 Accepted tuned fresh-v4 runs used 24 consecutive 5-second quiet samples; other host means 2.063 to 2.290%, maxima 5.530 to 5.980%. Accepted final default quiet-window runs used rolling 60-second windows (12 by 5 seconds) with host and per-core means of at most 10%, no sample above 30%, and no competing build, test, transcode or benchmark in-window; total gate wait 519 seconds. In-run other host means 3.390 to 4.434%, maxima 3.540 to 13.480%, competing events 0. Earlier clean 10,000-soldier pairs used the consecutive-sample gate.
 
 Contaminated or interrupted attempts are excluded and are not evidence: the first tuned candidate, with other host mean 24.932% and maximum 85.060%, and default attempts affected by Plex, severe contention, or gates that never qualified. All accepted combat saves passed accepted-reference and paired `cmp` checks. Raw evidence: `~/log/wp1352/fresh-v4`, `~/log/wp1352/short-default128`, `~/log/wp1352/quiet-window-60s`, `~/log/wp1352/hash-correctness`, and `~/log/wp1352/default128/test-content-*.log`.
+
+## OP #1368 results
+
+Measured 2026-12-30, Release build on .NET 10.0.109, cores 2 to 7. The before build is PR #562 head `1a0fb24b6`, and the after build is code commit `3fd5e33b2`. Each entry now retains a live `Transform` reference: the distance reads `entry.Transform.Translation`, the `GameObject` load waits until after the distance rejection, no position is cached, and the global default grid width stays 128.
+
+### JIT and correctness
+
+The optimized Tier1 baseline loads `entry.Object` and then `GameObject.Transform` before the distance rejection; the candidate loads `entry.Transform` directly and loads `entry.Object` only after the distance branch. The filtered Release Generals `AttackAwarenessGridTests` passed 12 of 12 in both runs with 0 failed and 0 skipped. Coverage adds a direct `Translation` mutation without a movement notification to the existing randomized differential, pruning and full-scan, overflow and unbounded, owner, ObjectId tie, counter and allocation, reset, and save/load tests. No full local suite was run. Evidence: `~/log/wp1368/jit-base-scanentry.txt`, `~/log/wp1368/jit-candidate-scanentry.txt`, and `~/log/wp1368/test-grid-integrated.log`.
+
+### Tuned combat frame time
+
+Separate opt-in runs with `--awareness-cell 32`; the global default remains 128. 160,000 soldiers, seed 1, 900 measured frames and 870 post-order frames per run, attack order at frame 30, two counterbalanced pairs. Pair noise is half the absolute difference between the pair deltas.
+
+| Build | Post-order mean ms, each run | Repeat mean |
+|---|---|---|
+| Before | 187.411071, 189.614928 | 188.513000 |
+| After | 184.966218, 184.013016 | 184.489617 |
+
+Pair improvements are 2.444853 and 5.601913 ms; the combined improvement is 4.023383 ms, 2.1343%. Pair noise is 1.578530 ms. The candidate repeat mean is 2.180383 ms below the 186.67 ms budget.
+
+### Default combat frame time
+
+No override runs; width 128 in every run's JSON. 160,000 soldiers, seed 1, 900 measured frames and 870 post-order frames per run, attack order at frame 30, two counterbalanced pairs:
+
+| Build | Post-order mean ms, each run | Repeat mean |
+|---|---|---|
+| Before | 210.850784, 212.306499 | 211.578642 |
+| After | 205.575191, 206.197421 | 205.886306 |
+
+Pair improvements are 5.275594 and 6.109079 ms; the combined improvement is 5.692336 ms, 2.6904%. Pair noise is 0.416743 ms. The candidate repeat mean remains 19.216306 ms above budget.
+
+40,000 soldiers, same frames and pairs:
+
+| Build | Post-order mean ms, each run | Repeat mean |
+|---|---|---|
+| Before | 36.113545, 36.004541 | 36.059043 |
+| After | 35.819075, 36.049578 | 35.934326 |
+
+Pair deltas are +0.294470 and -0.045037 ms; the combined difference is +0.124717 ms, +0.3459%. Pair noise is 0.169754 ms. The directions are mixed and the combined mean sits below pair noise, so the 40,000-soldier result is inconclusive.
+
+### Memory tradeoff
+
+The entry grows from 24 to 32 bytes, +8 bytes or 33% larger, which risks scan bandwidth. Process-level `RetainedPerSoldierBytes` was about 10.76 bytes higher in the candidate at both default scales, but this telemetry does not isolate the grid cost. Spawn and save peak GiB ranges overlap:
+
+| Case | Before spawn | After spawn | Before save | After save |
+|---|---|---|---|---|
+| 160,000 | 26.564 to 26.625 | 26.560 to 26.633 | 30.844 to 30.906 | 30.854 to 30.946 |
+| 40,000 | 7.153 to 7.157 | 7.152 to 7.157 | 8.295 to 8.306 | 8.291 to 8.310 |
+
+No separate memory run was made.
+
+### Projection
+
+At the dense Twilight Flame sustained-combat horizon of 6.48M frames, the default candidate mean extrapolates to 15.44 days and the tuned candidate mean to 13.84 days. This dense probe projection is not a forecast for Sedan or full-battle runtime.
+
+### Outcomes, saves, and conditions
+
+- Tuned and default 160,000-soldier runs: 42,209 casualties and 5,095 engaged survivors in every run; saves 304,983,184 bytes, SHA-256 `b6aec1cfda629a044d1bf08a83a9e4c001edfa1de7c366e12b9afdd2f0518485`.
+- Default 40,000-soldier runs: 14,438 casualties and 1,030 engaged survivors in every run; saves 71,061,070 bytes, SHA-256 `03764ffdc93a5d97e5aa022cf44b55d30231ce8f32eb3c342356992aa91317ca`.
+- Separate uninstrumented seed-7 10,000-soldier 300-frame pair: 1,493 casualties and 370 engaged survivors; saves 26,504,617 bytes, SHA-256 `3a32a0f4c214a127354f3772a2ae66a0b6f4394a91c288606f9d0373e3c13257`.
+
+Full outcome arrays matched, and accepted-reference plus paired `cmp` checks passed. All combat pairs used rolling 60-second quiet gates (12 by 5 seconds, host and pinned-core means at most 10%, no pinned sample above 30%, no competing workload), pidstat sampling at 5 seconds, and zero competing events. Total gate waits: 850 seconds for tuned including smoke, 240 seconds for default. In-run other host means: 2.072 to 2.170% tuned, 2.094 to 2.347% default 160,000, and 2.112 to 2.258% default 40,000. Raw evidence: `~/log/wp1368` and `~/log/wp1368/default-validation`.
