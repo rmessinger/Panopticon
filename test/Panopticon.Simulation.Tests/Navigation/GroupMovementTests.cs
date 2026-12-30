@@ -486,6 +486,48 @@ public class GroupMovementTests : MockedGameTest
         }
     }
 
+    [Fact, Trait("Category", "Roadmap")]
+    public void SquadMove_NewRouteRestoresTheLocalRepathBudgetWithoutResettingProgress()
+    {
+        var (navigation, _, start, end) = CreateOpenNavigation();
+        var unit = NewUnit(start);
+        var blocker = NewUnit(start + Offset(1, 0));
+        var ai = unit.AIUpdate!;
+        var maxAttempts = navigation.Options.MaxResolutionAttempts;
+
+        // Stall the unit behind a blocker until the stall counter is non-zero.
+        ai.Progress.RecordMoveStep(100f, blockedByUnit: true, blocker.Id);
+        ai.Progress.RecordMoveStep(100f, blockedByUnit: true, blocker.Id);
+        ai.Progress.RecordMoveStep(100f, blockedByUnit: true, blocker.Id);
+        var framesBefore = ai.Progress.FramesWithoutProgress;
+        Assert.True(framesBefore > 0);
+
+        // Spend the whole attempt budget with no wait interval between attempts.
+        for (var i = 0; i < maxAttempts; i++)
+        {
+            Assert.True(ai.Navigation.TryBeginLocalRepathAttempt(framesBefore, 0, maxAttempts, out _));
+        }
+
+        Assert.False(ai.Navigation.TryBeginLocalRepathAttempt(framesBefore, 0, maxAttempts, out var gaveUp));
+        Assert.True(gaveUp);
+
+        // A newly assigned squad route restores the attempt budget and leaves the stall counter alone.
+        GroupMovement.MoveSquad(navigation, new List<GameObject> { unit }, end);
+
+        Assert.Equal(framesBefore, ai.Progress.FramesWithoutProgress);
+
+        // The restored budget is exactly maxAttempts again, and is still capped per order.
+        for (var i = 0; i < maxAttempts; i++)
+        {
+            Assert.True(ai.Navigation.TryBeginLocalRepathAttempt(framesBefore, 0, maxAttempts, out var gaveUpAfterOrder));
+            Assert.False(gaveUpAfterOrder);
+        }
+
+        Assert.False(ai.Navigation.TryBeginLocalRepathAttempt(framesBefore, 0, maxAttempts, out var gaveUpAgain));
+        Assert.True(gaveUpAgain);
+        Assert.Equal(framesBefore, ai.Progress.FramesWithoutProgress);
+    }
+
     /// <summary>Pumps the async queue until every submitted request is terminal. Uses a real
     /// wall-clock deadline: the Stopwatch-tick deadlines of the shared helpers miscompute on
     /// hosts where Stopwatch.Frequency differs from TimeSpan ticks per second.</summary>

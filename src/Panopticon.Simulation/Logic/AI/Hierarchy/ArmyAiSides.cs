@@ -39,6 +39,17 @@ public static class ArmyAiSides
         }
     }
 
+    /// <summary>
+    /// Enables blocked-unit resolution for army-AI battles, where sides re-issue orders and
+    /// blocked units must repath instead of stalling. The global default stays off.
+    /// </summary>
+    public static void EnableBlockedUnitResolution(Panopticon.Navigation.Navigation navigation)
+    {
+        ArgumentNullException.ThrowIfNull(navigation);
+
+        navigation.Options.BlockedUnitResolution = true;
+    }
+
     /// <summary>The side players in side order, without touching any AI wiring.</summary>
     public static IReadOnlyList<Player> SidePlayers(IReadOnlyList<Player> players, int sideCount)
     {
