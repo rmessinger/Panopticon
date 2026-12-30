@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
-using Panopticon.Client;
 using Panopticon.Data.Ini;
 using Panopticon.Logic.AI;
 using Panopticon.Logic.AI.AIStates;
@@ -174,17 +173,6 @@ public sealed class JetAIUpdate : AIUpdate
         UpdateAttackPursuit();
 
         var sleepTime = base.Update();
-
-        if (GameObject.Client is Drawable drawable && !ModuleData.ImportedMinHeightIsCruisingHeight)
-        {
-            var translation = GameObject.Translation;
-            var renderTerrainHeight = GameEngine.Terrain.HeightMap.GetHeight(translation.X, translation.Y);
-            var heightAboveTerrain = MathF.Max(0, translation.Z - renderTerrainHeight);
-            var lift = MathF.Max(0, ModuleData.MinHeight - heightAboveTerrain);
-            drawable.InstanceMatrix = lift > 0
-                ? Matrix4x4.CreateTranslation(0, 0, lift / GameObject.Transform.Scale)
-                : Matrix4x4.Identity;
-        }
 
         if (!ModuleData.KeepsParkingSpaceWhenAirborne)
         {
@@ -388,6 +376,19 @@ public sealed class JetAIUpdate : AIUpdate
         }
 
         return sleepTime;
+    }
+
+    internal float GetRenderLift()
+    {
+        if (ModuleData.ImportedMinHeightIsCruisingHeight)
+        {
+            return 0;
+        }
+
+        var translation = GameObject.Translation;
+        var terrainHeight = GameEngine.Terrain.HeightMap.GetHeight(translation.X, translation.Y);
+        var heightAboveTerrain = MathF.Max(0, translation.Z - terrainHeight);
+        return MathF.Max(0, ModuleData.MinHeight - heightAboveTerrain);
     }
 
     /// <summary>
