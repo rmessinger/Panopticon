@@ -1443,3 +1443,90 @@ A dedicated 10,000-soldier pair ran with `--state-hash`: 300 of 300 per-frame li
 ### Contention
 
 The host was quiet before each run: 1 to 4% total CPU before the 10,000 and 40,000-soldier runs and 1 to 2% before the scale runs. All 12 scale runs have pidstat logs at a 5-second interval. At 160,000 soldiers the other-process means were 2.01 to 2.14% with maxima of 5.22 to 6.02%. The six short 10,000-soldier attack-move runs captured one pidstat sample each. The runs were not contention-free.
+
+## OP #1352 results
+
+Measured 2026-12-29 and 2026-12-30, Release build on .NET 10.0.109, cores 2 to 7. The before build is PR #560 head `db73d8046`, and the after build is code commit `6c3014417`. The guard uses the null-conditional only on the speculative two-ahead scheduling prefetch; scheduling, fallback, disabled behavior, and the default grid width of 128 are unchanged.
+
+### JIT
+
+The optimized Tier1 baseline emits `cmp byte ptr [rax], al` before the scheduling hints; the candidate emits `test rax, rax` plus a null branch instead. Both scheduling `prefetcht0` instructions and the disabled-state hint remain. Evidence: `~/log/wp1352/jit-10k-base.txt` and `~/log/wp1352/jit-10k-candidate.txt`.
+
+### Default combat frame time
+
+Default grid width 128, 900 measured frames and 870 post-order frames per run, counterbalanced pairs.
+
+40,000 soldiers:
+
+| Build | Post-order mean ms, each run | Repeat mean |
+|---|---|---|
+| Before | 38.530593, 38.389047 | 38.459820 |
+| After | 37.523725, 37.231082 | 37.377404 |
+
+The repeat mean is 2.8144% lower.
+
+160,000 soldiers:
+
+| Build | Post-order mean ms, each run | Repeat mean |
+|---|---|---|
+| Before | 223.784731, 222.802074 | 223.293402 |
+| After | 216.774995, 214.381259 | 215.578127 |
+
+The repeat mean is 3.4552% lower.
+
+### Tuned combat frame time
+
+Separate opt-in runs with `--awareness-cell 32`; the global default remains 128. 160,000 soldiers, 900 measured frames and 870 post-order frames per run, two counterbalanced pairs:
+
+| Build | Post-order mean ms, each run | Repeat mean |
+|---|---|---|
+| Before | 195.398793, 194.453543 | 194.926168 |
+| After | 188.385706, 186.391813 | 187.388759 |
+
+The repeat mean is 3.8668% lower.
+
+### Budget gap
+
+The budget is 186.67 ms per frame and is not passed. The default 128 candidate repeat mean sits 28.908127 ms above it; the tuned `--awareness-cell 32` candidate repeat mean sits 0.718759 ms above it.
+
+### Cases without sustained combat
+
+Default grid width 128, 30 measured frames.
+
+160,000 soldiers, stationary:
+
+| Build | Mean ms | gameLogic mean ms |
+|---|---|---|
+| Before | 116.574657 | 92.641237 |
+| After | 111.478780 | 87.850017 |
+
+4.3713% lower. This is a 30-frame projection, not sustained-combat evidence.
+
+10,000 soldiers, attack-move from the start, three alternating pairs:
+
+| Build | Mean ms, each run | Repeat mean |
+|---|---|---|
+| Before | 19.143037, 18.694623, 20.360713 | 19.399458 |
+| After | 18.984510, 18.960487, 20.147663 | 19.364220 |
+
+0.1816% lower. The directions are mixed and this small difference is inconclusive. Each short 10,000-soldier run captured one pidstat sample.
+
+### Outcomes and saves
+
+- 40,000 soldiers: 14,438 casualties and 1,030 engaged survivors in every run; accepted and paired saves byte-identical at 71,061,070 bytes, SHA-256 `03764ffdc93a5d97e5aa022cf44b55d30231ce8f32eb3c342356992aa91317ca`.
+- 160,000 soldiers, default and tuned: 42,209 casualties and 5,095 engaged survivors in every run; accepted and paired saves byte-identical at 304,983,184 bytes, SHA-256 `b6aec1cfda629a044d1bf08a83a9e4c001edfa1de7c366e12b9afdd2f0518485`.
+- 10,000 soldiers, separate uninstrumented seed-7 300-frame pair: 1,493 casualties and 370 engaged survivors; saves byte-identical at 26,504,617 bytes, SHA-256 `3a32a0f4c214a127354f3772a2ae66a0b6f4394a91c288606f9d0373e3c13257`.
+
+### State-hash pair
+
+A dedicated like-for-like 10,000-soldier seed-7 pair ran with `--state-hash`: 1,482 casualties and 517 engaged survivors, 300 of 300 hash lines identical, hash-file SHA-256 `878b5ca64c81b172292628118ad33dcec2f8f088752e34e1386ee2652c34b655`, saves byte-identical at 26,512,426 bytes, SHA-256 `dc338d9e50979af573d1853e0f62bf39cad642be0f6766e63dafc7e55a8c2423`. State hash perturbs outcomes, so these counts are not comparable with the uninstrumented 1,493 and 370, and hash timings are not performance evidence.
+
+### Targeted tests
+
+Both the normal run and a `DOTNET_EnableHWIntrinsic=0` run passed 58 of 58 tests with 0 failed and 0 skipped, covering all 11 previously install-gated tests. No full local suite was run.
+
+### Quiet protocol and exclusions
+
+Accepted tuned fresh-v4 runs used 24 consecutive 5-second quiet samples; other host means 2.063 to 2.290%, maxima 5.530 to 5.980%. Accepted final default quiet-window runs used rolling 60-second windows (12 by 5 seconds) with host and per-core means of at most 10%, no sample above 30%, and no competing build, test, transcode or benchmark in-window; total gate wait 519 seconds. In-run other host means 3.390 to 4.434%, maxima 3.540 to 13.480%, competing events 0. Earlier clean 10,000-soldier pairs used the consecutive-sample gate.
+
+Contaminated or interrupted attempts are excluded and are not evidence: the first tuned candidate, with other host mean 24.932% and maximum 85.060%, and default attempts affected by Plex, severe contention, or gates that never qualified. All accepted combat saves passed accepted-reference and paired `cmp` checks. Raw evidence: `~/log/wp1352/fresh-v4`, `~/log/wp1352/short-default128`, `~/log/wp1352/quiet-window-60s`, `~/log/wp1352/hash-correctness`, and `~/log/wp1352/default128/test-content-*.log`.
