@@ -257,6 +257,7 @@ public sealed class AttackAwarenessGrid
         var entry = new AttackGridEntry
         {
             Object = gameObject,
+            Transform = gameObject.Transform,
             X = sphere.Center.X,
             Y = sphere.Center.Y,
             Radius = sphere.Radius,
@@ -414,18 +415,21 @@ public sealed class AttackAwarenessGrid
             }
         }
 
-        var candidate = entry.Object;
+        // The distance reads the live Translation, so direct Transform mutations stay visible, and the GameObject
+        // load waits until the distance check passes so rejected entries never pay for the object dereference.
+        var distance = Vector3.DistanceSquared(centre, entry.Transform.Translation);
         EntriesRead++;
         if (!bounded)
         {
             UnboundedEntriesRead++;
         }
 
-        var distance = Vector3.DistanceSquared(centre, candidate.Translation);
         if (distance > nearest.DistanceSquared)
         {
             return;
         }
+
+        var candidate = entry.Object;
 
         if (distance == nearest.DistanceSquared && nearest.Object != null && candidate.Id.Index > nearest.Object.Id.Index)
         {
@@ -624,6 +628,7 @@ public sealed class AttackAwarenessGrid
     internal struct AttackGridEntry
     {
         internal GameObject Object;
+        internal Transform Transform;
         internal float X;
         internal float Y;
         internal float Radius;

@@ -378,6 +378,32 @@ public sealed class AttackAwarenessGridTests
         Assert.True(prunedCells < fullCells, $"Nearest-first visited {prunedCells} cells; a full scan visited {fullCells}.");
     }
 
+    // A direct Transform.Translation mutation with no movement notification must be visible to the next scan.
+    [GameFact(SageGame.CncGenerals)]
+    public void DirectTranslationMutation_IsVisibleToGridSearch()
+    {
+        using var game = StartGame();
+        var owners = WireHostilities(game, includeExtraPlayer: false);
+        var grid = ((HordeNeighbourQuadtree)game.GameEngine.Quadtree).AttackGrid;
+
+        var searcher = Spawn(game, InfantryName, owners[0], SpotterPosition);
+        var near = Spawn(game, InfantryName, owners[1], SpotterPosition + new Vector3(150f, 0f, 0f));
+        var other = Spawn(game, InfantryName, owners[1], SpotterPosition + new Vector3(400f, 0f, 0f));
+
+        game.GameLogic.Update();
+
+        const float range = 1200f;
+        Assert.Equal(near.Id, GridSearchWithPruning(searcher, range, grid, pruning: false));
+
+        // Mutate the transform directly: no UpdateTransform, SetTranslation, UpdateColliders or OnEntityMoved, so
+        // the entry keeps its stored centre and cell while the live Translation moves away.
+        var cellBefore = near.AttackCell;
+        near.Transform.Translation = SpotterPosition + new Vector3(1000f, 0f, 0f);
+        Assert.Equal(cellBefore, near.AttackCell);
+
+        Assert.Equal(other.Id, GridSearchWithPruning(searcher, range, grid, pruning: false));
+    }
+
     [GameFact(SageGame.CncGenerals)]
     public void NearestFirstSearch_DoesNotAllocate()
     {
