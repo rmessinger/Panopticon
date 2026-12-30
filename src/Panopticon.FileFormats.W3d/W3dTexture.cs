@@ -26,7 +26,8 @@ public sealed record W3dTexture(W3dTextureName Name, W3dTextureInfo? TextureInfo
                         break;
 
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

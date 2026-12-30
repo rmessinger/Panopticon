@@ -13,6 +13,8 @@ public sealed record W3dFile(
     W3dHierarchyDef? Hierarchy,
     W3dHLod? HLod)
 {
+    public IReadOnlyList<W3dParseDiagnostic> Diagnostics { get; init; } = [];
+
     public IReadOnlyList<W3dAnimation> GetAnimations() => Chunks.OfType<W3dAnimation>().ToList();
 
     public IReadOnlyList<W3dCompressedAnimation> GetCompressedAnimations() => Chunks.OfType<W3dCompressedAnimation>().ToList();
@@ -114,13 +116,17 @@ public sealed record W3dFile(
                     break;
 
                 default:
-                    throw W3dContainerChunk.CreateUnknownChunkException(chunkType);
+                    chunks.Add(W3dContainerChunk.SkipUnknownChunk(reader, context, chunkType, isPreserved: true));
+                    break;
             }
         });
 
         context.PopAsset();
 
-        return new W3dFile(filePath, chunks, renderableObjects, renderableObjectsByName, hierarchy, hLod);
+        return new W3dFile(filePath, chunks, renderableObjects, renderableObjectsByName, hierarchy, hLod)
+        {
+            Diagnostics = context.Diagnostics
+        };
     }
 
     public void WriteTo(Stream stream)

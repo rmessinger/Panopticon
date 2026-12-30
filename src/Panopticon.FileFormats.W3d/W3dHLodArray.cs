@@ -26,7 +26,8 @@ public record W3dHLodArray(W3dHLodArrayHeader Header, List<W3dHLodSubObject> Sub
                         break;
 
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

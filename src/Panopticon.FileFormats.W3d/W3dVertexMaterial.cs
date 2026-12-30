@@ -39,7 +39,8 @@ public sealed record W3dVertexMaterial(
                         break;
 
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

@@ -244,7 +244,6 @@ internal sealed class W3dModelImporter : IModelImporter
             return null;
         }
 
-        using var entryStream = entry.Open();
-        return W3dFile.FromStream(entryStream, entry.FilePath);
+        return W3dFileReader.TryRead(entry, out var w3dFile) ? w3dFile : null;
     }
 }

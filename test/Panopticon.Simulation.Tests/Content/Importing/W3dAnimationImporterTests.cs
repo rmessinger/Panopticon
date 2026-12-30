@@ -280,4 +280,29 @@ public sealed class W3dAnimationImporterTests
         Assert.Null(importer.ImportAnimation("HV.Missing", context));
     }
 
+    [Fact]
+    public void ImportAnimation_TruncatedFile_ReturnsNull()
+    {
+        var channel = new W3dAnimationChannel(
+            FirstFrame: 0,
+            LastFrame: 0,
+            VectorLength: 1,
+            ChannelType: W3dAnimationChannelType.TranslationX,
+            Pivot: 0,
+            Unknown: 0,
+            Data: new[] { new W3dAnimationChannelDatum(1.0f) },
+            NumPadBytes: 0);
+        var w3dFile = CreateFile(new W3dAnimation(CreateUncompressedHeader(), [channel]));
+
+        using var stream = new MemoryStream();
+        w3dFile.WriteTo(stream);
+        var bytes = stream.ToArray();
+        var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile("art/w3d/Run.w3d", bytes[..^8]);
+
+        var importer = new W3dAnimationImporter(PathResolvers.W3d);
+        var context = new AssetImportContext(fileSystem, "english");
+
+        Assert.Null(importer.ImportAnimation("HV.Run", context));
+    }
 }
