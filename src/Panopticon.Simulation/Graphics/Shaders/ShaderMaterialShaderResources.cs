@@ -271,9 +271,11 @@ internal abstract class ShaderMaterialShaderResources : ShaderSetBase
                     var cutout = alphaTestMaterial
                         && property.Name == "DiffuseTexture"
                         && context.ShaderResources.AlphaTestCoverageMode;
-                    var texture = context.AssetStore.Textures.GetByName(
-                        property.TextureName,
-                        cutout ? OnDemandTextureLoader.CutoutRole : string.Empty)
+                    // Normal maps are encoded data, not colour: the data role keeps them UNorm under linear.
+                    var role = property.Name == "NormalMap"
+                        ? OnDemandTextureLoader.DataRole
+                        : cutout ? OnDemandTextureLoader.CutoutRole : string.Empty;
+                    var texture = context.AssetStore.Textures.GetByName(property.TextureName, role)
                         ?? context.StandardGraphicsResources.PlaceholderTexture;
                     materialResourceSetBuilder.SetTexture(property.Name, texture);
                     break;

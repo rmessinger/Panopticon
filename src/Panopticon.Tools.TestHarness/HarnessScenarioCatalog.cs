@@ -63,7 +63,8 @@ internal static class HarnessScenarioCatalog
             or BuiltInScenario.WarscapeStaticProof
             or BuiltInScenario.NapoleonCompositionProof
             or BuiltInScenario.EmpireAnimatedProof
-            or BuiltInScenario.NapoleonAnimatedProof;
+            or BuiltInScenario.NapoleonAnimatedProof
+            or BuiltInScenario.SageW3dProof;
         var profiles = scenario == BuiltInScenario.ScenarioCapture ? CaptureProfileLoader.EmbeddedCaptureProfileNames().ToArray()
             : scenario is BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? new[] { "vr-terrain-grazing.json", "vr-terrain-default.json" } : [];
         var input = scenario is BuiltInScenario.ScenarioCapture or BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? HarnessProfileInput.FileOrEmbedded
@@ -112,6 +113,7 @@ internal static class HarnessScenarioCatalog
             BuiltInScenario.WarscapeStaticProof => "Capture installed EMPIRE and NAPOLEON legacy rigid models textured, one title per fresh Game, from fixed views; EMPIRE also captures the weighted euro_line_infantry soldier (front, side, cross-belt close-up), a bind-pose scale pair beside the Generals Ranger placed by model origin, and the weighted horse side view.",
             BuiltInScenario.EmpireAnimatedProof => "Capture the composed animated EMPIRE euro_line_infantry soldier (seed 1): bind, idle and march clips as GIFs and frames, a weapon close-up pair, a six-soldier squad march, and a weapon-free scale pair beside the Generals Ranger.",
             BuiltInScenario.NapoleonAnimatedProof => "Capture the composed animated NAPOLEON Inf_Line_French_Fusiliers soldier (faction france, seed 1): bind, idle and march clips as GIFs and frames, a weapon close-up pair, a six-soldier squad march, and a weapon-free scale pair beside the Generals Ranger.",
+            BuiltInScenario.SageW3dProof => "Capture eight BFME-family models (BFME, BFME2, Rise of the Witch-king) in bind pose with a long lens, plus one scale comparison per game beside a Generals Ranger, and supplementary shader-material models (NormalMapped, Simple fallback) captured alone.",
             BuiltInScenario.RiseOfLegendsBhaProof => "Capture installed Rise of Legends idle and walk BHA clips as textured frame sequences and GIFs through RiseOfLegendsUnitCatalog, RiseOfLegendsAnimationImporter.ImportStance, and ModelInstance playback, plus posed idle-frame-0 scale stills beside a Generals Ranger.",
             _ => $"Capture and validate {id.Replace("Proof", string.Empty, StringComparison.Ordinal)} rendering features.",
         };

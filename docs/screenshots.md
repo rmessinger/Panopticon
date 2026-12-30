@@ -965,6 +965,51 @@ The presentation yaw is -60 degrees about Z. The diagnostic changes no geometry,
 
 Limit: the diagnostic images show dependence on pose and sidedness only. They do not establish source-geometry causality on their own.
 
+## Recipe: SageW3dProof BFME-family captures (C8b, headless)
+
+Scenario: `SageW3dProof` (`src/Panopticon.Tools.TestHarness/SageW3dProofScenario.cs`). It imports the proof models from installed BFME, BFME2, and Rise of the Witch-king archives and captures each one in bind pose. Measured results, known limitations, and evidence: [C8 deep dive, section 5](roadmap/deep-dives/c8-sage-family-w3d.md#proof-results-c8b).
+
+| Variable | Value | Role |
+|---|---|---|
+| `CNC_GENERALS_PATH` | Generals install | Required. Rendering host and the Generals Ranger (`AIRNGR_SKN`) scale reference |
+| `BFME_PATH` | BFME install root | Optional. Unset skips BFME |
+| `BFME2_PATH` | BFME2 install root | Optional. Unset skips BFME2 |
+| `BFME2_ROTWK_PATH` | Rise of the Witch-king install root | Optional. Unset skips RotWK. RotWK is layered over BFME2 |
+
+The installs are read only. Warm-up and measurement images go to the system temporary directory.
+
+```sh
+BFME_PATH="/path/to/Battle for Middle-earth" \
+BFME2_PATH="/path/to/Battle for Middle-earth II" \
+BFME2_ROTWK_PATH="/path/to/Rise of the Witch-king" \
+CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
+  dotnet run --project src/Panopticon.Tools.TestHarness -- \
+  --headless --built-in-scenario SageW3dProof
+```
+
+Output, relative to the working directory:
+
+```text
+artifacts/proofs/sage-w3d-proof/
+  <game>-<model>-<view>.png     one capture per model and view, 512 x 512
+  <game>-scale-front.png        one scale comparison per game, with the Generals Ranger
+  sage-w3d-proof-report.txt     heights, ratios, unit checks, texture bindings, pass or fail per check
+```
+
+Each run overwrites these files. Copy the directory away before another run.
+
+Exit codes: 0 every check passed; 1 setup error (no BFME-family variable set, or a set variable does not resolve to an install); 3 the Generals Ranger is missing from the asset store; 5 a check failed, a texture was unresolved, or a game aborted.
+
+Determinism: two runs must produce byte-identical files. Compare them with `diff -r <runA> <runB>`; empty output means identical.
+
+Publishing: copy a reviewed capture to `/mnt/pit2/Network Storage/temp/` as `c8b-<stamp>-<file name>`, where `<stamp>` is the run's `yyyyMMdd-HHmmss`. Follow [Sharing with the user](#sharing-with-the-user) and the [publication acceptance checklist](#publication-acceptance-checklist). This recipe publishes nothing itself.
+
+Stamps for C8b evidence:
+
+- `20261228-131442`: valid. Two byte-identical runs.
+- `20261228-120047`: superseded, kept in place. The proof installer's loader skipped sRGB decoding of colour textures.
+- `20261228-124020`: superseded, kept in place. Simple meshes were mirrored in V and normal maps were decoded as sRGB. Fixed under OP #565.
+
 ## History
 
 Past session transcripts are stored in `~/.local/share/opencode/opencode.db` (SQLite, `part`

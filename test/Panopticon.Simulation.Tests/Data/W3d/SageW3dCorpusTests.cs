@@ -116,11 +116,11 @@ public sealed class SageW3dCorpusTests
 
             if (hasRenderObject)
             {
-                IReadOnlyList<string> families;
+                ShaderMaterialAudit audit;
                 try
                 {
                     modelImporter.Convert(file, context);
-                    families = ShaderFamiliesOutsideHeadlessSet(file);
+                    audit = AuditShaderMaterials(file);
                 }
                 catch (Exception exception)
                 {
@@ -129,12 +129,12 @@ public sealed class SageW3dCorpusTests
                 }
 
                 totals.Converted++;
+                totals.ShaderFallbackMeshes += audit.FallbackMeshes;
 
-                // The family lookup only runs with a graphics device; this is the headless equivalent. The keys are
-                // "NormalMapped" and "Simple" in Graphics/Shaders/ShaderResourceManager.cs.
-                if (families.Count > 0)
+                // Headless equivalent of the graphics-device family lookup. Families come from the converter's output.
+                if (audit.Families.Count > 0)
                 {
-                    failures.Add(CorpusFailure.Create(path, ConvertStage, "shader-family", null, string.Join(",", families)));
+                    failures.Add(CorpusFailure.Create(path, ConvertStage, "unsupported-shader-family", null, string.Join(",", audit.Families)));
                 }
             }
             else if (hasAnimation)
@@ -159,7 +159,7 @@ public sealed class SageW3dCorpusTests
         var conversionFailureCount = failures.Count - parseFailureCount;
         _output.WriteLine(
             $"{gameKey}: files={totals.Files} parsed={totals.Parsed} converted={totals.Converted} neither={totals.Neither} " +
-            $"parseFailures={parseFailureCount} conversionFailures={conversionFailureCount}");
+            $"parseFailures={parseFailureCount} conversionFailures={conversionFailureCount} shaderFallbackMeshes={totals.ShaderFallbackMeshes}");
 
         var expectedKeys = expected.ParseFailures.Select(e => Key(ParseStage, e.Path, e.Reason))
             .Concat(expected.ConversionFailures.Select(e => Key(ConvertStage, e.Path, e.Reason)))
@@ -324,27 +324,13 @@ public sealed class SageW3dCorpusTests
             case NotImplementedException when message.Contains("multi-frame texture", StringComparison.Ordinal):
                 return "unsupported-multi-frame-texture";
 
-            // MapTextureMappingType: WsClassicEnv has no mapping.
-            case ArgumentOutOfRangeException when HasWsClassicEnvMapping(file):
-                return "ws-classic-env";
-
             // MapDetailColorFunc: Alt and DetailAlt (skybox01.w3d in BFME2 uses DetailAlt = 10) have no mapping.
             case ArgumentOutOfRangeException when HasUnmappedDetailColorFunc(file):
                 return "unsupported-detail-blend";
 
-            case NotSupportedException when message.Contains("more than one shader material", StringComparison.Ordinal):
-                return "multi-shader-material";
         }
 
         return "unexpected-" + exception.GetType().Name;
-    }
-
-    private static bool HasWsClassicEnvMapping(W3dFile file)
-    {
-        return file.RenderableObjects.OfType<W3dMesh>().Any(mesh =>
-            mesh.VertexMaterials?.Items.Any(material =>
-                material.Info.Stage0Mapping == W3dVertexMappingType.WsClassicEnv
-                || material.Info.Stage1Mapping == W3dVertexMappingType.WsClassicEnv) == true);
     }
 
     private static bool HasUnmappedDetailColorFunc(W3dFile file)
@@ -375,11 +361,12 @@ public sealed class SageW3dCorpusTests
         return false;
     }
 
-    // Shader materials that the graphics path would resolve: anything outside NormalMapped/Simple is a family
-    // the ShaderResourceManager does not have a shader set for.
-    private static IReadOnlyList<string> ShaderFamiliesOutsideHeadlessSet(W3dFile file)
+    // Families outside W3dMaterialConverter.SupportedShaderFamilies, and the number of meshes whose shader
+    // material took the Simple fallback (one W3D200 diagnostic per mesh-level fallback material).
+    private static ShaderMaterialAudit AuditShaderMaterials(W3dFile file)
     {
         var families = new SortedSet<string>(StringComparer.Ordinal);
+        var fallbackMeshes = 0;
 
         foreach (var mesh in file.RenderableObjects.OfType<W3dMesh>())
         {
@@ -388,17 +375,25 @@ public sealed class SageW3dCorpusTests
                 continue;
             }
 
-            foreach (var material in W3dMaterialConverter.Convert(mesh).Materials)
+            var conversion = W3dMaterialConverter.Convert(mesh);
+            if (conversion.Diagnostics.Count > 0)
             {
-                if (material.ShaderFamily is not ("NormalMapped" or "Simple"))
+                fallbackMeshes++;
+            }
+
+            foreach (var material in conversion.Materials)
+            {
+                if (!W3dMaterialConverter.SupportedShaderFamilies.Contains(material.ShaderFamily, StringComparer.Ordinal))
                 {
                     families.Add(material.ShaderFamily);
                 }
             }
         }
 
-        return families.ToList();
+        return new ShaderMaterialAudit(families.ToList(), fallbackMeshes);
     }
+
+    private sealed record ShaderMaterialAudit(IReadOnlyList<string> Families, int FallbackMeshes);
 
     private sealed class CorpusTotals
     {
@@ -409,6 +404,8 @@ public sealed class SageW3dCorpusTests
         public int Converted { get; set; }
 
         public int Neither { get; set; }
+
+        public int ShaderFallbackMeshes { get; set; }
     }
 
     private sealed record CorpusFailure(string Path, string Stage, string Reason, string ExceptionType, string FirstLine, string Detail)
