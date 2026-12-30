@@ -48,6 +48,10 @@ internal static class SageW3dProofScenario
     /// <summary>Narrowest vertical field of view of every capture.</summary>
     internal const float LongLensFovRadians = 8f * MathF.PI / 180f;
 
+    /// <summary>Orbit and elevation of the three-quarter view, shared with the animated stage.</summary>
+    internal const float ThreeQuarterOrbitRadians = MathF.PI / 4f;
+    internal const float ThreeQuarterElevationRadians = 10f * MathF.PI / 180f;
+
     /// <summary>Shadow pass far distance (docs/screenshots.md); the subject must lie inside it.</summary>
     internal const float ShadowFarDistance = 365.76f;
 
@@ -58,13 +62,11 @@ internal static class SageW3dProofScenario
     private const float FrameMargin = 1.15f;
 
     private const float ScaleGapFraction = 0.25f;
-    private const float ThreeQuarterOrbitRadians = MathF.PI / 4f;
-    private const float ThreeQuarterElevationRadians = 10f * MathF.PI / 180f;
     private const float ToleranceMinimumPixels = 3f;
     private const float ToleranceFraction = 0.03f;
     private const float UnitCheckTolerance = 0.001f;
 
-    private static readonly Mathematics.ColorRgbaF BackgroundColour = new(0.2f, 0.4f, 0.9f, 1f);
+    internal static readonly Mathematics.ColorRgbaF BackgroundColour = new(0.2f, 0.4f, 0.9f, 1f);
 
     private static readonly (string Name, float Orbit, float Elevation)[] Views =
     [
@@ -109,11 +111,11 @@ internal static class SageW3dProofScenario
 
     private sealed record MeshPoints(string Name, bool Effect, List<Vector3> Points);
 
-    private sealed record LongLens(StandaloneCaptureCamera Camera, float NearPlane);
+    internal sealed record LongLens(StandaloneCaptureCamera Camera, float NearPlane);
 
-    private readonly record struct ScreenExtent(float MinRow, float MaxRow, float MinColumn, float MaxColumn);
+    internal readonly record struct ScreenExtent(float MinRow, float MaxRow, float MinColumn, float MaxColumn);
 
-    private sealed record Check(
+    internal sealed record Check(
         string FileName,
         string View,
         ScreenExtent Expected,
@@ -279,7 +281,7 @@ internal static class SageW3dProofScenario
         return (min, max);
     }
 
-    private static W3dFile LoadW3d(FileSystem fileSystem, IPathResolver resolver, string name)
+    internal static W3dFile LoadW3d(FileSystem fileSystem, IPathResolver resolver, string name)
     {
         var path = resolver.GetPaths(name, Language).First();
         var entry = fileSystem.GetFile(path)
@@ -292,6 +294,7 @@ internal static class SageW3dProofScenario
     {
         var outputDirectory = Path.Combine("artifacts", "proofs", OutputDirectoryName);
         Directory.CreateDirectory(outputDirectory);
+        SageW3dAnimatedProof.ResetOutput(outputDirectory);
 
         var selected = new List<(GameSpec Spec, GameInstallation Installation)>();
         foreach (var spec in Games)
@@ -351,6 +354,24 @@ internal static class SageW3dProofScenario
             if (exitCode == 0)
             {
                 exitCode = code;
+            }
+
+            int animatedCode;
+            try
+            {
+                animatedCode = SageW3dAnimatedProof.RunGame(
+                    spec.Key, spec.Game, installation, generals, config, reporter, outputDirectory, report);
+            }
+            catch (Exception exception)
+            {
+                reporter.Error($"{spec.Key} animated: {exception.Message}");
+                report.Add($"animated {spec.Key}: aborted with an exception");
+                animatedCode = 5;
+            }
+
+            if (exitCode == 0)
+            {
+                exitCode = animatedCode;
             }
         }
 
@@ -591,7 +612,7 @@ internal static class SageW3dProofScenario
 
     private static string MeasurePath(string fileName) => Path.Combine(Path.GetTempPath(), $"sage-w3d-proof-measure-{fileName}");
 
-    private static float ToleranceFor(ScreenExtent extent)
+    internal static float ToleranceFor(ScreenExtent extent)
     {
         return MathF.Max(ToleranceMinimumPixels, ToleranceFraction * (MathF.Floor(extent.MaxRow) - MathF.Floor(extent.MinRow)));
     }
@@ -722,7 +743,7 @@ internal static class SageW3dProofScenario
     }
 
     /// <summary>Clone of an imported model with every additive effect mesh marked hidden (measurement only).</summary>
-    private static ImportedModel WithEffectsHidden(ImportedModel model)
+    internal static ImportedModel WithEffectsHidden(ImportedModel model)
     {
         var subObjects = new List<ImportedSubObject>();
         foreach (var subObject in model.SubObjects)
@@ -753,7 +774,7 @@ internal static class SageW3dProofScenario
     }
 
     /// <summary>Long-lens camera: vertical FOV 8 degrees, widened only where the camera distance budget forces it.</summary>
-    private static LongLens CreateLongLens(AxisAlignedBoundingBox bounds, float orbit, float elevation)
+    internal static LongLens CreateLongLens(AxisAlignedBoundingBox bounds, float orbit, float elevation)
     {
         var radius = (bounds.Max - bounds.Min).Length() * 0.5f;
         var distance = MathF.Min(FrameMargin * radius / MathF.Tan(LongLensFovRadians * 0.5f), CameraDistanceBudget - radius);
@@ -786,7 +807,7 @@ internal static class SageW3dProofScenario
     }
 
     /// <summary>Projects points through the viewport transform (row 0 at the top).</summary>
-    private static ScreenExtent ProjectExtent(IEnumerable<Vector3> points, Matrix4x4 viewProjection)
+    internal static ScreenExtent ProjectExtent(IEnumerable<Vector3> points, Matrix4x4 viewProjection)
     {
         var minRow = float.MaxValue;
         var maxRow = float.MinValue;
@@ -812,7 +833,7 @@ internal static class SageW3dProofScenario
     /// Top and bottom pixel rows that differ from the clear colour within a column band, excluding
     /// the ground line colour. Returns -1 for both when no subject pixel is found.
     /// </summary>
-    private static (int Top, int Bottom) MeasureSilhouette(string path, int firstColumn, int lastColumn)
+    internal static (int Top, int Bottom) MeasureSilhouette(string path, int firstColumn, int lastColumn)
     {
         using var image = SixLabors.ImageSharp.Image.Load<PixelRgba>(path);
         var background = image[0, 0];
@@ -946,7 +967,7 @@ internal static class SageW3dProofScenario
         return $"({Fixed(value.X)},{Fixed(value.Y)},{Fixed(value.Z)})";
     }
 
-    private static string CheckLine(Check check)
+    internal static string CheckLine(Check check)
     {
         return $"capture {check.FileName} ({check.View}): expected-rows={Row(check.ExpectedTop)}..{Row(check.ExpectedBottom)} " +
             $"measured-rows={check.MeasuredTop}..{check.MeasuredBottom} tolerance={Fixed(check.Tolerance)} px " +

@@ -141,8 +141,10 @@ public sealed class SageW3dCorpusTests
             {
                 try
                 {
-                    W3dAnimationImporter.Convert(file);
+                    var imported = W3dAnimationImporter.Convert(file)
+                        ?? throw new InvalidOperationException($"'{path}' has an animation chunk but converted to null.");
                     totals.Converted++;
+                    CountCompressedBitChannels(file, imported, totals);
                 }
                 catch (Exception exception)
                 {
@@ -159,7 +161,27 @@ public sealed class SageW3dCorpusTests
         var conversionFailureCount = failures.Count - parseFailureCount;
         _output.WriteLine(
             $"{gameKey}: files={totals.Files} parsed={totals.Parsed} converted={totals.Converted} neither={totals.Neither} " +
-            $"parseFailures={parseFailureCount} conversionFailures={conversionFailureCount} shaderFallbackMeshes={totals.ShaderFallbackMeshes}");
+            $"parseFailures={parseFailureCount} conversionFailures={conversionFailureCount} shaderFallbackMeshes={totals.ShaderFallbackMeshes} " +
+            $"bitChannelAnimations={totals.BitChannelAnimations} sourceBitChannels={totals.SourceBitChannels} " +
+            $"importedVisibilityChannels={totals.ImportedVisibilityChannels}");
+
+        Assert.Equal(totals.SourceBitChannels, totals.ImportedVisibilityChannels);
+
+        var expectsBitChannels = game switch
+        {
+            SageGame.Bfme or SageGame.Bfme2 or SageGame.Bfme2Rotwk => true,
+            SageGame.CncGenerals or SageGame.CncGeneralsZeroHour => false,
+            _ => throw new ArgumentOutOfRangeException(nameof(game), game, "No bit channel expectation for this game."),
+        };
+
+        if (expectsBitChannels)
+        {
+            Assert.True(totals.BitChannelAnimations > 0, $"{gameKey}: expected compressed animations with bit channels.");
+        }
+        else
+        {
+            Assert.Equal(0, totals.BitChannelAnimations);
+        }
 
         var expectedKeys = expected.ParseFailures.Select(e => Key(ParseStage, e.Path, e.Reason))
             .Concat(expected.ConversionFailures.Select(e => Key(ConvertStage, e.Path, e.Reason)))
@@ -239,6 +261,24 @@ public sealed class SageW3dCorpusTests
     {
         var firstSegment = Path.GetRelativePath(root, file).Split(Path.DirectorySeparatorChar)[0];
         return string.Equals(firstSegment, NestedGeneralsDirectory, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void CountCompressedBitChannels(W3dFile file, ImportedAnimation imported, CorpusTotals totals)
+    {
+        var compressedAnimations = file.GetCompressedAnimations();
+        if (compressedAnimations.Count != 1)
+        {
+            return;
+        }
+
+        var sourceChannels = compressedAnimations[0].TimeCodedBitChannels.Count;
+        if (sourceChannels > 0)
+        {
+            totals.BitChannelAnimations++;
+        }
+
+        totals.SourceBitChannels += sourceChannels;
+        totals.ImportedVisibilityChannels += imported.Channels.Count(c => c.ChannelType == ImportedAnimationChannelType.Visibility);
     }
 
     private static string Key(string stage, string path, string reason)
@@ -406,6 +446,12 @@ public sealed class SageW3dCorpusTests
         public int Neither { get; set; }
 
         public int ShaderFallbackMeshes { get; set; }
+
+        public int BitChannelAnimations { get; set; }
+
+        public int SourceBitChannels { get; set; }
+
+        public int ImportedVisibilityChannels { get; set; }
     }
 
     private sealed record CorpusFailure(string Path, string Stage, string Reason, string ExceptionType, string FirstLine, string Detail)
