@@ -490,6 +490,7 @@ public sealed class Game : DisposableBase, IGame
     public Configuration Configuration { get; private set; }
 
     private readonly LoadedModelProviderSet _modelProviders = new();
+    private bool _cleanupStarted;
 
     /// <summary>
     /// The session's content: rules host, provider catalog and separate map provider. Defaults to the host installation alone until UseContentResolution binds a resolved selection.
@@ -1591,25 +1592,49 @@ public sealed class Game : DisposableBase, IGame
 
     protected override void Dispose(bool disposeManagedResources)
     {
-        MapContent?.Dispose();
-        MapContent = null;
-
-        // Destroying resources of an in-flight frame is undefined; NVIDIA reports VK_ERROR_DEVICE_LOST.
-        GraphicsDevice?.WaitForIdle();
-        _modelProviders.Dispose();
-        base.Dispose(disposeManagedResources);
-        if (_inputLoggerHandler != null)
+        if (_cleanupStarted)
         {
-            _inputLoggerHandler.Dispose();
-            _inputLoggerHandler = null;
+            return;
         }
 
-        if (UPnP.Status == UPnPStatus.PortsForwarded)
+        // Idle is confirmed before anything is destroyed: destroying resources of an in-flight frame is undefined,
+        // and NVIDIA reports VK_ERROR_DEVICE_LOST. An unconfirmed wait throws here, leaving cleanup retriable.
+        Exception idleFailure = GraphicsDevice?.WaitForIdleBeforeCleanup();
+        _cleanupStarted = true;
+        try
         {
-            UPnP.RemovePortForwardingAsync().Wait();
+            try
+            {
+                MapContent?.Dispose();
+                MapContent = null;
+                _modelProviders.Dispose();
+                base.Dispose(disposeManagedResources);
+            }
+            finally
+            {
+                if (_inputLoggerHandler != null)
+                {
+                    _inputLoggerHandler.Dispose();
+                    _inputLoggerHandler = null;
+                }
+
+                if (UPnP.Status == UPnPStatus.PortsForwarded)
+                {
+                    UPnP.RemovePortForwardingAsync().Wait();
+                }
+
+                GC.Collect();
+            }
+        }
+        catch (Exception cleanupFailure) when (idleFailure != null)
+        {
+            throw new AggregateException(idleFailure, cleanupFailure);
         }
 
-        GC.Collect();
+        if (idleFailure != null)
+        {
+            throw idleFailure;
+        }
     }
 
     private Texture LoadLauncherImage()
