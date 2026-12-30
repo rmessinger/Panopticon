@@ -16,6 +16,7 @@ using Xunit;
 
 namespace Panopticon.Tests.Tools.ReplaySketch;
 
+[Collection("SerialGameTests")]
 public class P1BootValidationTests
 {
     public const string HumanPlayerIsLocalPredicate = "P1.HumanPlayerIsLocal";

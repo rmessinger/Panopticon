@@ -140,6 +140,7 @@ public sealed class MassBattleRosterProfileTests
 }
 
 [Trait("Category", "Interactive")]
+[Collection("SerialGameTests")]
 public sealed class MassBattleRosterSpawnTests
 {
     private readonly ITestOutputHelper _output;

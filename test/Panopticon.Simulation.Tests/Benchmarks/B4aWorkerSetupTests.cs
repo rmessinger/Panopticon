@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Xunit;
 
 namespace Panopticon.Tests.Benchmarks;
@@ -131,19 +132,41 @@ public sealed class B4aWorkerSetupTests
         var elapsed = Stopwatch.StartNew();
         try
         {
-            var result = B4aWorkerSetup.EnsureWorkerDll(
-                scratch.Root,
-                WorkerDllRelativePath,
-                scratch.Root,
-                GenerousTimeout,
-                ShortDrain,
-                () =>
+            B4aWorkerSetup.Result? result = null;
+            Exception? setupException = null;
+            // Dedicated thread: a starved thread pool must fail the bounded join, not hang the test.
+            var setup = new Thread(() =>
+            {
+                try
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(dll)!);
-                    File.WriteAllText(dll, string.Empty);
-                    return LeakingShell(childPidPath);
-                });
+                    result = B4aWorkerSetup.EnsureWorkerDll(
+                        scratch.Root,
+                        WorkerDllRelativePath,
+                        scratch.Root,
+                        GenerousTimeout,
+                        ShortDrain,
+                        () =>
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(dll)!);
+                            File.WriteAllText(dll, string.Empty);
+                            return LeakingShell(childPidPath);
+                        });
+                }
+                catch (Exception ex)
+                {
+                    setupException = ex;
+                }
+            })
+            {
+                IsBackground = true,
+            };
+            setup.Start();
+            var returned = setup.Join(PromptReturn);
             elapsed.Stop();
+
+            Assert.True(returned, $"Setup did not return within {PromptReturn}.");
+            Assert.Null(setupException);
+            Assert.NotNull(result);
 
             Assert.Equal(dll, result.WorkerDll);
             Assert.NotNull(result.BuildDuration);
@@ -234,8 +257,20 @@ public sealed class B4aWorkerSetupTests
             return;
         }
 
-        using var child = Process.GetProcessById(pid);
-        child.Kill();
+        Process child;
+        try
+        {
+            child = Process.GetProcessById(pid);
+        }
+        catch (ArgumentException)
+        {
+            return;
+        }
+
+        using (child)
+        {
+            child.Kill();
+        }
     }
 
     private sealed class Scratch : IDisposable
