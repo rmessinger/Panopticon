@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using Panopticon.Content;
 using Panopticon.Content.Importing;
@@ -709,5 +710,58 @@ public sealed class W3dModelImporterTests
 
         Assert.Throws<InvalidDataException>(
             () => CreateImporter().ImportModel("mymodel", CreateContext(fileSystem)));
+    }
+
+    [Fact]
+    public void ImportModel_AppliesNoBfmeFamilyComparisonScale()
+    {
+        // The comparison factor is placement-only (OP #1353): it must never reach the importer.
+        // This assertion keeps the test meaningful if the constant ever became 1.
+        Assert.NotEqual(1f, BfmeFamilyScale.ToGeneralsUnits);
+
+        // One file visible through both resolvers: the flat Generals layout and the BFME2
+        // two-letter layout, with the BAT_HEAD pivot height of the real reference model.
+        var fileSystem = new MemoryFileSystem();
+        var file = CreateFile(
+            renderablesByName: new Dictionary<string, W3dChunk>
+            {
+                ["TestContainer.MeshA"] = CreateMesh(),
+            },
+            hierarchy: CreateHierarchyDef(pivots:
+            [
+                CreatePivot("ROOTTRANSFORM", -1),
+                CreatePivot("BAT_HEAD", 0, new Vector3(0, 0, 17.6039f)),
+            ]),
+            filePath: "art/w3d/gumaarms_skn.w3d");
+        using var stream = new MemoryStream();
+        file.WriteTo(stream);
+        var bytes = stream.ToArray();
+        fileSystem.AddFile("art/w3d/gumaarms_skn.w3d", bytes);
+        fileSystem.AddFile("art/w3d/gu/gumaarms_skn.w3d", bytes);
+
+        var context = CreateContext(fileSystem);
+        var flat = new W3dModelImporter(PathResolvers.W3d).ImportModel("gumaarms_skn", context);
+        var twoLetter = new W3dModelImporter(PathResolvers.Bfme2W3d).ImportModel("gumaarms_skn", context);
+        Assert.NotNull(flat);
+        Assert.NotNull(twoLetter);
+
+        foreach (var imported in new[] { flat!, twoLetter! })
+        {
+            Assert.Equal(2, imported.Skeleton.Bones.Count);
+            Assert.Equal("ROOTTRANSFORM", imported.Skeleton.Bones[0].Name);
+            Assert.Equal("BAT_HEAD", imported.Skeleton.Bones[1].Name);
+            Assert.All(imported.Skeleton.Bones, bone => Assert.Equal(1f, bone.BindScale));
+            Assert.Equal(new Vector3(0, 0, 17.6039f * MetersPerLegacyUnit), imported.Skeleton.Bones[1].BindTranslation);
+        }
+
+        Assert.Equal(flat!.Skeleton.Bones.Select(bone => bone.Name), twoLetter!.Skeleton.Bones.Select(bone => bone.Name));
+        Assert.Equal(flat.Skeleton.Bones.Select(bone => bone.BindTranslation), twoLetter.Skeleton.Bones.Select(bone => bone.BindTranslation));
+        Assert.Equal(flat.Skeleton.Bones.Select(bone => bone.BindScale), twoLetter.Skeleton.Bones.Select(bone => bone.BindScale));
+        var flatMesh = Assert.IsType<ImportedMesh>(Assert.Single(flat.SubObjects).RenderObject);
+        var twoLetterMesh = Assert.IsType<ImportedMesh>(Assert.Single(twoLetter.SubObjects).RenderObject);
+        Assert.Equal(
+            flatMesh.Vertices.Select(vertex => (vertex.Position, vertex.Normal, vertex.BoneIndex0, vertex.BoneWeight0)),
+            twoLetterMesh.Vertices.Select(vertex => (vertex.Position, vertex.Normal, vertex.BoneIndex0, vertex.BoneWeight0)));
+        Assert.Equal(flatMesh.BoundingBox, twoLetterMesh.BoundingBox);
     }
 }
