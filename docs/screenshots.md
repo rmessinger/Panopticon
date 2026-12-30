@@ -268,6 +268,13 @@ expectation. Playback defaults to real time (each PNG held for the logic frames 
 generic annotator crops and scales like the engagement one but draws no engagement-specific
 overlays; `--labels` adds a static actor legend.
 
+Parked jets: a plain `ScenarioCapture` actor with `JetAIUpdate` has no airfield (`JetAIUpdate.Base`
+is null), so `ParkingOffset` and `MinHeight` do not apply. Captures that need a parked jet require a
+temporary harness change that parks the jet the way `ProductionUpdate.ProduceObject` does:
+`ParkingPlaceBehaviour.ReportSpawn`, the Taxiing locomotor, `JetAIUpdate.Base`, the Parked state, and
+the create transform. Before/after comparisons of a climbing jet need an `Explicit` camera, because
+`Follow` frames each side differently and loses the jet.
+
 Terrain deformation: a profile `Craters` list (`Frame`, `X`, `Y`, `Radius`, `Depth`) applies
 `TerrainLogic.ApplyDeformation` stamps before the given capture frame. Reference profile:
 `capture-terrain-crater.json` (grazing camera; craters on the railroad, under a scorch, and on
