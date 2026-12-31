@@ -345,6 +345,9 @@ public static class GroupMovement
     {
         var ai = member.AIUpdate!;
         ai.TargetPoints.Clear();
+        // A new route restores the blocked-unit attempt budget. Progress is left alone so
+        // re-issued orders cannot hide a stall from the stall detector.
+        ai.Navigation.ResetLocalRepath();
 
         // Mirror single-unit path following: skip the start point, walk the rest at this member's
         // offset, and land exactly on the (offset) destination when it is passable. Landed

@@ -33,7 +33,8 @@ public sealed record W3dMorphAnimation(
                         break;
 
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

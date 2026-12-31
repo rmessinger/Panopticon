@@ -26,7 +26,8 @@ public sealed record W3dMorphAnimChannel(W3dMorphAnimPoseName PoseName, W3dMorph
                         break;
 
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

@@ -602,14 +602,14 @@ internal static class ThreeKingdomsAnimatedProof
         }
     }
 
-    internal static bool RenderGif(string frameDirectory, string gifPath, ITestHarnessReporter reporter, int loop = -1)
+    internal static bool RenderGif(string frameDirectory, string gifPath, ITestHarnessReporter reporter, int loop = -1, int framesPerSecond = FramesPerSecond)
     {
         var startInfo = new ProcessStartInfo("ffmpeg") { UseShellExecute = false };
         foreach (var argument in new[]
                  {
                      "-n",
                      "-loglevel", "error",
-                     "-framerate", FramesPerSecond.ToString(CultureInfo.InvariantCulture),
+                     "-framerate", framesPerSecond.ToString(CultureInfo.InvariantCulture),
                      "-pattern_type", "glob",
                      "-i", Path.Combine(frameDirectory, "frame-*.png"),
                      "-vf", FfmpegFilter,

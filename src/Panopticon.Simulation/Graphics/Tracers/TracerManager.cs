@@ -21,11 +21,13 @@ internal sealed class TracerManager : RenderObject
 {
     private const int MaxTracers = 512;
 
-    // The nugget data carries no flight range; tracers simply overshoot typical weapon
-    // ranges and fade out along the way, matching the original game's look.
-    private const float MaxFlightDistance = 400.0f;
-
-    private const float DefaultSpeed = 300.0f;
+    // Generals feet converted to metres (0.3048 m per foot). The nugget data carries no flight
+    // range; tracers simply overshoot typical weapon ranges and fade out along the way, matching
+    // the original game's look.
+    private const float MaxFlightDistance = 121.92f; // 400 ft
+    private const float DefaultSpeed = 91.44f; // 300 ft/s
+    private const float MinTracerLength = 0.03048f; // 0.1 ft
+    private const float MinTracerWidth = 0.01524f; // 0.05 ft
 
     private readonly AssetLoadContext _loadContext;
     private readonly IScene3D _scene;
@@ -78,6 +80,15 @@ internal sealed class TracerManager : RenderObject
     /// <summary>Number of live tracers, for tests.</summary>
     internal int Count => _tracers.Count;
 
+    /// <summary>Per-tracer state by index, for tests.</summary>
+    internal float SpeedAt(int index) => _tracers[index].Speed;
+
+    internal float TraveledAt(int index) => _tracers[index].Traveled;
+
+    internal float LengthAt(int index) => _tracers[index].Length;
+
+    internal float WidthAt(int index) => _tracers[index].Width;
+
     internal void Create(
         in Vector3 position,
         in Vector3 direction,
@@ -102,8 +113,8 @@ internal sealed class TracerManager : RenderObject
             Direction = normalizedDirection,
             Color = color.ToVector3(),
             Speed = speed > 0 ? speed : DefaultSpeed,
-            Length = MathF.Max(length, 0.1f),
-            Width = MathF.Max(width, 0.05f),
+            Length = MathF.Max(length, MinTracerLength),
+            Width = MathF.Max(width, MinTracerWidth),
             DecayAt = decayAt > 0 && decayAt <= 1 ? decayAt : 1.0f,
         });
     }
@@ -132,8 +143,8 @@ internal sealed class TracerManager : RenderObject
             Origin = projectile.Translation,
             Direction = Vector3.Normalize(direction),
             Color = color.ToVector3(),
-            Length = MathF.Max(length, 0.1f),
-            Width = MathF.Max(width, 0.05f),
+            Length = MathF.Max(length, MinTracerLength),
+            Width = MathF.Max(width, MinTracerWidth),
             DecayAt = 1.0f,
         });
     }

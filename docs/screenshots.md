@@ -268,6 +268,13 @@ expectation. Playback defaults to real time (each PNG held for the logic frames 
 generic annotator crops and scales like the engagement one but draws no engagement-specific
 overlays; `--labels` adds a static actor legend.
 
+Parked jets: a plain `ScenarioCapture` actor with `JetAIUpdate` has no airfield (`JetAIUpdate.Base`
+is null), so `ParkingOffset` and `MinHeight` do not apply. Captures that need a parked jet require a
+temporary harness change that parks the jet the way `ProductionUpdate.ProduceObject` does:
+`ParkingPlaceBehaviour.ReportSpawn`, the Taxiing locomotor, `JetAIUpdate.Base`, the Parked state, and
+the create transform. Before/after comparisons of a climbing jet need an `Explicit` camera, because
+`Follow` frames each side differently and loses the jet.
+
 Terrain deformation: a profile `Craters` list (`Frame`, `X`, `Y`, `Radius`, `Depth`) applies
 `TerrainLogic.ApplyDeformation` stamps before the given capture frame. Reference profile:
 `capture-terrain-crater.json` (grazing camera; craters on the railroad, under a scorch, and on
@@ -971,6 +978,57 @@ Limit: the diagnostic images show dependence on pose and sidedness only. They do
 - A junction directly under the camera shows no parallax. To capture a height step between adjoining rows, place the look-at a few metres along the lower piece; 5 m worked. Capture straight down at 60 game units and one oblique view at 120.
 - Frames at the 1x dirt bend are dark, with mean luma about 35 of 255, because the bank is shadowed. Gamma-0.45 copies aid review; retain raw frames as the record.
 - The capture uses `Category=Interactive` and writes local output only.
+
+## Recipe: SageW3dProof BFME-family captures (C8b, headless)
+
+Scenario: `SageW3dProof` (`src/Panopticon.Tools.TestHarness/SageW3dProofScenario.cs`). It imports the proof models from installed BFME, BFME2, and Rise of the Witch-king archives and captures each one in bind pose. Measured results, known limitations, and evidence: [C8 deep dive, section 5](roadmap/deep-dives/c8-sage-family-w3d.md#proof-results-c8b).
+
+| Variable | Value | Role |
+|---|---|---|
+| `CNC_GENERALS_PATH` | Generals install | Required. Rendering host and the Generals Ranger (`AIRNGR_SKN`) scale reference |
+| `BFME_PATH` | BFME install root | Optional. Unset skips BFME |
+| `BFME2_PATH` | BFME2 install root | Optional. Unset skips BFME2 |
+| `BFME2_ROTWK_PATH` | Rise of the Witch-king install root | Optional. Unset skips RotWK. RotWK is layered over BFME2 |
+
+The installs are read only. Warm-up and measurement images go to the system temporary directory.
+
+```sh
+BFME_PATH="/path/to/Battle for Middle-earth" \
+BFME2_PATH="/path/to/Battle for Middle-earth II" \
+BFME2_ROTWK_PATH="/path/to/Rise of the Witch-king" \
+CNC_GENERALS_PATH="/home/rmessinger/dev/Command and Conquer Generals" \
+  dotnet run --project src/Panopticon.Tools.TestHarness -- \
+  --headless --built-in-scenario SageW3dProof
+```
+
+Output, relative to the working directory:
+
+```text
+artifacts/proofs/sage-w3d-proof/
+  <game>-<model>-<view>.png     one capture per model and view, 512 x 512
+  <game>-scale-front.png        one scale comparison per game, with the Generals Ranger
+  sage-w3d-proof-report.txt     heights, ratios, unit checks, texture bindings, pass or fail per check
+```
+
+Each run overwrites these files. Copy the directory away before another run.
+
+Exit codes: 0 every check passed; 1 setup error (no BFME-family variable set, or a set variable does not resolve to an install); 3 the Generals Ranger is missing from the asset store; 5 a check failed, a texture was unresolved, or a game aborted.
+
+Determinism: two runs must produce byte-identical files. Compare them with `diff -r <runA> <runB>`; empty output means identical.
+
+Publishing: copy a reviewed capture to `/mnt/pit2/Network Storage/temp/` as `c8b-<stamp>-<file name>`, where `<stamp>` is the run's `yyyyMMdd-HHmmss`. Follow [Sharing with the user](#sharing-with-the-user) and the [publication acceptance checklist](#publication-acceptance-checklist). This recipe publishes nothing itself.
+
+Stamps for C8b evidence:
+
+- `20261228-131442`: valid. Two byte-identical runs.
+- `20261228-120047`: superseded, kept in place. The proof installer's loader skipped sRGB decoding of colour textures.
+- `20261228-124020`: superseded, kept in place. Simple meshes were mirrored in V and normal maps were decoded as sRGB. Fixed under OP #565.
+
+### Animated captures (C8c)
+
+The same scenario then captures six clips into `artifacts/proofs/sage-w3d-proof/animated/`: one frame directory and one GIF per clip and view, and the first, middle, and last three-quarter stills. A missing bone target, a failed silhouette check, or a frame difference between the two passes gives exit code 5. GIFs need `ffmpeg`. Publish with the prefix `c8c-<stamp>-`, frames under `frames/c8c-<stamp>/`. Results: [C8 deep dive, section 5](roadmap/deep-dives/c8-sage-family-w3d.md#proof-results-c8c).
+
+Stamp `20261228-145330` is valid: two byte-identical runs.
 
 ## History
 

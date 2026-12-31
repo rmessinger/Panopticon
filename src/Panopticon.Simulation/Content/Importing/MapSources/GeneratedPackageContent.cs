@@ -2,10 +2,14 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using Panopticon.Content.Importing.Maps;
 using Panopticon.Content.Importing.MapSources.Package;
 using Panopticon.Data.Map;
+using Panopticon.Logic.Map;
 
 namespace Panopticon.Content.Importing.MapSources;
 
@@ -38,7 +42,10 @@ public sealed class GeneratedPackageContent
         WaypointSet? waypoints,
         ushort[,]? tilesAtOpen,
         bool[,]? impassabilityAtOpen,
-        ushort[,] elevationsAtOpen)
+        ushort[,] elevationsAtOpen,
+        RetainedSection? sidesListAtOpen,
+        byte[]? sidesListBaselineAtOpen,
+        bool sidesListNamesAuthoritative)
     {
         LatticeWidth = latticeWidth;
         LatticeHeight = latticeHeight;
@@ -54,6 +61,9 @@ public sealed class GeneratedPackageContent
         TilesAtOpen = tilesAtOpen;
         ImpassabilityAtOpen = impassabilityAtOpen;
         ElevationsAtOpen = elevationsAtOpen;
+        SidesListAtOpen = sidesListAtOpen;
+        SidesListBaselineAtOpen = sidesListBaselineAtOpen;
+        SidesListNamesAuthoritative = sidesListNamesAuthoritative;
     }
 
     public int LatticeWidth { get; }
@@ -90,6 +100,21 @@ public sealed class GeneratedPackageContent
     /// <summary>Editor elevations at capture; retained buildings are seated on these.</summary>
     public ushort[,] ElevationsAtOpen { get; }
 
+    /// <summary>The SidesList section as the package carried it at open; null when the package carries none.</summary>
+    public RetainedSection? SidesListAtOpen { get; }
+
+    /// <summary>
+    /// The SidesList section serialized from the model at open, with its name table. An unedited resave must reproduce
+    /// these bytes exactly; a name-only change (the same payload under other names) is an edit.
+    /// </summary>
+    public byte[]? SidesListBaselineAtOpen { get; }
+
+    /// <summary>
+    /// Whether the names a SidesList save writes are authoritative: the opened section carries a name-table trailer, or
+    /// the package carries no SidesList section. Only then does a save append the trailer.
+    /// </summary>
+    public bool SidesListNamesAuthoritative { get; }
+
     /// <summary>
     /// Captures the package-only members of an interchange and the editor's tile, impassability,
     /// and elevation state so a later save can detect conflicting edits; null when the package
@@ -115,6 +140,9 @@ public sealed class GeneratedPackageContent
             return null;
         }
 
+        var sidesListAtOpen = interchange.RetainedSections.FirstOrDefault(section => section.SectionName == SidesList.AssetName);
+        var sidesListNamesAuthoritative = sidesListAtOpen is null || RetainedSidesListNames.HasTrailer(sidesListAtOpen.Bytes.ToArray());
+
         return new GeneratedPackageContent(
             (int)heights.Width,
             (int)heights.Height,
@@ -129,7 +157,24 @@ public sealed class GeneratedPackageContent
             waypoints,
             CopyOrNull(blendTileData?.Tiles),
             CopyOrNull(blendTileData?.Impassability),
-            Copy(heights.Elevations));
+            Copy(heights.Elevations),
+            sidesListAtOpen,
+            mapFile.SidesList is { } sidesList ? SidesListWithNames(sidesList, mapFile.AssetList is not null) : null,
+            sidesListNamesAuthoritative);
+    }
+
+    /// <summary>The SidesList section bytes a save writes for the model: the payload and its name-table trailer.</summary>
+    private static byte[] SidesListWithNames(SidesList sidesList, bool mapHasAssetList)
+    {
+        var names = new AssetNameCollection();
+        using var stream = new MemoryStream();
+
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+        {
+            sidesList.WriteTo(writer, names, mapHasAssetList);
+        }
+
+        return RetainedSidesListNames.Append(stream.ToArray(), names);
     }
 
     /// <summary>
@@ -318,7 +363,48 @@ public sealed class GeneratedPackageContent
             Buildings = Buildings,
             TerrainOverlays = TerrainOverlays,
             Waypoints = MergeWaypoints(rebuilt.Waypoints, Waypoints),
+            RetainedSections = ResolveSidesListSection(rebuilt.RetainedSections),
         };
+    }
+
+    /// <summary>
+    /// Chooses the SidesList section a save writes. An unedited model reproduces the open-time bytes (payload and names),
+    /// so the section the package carried is written back. An edit keeps the rebuilt section when its names are
+    /// authoritative; otherwise the rebuilt payload is written in the legacy form, without a trailer.
+    /// </summary>
+    private IReadOnlyList<RetainedSection> ResolveSidesListSection(IReadOnlyList<RetainedSection> rebuiltSections)
+    {
+        var index = -1;
+
+        for (var candidate = 0; candidate < rebuiltSections.Count; candidate++)
+        {
+            if (rebuiltSections[candidate].SectionName == SidesList.AssetName)
+            {
+                index = candidate;
+                break;
+            }
+        }
+
+        if (index < 0)
+        {
+            return rebuiltSections;
+        }
+
+        var rebuilt = rebuiltSections[index];
+        var rebuiltBytes = rebuilt.Bytes.ToArray();
+        var resolved = new List<RetainedSection>(rebuiltSections);
+
+        if (SidesListAtOpen is not null && SidesListBaselineAtOpen is not null && rebuiltBytes.AsSpan().SequenceEqual(SidesListBaselineAtOpen))
+        {
+            resolved[index] = SidesListAtOpen;
+        }
+        else if (!SidesListNamesAuthoritative)
+        {
+            var payload = RetainedSidesListNames.PayloadOf(rebuiltBytes);
+            resolved[index] = new RetainedSection(rebuilt.SectionName, rebuilt.SectionVersion, payload, Convert.ToHexStringLower(SHA256.HashData(payload)));
+        }
+
+        return resolved;
     }
 
     /// <summary>

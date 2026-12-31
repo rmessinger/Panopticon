@@ -1,0 +1,666 @@
+{
+  "CncGenerals": {
+    "parseFailures": [],
+    "conversionFailures": [
+      {
+        "path": "art/w3d/abwarfact_a8.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/abwarfact_a8d.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/abwarfact_a8e.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/nbwarfact_dn.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/nbwarfact_dns.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/nbwarfact_en.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/nbwarfact_ens.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/nbwarfact_n.w3d",
+        "reason": "missing-render-object"
+      }
+    ],
+    "roundtripExclusions": []
+  },
+  "CncGeneralsZeroHour": {
+    "parseFailures": [
+      {
+        "path": "art/w3d/uisabotr_idel.w3d",
+        "reason": "corrupt-animation"
+      },
+      {
+        "path": "art/w3d/uisabotr_jump.w3d",
+        "reason": "corrupt-animation"
+      },
+      {
+        "path": "art/w3d/uisabotr_left.w3d",
+        "reason": "corrupt-animation"
+      },
+      {
+        "path": "art/w3d/uisabotr_right.w3d",
+        "reason": "corrupt-animation"
+      },
+      {
+        "path": "art/w3d/uisabotr_up.w3d",
+        "reason": "corrupt-animation"
+      }
+    ],
+    "conversionFailures": [
+      {
+        "path": "art/w3d/aipfdr_skn.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/cbthouse12_s.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/cbthouse12_sn.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/pmrubble02.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ubpwrplant_a6.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/uisabotr_skn.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/uvcombikejacker.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/uvcombikejacker_d.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/uvcombikejacker_r.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/uvcombiketer.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/uvcombiketer_d.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/uvcombiketer_r.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "data/english/art/w3d/uiter_local_skn.w3d",
+        "reason": "missing-hierarchy"
+      }
+    ],
+    "roundtripExclusions": []
+  },
+  "Bfme": {
+    "parseFailures": [
+      {
+        "path": "art/w3d/cusheep_grza.w3d",
+        "reason": "corrupt-animation"
+      }
+    ],
+    "conversionFailures": [
+      {
+        "path": "art/w3d/gbliteball.w3d",
+        "reason": "unsupported-multi-frame-texture"
+      },
+      {
+        "path": "art/w3d/gbmtwalld.w3d",
+        "reason": "shdmesh-render-object"
+      },
+      {
+        "path": "art/w3d/gbmtwalldramp.w3d",
+        "reason": "shdmesh-render-object"
+      },
+      {
+        "path": "art/w3d/gbmtwalle.w3d",
+        "reason": "shdmesh-render-object"
+      },
+      {
+        "path": "art/w3d/iusiegball_dskn.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/rbgoldhall_a.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/rbwatchtow_a.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/rcmilitia_skn.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/rusam_psngr.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/wispycloud.w3d",
+        "reason": "unsupported-detail-blend"
+      }
+    ],
+    "roundtripExclusions": []
+  },
+  "Bfme2": {
+    "parseFailures": [
+      {
+        "path": "art/w3d/cu/cuwyrm_cld_skl.w3d",
+        "reason": "corrupt-chunk-size"
+      },
+      {
+        "path": "art/w3d/cu/cuwyrm_cld_skn.w3d",
+        "reason": "corrupt-chunk-size"
+      },
+      {
+        "path": "art/w3d/gu/gugandalfcrstl.w3d",
+        "reason": "unknown-mapping-type"
+      },
+      {
+        "path": "art/w3d/gu/guhbtshfb_cinb.w3d",
+        "reason": "corrupt-animation"
+      },
+      {
+        "path": "art/w3d/gu/guhbtshfb_cinc.w3d",
+        "reason": "corrupt-animation"
+      },
+      {
+        "path": "art/w3d/lw/lwbanhfllbst.w3d",
+        "reason": "corrupt-animation"
+      },
+      {
+        "path": "art/w3d/lw/lwbanhnazgul.w3d",
+        "reason": "corrupt-animation"
+      },
+      {
+        "path": "art/w3d/lw/lwbanhwtchkng.w3d",
+        "reason": "corrupt-animation"
+      },
+      {
+        "path": "art/w3d/mb/mbtrollpit_sknm.w3d",
+        "reason": "decode-error"
+      }
+    ],
+    "conversionFailures": [
+      {
+        "path": "art/w3d/ch/chdw_dw_u_skn.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/ch/chdw_ex_u_skn.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/ch/chdw_sg_f_skn.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/ch/chhw_sm_c_sknx.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/ch/chss_uk_u_skn.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/ch/chss_ut_u_skn.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/du/duphalanx_temp.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/eb/ebbbattletwr_a.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/eu/euglrfdl_tmpa.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/eu/euhaldir_cina.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/eu/euhaldir_cinskn.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/gb/gbliteball.w3d",
+        "reason": "unsupported-multi-frame-texture"
+      },
+      {
+        "path": "art/w3d/gb/gbmtwalld.w3d",
+        "reason": "shdmesh-render-object"
+      },
+      {
+        "path": "art/w3d/gb/gbmtwalldramp.w3d",
+        "reason": "shdmesh-render-object"
+      },
+      {
+        "path": "art/w3d/gb/gbmtwalle.w3d",
+        "reason": "shdmesh-render-object"
+      },
+      {
+        "path": "art/w3d/gu/gufsgtreb_diea.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/gu/gugandalf_h.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/gu/gugandalf_l.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/gu/gugandalf_m.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/gu/guhbtshfb_skn.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/gu/guhbtshfc_skn.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/gu/guhbtshfd_skn.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/iu/iuorcprtr_skn.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/iu/iusiegball_dskn.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mb/mbflavamoat_a.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/mb/mbtrollpit_v1.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/mu/muatktroll_disa.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mublkrider.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mublkrider_c.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/mu/mucatpd.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mugrond_diea.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mugrond_dieb.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakil_diebf.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakildiebf.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakildiebfl.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakildiebfm.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakilup.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakilupl.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakilupm.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakilvdibf.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakilvdibfl.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakilvdibfm.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/mumumakilvdiebf.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/muorcwarr_deada.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/muorcwarr_deadb.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/muorcwarr_deadc.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/muorcwarr_deadd.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/muorcwarr_deade.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/muorcwarr_deadf.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/mu/musauroneye.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/rb/rbgoldhall_a.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/rb/rbwatchtow_a.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/rc/rcmilitia_skn.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/ru/ruentrock_d1d.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruhhs_theo_m.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwr.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwr_d.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwr_d1.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwr_d1l.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwr_d1m.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwr_d2.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwr_d2l.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwr_d2m.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwr_open.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwrl.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwrm.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruintwrsn.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/ru/ruporter_skn.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/ru/ruporter_sknl.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/ru/ruporter_sknm.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/ru/rusam_psngr.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/sk/skybox01.w3d",
+        "reason": "unsupported-detail-blend"
+      },
+      {
+        "path": "art/w3d/wi/wispycloud.w3d",
+        "reason": "unsupported-detail-blend"
+      },
+      {
+        "path": "art/w3d/wu/wumntgnt.w3d",
+        "reason": "missing-render-object"
+      }
+    ],
+    "roundtripExclusions": [
+      {
+        "path": "art/w3d/bb/bbbags.w3d",
+        "reason": "roundtrip-only"
+      },
+      {
+        "path": "art/w3d/ps/psupplies04.w3d",
+        "reason": "roundtrip-only"
+      },
+      {
+        "path": "art/w3d/wb/wbcave_d2a.w3d",
+        "reason": "roundtrip-only"
+      },
+      {
+        "path": "art/w3d/wb/wbcave_d2c.w3d",
+        "reason": "roundtrip-only"
+      }
+    ]
+  },
+  "Bfme2Rotwk": {
+    "parseFailures": [
+      {
+        "path": "art/w3d/re/readonly-0-rev-2-lwbanhwitchk.w3d",
+        "reason": "not-w3d"
+      }
+    ],
+    "conversionFailures": [
+      {
+        "path": "art/w3d/cb/cbamnstm_d3.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/ch/chss_uk_u_skn.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangw_clsl.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangw_d1clsl.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangw_d2clsl.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangw_opnl.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbangw_opnm.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_d1cls.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_d1clsm.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_d1opn.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_d1opnl.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_d1opnm.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_d2cls.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_d2clsm.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_d2opn.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_d2opnl.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_d2opnm.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbangwgn_opn.w3d",
+        "reason": "skin-bone-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbarrwwal_d3l.w3d",
+        "reason": "bone-index-out-of-range"
+      },
+      {
+        "path": "art/w3d/kb/kbffortressm.w3d",
+        "reason": "missing-render-object"
+      },
+      {
+        "path": "art/w3d/kb/kbpostgatn_d2m.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbpostgatn_d3m.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbpostgatnm_d2.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbpostgn_am.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbpostgn_d2l.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbpostgn_d3l.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbwallhn_d2m.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbwallhn_d3m.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbwallhubn_d3l.w3d",
+        "reason": "missing-hierarchy"
+      },
+      {
+        "path": "art/w3d/kb/kbwalln_d2m.w3d",
+        "reason": "skin-bone-out-of-range"
+      }
+    ],
+    "roundtripExclusions": [
+      {
+        "path": "art/w3d/kb/kbpostgaten_al.w3d",
+        "reason": "roundtrip-only"
+      },
+      {
+        "path": "art/w3d/kb/kbpostgaten_am.w3d",
+        "reason": "roundtrip-only"
+      }
+    ]
+  }
+}

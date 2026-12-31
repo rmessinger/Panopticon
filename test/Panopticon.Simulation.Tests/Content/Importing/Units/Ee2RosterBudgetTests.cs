@@ -14,6 +14,7 @@ namespace Panopticon.Tests.Content.Importing.Units;
 /// Generals BuildCosts and the install's tech-tree resource columns).
 /// </summary>
 [Trait("Category", "Interactive")]
+[Collection("SerialGameTests")]
 public sealed class Ee2RosterBudgetTests
 {
     [Fact]

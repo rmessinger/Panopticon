@@ -1,6 +1,11 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Panopticon.FileFormats.Big;
 using Panopticon.FileFormats.W3d;
+using Panopticon.IO;
+using Panopticon.Mods.BuiltIn;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -8,6 +13,15 @@ namespace Panopticon.Tests.Data.W3d;
 
 public class W3dFileTests
 {
+    private static readonly SageGame[] RoundtripGames =
+    [
+        SageGame.CncGenerals,
+        SageGame.CncGeneralsZeroHour,
+        SageGame.Bfme,
+        SageGame.Bfme2,
+        SageGame.Bfme2Rotwk,
+    ];
+
     private readonly ITestOutputHelper _output;
 
     public W3dFileTests(ITestOutputHelper output)
@@ -18,39 +32,10 @@ public class W3dFileTests
     [Fact]
     public void CanRoundtripW3dFiles()
     {
-        InstalledFilesTestData.ReadFiles(".w3d", _output, entry =>
-        {
-            switch (Path.GetFileName(entry.FilePath).ToLower())
-            {
-                case "uisabotr_idel.w3d":
-                case "uisabotr_jump.w3d":
-                case "uisabotr_left.w3d":
-                case "uisabotr_right.w3d":
-                case "uisabotr_up.w3d":
-                case "cusheep_grza.w3d":
-                case "gbmtwalld.w3d":
-                case "gbmtwalldramp.w3d":
-                case "gbmtwalle.w3d":
-                case "bbbags.w3d":
-                case "cuwyrm_cld_skl.w3d":
-                case "cuwyrm_cld_skn.w3d":
-                case "gugandalfcrstl.w3d":
-                case "guhbtshfb_cinb.w3d":
-                case "guhbtshfb_cinc.w3d":
-                case "kbpostgaten_al.w3d":
-                case "kbpostgaten_am.w3d":
-                case "lwbanhfllbst.w3d":
-                case "lwbanhnazgul.w3d":
-                case "lwbanhwtchkng.w3d":
-                case "psupplies04.w3d":
-                case "readonly-0-rev-2-lwbanhwitchk.w3d":
-                case "wbcave_d2a.w3d":
-                case "wbcave_d2c.w3d":
-                case "npc14b.w3d":
-                case "npc15b.w3d":
-                    return; // Corrupt, or unreferenced and contain chunks that don't exist elsewhere.
-            }
+        var manifest = SageW3dCorpusManifest.Load();
 
+        void RoundtripFile(FileSystemEntry entry)
+        {
             var w3dFile = TestUtility.DoRoundtripTest(
                 () => entry.Open(),
                 stream => W3dFile.FromStream(stream, entry.FilePath),
@@ -154,7 +139,24 @@ public class W3dFileTests
                     }
                 }
             }
-        });
+        }
+
+        foreach (var game in RoundtripGames)
+        {
+            var gameManifest = manifest.GetGame(game.ToString());
+            var excluded = gameManifest.ParseFailures
+                .Concat(gameManifest.RoundtripExclusions)
+                .Select(exclusion => exclusion.Path)
+                .ToHashSet(StringComparer.Ordinal);
+
+            InstalledFilesTestData.ReadFiles(".w3d", _output, new[] { GameDefinition.FromGame(game) }, entry =>
+            {
+                if (!excluded.Contains(SageW3dCorpusManifest.NormalizePath(entry.FilePath)))
+                {
+                    RoundtripFile(entry);
+                }
+            });
+        }
     }
 
     [GameFact(SageGame.CncGeneralsZeroHour)]

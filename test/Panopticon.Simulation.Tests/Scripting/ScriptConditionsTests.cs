@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Panopticon.Tests.Scripting;
 
+[Collection("SerialGameTests")]
 public class ScriptConditionsTests : IClassFixture<GameFixture>
 {
     private readonly GameFixture _fixture;

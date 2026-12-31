@@ -217,13 +217,13 @@ internal static class SedanPackageProofFlow
     private static readonly string[] ImageryChannels = ["red", "green", "blue"];
 
     /// <summary>
-    /// Removed keys of the first transition, per team: five empty strings. The names come from the writer's name table for the
-    /// in-memory first-save model (the reader's positional names map these entries to unit-slot names instead).
+    /// Permitted per-team removals of the first transition: none. The name-table trailer keeps every team string on its
+    /// key, so a resave removes no entry.
     /// </summary>
-    private static readonly string[] FirstTransitionKeys = ["teamAllClearScript", "teamDescription", "teamProductionCondition", "teamTransport", "teamReinforcementOrigin"];
+    private static readonly string[] FirstTransitionKeys = [];
 
-    /// <summary>Removed keys of the second transition, per team: two empty script strings.</summary>
-    private static readonly string[] SecondTransitionKeys = ["teamOnDestroyedScript", "teamEnemySightedScript"];
+    /// <summary>Permitted per-team removals of the second transition: none, for the same reason as the first.</summary>
+    private static readonly string[] SecondTransitionKeys = [];
 
     private static readonly string[] NotEvaluatedChecks =
     [
@@ -239,7 +239,7 @@ internal static class SedanPackageProofFlow
         "The grid sample interpolates stored 16-bit heights only.",
     ];
 
-    private const string ResaveDecision = "The first two saves of this import-authored package are NOT byte-stable in retained/SidesList.bin (379, 319, then 295 bytes). Tracked by WP1055. This proof verifies only the exact per-team entry removals of those two transitions on this fixture (five empty team strings, then two empty team strings, becoming absent); it is not a general equivalence and it changes no control-point or imagery tolerance.";
+    private const string ResaveDecision = "The saves of this import-authored package are byte-stable in retained/SidesList.bin: the first save writes the name-table trailer, and the resaves reproduce it with no per-team removals (WP1055). This proof verifies that on this fixture; it is not a general equivalence and it changes no control-point or imagery tolerance.";
 
     /// <summary>Runs the whole flow. Only unrecoverable failures throw; every violated expectation is a failed check.</summary>
     public static SedanPackageProofFlowResult Run(SedanPackageProofInputs inputs, string scratchRoot)
@@ -567,9 +567,9 @@ internal static class SedanPackageProofFlow
         var secondBytes = File.ReadAllBytes(secondSidesFile);
         var thirdBytes = File.ReadAllBytes(thirdSidesFile);
 
-        // Each later model is the earlier model with the transition's permitted keys set to null; the repository reader is
-        // not used for the proof, because its positional names do not reproduce the resave members (recorded in the notes).
-        // ProveTransition confirms each member is the writer's output for its model, byte for byte.
+        // Each later model is the earlier model with the transition's permitted keys set to null; the permitted sets are
+        // empty, so each model is the earlier model unchanged. ProveTransition confirms each member is the writer's output
+        // for its model, byte for byte.
         var resaveModel = SedanPackageProofSidesList.WithoutTeamKeys(firstSaveModel, FirstTransitionKeys);
         var secondModel = SedanPackageProofSidesList.WithoutTeamKeys(resaveModel, SecondTransitionKeys);
 

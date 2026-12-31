@@ -24,6 +24,8 @@ internal sealed class TestGraphicsContext : IDisposable
     public ShaderResourceManager ShaderResources { get; }
     public AssetLoadContext Context { get; }
 
+    private bool _disposed;
+
     public TestGraphicsContext(
         FileSystem? fileSystem = null,
         OnDemandAssetLoadStrategy? loadStrategy = null)
@@ -60,11 +62,30 @@ internal sealed class TestGraphicsContext : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         // Disposed members may still have command lists in flight; lavapipe segfaults if their resources die first.
-        Device.WaitForIdle();
-        ShaderResources.Dispose();
-        ShaderSetStore.Dispose();
-        StandardResources.Dispose();
-        Device.Dispose();
+        // An unconfirmed wait throws before anything is destroyed, leaving the context retriable.
+        Exception idleFailure = Device.WaitForIdleBeforeCleanup();
+        _disposed = true;
+        try
+        {
+            ShaderResources.Dispose();
+            ShaderSetStore.Dispose();
+            StandardResources.Dispose();
+            Device.Dispose();
+        }
+        catch (Exception cleanupFailure) when (idleFailure != null)
+        {
+            throw new AggregateException(idleFailure, cleanupFailure);
+        }
+
+        if (idleFailure != null)
+        {
+            throw idleFailure;
+        }
     }
 }

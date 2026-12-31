@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using Panopticon.FileFormats.W3d;
 using Panopticon.IO;
 
@@ -46,16 +47,10 @@ internal sealed class W3dAnimationImporter : IAnimationImporter
             }
         }
 
-        if (entry == null)
+        if (entry == null || !W3dFileReader.TryRead(entry, out var w3dFile))
         {
             Logger.Warn("Failed to load animation: " + key);
             return null;
-        }
-
-        W3dFile w3dFile;
-        using (var entryStream = entry.Open())
-        {
-            w3dFile = W3dFile.FromStream(entryStream, entry.FilePath);
         }
 
         var imported = Convert(w3dFile);
@@ -239,7 +234,7 @@ internal sealed class W3dAnimationImporter : IAnimationImporter
             for (var i = 0; i < decodedData.Length; i++)
             {
                 var time = TimeSpan.FromSeconds(i / (double)w3dAnimation.Header.FrameRate);
-                keyframes[i] = CreateKeyframe(w3dChannel.ChannelType, time, decodedData[i], w3dAnimation.Header.Name);
+                keyframes[i] = CreateKeyframe(w3dChannel.ChannelType, time, decodedData[i], w3dAnimation.Header.Name, normalizeQuaternion: true);
             }
 
             channels.Add(new ImportedAnimationChannel(
@@ -255,13 +250,19 @@ internal sealed class W3dAnimationImporter : IAnimationImporter
                 continue;
             }
 
+            var deltaCoded = w3dChannel.DeltaType is W3dMotionChannelDeltaType.Delta4 or W3dMotionChannelDeltaType.Delta8;
             var keyframes = new ImportedKeyframe[w3dChannel.NumTimeCodes];
             var i = 0;
             foreach (var keyframeWithValue in w3dChannel.Data.GetKeyframesWithValues(w3dChannel))
             {
                 var time = TimeSpan.FromSeconds(
                     keyframeWithValue.Keyframe / (double)w3dAnimation.Header.FrameRate);
-                keyframes[i++] = CreateKeyframe(w3dChannel.ChannelType, time, keyframeWithValue.Datum, w3dAnimation.Header.Name);
+                keyframes[i++] = CreateKeyframe(
+                    w3dChannel.ChannelType,
+                    time,
+                    keyframeWithValue.Datum,
+                    w3dAnimation.Header.Name,
+                    normalizeQuaternion: deltaCoded);
             }
 
             channels.Add(new ImportedAnimationChannel(
@@ -270,18 +271,56 @@ internal sealed class W3dAnimationImporter : IAnimationImporter
                 keyframes));
         }
 
+        foreach (var w3dChannel in w3dAnimation.TimeCodedBitChannels)
+        {
+            channels.Add(ConvertTimeCodedBitChannel(w3dAnimation, w3dChannel));
+        }
+
         return new ImportedAnimation(name, duration, channels);
+    }
+
+    private static ImportedAnimationChannel ConvertTimeCodedBitChannel(
+        W3dCompressedAnimation w3dAnimation,
+        W3dTimeCodedBitChannel w3dChannel)
+    {
+        if (w3dChannel.ChannelType != W3dBitChannelType.Visibility)
+        {
+            throw new NotSupportedException(
+                $"Animation '{w3dAnimation.Header.Name}' uses unsupported bit channel type " +
+                $"'{w3dChannel.ChannelType}'.");
+        }
+
+        var keyframes = new List<ImportedKeyframe>(w3dChannel.Data.Length + 1);
+
+        if (w3dChannel.Data.Length == 0 || w3dChannel.Data[0].TimeCode != 0)
+        {
+            keyframes.Add(ImportedKeyframe.FromBool(TimeSpan.Zero, w3dChannel.DefaultValue));
+        }
+
+        foreach (var datum in w3dChannel.Data)
+        {
+            var time = TimeSpan.FromSeconds(datum.TimeCode / (double)w3dAnimation.Header.FrameRate);
+            keyframes.Add(ImportedKeyframe.FromBool(time, datum.Value));
+        }
+
+        return new ImportedAnimationChannel(
+            w3dChannel.Pivot,
+            ImportedAnimationChannelType.Visibility,
+            keyframes.ToArray());
     }
 
     private static ImportedKeyframe CreateKeyframe(
         W3dAnimationChannelType channelType,
         TimeSpan time,
         in W3dAnimationChannelDatum datum,
-        string animationName)
+        string animationName,
+        bool normalizeQuaternion = false)
     {
         return channelType switch
         {
-            W3dAnimationChannelType.Quaternion => ImportedKeyframe.FromQuaternion(time, datum.Quaternion),
+            W3dAnimationChannelType.Quaternion => ImportedKeyframe.FromQuaternion(
+                time,
+                normalizeQuaternion ? NormalizeDeltaQuaternion(datum.Quaternion) : datum.Quaternion),
 
             W3dAnimationChannelType.TranslationX
             or W3dAnimationChannelType.TranslationY
@@ -290,6 +329,14 @@ internal sealed class W3dAnimationImporter : IAnimationImporter
             _ => throw new NotSupportedException(
                 $"Animation '{animationName}' uses unsupported channel type '{channelType}'."),
         };
+    }
+
+    // Delta decoding accumulates quantisation error, so decoded quaternions are renormalised, as Granny does.
+    // A zero vector has no direction and stays as decoded.
+    private static Quaternion NormalizeDeltaQuaternion(Quaternion value)
+    {
+        var length = value.Length();
+        return length > 0f && float.IsFinite(length) ? Quaternion.Normalize(value) : value;
     }
 
     private static ImportedAnimationChannelType MapChannelType(

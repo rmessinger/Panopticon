@@ -33,6 +33,7 @@ namespace Panopticon.Tests.Content.Importing.MapSources;
 /// materializing all 29 audited section disposition rows into genuine live runtime types,
 /// and that negative cases fail with the expected typed diagnostics without silent fallback.
 /// </summary>
+[Collection("SerialGameTests")]
 public sealed class ConvertedMapLoadTests
 {
     private readonly ITestOutputHelper _output;

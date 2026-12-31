@@ -38,7 +38,8 @@ public sealed record W3dHLod(W3dHLodHeader Header,
                         break;
 
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

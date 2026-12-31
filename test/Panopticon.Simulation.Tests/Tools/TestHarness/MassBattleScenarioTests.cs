@@ -17,6 +17,7 @@ namespace Panopticon.Tests.Tools.TestHarness;
 // TestHarness built-in scenario, not a test. Needs CNC_GENERALS_PATH and EMPIRE_EARTH_II_PATH.
 
 [Trait("Category", "Interactive")]
+[Collection("SerialGameTests")]
 public sealed class MassBattleScenarioTests
 {
     private readonly ITestOutputHelper _output;

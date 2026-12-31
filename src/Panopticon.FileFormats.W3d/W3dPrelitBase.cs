@@ -54,7 +54,8 @@ public abstract record W3dPrelitBase(
                     break;
 
                 default:
-                    throw CreateUnknownChunkException(chunkType);
+                    SkipUnknownChunk(reader, context, chunkType);
+                    break;
             }
         });
 

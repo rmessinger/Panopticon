@@ -453,9 +453,12 @@ public sealed class TestHarnessConfig
     [HarnessParameter("MassBattle", "MassBattleCapacityProbeValidateOffsetRoutes.", nameof(BuiltInScenario.MassBattleCapacityProbe))]
     public bool MassBattleCapacityProbeValidateOffsetRoutes { get; set; } = false;
 
-    /// <summary>WI-N8-01: resolve blocked units with bounded local repaths (default false).</summary>
+    /// <summary>
+    /// WI-N8-01: resolve blocked units with bounded local repaths. Unset (default) means on in
+    /// army-AI mode and off otherwise; an explicit value is honoured as given.
+    /// </summary>
     [HarnessParameter("MassBattle", "MassBattleCapacityProbeBlockedResolution.", nameof(BuiltInScenario.MassBattleCapacityProbe))]
-    public bool MassBattleCapacityProbeBlockedResolution { get; set; } = false;
+    public bool? MassBattleCapacityProbeBlockedResolution { get; set; } = null;
 
     [HarnessParameter("NavigationDeadlock", "NavigationDeadlockCaptureDirectory (one subdirectory per case).", nameof(BuiltInScenario.NavigationDeadlock))]
     public string? NavigationDeadlockCaptureDirectory { get; set; } = null;

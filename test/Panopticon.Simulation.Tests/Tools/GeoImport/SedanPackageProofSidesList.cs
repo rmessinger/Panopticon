@@ -52,19 +52,23 @@ internal static class SedanPackageProofSidesList
 
     private const int HeaderBytes = 6;
 
-    /// <summary>The SidesList section bytes exactly as the package save path stores them: a fresh name table, the payload, and the version.</summary>
+    /// <summary>
+    /// The SidesList section bytes as a generated-package save stores them: the payload, then the name-table trailer
+    /// built from the same name table the payload was written with.
+    /// </summary>
     public static byte[] RetainLikeSave(SidesList model)
     {
         ArgumentNullException.ThrowIfNull(model);
 
+        var names = new AssetNameCollection();
         using var stream = new MemoryStream();
 
         using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
         {
-            model.WriteTo(writer, new AssetNameCollection(), mapHasAssetList: false);
+            model.WriteTo(writer, names, mapHasAssetList: false);
         }
 
-        return stream.ToArray();
+        return RetainedSidesListNames.Append(stream.ToArray(), names);
     }
 
     /// <summary>
@@ -105,9 +109,8 @@ internal static class SedanPackageProofSidesList
 
     /// <summary>
     /// Decodes one stored member. Key names come from the name table the repository writer builds while writing
-    /// <paramref name="namesModel"/>, not from the reader's positional names heuristic. The repository reader's
-    /// reconstructed key names do not reproduce the stored bytes (tracked by WP1055), so the replay check in
-    /// <see cref="Compare"/> confirms that the model reproduces the member, which is what makes the names exact.
+    /// <paramref name="namesModel"/>, not from the reader's positional names heuristic, so the decode does not depend
+    /// on the reader. The name-table trailer, when present, lies outside the declared size and is not decoded.
     /// Any byte that cannot be interpreted throws <see cref="InvalidDataException"/>.
     /// </summary>
     public static SidesListRawForm Decode(ReadOnlySpan<byte> member, SidesList namesModel)
@@ -172,8 +175,7 @@ internal static class SedanPackageProofSidesList
     /// players are identical, the teams match in count and order, the removed keys are exactly the permitted ones with
     /// the expected earlier values and writer bytes, nothing is added or changed, the parsed models differ only by the
     /// permitted removals, every decoded entry agrees with its model, and both members are the writer's output for their models.
-    /// The repository reader's reconstructed key names do not reproduce the stored bytes (tracked by WP1055), so the models passed
-    /// here come from the writer, never from a read-back.
+    /// The models passed here come from the writer, never from a read-back.
     /// </summary>
     public static TeamEntryTransition Compare(SidesListRawForm earlier, SidesListRawForm later, SidesList earlierModel, SidesList laterModel, IReadOnlySet<string> permittedRemovalKeys)
     {
@@ -360,9 +362,12 @@ internal static class SedanPackageProofSidesList
         return names;
     }
 
-    private static SidesListRawForm DecodeBytes(byte[] bytes, AssetNameCollection names)
+    private static SidesListRawForm DecodeBytes(byte[] member, AssetNameCollection names)
     {
-        using var stream = new MemoryStream(bytes);
+        // The name-table trailer lies outside the asset's declared size and is not decoded here.
+        var bytes = RetainedSidesListNames.PayloadOf(member);
+        var payload = bytes;
+        using var stream = new MemoryStream(payload);
         using var reader = new BinaryReader(stream);
 
         var version = reader.ReadUInt16();
@@ -373,9 +378,9 @@ internal static class SedanPackageProofSidesList
             throw new InvalidDataException($"SidesList version {version} is outside the teams-in-section range this decoder interprets.");
         }
 
-        if (dataSize != bytes.Length - HeaderBytes)
+        if (dataSize != payload.Length - HeaderBytes)
         {
-            throw new InvalidDataException($"the declared data size {dataSize} does not match the {bytes.Length - HeaderBytes} bytes after the header.");
+            throw new InvalidDataException($"the declared data size {dataSize} does not match the {payload.Length - HeaderBytes} bytes after the header.");
         }
 
         var playersStart = (int)stream.Position;
@@ -408,7 +413,7 @@ internal static class SedanPackageProofSidesList
 
         var tail = bytes[(int)stream.Position..];
 
-        return new SidesListRawForm(version, playersRegion, teams, tail, bytes);
+        return new SidesListRawForm(version, playersRegion, teams, tail, member);
     }
 
     private static SidesListTeamRaw ReadTeam(BinaryReader reader, byte[] bytes, AssetNameCollection names)

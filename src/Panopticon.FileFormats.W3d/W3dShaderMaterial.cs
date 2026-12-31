@@ -26,7 +26,8 @@ public sealed record W3dShaderMaterial(W3dShaderMaterialHeader Header, List<W3dS
                         break;
 
                     default:
-                        throw CreateUnknownChunkException(chunkType);
+                        SkipUnknownChunk(reader, context, chunkType);
+                        break;
                 }
             });
 

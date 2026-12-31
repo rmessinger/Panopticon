@@ -23,8 +23,10 @@ layout(location = 0) out vec4 out_Color;
 
 void main()
 {
-    vec2 uv =
-        (in_UV0 * _MaterialConstants.TexCoordTransform_0.xy) +
+    // W3D UVs are stored bottom-up: flip V before the transform, as FixedFunction does.
+    vec2 uv = vec2(in_UV0.x, 1.0 - in_UV0.y);
+    uv =
+        (uv * _MaterialConstants.TexCoordTransform_0.xy) +
         (_GlobalConstants.TimeInSeconds * _MaterialConstants.TexCoordTransform_0.zw);
 
     vec4 color = vec4(_MaterialConstants.ColorEmissive.xyz, 1);
