@@ -198,7 +198,7 @@ Phase ticket: [OP #1192](https://projects.reid-corp.com/work_packages/1192).
 | C13c | [OP #1203](https://projects.reid-corp.com/work_packages/1203) | Napoleon soldier composition from VRNT version 0 and VMPF version 0 | C13b |
 | C13d | [OP #1201](https://projects.reid-corp.com/work_packages/1201), [OP #1204](https://projects.reid-corp.com/work_packages/1204), [OP #1205](https://projects.reid-corp.com/work_packages/1205) | `.anim` clips (#1201); Empire animated proof (#1204); Napoleon animated proof (#1205) | C13a-C13c, C2 |
 
-Status: C13b rigid models (OP #1199) and weighted meshes (OP #1202) are implemented on branch `track-c13-b-group-2-static-models`. C13c Napoleon composition (OP #1203) is implemented on branch `track-c13-c-group-3-napoleon-composition`. C13d clips (OP #1201) and the Empire animated soldier with its musket and proof (OP #1204) are implemented on branch `track-c13-d-group-4-animated-infantry`; section 18. The Napoleon animated proof and musket attachment (OP #1205) are implemented on the same branch; section 19. Ticket closure is pending for C13b, C13c, C13d, OP #1204, and OP #1205.
+Status: C13b rigid models (OP #1199) and weighted meshes (OP #1202) are implemented on branch `track-c13-b-group-2-static-models`. C13c Napoleon composition (OP #1203) is implemented on branch `track-c13-c-group-3-napoleon-composition`. C13d clips (OP #1201) and the Empire animated soldier with its musket and proof (OP #1204) are implemented on branch `track-c13-d-group-4-animated-infantry`; section 18. The Napoleon animated proof and musket attachment (OP #1205) are implemented on the same branch; section 19. Soldier equipment is OP #1325 (section 21). Ticket closure is pending for C13b, C13c, C13d, OP #1204, and OP #1205.
 
 ---
 
@@ -280,18 +280,18 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 16 | Resolved: the painted board in the `WarscapeStaticProof` signpost render matches `signpost_diffuse.dds` in orientation, unmirrored and upright | Measured by comparison with the source texture | Not open |
 | 17 | Cause of the vertex fault in `south_euro_townhall_piece01_destruct03_lod01.rigid_model` | Failed with `InvalidDataException` | Origin of the source file (Inferred to be corrupt data) |
 | 18 | Content of the 224 high-entropy weighted files in `patch`, `patch2`, `patch3`, and `patch4` (entropy 7.998 to 8.000 bits per byte; possibly encrypted downloadable content, Inferred) | Unsupported. Not decrypted or analysed. 221 are referenced by unit tables, and 56 units have no loadable soldier model (section 15.7) | A readable copy or published format description, outside C13b |
-| 19 | Equipment code values (`euro_equipment` codes 0, 1, 2, 3, 13, 29, 30; Napoleon cutlass records carry 2) | Empire: read as the bone index (section 18.3, Inferred). Napoleon: the library bone index per part, equal to the Empire classes (section 19.1, Inferred) | Engine evidence of the bone map |
+| 19 | Equipment code values (`euro_equipment` codes 0, 1, 2, 3, 13, 29, 30; Napoleon cutlass records carry 2) | Empire: read as the bone index (section 18.3, Inferred); codes 29 and 30 are the hand bones (section 21.3). Napoleon: the library bone index per part, equal to the Empire classes (section 19.1, Inferred) | Engine evidence of the bone map |
 | 20 | Resolved with a limitation: influence reduction on animation, dropped weight up to 0.29 and engine skinning from one bind position | Reduction kept. Elephant meshes on their own skeleton reach 197 mm in one clip (section 17.7) | Measured by probe (OP #1201) |
 | 21 | Part `Episodic_American_Chief_hand01` in `episodic_american_chief_lod1` and `_lod2` has 0 vertices and 0 indices | Skipped with `part_has_no_geometry`; cause Unknown | Source review |
 | 22 | Napoleon elephant pose: the install has no elephant weighted mesh | Not exercised | An install or mesh with an elephant weighted mesh |
 | 23 | Selection weights: none stored in VRNT, so the pick is uniform | Uniform pick per seed, unit, soldier, and slot (Inferred; section 16) | Engine evidence, or a source that stores weights |
 | 24 | Colour channel mapping and tint rule: mask R, G, B to colours 1, 2, 3; blend rule | Mask mapping and blend match `variantmesh.fx` and the France fusiliers unit info picture (Measured; section 20.4). Colour linearisation before the shader is Inferred | Engine evidence of the linearisation, or a reference image of a known faction |
 | 25 | Runtime use of the colour mask atlases (`variantmodels/units/atlas/*.atlas`) | Not used by the composer; a batching table is Inferred | Engine evidence |
-| 26 | Equipment attachment in unit variants (equipment choices are names only; nothing is attached) | Primary weapon attached for both titles (sections 18.3, 19.3); ambient items not attached | Engine evidence for the ambient items (row 40) |
-| 27 | Equipment record code is the bone index in the 41-bone human reference (Weapon1 = 1 musket, 2 swords, 3 pikes, Hips 0 bags, Spine2 13 backpacks, 29 and 30 bugles and flutes) | Inferred; the Empire primary weapon is attached to that bone (section 18.3) | Engine evidence, or a capture of a record on another code |
+| 26 | Equipment attachment in unit variants (equipment choices are names only in the variant) | The primary weapon and the carried items that the theme draws are attached for both titles (sections 18.3, 19.3, 21.1, 21.3) | Engine evidence for the attached items (row 40) |
+| 27 | Equipment record code is the bone index in the 41-bone human reference (Weapon1 = 1 musket, 2 swords, 3 pikes, Hips 0 bags and flasks, Spine2 13 backpacks, 29 and 30 the LeftHand and RightHand bones, which carry the bugle, drumstick and flute records) | Inferred; the Empire primary weapon is attached to that bone (section 18.3) | Engine evidence, or a capture of a record on another code |
 | 28 | Equipment item space is bone space: no transform is stored | Inferred; no transform applied, skinned with weight 1 (section 18.3) | Engine evidence of the attachment transform |
 | 29 | Equipment geometry path `unitmodels/euro_equipment.variant_weighted_mesh` for every Empire soldier | Inferred; the path is a constant in the composer | Engine evidence, or an Empire unit that names another equipment file |
-| 30 | Only the primary weapon is attached; the other equipment records are not | Inferred; the composer attaches the primary weapon only (section 18.3) | A review of which secondary items the game draws |
+| 30 | Which carried items are attached: the primary weapon and the ambient items the theme draws (bones 0 and 13) | Inferred from the theme rows; secondary and defensive items on bones 2 and 3 are not attached (section 21.3) | A review of which items the game draws (row 40) |
 | 31 | Slot is the part name without trailing digits; no data groups the parts | Inferred (section 18.2) | Source data that groups parts, or engine evidence |
 | 32 | Pick is uniform over the parts with geometry, from `WarscapeVariantSelection` over (seed, unit, soldier, slot) | Inferred; same basis as row 23 (section 18.2) | Engine evidence |
 | 33 | Right hand hangs free in the clip; the holding grip is the left hand only | Measured distances; the hanging right hand is authored by the clip (section 18.4) | A reference capture of the game's rest pose |
@@ -301,9 +301,9 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 37 | Crossbelt stands off the upper back in the bind pose (median nearest-vertex distance 41 to 42 mm in bind, 39 mm in idle) | Measured distances; authored, not a skinning fault (section 18.9) | Source-artwork review |
 | 38 | Knee and ankle creases | Authored skin; our skinning is within 0.28 mm of the per-influence positions (section 17.7) | Source-artwork review |
 | 39 | Engine culling by bind bounds for skinned meshes (`ModelMesh`, `TODO: Not right for skinned meshes`) | Measured in code; the attached item gets bounds that enclose the body and the item, with no engine change (section 18.7) | Engine decision, out of scope for C13d |
-| 40 | Ambient Napoleon equipment (flask, bag, backpack, ammunition box) that the game draws | Not attached; only the primary weapon is (sections 19.2, 19.3) | Review of the game's drawn equipment |
+| 40 | Ambient equipment (flask, bag, backpack, ammunition box) that the game draws, per soldier | Theme-drawn ambient items are attached (section 21.2); which of them the game draws is Unknown | Review of the game's drawn equipment |
 | 41 | Vertex bytes 24 to 27 and 36 to 63 of the equipment library | Not decoded by `WarscapeEquipmentLibraryFile` (section 19.1) | A decoded use in a later phase |
-| 42 | Equipment texture `variantmodels/equipment/texture_diffuse.dds` and the `_lod1` part choice | Inferred; the texture matches `equip_diffuse.dds` by eye | Pixel comparison, or an LOD comparison in the game |
+| 42 | Equipment texture for library parts (`texture_diffuse.dds` for `mesh`, `texture2_diffuse.dds` for `mesh2`) and the `_lod1` part choice | Inferred from the UV fit (section 21.4); the weapon texture matches `equip_diffuse.dds` by eye | Pixel comparison, or an LOD comparison in the game |
 | 43 | Ground contact of the boot toes in the front still | Lowest posed z is -7.7 mm (bind) and -6.4 mm (idle) for Napoleon, and -1.9 mm and -0.6 mm for Empire; within 0.05 m (sections 18.5, 19.5). The ground line overlap is Inferred | A reference render of the game at the same camera |
 | 44 | Seamless playback of the march GIFs | Not seamless: the authored 1.3 m root travel jumps at the loop point (sections 18.6, 19.6) | Decision on the loop policy |
 | 45 | Barrel penetration into the face and shako in the side projection | Not established | A geometry check of the musket against the head mesh |
@@ -843,7 +843,7 @@ A unit whose model is in this group fails with an error naming the unit and the 
 
 - All random variant parts are imported. No selection rule is applied.
 - Part `Episodic_American_Chief_hand01` in `episodic_american_chief_lod1` and `episodic_american_chief_lod2` has 0 vertices and 0 indices. It is skipped with `part_has_no_geometry`.
-- Equipment records import hidden, with their textures and an `equipment_records_hidden` diagnostic. The C13d composers attach the primary weapon (sections 18.3, 19.3).
+- Equipment records import hidden, with their textures and an `equipment_records_hidden` diagnostic. The composers attach the primary weapon and the carried theme items (sections 18.3, 19.3, 21.1).
 - The line infantryman files have no equipment records in the unit's own weighted mesh. The musket comes from `unitmodels/euro_equipment.variant_weighted_mesh`, attached by the C13d composer (section 18.3).
 
 Equipment census. Attachment is implemented for Empire under [OP #1204](https://projects.reid-corp.com/work_packages/1204) (section 18.3) and for Napoleon under OP #1205 (section 19.3):
@@ -915,7 +915,7 @@ VMPF version 0 (Measured: formats 0 and 1 are read by the existing reader and co
 - Format 1 (skinned): 40-byte vertex stride, two influences, no second tangent or binormal.
 - No skeleton name is stored.
 - 294 files hold four parts with non-increasing index counts (levels of detail; part 0 is used). 3 files hold one part.
-- Format 2 (2 files, `variantmodels/equipment`): the layout differs from the SHOGUN 2 format 2 that `VmpfFile` reads, and the NAPOLEON path does not use that reader branch. Probed layout (Measured by probe; implemented in C13d, section 19.1): per part, an 80-byte name, i32 -1, u32 vertex count, u32 index count, 64-byte vertices, and u16 indices; then the parameters; no trailing skeleton name. The two files hold 150 and 34 parts. The C13d composer reads `mesh.variant_part_mesh` (format 2) with `WarscapeEquipmentLibraryFile` for the primary weapon only (OP #1205, section 19.1).
+- Format 2 (2 files, `variantmodels/equipment`): the layout differs from the SHOGUN 2 format 2 that `VmpfFile` reads, and the NAPOLEON path does not use that reader branch. Probed layout (Measured by probe; implemented in C13d, section 19.1): per part, an 80-byte name, i32 -1, u32 vertex count, u32 index count, 64-byte vertices, and u16 indices; then the parameters; no trailing skeleton name. The two files hold 150 and 34 parts. The composer reads both files with `WarscapeEquipmentLibraryFile`: `mesh.variant_part_mesh` for the primary weapon (OP #1205, section 19.1), and both files for the carried items (section 21.1).
 
 Counts: 299 = 267 skinned + 30 rigid + 2 format 2.
 
@@ -931,7 +931,7 @@ Counts: 299 = 267 skinned + 30 rigid + 2 format 2.
 - Seed: FNV-1a 32 over the UTF-8 text `{seed}|{unitKey}|{soldierIndex}|{slot}`, with the unit key and slot lowercased. The hash seeds `System.Random`, and the pick is `Next(count)` over the slot's part choices.
 - The pick is uniform (Inferred: no weights are stored).
 - Every slot with part choices contributes one part. Slots with no part choices are recorded as empty.
-- Equipment choices are recorded by name for each slot, including mixed slots. C13c attached nothing; the primary weapon is attached from C13d (section 19.3).
+- Equipment choices are recorded by name for each slot, including mixed slots. C13c attached nothing; the attached items are described in sections 19.3 and 21.
 
 ### 16.5 Texture variants
 
@@ -1231,12 +1231,12 @@ Inferred: a slot is the part name without trailing digits, since no data groups 
 
 ### 18.3 Weapon attachment
 
-Inferred: the equipment record code is the bone index in the 41-bone human reference. Weapon1 is 1 (muskets), 2 (swords), 3 (pikes), Hips is 0 (bags), Spine2 is 13 (backpacks), and 29 and 30 are bugles and flutes.
+Inferred: the equipment record code is the bone index in the 41-bone human reference. Weapon1 is 1 (muskets), 2 (swords), 3 (pikes), Hips is 0 (bags and flasks), Spine2 is 13 (backpacks), and 29 and 30 are the LeftHand and RightHand bones (section 21.3).
 
 - No transform is stored. Item space is bone space.
 - Each vertex is skinned with weight 1 to that bone. The clips animate Weapon1.
 - Geometry comes from `unitmodels/euro_equipment.variant_weighted_mesh`, a constant path.
-- Only the primary weapon is attached. No per-clip or per-frame tuning exists.
+- The primary weapon is attached here. The carried theme items follow the same rule (section 21.1). No per-clip or per-frame tuning exists.
 
 The attachment is `WarscapeEquipmentAttachment.Attach`. The record is chosen by `EmpireSoldierComposer.Compose`.
 
@@ -1383,7 +1383,7 @@ Scope: the NAPOLEON soldier `Inf_Line_French_Fusiliers` (faction `france`, seed 
 
 ### 19.1 Equipment library
 
-Measured: `variantmodels/equipment/mesh.variant_part_mesh` is a format 2 VMPF file. `WarscapeEquipmentLibraryFile.Read` reads both format 2 files in the install to the last byte. The composer reads only `mesh.variant_part_mesh`; the second file has 34 parts and is not used.
+Measured: `variantmodels/equipment/mesh.variant_part_mesh` is a format 2 VMPF file. `WarscapeEquipmentLibraryFile.Read` reads both format 2 files in the install to the last byte. The primary weapon reads only `mesh.variant_part_mesh`; the carried items read both files (section 21.1).
 
 | Field | Type | Content |
 |---|---|---|
@@ -1395,7 +1395,7 @@ Measured: `variantmodels/equipment/mesh.variant_part_mesh` is a format 2 VMPF fi
 
 Measured counts: 150 parts, 14311 vertices, and 41541 indices in `mesh.variant_part_mesh`; 34 parts, 9006 vertices, and 29370 indices in the second file. The parameter counts across the library are 9 float and 2 vector; the per-file split is not recorded here.
 
-Measured bone indices: muskets 1, sabres 2, lances 3, bugles 29, flutes 30, and flasks 0 in `mesh.variant_part_mesh`; backpacks 13 and ammunition pouch 0 in the second file; -1 for helper parts. These equal the EMPIRE record codes for the same classes, which corroborates section 18.3. The EMPIRE reading stays Inferred.
+Measured bone indices: muskets 1, sabres 2, lances 3, bugles 29, flutes 30, and flasks 0 in `mesh.variant_part_mesh`; backpacks 13 and ammunition pouch 0 in the second file; -1 for helper parts. These equal the EMPIRE record codes for the same classes, which corroborates section 18.3. The EMPIRE reading stays Inferred. Codes 29 and 30 are the LeftHand and RightHand bones, so they name hands, not instruments (section 21.3).
 
 Measured: item space equals the EMPIRE weighted record positions and indices for `euro_musket01`.
 
@@ -1409,7 +1409,7 @@ Measured in the proof log, seed 1, soldiers 0 to 5: `rigid_equip_euro_musket04`,
 
 ### 19.3 Attachment
 
-Same rule as section 18.3: item space is bone space, skinned with weight 1 to the library bone (1, `Weapon1`), with no transform and no per-clip tuning. `WarscapeEquipmentAttachment.Attach` uses the human reference source worlds. Bounds follow section 18.7. Only the primary weapon is attached. Ambient equipment is not attached.
+Same rule as section 18.3: item space is bone space, skinned with weight 1 to the library bone (1, `Weapon1`), with no transform and no per-clip tuning. `WarscapeEquipmentAttachment.Attach` uses the human reference source worlds. Bounds follow section 18.7. The primary weapon is attached here. Carried ambient items follow the same rule (section 21.1).
 
 ### 19.4 Carry
 
@@ -1637,3 +1637,160 @@ Blind review (independent, not automated):
 - Empire faction colour strength: section 11, row 4.
 - Variant part X sign, cross-belt and button shading: section 11, row 51, and section 20.1 (OP #1342).
 - `eu_town_education_lvl3_religious.rigid_model` (Napoleon) lacks the same side wall on both side arms: it is absent from the mesh (Measured) and appears authored that way (Inferred). How the game shows it is Unknown.
+
+---
+
+## 21. Soldier equipment (OP #1325)
+
+Implementation: OP #1325. Covers the non-primary theme items of both titles. The primary weapon is described in sections 18.3 and 19.3.
+
+### 21.1 Scope and entry points
+
+- `EmpireSoldierComposer.Compose` (`includeEquipment`) and `NapoleonSoldierComposer.Compose` (`attachEquipment`) resolve the non-primary theme items, attach the carried ones after the primary weapon, and append `#equipped` or `#equipment` to the model name. With the flag off, the output is unchanged.
+- `WarscapeEquipment.cs`: the pick record (`WarscapeEquipmentPick`) and the shared rules (`WarscapeEquipmentRules`: pick key, reason codes, carried bones).
+- `EmpireEquipmentResolver.cs` and `NapoleonEquipmentResolver.cs`: the name rules and the seeded pick.
+- `WarscapeEquipmentAttachment.Attach`: places each item in bone space (section 18.3).
+- Proof scenarios: `EmpireEquipmentProofScenario` and `NapoleonEquipmentProofScenario` in the TestHarness. Output names are `c13f-<stamp>-<title>-<topic>`.
+
+### 21.2 Slot and pick rules
+
+Empire:
+
+- Theme slots in `warscape_equipment_themes` name items in `warscape_equipment_items`. An item matches the records `rigid_equip_<item>` followed by digits, ignoring case, that have geometry. There is no fuzzy or prefix matching.
+- The pick is `WarscapeVariantSelection.Pick` over the key `equipment:{slot}:{item}`, seeded by seed, unit, and soldier.
+
+Napoleon:
+
+- The unit's theme decides which kinds are drawn (Inferred). The reason: the variant lists the same ammunition box, bag, and flask kinds in all 502 `unit_variant` files with an `equipment_ambient` slot, so the variant alone cannot say which kinds a unit draws, and the theme is the only per-unit source.
+- Names come from the variant slot `equipment_<slot>` when it has named choices, otherwise from the library part names.
+- Geometry is the part `<name>_lod1`, looked up by exact name in `mesh.variant_part_mesh`, then in `mesh2.variant_part_mesh`. Nothing is substituted. The variant name `rigid_equip_euro_straightsabre01` has no part `rigid_equip_euro_straightsabre01_lod1`; the library holds `rigid_equip_euro_straightsabre_lod1` (Measured), so that entry is unresolved.
+- A kind that the variant lists and its theme slot does not draw gets `equipment_choice_not_in_theme`. It is never attached.
+- Of the 502 files, 347 also name six backpacks and 155 do not (Measured).
+- The theme draws its ambient items on 319 rows (105 units) whose variant has no ambient slot (Measured).
+- On 246 rows (88 units) the variant lists ambient names while the unit's themes row has an empty ambient slot. The rows are 44 artillery and 44 cavalry units, none infantry. Nothing is attached for these rows, which is treated as the unit carrying none (Inferred). No lookup fails (Measured).
+- For the French line fusiliers (theme `france_musket`), the theme's primary weapon is `euro_musket`, which agrees with the variant's `musket01` to `06`.
+- The musket comes from the variant slot `equipment_primary_weapon`. The ambient items come from the theme.
+- Whether the game draws an item is Inferred for every item. The known schemas have no probability or condition column (tables without a schema are unchecked), and VRNT stores no weights.
+- The French line fusiliers unit info picture shows a backpack behind the collar. A pouch and a flask cannot be judged from the front (reviewer observation, not a measurement).
+
+### 21.3 Bones
+
+- Carried bones: 0 (Hips) and 13 (Spine2). An item on any other bone is not attached and gets `equipment_bone_not_carried`.
+- Measured in the bind pose, bones 1, 2, and 3 sit at the world origin. In the musket idle and march clips, Weapon2 (bone 2) is 0.82 to 0.98 m from the body and Weapon3 (bone 3) is 1.3 to 2.0 m.
+- Measured: bone 29 is LeftHand and bone 30 is RightHand. Bugles, drumsticks, and flutes carry codes 29 and 30. Those codes name hand bones, not instrument bones.
+- Secondary weapons (bone 2) and the defensive items (bone 3) are left off.
+
+| Reason | Meaning |
+|---|---|
+| `equipment_item_unresolved` | No record or library part matches the item name |
+| `equipment_bone_not_carried` | The picked record or part names a bone other than 0 or 13 |
+| `equipment_choice_not_in_theme` | Napoleon only: the variant lists a kind that its theme slot does not draw |
+
+### 21.4 Textures
+
+- Empire records: diffuse `equip_diffuse`. Measured (soldier 0, seed 1, all five attached items: musket03, ammobox01, backpack02, bag06, flask03): each has a normal texture bound, and no normal diagnostic is written. Binding follows the rule in section 20.1 (DXT5 with non-constant alpha); the DDS layout itself was not read in this check. Measured: the gloss map is recorded as a property, not bound, and each of the five records writes `gloss_map_unmapped`.
+- Napoleon library parts: only the diffuse is bound, `variantmodels/equipment/texture_diffuse.dds` for `mesh` and `texture2_diffuse.dds` for `mesh2`. The two sets also have normal and gloss files. The normal is not bound because the library does not decode tangents, so the diagnostic is `normal_map_tangent_missing`. The gloss map is not bound and reports `gloss_map_unmapped`.
+- The `mesh2` texture choice is Inferred from the UV fit: the mesh2 UV islands fit `texture2_diffuse.dds` and not `texture_diffuse.dds`. The code path is `NapoleonEquipmentResolver.TextureStem`.
+- Tint: the Empire faction tint is applied to soldier parts before attachment, so equipment is untinted. Installed tests `RigidEquipmentIsNeverTinted` (`EmpireFactionTintInstalledTests`) and `BritainTintReachesSoldierPartsAndLeavesEquipmentUntinted` (`EmpireAnimatedSoldierInstalledTests`) check this. Napoleon equipment is built with no tint.
+
+### 21.5 Census
+
+Choices per item are the number of records (Empire) or library parts (Napoleon) that a theme item matches. Bone codes are those of the matched records or parts. Counts are per item, not per unit.
+
+Empire, theme slots (census of 104 themes rows):
+
+| Slot | Units using | Items | Items resolving | Matches per item | Bone codes |
+|---|---|---|---|---|---|
+| primary_weapon | 429 | 26 | 20 | 1 to 6 (`euro_musket` 6, `east_musket` 4, `east_sword` 4, `euro_pitchfork` 4) | 1, 2, 3 |
+| secondary_weapon | 132 | 10 | 8 | 1 to 4 (`east_sword` 4, `euro_tomahawk` 3, `euro_hanger` 2, `gen_lance` 2) | 2; `gen_lance` 3 |
+| defensive | 14 | 2 | 2 | 2 to 3 (`east_shield` 3, `euro_shield` 2) | 3 |
+| ambient | 339 | 8 | 8 | 1 to 6 (`euro_backpack` 6, `euro_bag` 6, `euro_ammobox` 5) | 0; `euro_backpack` 13; `gen_quiver` 0 |
+| personal | 0 | 0 | n/a | n/a | n/a |
+
+The 8 Empire theme items with no record: `airrifle` (primary), `doublemusket` (primary), `east_cavalrysabre` (primary and secondary; the record is `rigid_equip_east_cavalrysabre` with no number, so the pattern does not match), `east_grenadelauncher` (primary), `horsebow` (primary), `_pike` (primary), `pistol` (secondary; the record is `rigid_equip_gen_pistol`, a different item name), and `club` (referenced by no unit in the theme slots).
+
+Napoleon, theme slots (census of 61 themes rows, 1120 uniforms rows):
+
+| Slot | Units using | Items | Items resolving | Matches per item | Bone codes |
+|---|---|---|---|---|---|
+| primary_weapon | 326 | 12 | not extracted | the weapon is picked from the variant, not the theme (section 19.2); `euro_musket` has 6 choices | 1 (`euro_musket`) |
+| secondary_weapon | 36 | 4 | 2 | `east_sword` 4 parts; `east_cavalrysabre` 1 part; `euro_cavalrysabre` and `euro_straightsabre` have no part (variant names carry `01`, library names do not) | 2 |
+| defensive | 0 | 0 | n/a | n/a | n/a |
+| ambient | 157 | 10 | 10 | 1 to 3 (`east_bag`, `east_flask`, `east_powderhorn`, `euro_flask`: 3 each; `nap_ammopouch`: 1; five `nap_backpack_*`: 1 each) | 0 (flasks, bags, pouch); 13 (backpacks) |
+| personal | 0 | 0 | n/a | n/a | n/a |
+
+Resolved, seed 1, soldier 0, counted per entry (Empire: per unit; Napoleon: per uniforms row):
+
+- Empire: 432 units, 423 bound, 9 not bound (a non-UTF-8 movement fragment). 1248 non-primary entries: 1112 attached (all ambient), 10 unresolved (`east_cavalrysabre` 8, `pistol` 2), and 126 bone not carried (secondary 121: bone 2 118, bone 3 3; defensive 5 on bone 3).
+- Napoleon: 1120 uniforms rows, all bound. 3251 entries. Ambient 3120: 1538 attached and 1582 not in theme (ammunition box 490, backpack 334, bag 490, flask 268). Secondary 131: 39 unresolved (`euro_straightsabre` 31, `euro_cavalrysabre` 8), 72 bone not carried, and 20 not in theme (knife 16, hanger 3, handaxe 1).
+
+Defensive reconciliation (Empire). Fourteen units use a defensive slot (13 `east_shield`, 1 `euro_shield`). The census reports 5 defensive entries among bound units, and each bound unit with a defensive item produces one entry. So 9 defensive-using units are not among the bound set (14 less 5). The census does not name those 9 units, so whether they are exactly the 9 units that do not bind is Unknown. The two named failure examples in the compose-failure census (`east_ethnic_swordsmen` and `east_ethnic_swordsmen_fellahin`) are both on the non-UTF-8 fragment; their defensive use was not checked.
+
+Personal and defensive slots:
+
+- Empire: the theme personal slot is empty for all 432 units.
+- Napoleon: the theme personal and defensive slots are empty for all 328 units. Of the 3126 `unit_variant` files, 440 have an `equipment_personal` slot, all with named choices. None of the 1058 files referenced by the uniforms rows has one. The composers compose soldier variants only, so personal choices are not attached.
+
+Records or library parts matched by no name: Empire 38 of 134 records; Napoleon 152 of 184 library parts.
+
+### 21.6 Proof
+
+Each title has two runs with byte-identical `hashes.tsv` (Empire 101 lines, Napoleon 99 lines). Empire runs `20261228T224336-empire` and `20261228T224415-empire` use faction britain. Napoleon runs `20261228T222405-napoleon` and `20261228T222444-napoleon` are the Napoleon set. Stamp `20261228T222239-empire` is superseded: it is untinted, and its `items.tsv` equals the britain run.
+
+The squad (soldiers 0 to 5, seed 1) has 6 distinct pick signatures in Empire and 5 in Napoleon.
+
+Per proof item, from `items.tsv` (source metres, item vertex to body triangle, nearest to furthest; bind, idle, march):
+
+| Title | Item | Slot | Bone | Record or part | Texture | Bind | Idle | March |
+|---|---|---|---|---|---|---|---|---|
+| Empire | euro_musket | primary_weapon | 1 | rigid_equip_euro_musket03 | equip_diffuse | 0.0026 to 1.0984 | 0.0000 to 0.6949 | 0.0000 to 0.6916 |
+| Empire | euro_ammobox | ambient | 0 | rigid_equip_euro_ammobox01 | equip_diffuse | 0.0170 to 0.1004 | 0.0172 to 0.1006 | 0.0164 to 0.1014 |
+| Empire | euro_backpack | ambient | 13 | rigid_equip_euro_backpack02 | equip_diffuse | 0.0003 to 0.1730 | 0.0003 to 0.1732 | 0.0003 to 0.1747 |
+| Empire | euro_bag | ambient | 0 | rigid_equip_euro_bag06 | equip_diffuse | 0.0006 to 0.1296 | 0.0000 to 0.1296 | 0.0000 to 0.1296 |
+| Empire | euro_flask | ambient | 0 | rigid_equip_euro_flask03 | equip_diffuse | 0.0024 to 0.0697 | 0.0003 to 0.0704 | 0.0001 to 0.0713 |
+| Napoleon | euro_musket | equipment_primary_weapon | 1 | rigid_equip_euro_musket04_lod1 | variantmodels/equipment/texture_diffuse.dds | 0.0010 to 1.0982 | 0.0000 to 0.5845 | 0.0001 to 0.5524 |
+| Napoleon | nap_ammopouch | ambient | 0 | rigid_equip_nap_ammopouch_lod1 | variantmodels/equipment/texture2_diffuse.dds | 0.0002 to 0.0577 | 0.0000 to 0.0577 | 0.0000 to 0.0577 |
+| Napoleon | nap_backpack_french | ambient | 13 | rigid_equip_nap_backpack_french_lod1 | variantmodels/equipment/texture2_diffuse.dds | 0.0017 to 0.2221 | 0.0013 to 0.2222 | 0.0002 to 0.2231 |
+
+These distances are a regression guard, not proof of placement.
+
+### 21.7 Visual review
+
+A fresh reviewer, not told the expected content, reviewed `20261228T222239-empire` and the Napoleon set `20261228T222405-napoleon`. The britain run is not reviewed again: only coat colours change, and its silhouettes match the untinted set (XOR 0).
+
+Result: no item slides, lags, or detaches in motion. Judged doubtful:
+
+- Empire knapsack: the lower half stands off the back.
+- Empire haversack: a corner wedges into the knapsack.
+- Empire canteen: crowds the waist box and the musket stock.
+- Empire waist box: tilted, with no visible fastening.
+- Napoleon small pouch: centred on the lower back, with no visible strap.
+- Napoleon backpack: the outer flap pouch projects.
+- Both crossbelts (body parts, section 11, row 37).
+- Musket: under the soles in bind (section 11, row 50).
+
+### 21.8 Limits
+
+(a) Empire waist box. Measured: ammobox01 stands 12.1 mm clear of the body and ammobox05 stands 11.4 mm clear. Of the `euro_` records measured, ammobox02, ammobox03, and ammobox04 intersect the body, and so do all `euro_backpack`, `euro_bag`, and `euro_flask` records. The `east_` records were not measured.
+
+Authored (Measured): the raw principal axes of ammobox01 are 18.6, 30.0, and 25.9 degrees off the item axes (+Y, +X, +Z). The Hips bind rotation (bone 0) is a 15.4 degree rotation about the model's left axis (local Y stays on engine +Y). It keeps the long axis at 18.6 degrees and moves the other two nearest-axis angles to 20.2 and 11.0 degrees.
+
+Slope sign, front view: the long axis of ammobox01 is 17.3 degrees from horizontal with its left (+Y) end down. The long axis of ammobox05 is 13.1 degrees with its left end up. Both are read from the placed axis vectors.
+
+Side boxes ammobox02 and ammobox03 are authored pitched, about 18.0 and 16.5 degrees from item +X in the raw vertices. After placement their upright axes end 2.9 and 2.4 degrees from vertical.
+
+Conclusion: the tilt is in the raw vertices, and the roll differs per variant. The other items on bone 0 sit correctly: the side boxes are level and the Napoleon pouch is 0.0 degrees in the front view. There is no common rotation error. The front boxes and the pouch keep a forward pitch of about 7 to 10 degrees that the side boxes do not. That the pitch follows the belly and lower back is Inferred.
+
+The Napoleon copy of ammobox01 is vertex-identical to the Empire record and intersects the Napoleon body in bind. No offset is applied.
+
+(b) Overlaps on the drawn Empire soldier (seed 1, soldier 0), depth in mm. Positive values are overlap depths; no offset is applied. The routine returns 500.000 mm for two unit cubes shifted 0.5 m, using 10 mm sample spacing. Soldier pairs use 2 mm spacing.
+
+| Pair | Bind | Idle, min to max | March, min to max | Meshes |
+|---|---|---|---|---|
+| musket03 / flask03 | 0.000 | 32.522 to 39.574 | 20.143 to 39.659 | musket and flask open (6 boundary edges each): approximate |
+| flask03 / ammobox01 | 2.135 | 2.135 | 2.135 | flask open: approximate; both on bone 0, constant over frames |
+| backpack02 / bag06 | 10.414 | 5.534 to 11.783 | 11.719 to 18.802 | both closed |
+
+(c) Pre-existing compose failures, unchanged by equipment. Empire: 19 of 432 units fail on the primary weapon (no record), 56 on high-entropy model files, and 9 on a non-UTF-8 fragment. All 19 primary-weapon cases compose with the weapon off. Napoleon: 169 of 1120 uniforms rows fail on the primary weapon part (no `<name>_lod1` in the library). All 169 compose with the weapon off. The whole `Compose` call throws in each failing case.
+
+(d) Draw conditions are Unknown: which carried items the game draws, and under what conditions.
