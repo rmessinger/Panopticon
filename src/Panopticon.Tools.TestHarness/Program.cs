@@ -650,6 +650,42 @@ public static class Program
             return;
         }
 
+        if (config.Scenario == BuiltInScenario.EmpireEquipmentProof)
+        {
+            Environment.ExitCode = EmpireEquipmentProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
+        if (config.Scenario == BuiltInScenario.NapoleonEquipmentProof)
+        {
+            Environment.ExitCode = NapoleonEquipmentProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
+        if (config.Scenario == BuiltInScenario.EmpireArtilleryProof)
+        {
+            Environment.ExitCode = EmpireArtilleryProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
+        if (config.Scenario == BuiltInScenario.NapoleonArtilleryProof)
+        {
+            Environment.ExitCode = NapoleonArtilleryProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
+        if (config.Scenario == BuiltInScenario.WarscapeTextureProof)
+        {
+            Environment.ExitCode = WarscapeTextureProofScenario.Run(installation, config, reporter);
+            return;
+        }
+
+        if (config.Scenario == BuiltInScenario.WarscapeElephantProof)
+        {
+            Environment.ExitCode = WarscapeElephantProof.Run(installation, config, reporter);
+            return;
+        }
+
         var plan = ScenarioBuilder.BuildReplayRun(installation, config, reporter);
         if (plan == null)
         {

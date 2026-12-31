@@ -35,7 +35,7 @@ public sealed class NapoleonUnitBindingInstalledTests
             Assert.Equal(schema.Version, table.Version);
         }
 
-        Assert.Equal(11, NapoleonDbSchema.Tables.Count);
+        Assert.Equal(12, NapoleonDbSchema.Tables.Count);
     }
 
     [NapoleonFact]

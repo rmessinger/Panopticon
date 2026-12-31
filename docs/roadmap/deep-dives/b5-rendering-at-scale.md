@@ -124,6 +124,7 @@ threshold and enable flag live on a mutable static `RenderScaleOptions`
 graphics-settings plumbing. Camera fields needed for the projection
 (`FieldOfView`, `ScreenSize`, `Position`) already exist
 (`src/Panopticon.Simulation/Graphics/Cameras/Camera.cs`).
+For skinned meshes the sphere is the bind sphere (section 3.5).
 
 Impostors (billboard replacements at distance) are out of scope for B5 and recorded as a
 follow-up; the gate is the LOD floor. Model-asset multi-LOD selection (importing W3D HLod
@@ -169,6 +170,50 @@ Correctness gate: for eligible items, instanced and per-item draws must produce 
 pixels (same matrices, same constants, same submission order within a run). The probe
 verifies this by capturing one frame with instancing on and off and comparing bytes;
 any difference is a deviation, not a tuning knob.
+
+### 3.5 Skinned mesh bounds
+
+Skinned items are culled (frustum, clipping planes, shadow cascades) by the box of the pose being drawn. The bind box is not used. Rigid meshes are unchanged. Implementation: `SkinnedMeshBounds` (`src/Panopticon.Simulation/Graphics/SkinnedMeshBounds.cs`).
+
+- One bind-space box per bone with a non-zero vertex weight, built at mesh creation.
+- Per pose change, cached by `ModelInstance.PoseVersion`: the union of the bone boxes through the same skinning matrices the shaders use, a weight-sum envelope (the shaders do not normalise weights), a 1e-5 relative rounding pad, then the item world.
+- Morph meshes rebuild per-instance boxes from the morphed vertices.
+- Camera-oriented meshes use the item world, which includes the orientation.
+- No per-frame allocation, no simulation state.
+- Never culled (unbounded box) when skinning was never computed, when a weight, position or matrix is non-finite, or when a bone index is past the matrices.
+
+Measured: Generals `W3D.big`, 125 skinned meshes, 14632 vertices. Every weight sum is 1.0 and no weight is negative.
+
+Limits:
+
+- The box covers only the pose drawn. Worst-case reachable bounds, which would allow skipping pose evaluation, are not provided. That work belongs to [OP #1034](https://projects.reid-corp.com/work_packages/1034). Work under OP #1032 is not implemented.
+- The small-feature gate (section 3.2) is unchanged. It still uses the bind bounding sphere, centred on the bind position, so a posed mesh can be skipped slightly above the 1 px threshold.
+
+Largest projected radius of a mesh when the gate skips it (1280x800, default field of view, EMPIRE and NAPOLEON soldiers 0 to 5, bind, idle and march):
+
+- Body parts: at most 1.1942 px (EMPIRE legs, march frame 10) and 1.1525 px (NAPOLEON part, march frame 10). The body figures are the same without this change.
+- Attached items: see [c13 section 18.7](c13-empire-napoleon-models.md#187-skinned-mesh-culling).
+
+Cost: `RenderingScaleProbe`, 10000 `AmericaInfantryRanger`, Release, 5 alternating runs per side on one host. Values are medians of per-run medians, with min to max of the per-run medians in parentheses. Culling and allocation timing is temporary instrumentation, not committed. Base is `e0f597f7f`.
+
+With `--b5-no-lod` (7931 opaque items, 6581 draws on both sides):
+
+| Measure | Base | This change |
+|---|---|---|
+| BuildRenderList ms | 25.09 (24.78 to 25.60) | 25.76 (25.60 to 25.92) |
+| Culling, all passes ms | 1.48 (1.27 to 1.56) | 1.30 (1.23 to 1.41) |
+| Frame ms | 79.17 (77.97 to 80.27) | 79.48 (78.72 to 79.84) |
+| Logic update ms | 31.22 (30.95 to 31.79) | 31.43 (30.00 to 31.63) |
+| Allocated bytes per render | 1741156 (1741080 to 1741752) | 1741480 (1741212 to 1742168) |
+
+Default LOD gate (483 opaque items, 88 draws, 7472 meshes LOD-skipped on both sides):
+
+| Measure | Base | This change |
+|---|---|---|
+| BuildRenderList ms | 22.44 (22.38 to 22.65) | 22.56 (21.71 to 23.17) |
+| Frame ms | 59.83 (59.59 to 60.10) | 59.55 (58.13 to 61.00) |
+
+Without the LOD gate, the BuildRenderList median is 0.67 ms higher (0.85 percent of the 79.17 ms base frame); the ranges barely overlap at 25.60 ms. The other rows overlap their ranges.
 
 ## 4. Budgets (scale anchor)
 

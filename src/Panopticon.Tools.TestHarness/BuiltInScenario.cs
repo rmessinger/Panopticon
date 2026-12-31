@@ -41,6 +41,12 @@ public enum BuiltInScenario
     EmpireAnimatedProof,
     NapoleonAnimatedProof,
     SageW3dProof,
+    WarscapeTextureProof,
+    EmpireEquipmentProof,
+    NapoleonEquipmentProof,
+    EmpireArtilleryProof,
+    NapoleonArtilleryProof,
+    WarscapeElephantProof,
 }
 
 

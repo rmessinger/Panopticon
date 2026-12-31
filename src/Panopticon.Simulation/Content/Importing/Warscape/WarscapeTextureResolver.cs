@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Panopticon.Content.Importing;
 using Panopticon.Data.Dds;
 using Panopticon.IO;
 
@@ -12,19 +13,22 @@ namespace Panopticon.Content.Importing.Warscape;
 /// <summary>Outcome of probing a resolved DDS file.</summary>
 internal enum WarscapeDdsStatus
 {
-    /// <summary>Decodes through the existing C3 path.</summary>
+    /// <summary>Decodes through the existing C3 path: BC1, BC2, BC3, or 32-bit uncompressed with a BGRA or RGBA layout.</summary>
     Supported,
 
-    /// <summary>Unreadable or a format the decoder does not take (luminance, FourCC 36, 24-bit, BC7, ...).</summary>
+    /// <summary>Unreadable or a format the decoder does not take (luminance, FourCC 36, 24-bit, BC7, other 32-bit masks, ...).</summary>
     Unsupported,
-
-    /// <summary>32-bit uncompressed with red in the 0x00FF0000 mask: the C3 upload swaps red and blue.</summary>
-    UnsupportedBgra,
 }
 
 /// <summary>
+/// A normal-map binding outcome. <see cref="Binding"/> is null when the map is not bound; <see cref="Reason"/> then names
+/// the diagnostic. <see cref="Reason"/> is null when the map is bound.
+/// </summary>
+internal sealed record WarscapeNormalBinding(ImportedTextureBinding? Binding, string? Reason);
+
+/// <summary>
 /// Resolves a rigid-model texture name to a pack path and probes the DDS behind it. One instance per importer: the
-/// base-name index is built on first use and the probe results are cached per path.
+/// base-name index is built on first use and the probe and normal-map results are cached per path.
 /// </summary>
 /// <remarks>
 /// Order for a name with a path separator: the path, then the path with <c>.dds</c> appended. For a bare name: the
@@ -35,11 +39,15 @@ internal enum WarscapeDdsStatus
 internal sealed class WarscapeTextureResolver
 {
     private const string DdsExtension = ".dds";
+    private const string UnsupportedDdsReason = "unsupported_dds";
+    private const string LayoutUnmappedReason = "normal_map_layout_unmapped";
     private const uint BgraRedMask = 0x00FF0000;
+    private const uint RgbaRedMask = 0x000000FF;
 
     private static readonly string[] DirectorySuffixes = ["", "textures", "aaa_textures"];
 
     private readonly Dictionary<string, WarscapeDdsStatus> _probes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, WarscapeNormalBinding> _normals = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, List<string>>? _baseNameIndex;
 
     /// <summary>Pack path of the texture, or null when no rule yields exactly one file.</summary>
@@ -82,19 +90,89 @@ internal sealed class WarscapeTextureResolver
         return status;
     }
 
+    /// <summary>
+    /// Binds a normal map stored as DXT5 (X red, Y alpha, Z blue) with <see cref="ImportedTextureRole.Normal"/> and
+    /// <see cref="ImportedChannelRemap.NormalXInRedYInAlpha"/>. Only BC3 with a base mip whose alpha is not 255 everywhere
+    /// binds. Any other decodable map is a plain RGB layout and is not bound (<c>normal_map_layout_unmapped</c>). A file
+    /// that does not decode is <c>unsupported_dds</c>. Never throws. Cached per path.
+    /// </summary>
+    public WarscapeNormalBinding BindNormal(string path, FileSystem fileSystem)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(fileSystem);
+
+        if (_normals.TryGetValue(path, out WarscapeNormalBinding? cached))
+        {
+            return cached;
+        }
+
+        WarscapeNormalBinding result = BindNormalCore(path, fileSystem);
+        _normals[path] = result;
+        return result;
+    }
+
+    private WarscapeNormalBinding BindNormalCore(string path, FileSystem fileSystem)
+    {
+        if (Probe(path, fileSystem) != WarscapeDdsStatus.Supported || !TryOpen(path, fileSystem, out DdsFile? dds))
+        {
+            return new WarscapeNormalBinding(null, UnsupportedDdsReason);
+        }
+
+        if (dds!.ImageFormat != DdsImageFormat.Bc3)
+        {
+            return new WarscapeNormalBinding(null, LayoutUnmappedReason);
+        }
+
+        try
+        {
+            using var image = DdsBlockDecoder.DecodeBaseMip(dds);
+            var pixels = new byte[image.Width * image.Height * 4];
+            image.CopyPixelDataTo(pixels);
+            for (int alpha = 3; alpha < pixels.Length; alpha += 4)
+            {
+                if (pixels[alpha] != byte.MaxValue)
+                {
+                    return new WarscapeNormalBinding(
+                        new ImportedTextureBinding(
+                            ImportedImageSource.CreateVirtualPath(path),
+                            uvSet: 0,
+                            new ImportedSampler(),
+                            ImportedTextureRole.Normal,
+                            ImportedChannelRemap.NormalXInRedYInAlpha),
+                        null);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Any decoder failure on one file is a per-texture diagnostic; the model still imports.
+            return new WarscapeNormalBinding(null, UnsupportedDdsReason);
+        }
+
+        return new WarscapeNormalBinding(null, LayoutUnmappedReason);
+    }
+
     private static WarscapeDdsStatus ProbeCore(string path, FileSystem fileSystem)
     {
+        return TryOpen(path, fileSystem, out DdsFile? dds)
+            ? Classify(dds!)
+            : WarscapeDdsStatus.Unsupported;
+    }
+
+    private static bool TryOpen(string path, FileSystem fileSystem, out DdsFile? dds)
+    {
+        dds = null;
         FileSystemEntry? entry = fileSystem.GetFile(path);
         if (entry is null)
         {
-            return WarscapeDdsStatus.Unsupported;
+            return false;
         }
 
-        DdsFile dds;
         try
         {
             using Stream stream = entry.Open();
             dds = DdsFile.FromStream(stream);
+            return true;
         }
         catch (Exception exception) when (exception is InvalidDataException
             or NotSupportedException
@@ -103,10 +181,8 @@ internal sealed class WarscapeTextureResolver
             or IndexOutOfRangeException
             or OverflowException)
         {
-            return WarscapeDdsStatus.Unsupported;
+            return false;
         }
-
-        return Classify(dds);
     }
 
     private static WarscapeDdsStatus Classify(DdsFile dds)
@@ -119,9 +195,10 @@ internal sealed class WarscapeTextureResolver
                 return WarscapeDdsStatus.Supported;
 
             case DdsImageFormat.Rgba8 when dds.Header.PixelFormat.RgbBitCount == 32:
-                return dds.Header.PixelFormat.RBitMask == BgraRedMask
-                    ? WarscapeDdsStatus.UnsupportedBgra
-                    : WarscapeDdsStatus.Supported;
+                uint red = dds.Header.PixelFormat.RBitMask;
+                return red is BgraRedMask or RgbaRedMask
+                    ? WarscapeDdsStatus.Supported
+                    : WarscapeDdsStatus.Unsupported;
 
             default:
                 return WarscapeDdsStatus.Unsupported;

@@ -22,11 +22,25 @@ internal static class MapBackendReaders
     {
         ArgumentNullException.ThrowIfNull(section);
         var bytes = section.Bytes.ToArray();
-        var names = ReconstructSidesListNames(bytes, mapHasAssetList);
-        using var stream = new MemoryStream(bytes);
+        var payloadLength = RetainedSidesListNames.PayloadLength(bytes);
+        var payload = bytes[..payloadLength];
+        var trailing = payloadLength < bytes.Length;
+
+        // Trailing bytes are read as a trailer, which rejects anything malformed. Without them the section
+        // falls back to the positional reconstruction, whose names can be wrong.
+        var names = trailing ? RetainedSidesListNames.Read(bytes) : ReconstructSidesListNames(payload, mapHasAssetList);
+        using var stream = new MemoryStream(payload);
         using var reader = new BinaryReader(stream);
         var context = new MapParseContext(names);
-        return SidesList.Parse(reader, context, mapHasAssetList);
+
+        try
+        {
+            return SidesList.Parse(reader, context, mapHasAssetList);
+        }
+        catch (ArgumentException exception) when (trailing)
+        {
+            throw new InvalidDataException("The SidesList payload references an asset index missing from its name table.", exception);
+        }
     }
 
     public static Teams ReadTeams(RetainedSection section)

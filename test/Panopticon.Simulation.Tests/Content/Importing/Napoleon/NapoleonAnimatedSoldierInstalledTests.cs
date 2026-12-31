@@ -301,4 +301,41 @@ public sealed class NapoleonAnimatedSoldierInstalledTests
             .ImportAnimation(path, new AssetImportContext(fileSystem, null));
         return animation ?? throw new InvalidDataException($"'{path}' is not in the packs.");
     }
+
+    [NapoleonFact]
+    public void SoldiersCarryTheThemeItemsAndReportTheUndrawnVariantKinds()
+    {
+        using var fileSystem = NapoleonInstall.CreateFileSystem();
+        var composer = new NapoleonSoldierComposer(fileSystem, null);
+        var expectedBones = new Dictionary<string, uint>(StringComparer.Ordinal)
+        {
+            ["nap_ammopouch"] = 0,
+            ["nap_backpack_french"] = 13,
+        };
+        var undrawnKinds = new[] { "euro_ammobox", "euro_backpack", "euro_bag", "euro_flask" };
+        for (var soldier = 0; soldier < SoldierCount; soldier++)
+        {
+            var plain = composer.Compose(UnitKey, Faction, soldier, Seed, attachWeapon: true, attachEquipment: false);
+            var equipped = composer.Compose(UnitKey, Faction, soldier, Seed, attachWeapon: true, attachEquipment: true);
+
+            Assert.Equal(plain.Picks, equipped.Picks);
+            Assert.Equal(plain.Weapon, equipped.Weapon);
+            var attached = equipped.EquipmentPicks.Where(p => p.Attached).ToList();
+            Assert.Equal(expectedBones.Keys.OrderBy(k => k, StringComparer.Ordinal),
+                attached.Select(p => p.Item).OrderBy(k => k, StringComparer.Ordinal));
+            Assert.All(attached, pick => Assert.Equal((uint?)expectedBones[pick.Item], pick.Bone));
+            Assert.Equal(undrawnKinds.OrderBy(k => k, StringComparer.Ordinal),
+                equipped.EquipmentPicks.Where(p => p.Reason == WarscapeEquipmentRules.ChoiceNotInThemeReason)
+                    .Select(p => p.Item).OrderBy(k => k, StringComparer.Ordinal));
+            Assert.Equal(plain.Model.SubObjects.Count + expectedBones.Count, equipped.Model.SubObjects.Count);
+        }
+
+        var diagnostics = new ExternalImportDiagnostics();
+        new NapoleonSoldierComposer(fileSystem, diagnostics).Compose(UnitKey, Faction, 0, Seed, attachEquipment: true);
+        foreach (var kind in undrawnKinds)
+        {
+            Assert.Contains(diagnostics.Entries, e => e.Reason == WarscapeEquipmentRules.ChoiceNotInThemeReason
+                && (e.Slot ?? string.Empty).Contains($"'{kind}'", StringComparison.Ordinal));
+        }
+    }
 }

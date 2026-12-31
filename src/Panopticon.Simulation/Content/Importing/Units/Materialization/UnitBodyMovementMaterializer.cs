@@ -256,7 +256,7 @@ internal static class UnitBodyMovementMaterializer
 
         if (movement.PreferredHeight.IsPresent)
         {
-            data.ImportedMinHeight = (int)Math.Round(UnitBodyMovementMaterializer.ConvertDistance(movement, nameof(movement.PreferredHeight), movement.PreferredHeight.Value, context));
+            data.ImportedMinHeight = (float)UnitBodyMovementMaterializer.ConvertDistance(movement, nameof(movement.PreferredHeight), movement.PreferredHeight.Value, context);
         }
 
         return data;

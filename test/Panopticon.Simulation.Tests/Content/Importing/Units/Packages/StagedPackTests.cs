@@ -19,6 +19,7 @@ using Xunit;
 
 namespace Panopticon.Tests.Content.Importing.Units.Packages;
 
+[Collection("SerialGameTests")]
 public sealed class StagedPackTests : IDisposable
 {
     private readonly string _tempRoot;

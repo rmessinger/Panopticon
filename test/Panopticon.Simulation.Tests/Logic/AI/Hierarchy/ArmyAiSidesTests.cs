@@ -1,8 +1,11 @@
 using System.Collections.Generic;
 using System.Linq;
+using Panopticon.Data.Map;
 using Panopticon.Logic;
 using Panopticon.Logic.AI;
 using Panopticon.Logic.AI.Hierarchy;
+using Panopticon.Mods.Generals;
+using Panopticon.Terrain;
 using Panopticon.Tests;
 using Xunit;
 
@@ -96,6 +99,27 @@ public sealed class ArmyAiSidesTests : MockedGameTest
 
         Assert.Equal([players[2], players[3]], sidePlayers);
         Assert.Same(bystanderAi, bystander.AIPlayer);
+    }
+
+    [Fact]
+    public void EnableBlockedUnitResolution_TurnsTheOptionOn_AndThePlainDefaultStaysOff()
+    {
+        var blendTileData = BlendTileData.Create(16, 16, GeneralsMapDefaults.DefaultTextureName);
+        var heightMap = new HeightMap(HeightMapData.Create(0, new ushort[16, 16]));
+        var navigation = new Panopticon.Navigation.Navigation(blendTileData, heightMap);
+        var otherNavigation = new Panopticon.Navigation.Navigation(blendTileData, heightMap);
+        Assert.False(navigation.Options.BlockedUnitResolution);
+        Assert.False(otherNavigation.Options.BlockedUnitResolution);
+        Assert.False(new Panopticon.Navigation.NavigationOptions().BlockedUnitResolution);
+
+        ArmyAiSides.EnableBlockedUnitResolution(navigation);
+
+        Assert.True(navigation.Options.BlockedUnitResolution);
+        // Enabling one Navigation must not leak into another instance or into new ones.
+        Assert.False(otherNavigation.Options.BlockedUnitResolution);
+        var laterNavigation = new Panopticon.Navigation.Navigation(blendTileData, heightMap);
+        Assert.False(laterNavigation.Options.BlockedUnitResolution);
+        Assert.False(new Panopticon.Navigation.NavigationOptions().BlockedUnitResolution);
     }
 
     [Fact]

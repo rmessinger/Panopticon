@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using Panopticon.FileFormats.Pack;
 using Panopticon.IO;
 
@@ -21,7 +20,8 @@ internal sealed record EmpireComposedSoldier(
     ImportedModel Model,
     IReadOnlyList<EmpireSoldierPartPick> Parts,
     EmpireWeaponPick? Weapon,
-    WarscapeUnitBinding Binding);
+    WarscapeUnitBinding Binding,
+    IReadOnlyList<WarscapeEquipmentPick> Equipment);
 
 /// <summary>
 /// Composes one animated EMPIRE soldier from its unit's LOD1 weighted mesh. Each slot (see <see cref="WarscapePartSlots"/>)
@@ -36,6 +36,7 @@ internal sealed class EmpireSoldierComposer
     private const string HumanFamily = "human";
     private const string PrimaryWeaponSlot = "primary_weapon";
     private const string RecordPrefix = "rigid_equip_";
+    private const string GlossSuffix = "_gloss_map.dds";
 
     private readonly FileSystem _fileSystem;
     private readonly ExternalImportDiagnostics? _diagnostics;
@@ -43,6 +44,7 @@ internal sealed class EmpireSoldierComposer
     private readonly WarscapeWeightedModelImporter _importer;
     private readonly AssetImportContext _context;
     private readonly WarscapeTextureResolver _textures = new();
+    private readonly WarscapeFactionTint _factionTint;
     private readonly Dictionary<string, ImportedModel> _models = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WarscapeWeightedMeshFile> _files = new(StringComparer.OrdinalIgnoreCase);
 
@@ -55,6 +57,7 @@ internal sealed class EmpireSoldierComposer
         _resolver = new WarscapeUnitResolver(fileSystem, WarscapeTitle.Empire);
         _importer = new WarscapeWeightedModelImporter(diagnostics);
         _context = new AssetImportContext(fileSystem, language: null);
+        _factionTint = new WarscapeFactionTint(fileSystem, diagnostics);
     }
 
     /// <summary>
@@ -62,7 +65,16 @@ internal sealed class EmpireSoldierComposer
     /// <see cref="InvalidDataException"/> with the unit key when the unit does not bind, a part or record is missing,
     /// or the primary weapon item has no record.
     /// </summary>
-    public EmpireComposedSoldier Compose(string unitKey, int soldierIndex, int seed, bool includeWeapon = true)
+    /// <param name="faction">
+    /// EMPIRE faction key (a <c>factions</c> row). The soldier parts' base colour is tinted with that faction's uniform
+    /// colour through their gloss map. Null composes the plain diffuse. An unknown faction, a missing table, or a gloss
+    /// map that cannot be read is a diagnostic; the model still composes untinted. Rigid equipment is never tinted.
+    /// </param>
+    /// <param name="includeEquipment">
+    /// True resolves the non-primary theme items (see <see cref="EmpireEquipmentResolver"/>), attaches the carried ones after
+    /// the primary weapon, and appends <c>#equipped</c> to the model name. Every other output is the same as false.
+    /// </param>
+    public EmpireComposedSoldier Compose(string unitKey, int soldierIndex, int seed, bool includeWeapon = true, string? faction = null, bool includeEquipment = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(unitKey);
         ArgumentOutOfRangeException.ThrowIfNegative(soldierIndex);
@@ -98,7 +110,9 @@ internal sealed class EmpireSoldierComposer
             parts.Add(new EmpireSoldierPartPick(slot, part.Name, members.Count));
         }
 
-        var modelName = $"{unitKey}#{soldierIndex}#{seed}#{(includeWeapon ? "armed" : "unarmed")}";
+        var modelName = $"{unitKey}#{soldierIndex}#{seed}#{(includeWeapon ? "armed" : "unarmed")}{(includeEquipment ? "#equipped" : string.Empty)}";
+        var baseName = WarscapeWeightedTextureIndex.For(_fileSystem).BaseFor(path);
+        _factionTint.Apply(subObjects, modelName, baseName + GlossSuffix, faction);
         var model = new ImportedModel(modelName, human.Skeleton, subObjects, source.SkeletonOrigin, source.EnabledFeatureGates);
 
         EmpireWeaponPick? weapon = null;
@@ -112,7 +126,36 @@ internal sealed class EmpireSoldierComposer
             model = WarscapeEquipmentAttachment.Attach(model, item, human.SourceWorlds);
         }
 
-        return new EmpireComposedSoldier(model, parts, weapon, binding);
+        var equipment = new List<WarscapeEquipmentPick>();
+        if (includeEquipment)
+        {
+            var records = LoadFile(unitKey, EquipmentPath).Equipment;
+            foreach (var resolution in EmpireEquipmentResolver.Resolve(binding, records, seed, soldierIndex))
+            {
+                var pick = resolution.Pick;
+                equipment.Add(pick);
+                if (!pick.Attached)
+                {
+                    _diagnostics?.Add(
+                        ExternalImportStatus.ImportedWithDiagnostics,
+                        pick.Reason!,
+                        modelName,
+                        unitKey: unitKey,
+                        slot: DescribeEquipment(pick));
+                    continue;
+                }
+
+                var record = records[resolution.RecordIndex];
+                model = WarscapeEquipmentAttachment.Attach(model, ToItem(unitKey, record, resolution.RecordIndex), human.SourceWorlds);
+            }
+        }
+
+        return new EmpireComposedSoldier(model, parts, weapon, binding, equipment);
+    }
+
+    private static string DescribeEquipment(WarscapeEquipmentPick pick)
+    {
+        return $"slot '{pick.Slot}' item '{pick.Item}' record '{pick.Name ?? "none"}' bone {pick.Bone?.ToString() ?? "none"}";
     }
 
     private static List<string> PrimaryWeaponItems(WarscapeUnitBinding binding)
@@ -135,9 +178,7 @@ internal sealed class EmpireSoldierComposer
         var pool = new List<(string Item, int Index, WarscapeWeightedEquipment Record)>();
         foreach (var item in items)
         {
-            var pattern = new Regex(
-                "^" + Regex.Escape(RecordPrefix + item) + "[0-9]+$",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            var pattern = EmpireEquipmentResolver.RecordPattern(item);
             var matches = file.Equipment
                 .Select((record, index) => (Record: record, Index: index))
                 .Where(entry => pattern.IsMatch(entry.Record.Name))
@@ -177,7 +218,9 @@ internal sealed class EmpireSoldierComposer
             mesh.Vertices.Select(vertex => vertex.Normal).ToArray(),
             mesh.Vertices.Select(vertex => vertex.TextureCoordinates).ToArray(),
             mesh.Indices.ToArray(),
-            material);
+            material,
+            mesh.Vertices.Select(vertex => vertex.Tangent).ToArray(),
+            mesh.Vertices.Select(vertex => vertex.Binormal).ToArray());
     }
 
     private WarscapeWeightedReference HumanReference()

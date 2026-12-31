@@ -38,6 +38,8 @@ partial class ModelMesh
 
         var vertices = CreateVertices(importedMesh.Vertices);
 
+        SkinnedBounds = Skinned ? SkinnedMeshBounds.Create(vertices) : null;
+
         if (importedMesh.MorphTargetSets.Count > 0)
         {
             MorphTargetSet = ModelMorphTargetSet.Create(importedMesh.MorphTargetSets[0], vertices.Length);

@@ -72,6 +72,9 @@ public static class NapoleonDbSchema
     /// <summary>Movement and shape of a man, horse, or artillery entity, keyed by the <c>man_entity</c> or <c>mount_entity</c> value of <c>unit_stats_land</c>. Version 0. Same columns as the EMPIRE schema.</summary>
     public static DbSchema BattleEntities { get; } = EmpireDbSchema.BattleEntities;
 
+    /// <summary>Artillery piece per <c>gun_type</c>. Version 0. Same columns as the EMPIRE schema.</summary>
+    public static DbSchema GunTypes { get; } = EmpireDbSchema.GunTypes;
+
     /// <summary>Unit variant files per uniform name, narrowed to one faction when <c>faction</c> is set. Version 0.</summary>
     public static DbSchema Uniforms { get; } = new("uniforms_tables", 0, new DbColumn[]
     {
@@ -107,6 +110,7 @@ public static class NapoleonDbSchema
         ["warscape_equipment_themes_tables"] = WarscapeEquipmentThemes,
         ["anim_reference_poses_tables"] = AnimReferencePoses,
         ["battle_entities_tables"] = BattleEntities,
+        ["gun_types_tables"] = GunTypes,
         ["uniforms_tables"] = Uniforms,
         ["faction_uniform_colours_tables"] = FactionUniformColours,
         ["uniform_to_faction_colours_tables"] = UniformToFactionColours,

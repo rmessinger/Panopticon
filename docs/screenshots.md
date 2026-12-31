@@ -268,6 +268,13 @@ expectation. Playback defaults to real time (each PNG held for the logic frames 
 generic annotator crops and scales like the engagement one but draws no engagement-specific
 overlays; `--labels` adds a static actor legend.
 
+Parked jets: a plain `ScenarioCapture` actor with `JetAIUpdate` has no airfield (`JetAIUpdate.Base`
+is null), so `ParkingOffset` and `MinHeight` do not apply. Captures that need a parked jet require a
+temporary harness change that parks the jet the way `ProductionUpdate.ProduceObject` does:
+`ParkingPlaceBehaviour.ReportSpawn`, the Taxiing locomotor, `JetAIUpdate.Base`, the Parked state, and
+the create transform. Before/after comparisons of a climbing jet need an `Explicit` camera, because
+`Follow` frames each side differently and loses the jet.
+
 Terrain deformation: a profile `Craters` list (`Frame`, `X`, `Y`, `Radius`, `Depth`) applies
 `TerrainLogic.ApplyDeformation` stamps before the given capture frame. Reference profile:
 `capture-terrain-crater.json` (grazing camera; craters on the railroad, under a scorch, and on
@@ -964,6 +971,13 @@ The diagnostic adds `neck-visual/` to the run directory. It holds:
 The presentation yaw is -60 degrees about Z. The diagnostic changes no geometry, scale, texture, or alpha policy. The proof-camera bind capture is refused, not cropped, when the bind pose does not fit that camera. Warm-up and repeat images are described in `neck-visual/validation_guide.md`.
 
 Limit: the diagnostic images show dependence on pose and sidedness only. They do not establish source-geometry causality on their own.
+
+## Recipe: generated road bend junction capture (headless)
+
+- `SedanRoadEndsCaptureTests` renders one package per run from `PANOPTICON_ROAD_ENDS_SHOTS`. Each shot may set `angle`, the camera yaw in radians, applied after the default angle and pitch. The default yaw is blocked by trees at most Sedan dirt bends; select a yaw with a clear junction view.
+- A junction directly under the camera shows no parallax. To capture a height step between adjoining rows, place the look-at a few metres along the lower piece; 5 m worked. Capture straight down at 60 game units and one oblique view at 120.
+- Frames at the 1x dirt bend are dark, with mean luma about 35 of 255, because the bank is shadowed. Gamma-0.45 copies aid review; retain raw frames as the record.
+- The capture uses `Category=Interactive` and writes local output only.
 
 ## Recipe: SageW3dProof BFME-family captures (C8b, headless)
 

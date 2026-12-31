@@ -29,19 +29,13 @@ public sealed class SedanPackageProofSidesListTests
     private static readonly HashSet<string> SecondTransitionKeys = new(StringComparer.Ordinal) { OnDestroyedScript, EnemySightedScript };
 
     [Fact]
-    public void RepositoryReaderIsNotByteFaithful_ForASkirmishSidesList_Wp1055()
+    public void RepositoryReaderIsByteFaithful_ForASkirmishSidesList_Wp1055()
     {
-        // The reader's key names do not reproduce the writer's asset-name table, so a read-back sides list re-serializes to different bytes; tracked by WP1055. The package proof therefore derives later models from the first-save model through the writer, never from the reader.
+        // The name-table trailer carries the writer's names, so a read-back sides list re-serializes to the same bytes (WP1055).
         var first = SedanPackageProofSidesList.RetainLikeSave(BuildBase(null));
         var second = SedanPackageProofSidesList.RetainLikeSave(SedanPackageProofSidesList.ReadModel(first));
 
-        Assert.NotEqual(first, second);
-
-        var shared = Math.Min(first.Length, second.Length);
-        var firstDifference = Enumerable.Range(0, shared).First(offset => first[offset] != second[offset]);
-
-        Assert.Equal(2, firstDifference);
-        Assert.True(second.Length < first.Length, $"the read-back form is {second.Length} bytes, expected fewer than {first.Length}.");
+        Assert.Equal(first, second);
     }
 
     [Fact]

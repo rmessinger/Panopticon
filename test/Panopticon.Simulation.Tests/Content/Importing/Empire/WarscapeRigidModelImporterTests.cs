@@ -18,6 +18,7 @@ public sealed class WarscapeRigidModelImporterTests
 {
     private const string ModelPath = "rigidmodels/a/model.rigid_model";
     private const uint DxtOne = 0x31545844;
+    private const uint Dxt5 = 0x35545844;
     private const uint FourCcSixteenBit = 36;
 
     private static readonly (Vector3 Min, Vector3 Max) UnitBounds = (Vector3.Zero, new Vector3(10, 10, 10));
@@ -235,7 +236,7 @@ public sealed class WarscapeRigidModelImporterTests
     }
 
     [Fact]
-    public void BgraDdsIsNotBoundAndRecordsUnsupportedBgra()
+    public void BgraDdsBindsAsBaseColourWithoutADiagnostic()
     {
         using var fileSystem = new MemoryFileSystem();
         fileSystem.AddFile("rigidmodels/a/unit_diffuse.dds", UncompressedDds(redMask: 0x00FF0000, blueMask: 0x000000FF));
@@ -244,8 +245,102 @@ public sealed class WarscapeRigidModelImporterTests
 
         ImportedMaterial material = FirstMaterial(Import(fileSystem, diagnostics));
 
+        Assert.Equal("rigidmodels/a/unit_diffuse.dds", material.PbrMetallicRoughness!.BaseColorTexture!.ImageSource.VirtualPath);
+        Assert.DoesNotContain(diagnostics.Entries, entry => entry.Reason.StartsWith("unsupported_dds", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void UncompressedDdsWithAnUnlistedRedMaskIsNotBoundAndRecordsUnsupportedDds()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        fileSystem.AddFile("rigidmodels/a/unit_diffuse.dds", UncompressedDds(redMask: 0x0000FF00, blueMask: 0x00FF0000));
+        fileSystem.AddFile(ModelPath, WarscapeRigidBuilder.Build([Triangle("unit_diffuse")], UnitBounds));
+        var diagnostics = new ExternalImportDiagnostics();
+
+        ImportedMaterial material = FirstMaterial(Import(fileSystem, diagnostics));
+
         Assert.Null(material.PbrMetallicRoughness!.BaseColorTexture);
-        Assert.Contains(diagnostics.Entries, entry => entry.Reason == "unsupported_dds_bgra");
+        Assert.Contains(diagnostics.Entries, entry => entry.Reason == "unsupported_dds");
+    }
+
+    [Fact]
+    public void Dxt5NormalWithRealAlphaBindsWithTheXInRedYInAlphaRemap()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        AddDxt1(fileSystem, "rigidmodels/a/unit_diffuse.dds");
+        AddDxt5(fileSystem, "rigidmodels/a/unit_normal.dds", alpha: 0);
+        fileSystem.AddFile(ModelPath, WarscapeRigidBuilder.Build([Triangle("unit_diffuse", normal: "unit_normal")], UnitBounds));
+        var diagnostics = new ExternalImportDiagnostics();
+
+        ImportedMaterial material = FirstMaterial(Import(fileSystem, diagnostics));
+
+        ImportedTextureBinding normal = material.PbrMetallicRoughness!.NormalTexture!;
+        Assert.Equal("rigidmodels/a/unit_normal.dds", normal.ImageSource.VirtualPath);
+        Assert.Equal(ImportedTextureRole.Normal, normal.Role);
+        Assert.Equal(ImportedChannelRemap.NormalXInRedYInAlpha, normal.ChannelRemap);
+        Assert.Equal("unit_normal", material.Properties.Single(property => property.Name == WarscapeMaterialConverter.NormalPropertyName).TextureName);
+        Assert.DoesNotContain(diagnostics.Entries, entry => entry.Reason.Contains("normal", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dxt5NormalWithConstantOpaqueAlphaIsNotBoundAndRecordsLayoutUnmapped()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        AddDxt1(fileSystem, "rigidmodels/a/unit_diffuse.dds");
+        AddDxt5(fileSystem, "rigidmodels/a/unit_normal.dds", alpha: 255);
+        fileSystem.AddFile(ModelPath, WarscapeRigidBuilder.Build([Triangle("unit_diffuse", normal: "unit_normal")], UnitBounds));
+        var diagnostics = new ExternalImportDiagnostics();
+
+        ImportedMaterial material = FirstMaterial(Import(fileSystem, diagnostics));
+
+        Assert.Null(material.PbrMetallicRoughness!.NormalTexture);
+        Assert.Equal("unit_normal", material.Properties.Single(property => property.Name == WarscapeMaterialConverter.NormalPropertyName).TextureName);
+        Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "normal_map_layout_unmapped"));
+    }
+
+    [Fact]
+    public void Dxt1NormalIsNotBoundAndRecordsLayoutUnmapped()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        AddDxt1(fileSystem, "rigidmodels/a/unit_diffuse.dds");
+        AddDxt1(fileSystem, "rigidmodels/a/unit_normal.dds");
+        fileSystem.AddFile(ModelPath, WarscapeRigidBuilder.Build([Triangle("unit_diffuse", normal: "unit_normal")], UnitBounds));
+        var diagnostics = new ExternalImportDiagnostics();
+
+        ImportedMaterial material = FirstMaterial(Import(fileSystem, diagnostics));
+
+        Assert.Null(material.PbrMetallicRoughness!.NormalTexture);
+        Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "normal_map_layout_unmapped"));
+    }
+
+    [Fact]
+    public void UndecodableNormalIsNotBoundAndRecordsUnsupportedDds()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        AddDxt1(fileSystem, "rigidmodels/a/unit_diffuse.dds");
+        fileSystem.AddFile("rigidmodels/a/unit_normal.dds", SyntheticDdsBuilder.Build(4, 4, FourCcSixteenBit, new byte[8]));
+        fileSystem.AddFile(ModelPath, WarscapeRigidBuilder.Build([Triangle("unit_diffuse", normal: "unit_normal")], UnitBounds));
+        var diagnostics = new ExternalImportDiagnostics();
+
+        ImportedModel model = Import(fileSystem, diagnostics);
+
+        Assert.Null(FirstMaterial(model).PbrMetallicRoughness!.NormalTexture);
+        Assert.Contains(diagnostics.Entries, entry => entry.Reason == "unsupported_dds");
+    }
+
+    [Fact]
+    public void NormalNameThatResolvesToNoFileRecordsMissingNormalMap()
+    {
+        using var fileSystem = new MemoryFileSystem();
+        AddDxt1(fileSystem, "rigidmodels/a/unit_diffuse.dds");
+        fileSystem.AddFile(ModelPath, WarscapeRigidBuilder.Build([Triangle("unit_diffuse", normal: "absent_normal")], UnitBounds));
+        var diagnostics = new ExternalImportDiagnostics();
+
+        ImportedMaterial material = FirstMaterial(Import(fileSystem, diagnostics));
+
+        Assert.Null(material.PbrMetallicRoughness!.NormalTexture);
+        Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "missing_normal_map"));
+        Assert.Equal(0, diagnostics.Entries.Count(entry => entry.Reason == "missing_texture"));
     }
 
     [Fact]
@@ -263,7 +358,7 @@ public sealed class WarscapeRigidModelImporterTests
     }
 
     [Fact]
-    public void NormalAndGlossMapsAreNamedAndReportedButNotBound()
+    public void GlossMapIsNamedAndReportedButNotBoundAndAnUnresolvedNormalIsReported()
     {
         using var fileSystem = new MemoryFileSystem();
         AddDxt1(fileSystem, "rigidmodels/a/unit_diffuse.dds");
@@ -276,7 +371,7 @@ public sealed class WarscapeRigidModelImporterTests
         Assert.Null(material.PbrMetallicRoughness!.NormalTexture);
         Assert.Equal("dummy_normal", material.Properties.Single(property => property.Name == WarscapeMaterialConverter.NormalPropertyName).TextureName);
         Assert.Equal("dummy_gloss", material.Properties.Single(property => property.Name == WarscapeMaterialConverter.GlossPropertyName).TextureName);
-        Assert.Contains(diagnostics.Entries, entry => entry.Reason == "normal_map_layout_unmapped");
+        Assert.Contains(diagnostics.Entries, entry => entry.Reason == "missing_normal_map");
         Assert.Contains(diagnostics.Entries, entry => entry.Reason == "gloss_map_unmapped");
     }
 
@@ -339,6 +434,15 @@ public sealed class WarscapeRigidModelImporterTests
     private static void AddDxt1(MemoryFileSystem fileSystem, string path)
     {
         fileSystem.AddFile(path, SyntheticDdsBuilder.Build(4, 4, DxtOne, SyntheticDdsBuilder.BuildPayload(4, 4, 8)));
+    }
+
+    /// <summary>A 4x4 DXT5 with every texel at <paramref name="alpha"/>: equal alpha endpoints and zero indices.</summary>
+    private static void AddDxt5(MemoryFileSystem fileSystem, string path, byte alpha)
+    {
+        byte[] payload = SyntheticDdsBuilder.BuildPayload(4, 4, 16);
+        payload[0] = alpha;
+        payload[1] = alpha;
+        fileSystem.AddFile(path, SyntheticDdsBuilder.Build(4, 4, Dxt5, payload));
     }
 
     /// <summary>A 4x4 uncompressed 32-bit DDS with the given channel masks and alpha in the top byte.</summary>

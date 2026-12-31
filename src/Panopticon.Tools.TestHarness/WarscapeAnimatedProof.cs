@@ -357,9 +357,10 @@ internal static class WarscapeAnimatedProof
         string stamp,
         float scale,
         ITestHarnessReporter reporter,
-        List<string> hashLines)
+        List<string> hashLines,
+        string filePrefix = "c13d")
     {
-        var baseName = $"c13d-{stamp}-{title}-{topic.Slug}";
+        var baseName = $"{filePrefix}-{stamp}-{title}-{topic.Slug}";
         var outPath = Path.Combine(outputDirectory, baseName + (topic.Gif ? ".gif" : ".png"));
         var framesDirectory = Path.Combine(outputDirectory, "frames", baseName);
         if (File.Exists(outPath) || Directory.Exists(framesDirectory))
@@ -1022,7 +1023,7 @@ internal static class WarscapeAnimatedProof
         {
             ExternalImportDiagnostic entry = diagnostics.Entries[i];
             reporter.Info($"soldier {index}: composer diagnostic {entry.Status} '{entry.Reason}' slot '{entry.Slot ?? "-"}'.");
-            if (entry.Reason is "missing_texture" or "unsupported_dds" or "unsupported_dds_bgra")
+            if (entry.Reason is "missing_texture" or "unsupported_dds")
             {
                 reporter.Error($"soldier {index}: texture diagnostic '{entry.Reason}' at '{entry.Slot ?? "-"}'.");
                 failures++;
@@ -1049,7 +1050,7 @@ internal static class WarscapeAnimatedProof
     }
 
     /// <summary>Counts a missing bound texture or a material with no bound diffuse texture.</summary>
-    private static int CheckTextures(Session session, ProofFigure figure, int index, ITestHarnessReporter reporter)
+    internal static int CheckTextures(Session session, ProofFigure figure, int index, ITestHarnessReporter reporter)
     {
         var failures = 0;
         foreach (ImportedTextureBinding binding in Shogun2ProofScenario.EnumerateBindings(figure.Model))

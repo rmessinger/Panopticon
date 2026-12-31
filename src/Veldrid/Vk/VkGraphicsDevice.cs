@@ -114,6 +114,13 @@ namespace Veldrid.Vk
         public vkCreateMetalSurfaceEXT_t CreateMetalSurfaceEXT => _createMetalSurfaceEXT;
 
         private readonly object _submittedFencesLock = new object();
+        private bool _deviceLost;
+        private bool _deviceLossSurfaced;
+        private VkResult? _reportedIdleQueueResult;
+
+        // Test seams: overrides applied after the real Vulkan call has run, so the GPU is never faulted.
+        internal VkResult? TestQueueWaitIdleResult;
+        internal VkResult? TestDeviceWaitIdleResult;
         private readonly ConcurrentQueue<Vulkan.VkFence> _availableSubmissionFences = new ConcurrentQueue<Vulkan.VkFence>();
         private readonly List<FenceSubmissionInfo> _submittedFences = new List<FenceSubmissionInfo>();
         private readonly VkSwapchain _mainSwapchain;
@@ -250,10 +257,12 @@ namespace Veldrid.Vk
             lock (_graphicsQueueLock)
             {
                 VkResult result = vkQueueSubmit(_graphicsQueue, 1, ref si, vkFence);
+                RecordDebugDeviceLoss(result);
                 CheckResult(result);
                 if (useExtraFence)
                 {
                     result = vkQueueSubmit(_graphicsQueue, 0, null, submissionFence);
+                    RecordDebugDeviceLoss(result);
                     CheckResult(result);
                 }
             }
@@ -268,6 +277,11 @@ namespace Veldrid.Vk
         {
             lock (_submittedFencesLock)
             {
+                if (_deviceLost)
+                {
+                    return;
+                }
+
                 for (int i = 0; i < _submittedFences.Count; i++)
                 {
                     FenceSubmissionInfo fsi = _submittedFences[i];
@@ -1078,20 +1092,215 @@ namespace Veldrid.Vk
 
             _memoryManager.Dispose();
 
-            VkResult result = vkDeviceWaitIdle(_device);
-            CheckResult(result);
+            VkResult deviceIdle = WaitDeviceIdleResult();
             vkDestroyDevice(_device, null);
             vkDestroyInstance(_instance, null);
+            if (deviceIdle != VkResult.Success && !_deviceLossSurfaced)
+            {
+                throw new VeldridException($"vkDeviceWaitIdle returned {deviceIdle} during device disposal.");
+            }
         }
 
         private protected override void WaitForIdleCore()
         {
-            lock (_graphicsQueueLock)
+            if (_deviceLost)
             {
-                vkQueueWaitIdle(_graphicsQueue);
+                throw DeviceLostException("vkQueueWaitIdle");
             }
 
-            CheckSubmittedFences();
+            VkResult queueResult = WaitQueueIdleResult();
+            if (queueResult == VkResult.Success)
+            {
+                CheckSubmittedFences();
+                return;
+            }
+
+            if (queueResult == VkResult.ErrorDeviceLost)
+            {
+                RecordDeviceLoss(surfaced: true);
+                throw DeviceLostException("vkQueueWaitIdle");
+            }
+
+            // A failed queue wait does not prove completion, so the device-wide wait decides what may be retired.
+            VkResult deviceResult = WaitDeviceIdleResult();
+            if (deviceResult == VkResult.Success)
+            {
+                CheckSubmittedFences();
+                throw QueueWaitException("vkQueueWaitIdle", queueResult);
+            }
+
+            if (deviceResult == VkResult.ErrorDeviceLost)
+            {
+                RecordDeviceLoss(surfaced: true);
+                throw DeviceLostException("vkDeviceWaitIdle");
+            }
+
+            throw QueueWaitException("vkDeviceWaitIdle", deviceResult);
+        }
+
+        private protected override Exception WaitForIdleForDisposal()
+        {
+            if (_deviceLost)
+            {
+                return AbandonAfterDeviceLoss();
+            }
+
+            VkResult queueResult = WaitQueueIdleResult();
+            if (queueResult == VkResult.Success)
+            {
+                CheckSubmittedFences();
+                return null;
+            }
+
+            if (queueResult == VkResult.ErrorDeviceLost)
+            {
+                RecordDeviceLoss(surfaced: false);
+                return AbandonAfterDeviceLoss();
+            }
+
+            VkResult deviceResult = WaitDeviceIdleResult();
+            if (deviceResult == VkResult.Success)
+            {
+                CheckSubmittedFences();
+                return ReportQueueWaitFailureOnce(queueResult);
+            }
+
+            if (deviceResult == VkResult.ErrorDeviceLost)
+            {
+                RecordDeviceLoss(surfaced: false);
+                return AbandonAfterDeviceLoss();
+            }
+
+            // Neither wait confirmed completion, so nothing is destroyed; the caller may retry disposal.
+            throw QueueWaitException("vkDeviceWaitIdle", deviceResult);
+        }
+
+        private VkResult WaitQueueIdleResult()
+        {
+            VkResult result;
+            lock (_graphicsQueueLock)
+            {
+                result = vkQueueWaitIdle(_graphicsQueue);
+            }
+
+            result = TestQueueWaitIdleResult ?? result;
+            if (result == VkResult.Success)
+            {
+                lock (_submittedFencesLock)
+                {
+                    _reportedIdleQueueResult = null;
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Returns the queue error once per persistent occurrence. Disposal of a device owned by a caller that
+        /// already reported the same error must not report it again.
+        /// </summary>
+        private Exception ReportQueueWaitFailureOnce(VkResult result)
+        {
+            lock (_submittedFencesLock)
+            {
+                if (_reportedIdleQueueResult == result)
+                {
+                    return null;
+                }
+
+                _reportedIdleQueueResult = result;
+            }
+
+            return QueueWaitException("vkQueueWaitIdle", result);
+        }
+
+        private VkResult WaitDeviceIdleResult()
+        {
+            VkResult result;
+            lock (_graphicsQueueLock)
+            {
+                result = vkDeviceWaitIdle(_device);
+            }
+
+            return TestDeviceWaitIdleResult ?? result;
+        }
+
+        private void RecordDeviceLoss(bool surfaced)
+        {
+            lock (_submittedFencesLock)
+            {
+                _deviceLost = true;
+                _deviceLossSurfaced |= surfaced;
+            }
+        }
+
+        [Conditional("DEBUG")]
+        private void RecordDebugDeviceLoss(VkResult result)
+        {
+            if (result == VkResult.ErrorDeviceLost)
+            {
+                RecordDeviceLoss(surfaced: true);
+            }
+        }
+
+        /// <summary>
+        /// Releases submitted work after device loss without recycling it: fences are destroyed rather than reset,
+        /// and staging resources and command pools are destroyed rather than returned to their caches.
+        /// </summary>
+        private Exception AbandonAfterDeviceLoss()
+        {
+            lock (_submittedFencesLock)
+            {
+                foreach (FenceSubmissionInfo fsi in _submittedFences)
+                {
+                    fsi.CommandList?.CommandBufferCompleted(fsi.CommandBuffer);
+                    vkDestroyFence(_device, fsi.Fence, null);
+                    lock (_stagingResourcesLock)
+                    {
+                        if (_submittedStagingTextures.TryGetValue(fsi.CommandBuffer, out VkTexture stagingTex))
+                        {
+                            stagingTex.Dispose();
+                        }
+
+                        if (_submittedStagingBuffers.TryGetValue(fsi.CommandBuffer, out VkBuffer stagingBuffer))
+                        {
+                            stagingBuffer.Dispose();
+                        }
+
+                        if (_submittedSharedCommandPools.TryGetValue(fsi.CommandBuffer, out SharedCommandPool sharedPool))
+                        {
+                            sharedPool.Destroy();
+                        }
+                    }
+                }
+
+                _submittedFences.Clear();
+                lock (_stagingResourcesLock)
+                {
+                    _submittedStagingTextures.Clear();
+                    _submittedStagingBuffers.Clear();
+                    _submittedSharedCommandPools.Clear();
+                }
+            }
+
+            if (_deviceLossSurfaced)
+            {
+                return null;
+            }
+
+            _deviceLossSurfaced = true;
+            return DeviceLostException("vkQueueWaitIdle or vkDeviceWaitIdle");
+        }
+
+        private static VeldridException DeviceLostException(string call)
+        {
+            return new VeldridException(
+                $"{call} returned VK_ERROR_DEVICE_LOST. The Vulkan device is lost; GPU faults are not recovered.");
+        }
+
+        private static VeldridException QueueWaitException(string call, VkResult result)
+        {
+            return new VeldridException($"{call} returned {result}.");
         }
 
         public override TextureSampleCount GetSampleCountLimit(PixelFormat format, bool depthFormat)

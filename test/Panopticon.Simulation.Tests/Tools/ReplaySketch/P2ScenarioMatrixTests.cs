@@ -10,6 +10,7 @@ using Xunit;
 
 namespace Panopticon.Tests.Tools.ReplaySketch;
 
+[Collection("SerialGameTests")]
 public sealed class P2ScenarioMatrixTests
 {
     [Fact]

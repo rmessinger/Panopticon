@@ -49,6 +49,9 @@ public sealed partial class ModelMesh : ModelRenderObject
 
     public readonly bool Skinned;
 
+    /// <summary>Bind-pose skinning bounds; null for rigid meshes. Morph-enabled instances copy it.</summary>
+    internal readonly SkinnedMeshBounds SkinnedBounds;
+
     public override bool Hidden { get; }
     public readonly bool CameraOriented;
 
@@ -144,7 +147,12 @@ public sealed partial class ModelMesh : ModelRenderObject
             return;
         }
 
-        var meshBoundingBox = AxisAlignedBoundingBox.Transform(BoundingBox, world); // TODO: Not right for skinned meshes
+        // A skinned mesh is culled by the box of the pose it draws, transformed by the item world. Its bind box is not used.
+        var meshBoundingBox = Skinned
+            ? (modelMeshInstance.TryGetPosedModelBounds(out var posedBounds)
+                ? AxisAlignedBoundingBox.Transform(posedBounds, world)
+                : SkinnedMeshBounds.Unbounded)
+            : AxisAlignedBoundingBox.Transform(BoundingBox, world);
 
         // B5-2: per-item constants at defaults (only house colour varies per instance) plus
         // a rigid, non-morphing, non-camera-oriented mesh make this item instancing-eligible.

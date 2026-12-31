@@ -17,6 +17,7 @@ namespace Panopticon.Tests.Benchmarks.Experiments;
 /// better; comparisons only check that both cells were measured and reported.
 /// </summary>
 [Trait("Category", "Interactive")]
+[Collection("SerialGameTests")]
 public sealed class ExperimentHarnessMilestoneTests
 {
     [InstalledAssetsFact(SageGame.CncGenerals)]

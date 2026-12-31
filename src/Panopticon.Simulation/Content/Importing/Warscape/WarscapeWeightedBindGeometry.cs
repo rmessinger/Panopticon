@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Panopticon.Content.Importing.Shogun2;
 using Panopticon.FileFormats.Pack;
 
 namespace Panopticon.Content.Importing.Warscape;
@@ -26,6 +27,33 @@ internal static class WarscapeWeightedBindGeometry
 {
     /// <summary>Lengths below this are treated as zero when a normal is summed.</summary>
     internal const float DegenerateLength = 1e-6f;
+
+    /// <summary>
+    /// Engine-space bind direction of a stored tangent or binormal. The stored vector is one local-space vector that every
+    /// influence transforms with its own bone's frame 0 world (TransformNormal), and the results are blended by the same
+    /// influence weights the position and normal use. This follows the shipped weighted.fx. The sum is then mapped to engine
+    /// space and normalized when non-zero. A vertex with no influences, or a non-finite vector, gives zero.
+    /// </summary>
+    public static Vector3 BindDirection(Vector3 local, IReadOnlyList<WarscapeWeightedInfluence> influences, IReadOnlyList<Matrix4x4> worlds)
+    {
+        ArgumentNullException.ThrowIfNull(influences);
+        ArgumentNullException.ThrowIfNull(worlds);
+
+        if (influences.Count == 0 || !float.IsFinite(local.X) || !float.IsFinite(local.Y) || !float.IsFinite(local.Z))
+        {
+            return Vector3.Zero;
+        }
+
+        Vector3 blended = Vector3.Zero;
+        foreach (WarscapeWeightedInfluence influence in influences)
+        {
+            blended += influence.Weight * Vector3.TransformNormal(local, worlds[(int)influence.Joint]);
+        }
+
+        Vector3 engine = Shogun2AxisSystem.ToEngineDirection(blended);
+        float length = engine.Length();
+        return length > 0.0f ? engine / length : Vector3.Zero;
+    }
 
     public static WarscapeWeightedBindVertex Bind(IReadOnlyList<WarscapeWeightedInfluence> influences, IReadOnlyList<Matrix4x4> worlds)
     {

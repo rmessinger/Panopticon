@@ -15,6 +15,7 @@ internal sealed class RoadNetwork
 
     public RoadTemplate Template { get; }
     public IReadOnlyList<IRoadSegment> Segments => _segments;
+    internal bool UsesGeneratedContour { get; private init; }
 
     public RoadNetwork(RoadTemplate template)
     {
@@ -27,8 +28,30 @@ internal sealed class RoadNetwork
         topology.AlignOrientation();
         var edgeSegments = BuildEdgeSegments(topology);
         InsertCrossingSegments(topology, edgeSegments);
+        // Generated dirt paths fit their mouths to the source polyline and skip fixed-radius bends.
+        // Every other template keeps the retail geometry.
+        // Contour ends sit on dirt-only nodes. A dirt end that meets another template keeps the retail geometry.
+        foreach (var (edge, segment) in edgeSegments)
+        {
+            if (IsGeneratedContourNode(topology, edge.Start))
+            {
+                segment.Start.Position = edge.Start.Position;
+            }
+
+            if (IsGeneratedContourNode(topology, edge.End))
+            {
+                segment.End.Position = edge.End.Position;
+            }
+        }
+
         InsertCurveSegments(topology, edgeSegments);
-        InsertEndCapSegments(edgeSegments, roadTemplateList);
+
+        // Generated roads end flush at their source node; retail end cap flags still project.
+        if (!topology.IsGeneratedMap)
+        {
+            InsertEndCapSegments(edgeSegments, roadTemplateList);
+        }
+
         var networks = BuildNetworks(topology, edgeSegments);
 
         // sort networks in the order specified by roadTemplateList
@@ -99,6 +122,31 @@ internal sealed class RoadNetwork
         }
     }
 
+    /// <summary>
+    /// True for generated dirt paths: the map's generated roads of the DirtPath1 template, including
+    /// width-scaled copies of it. The contour (fitted mouths, no fixed-radius bends, drape) applies only here.
+    /// </summary>
+    internal static bool IsGeneratedContour(RoadTopology topology, RoadTemplate template)
+    {
+        return topology.IsGeneratedMap && IsDirtFamily(template);
+    }
+
+    /// <summary>
+    /// True for a generated node whose edges are all dirt. Only these nodes take the contour. A node that
+    /// also carries another template keeps the retail curve and endpoints, so dirt does not cover that junction.
+    /// </summary>
+    private static bool IsGeneratedContourNode(RoadTopology topology, RoadTopologyNode node)
+    {
+        return topology.IsGeneratedMap && node.Edges.All(e => IsDirtFamily(e.Template));
+    }
+
+    private static bool IsDirtFamily(RoadTemplate template)
+    {
+        return string.Equals((template.BaseTemplate ?? template).Name, GeneratedContourTemplateName, StringComparison.Ordinal);
+    }
+
+    private const string GeneratedContourTemplateName = "DirtPath1";
+
     private static void InsertCurveSegments(RoadTopology topology, IReadOnlyDictionary<RoadTopologyEdge, StraightRoadSegment> edgeSegments)
     {
         foreach (var node in topology.Nodes)
@@ -106,7 +154,7 @@ internal sealed class RoadNetwork
             foreach (var edgesPerTemplate in node.Edges.GroupBy(e => e.Template))
             {
                 var connectedEdges = edgesPerTemplate.Count();
-                if (connectedEdges == 2)
+                if (connectedEdges == 2 && !IsGeneratedContourNode(topology, node))
                 {
                     var incomingRoadData = ComputeRoadAngles(node, edgesPerTemplate, edgeSegments);
                     if (incomingRoadData.Count >= 2)
@@ -205,7 +253,7 @@ internal sealed class RoadNetwork
                 var seenSegments = new HashSet<IRoadSegment>();
                 seenSegments.Add(edgeSegment);
 
-                var network = new RoadNetwork(templateEdges.Key);
+                var network = new RoadNetwork(templateEdges.Key) { UsesGeneratedContour = IsGeneratedContour(topology, templateEdges.Key) };
                 networks.Add(network);
 
                 network._segments.Add(edgeSegment);

@@ -59,6 +59,42 @@ public sealed class ImportedChannelRemapTests
     }
 
     [Fact]
+    public void NormalXInRedYInAlphaMovesYToGreenAndPassesBlueThrough()
+    {
+        // Blue 50 differs from the value reconstruction from R = 230 and A = 64 would give (about 169),
+        // so this fails if Z is rebuilt instead of passed through.
+        var texel = Texel(230, 0, 50, 64);
+
+        Apply(ImportedChannelRemap.NormalXInRedYInAlpha, texel);
+
+        Assert.Equal(new byte[] { 230, 64, 50, 255 }, texel);
+    }
+
+    [Fact]
+    public void NormalXInRedYInAlphaKeepsTheYSign()
+    {
+        var positiveY = Texel(128, 0, 0, 200);
+        var negativeY = Texel(128, 0, 0, 50);
+
+        Apply(ImportedChannelRemap.NormalXInRedYInAlpha, positiveY);
+        Apply(ImportedChannelRemap.NormalXInRedYInAlpha, negativeY);
+
+        Assert.True(positiveY[1] > 128);
+        Assert.True(negativeY[1] < 128);
+    }
+
+    [Fact]
+    public void NormalXInRedYInAlphaKeepsBlueWhenXySquaredExceedsOne()
+    {
+        // x = 1 and y = 1 give x^2 + y^2 = 2 > 1; the stored blue 90 must still pass through unchanged.
+        var texel = Texel(255, 0, 90, 255);
+
+        Apply(ImportedChannelRemap.NormalXInRedYInAlpha, texel);
+
+        Assert.Equal(new byte[] { 255, 255, 90, 255 }, texel);
+    }
+
+    [Fact]
     public void OcclusionFromAlphaCopiesAlphaIntoRedAndLeavesTheRestUnchanged()
     {
         var texel = Texel(10, 20, 30, 40);

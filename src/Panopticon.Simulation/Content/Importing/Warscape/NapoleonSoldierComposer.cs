@@ -25,7 +25,7 @@ internal sealed record NapoleonWeaponPick(string Name, string PartName, uint Bon
 
 /// <summary>
 /// A composed soldier: the model, its picks in slot order, zero-choice slot names, equipment names, the unit binding,
-/// and the attached primary weapon or null.
+/// the attached primary weapon or null, and the equipment picks (empty unless equipment was attached).
 /// </summary>
 internal sealed record NapoleonComposedSoldier(
     ImportedModel Model,
@@ -33,7 +33,8 @@ internal sealed record NapoleonComposedSoldier(
     IReadOnlyList<string> EmptySlots,
     IReadOnlyList<NapoleonEquipmentRecord> Equipment,
     WarscapeUnitBinding Binding,
-    NapoleonWeaponPick? Weapon);
+    NapoleonWeaponPick? Weapon,
+    IReadOnlyList<WarscapeEquipmentPick> EquipmentPicks);
 
 /// <summary>
 /// Builds one NAPOLEON soldier in bind pose from a unit variant (VRNT) and its part meshes (VMPF version 0). Each slot with
@@ -42,8 +43,10 @@ internal sealed record NapoleonComposedSoldier(
 /// attachment of another picked part. Tint is baked per texture through <see cref="Shogun2TintBakeCache"/>.
 /// </summary>
 /// <remarks>
-/// Diffuse textures are probed like <see cref="WarscapeMaterialConverter"/>. Normal and gloss maps are kept as named
-/// properties and reported once per model; they are not bound (OP #1323).
+/// Diffuse textures are probed like <see cref="WarscapeMaterialConverter"/>. Normal maps bind under the same rule as the
+/// rigid path, with the tangent frame the part stores. The gloss map is kept as a named property and reported once per
+/// model with <c>gloss_map_unmapped</c>; it is not bound (OP #1323). The equipment library weapon stores no tangent, so
+/// its normal is not bound and is reported as <c>normal_map_tangent_missing</c>.
 /// </remarks>
 internal sealed class NapoleonSoldierComposer
 {
@@ -57,10 +60,22 @@ internal sealed class NapoleonSoldierComposer
     private const string MeshFolderMarker = "/mesh/";
     private const string EquipmentLibraryPath = "variantmodels/equipment/mesh.variant_part_mesh";
     private const string EquipmentDiffusePath = "variantmodels/equipment/texture_diffuse.dds";
+    private const string EquipmentNormalPath = "variantmodels/equipment/texture_normal.dds";
+    private const string EquipmentGlossPath = "variantmodels/equipment/texture_gloss_map.dds";
+    private const string GlossUnmappedReason = "gloss_map_unmapped";
+    private const string TangentMissingReason = "normal_map_tangent_missing";
+
+    /// <summary>
+    /// Whether the rigid plume parts' stored tangent frame is usable for their normal maps. Measured by
+    /// <c>NapoleonNormalMapInstalledTests.PlumeTangentFrameAgreesWithTheUvGradient</c> (99.6% tangent, 100% binormal over 40
+    /// plume units). False would leave plume normals unbound with <c>normal_map_tangent_missing</c>.
+    /// </summary>
+    private const bool PlumeTangentsFit = true;
     private const string PrimaryWeaponSlot = "equipment_primary_weapon";
     private const string WeaponPickKey = "equipment:primary_weapon";
     private const string WeaponPartSuffix = "_lod1";
     private const string WeaponModelSuffix = "#weapon";
+    private const string EquipmentModelSuffix = "#equipment";
 
     private static readonly Regex BracketIndex = new(@"\[\d+\]$", RegexOptions.CultureInvariant);
 
@@ -73,6 +88,7 @@ internal sealed class NapoleonSoldierComposer
     private readonly AssetImportContext _context;
     private readonly Dictionary<string, ReferencePose> _references = new(StringComparer.OrdinalIgnoreCase);
     private WarscapeEquipmentLibraryFile? _library;
+    private List<NapoleonLibraryPart>? _equipmentParts;
 
     public NapoleonSoldierComposer(FileSystem fileSystem, ExternalImportDiagnostics? diagnostics)
     {
@@ -91,7 +107,17 @@ internal sealed class NapoleonSoldierComposer
     /// choices, picked by seed) is attached to its library bone and the model name gets a weapon suffix. Only the
     /// primary weapon is attached; the other equipment stays names only.
     /// </summary>
-    public NapoleonComposedSoldier Compose(string unitKey, string faction, int soldierIndex, int seed, bool attachWeapon = false)
+    /// <param name="attachEquipment">
+    /// When true, the equipment the theme draws is attached after the primary weapon, and the model name gets an
+    /// <c>#equipment</c> suffix. See <see cref="NapoleonEquipmentResolver"/>. False leaves the output unchanged.
+    /// </param>
+    public NapoleonComposedSoldier Compose(
+        string unitKey,
+        string faction,
+        int soldierIndex,
+        int seed,
+        bool attachWeapon = false,
+        bool attachEquipment = false)
     {
         ArgumentNullException.ThrowIfNull(unitKey);
         ArgumentNullException.ThrowIfNull(faction);
@@ -118,7 +144,9 @@ internal sealed class NapoleonSoldierComposer
         var reference = LoadReference(binding.ReferencePose.File.Path);
         var tint = NapoleonUniformColours.Find(_fileSystem, faction, variant.UniformName, _diagnostics);
         var weaponName = attachWeapon ? PrimaryWeaponName(unitKey, variant, soldierIndex, seed) : null;
-        var modelName = $"{variant.File.Path}#{soldierIndex}#{seed}" + (weaponName is null ? string.Empty : WeaponModelSuffix);
+        var modelName = $"{variant.File.Path}#{soldierIndex}#{seed}"
+            + (weaponName is null ? string.Empty : WeaponModelSuffix)
+            + (attachEquipment ? EquipmentModelSuffix : string.Empty);
 
         var equipment = new List<NapoleonEquipmentRecord>();
         var selected = new List<PartChoice>();
@@ -172,13 +200,13 @@ internal sealed class NapoleonSoldierComposer
                 : loaded[i].SubObject!;
         }
 
-        if (loaded.Any(p => p.NormalOrGlossUnbound))
+        if (loaded.Any(p => p.GlossUnbound))
         {
             _diagnostics?.Add(
                 ExternalImportStatus.ImportedWithDiagnostics,
-                "normal_gloss_unbound",
+                GlossUnmappedReason,
                 modelName,
-                slot: "normal and gloss maps are named properties, not bound");
+                slot: "gloss maps are named properties, not bound");
         }
 
         var model = new ImportedModel(
@@ -195,7 +223,9 @@ internal sealed class NapoleonSoldierComposer
             var (material, _, _) = BuildMaterial(
                 new PartTextures(new BoundFile(EquipmentDiffusePath, WarscapeBindingSource.Inferred), null, null, null),
                 tint: null,
-                modelName);
+                modelName,
+                tangentsStored: false);
+            WeaponTextureDiagnostics(modelName);
             var item = new WarscapeEquipmentItem(
                 weaponName,
                 (uint)part.BoneIndex,
@@ -208,8 +238,129 @@ internal sealed class NapoleonSoldierComposer
             weapon = new NapoleonWeaponPick(weaponName, part.Name, (uint)part.BoneIndex);
         }
 
+        var equipmentPicks = new List<WarscapeEquipmentPick>();
+        if (attachEquipment)
+        {
+            var reported = new HashSet<string>(StringComparer.Ordinal);
+            if (weaponName is not null)
+            {
+                // The primary weapon's diagnostics already cover the mesh texture set.
+                reported.Add(NapoleonEquipmentResolver.LibraryMesh);
+            }
+
+            var materials = new Dictionary<string, ImportedMaterial>(StringComparer.Ordinal);
+            foreach (var resolution in NapoleonEquipmentResolver.Resolve(binding, EquipmentParts(unitKey), seed, soldierIndex))
+            {
+                equipmentPicks.Add(resolution.Pick);
+                if (!resolution.Pick.Attached)
+                {
+                    _diagnostics?.Add(
+                        ExternalImportStatus.ImportedWithDiagnostics,
+                        resolution.Pick.Reason!,
+                        modelName,
+                        unitKey: unitKey,
+                        slot: resolution.Detail);
+                    continue;
+                }
+
+                var part = resolution.Part!;
+                if (!materials.TryGetValue(part.Library, out var material))
+                {
+                    var textures = new PartTextures(
+                        new BoundFile(NapoleonEquipmentResolver.DiffuseFor(part.Library), WarscapeBindingSource.Inferred),
+                        null,
+                        null,
+                        null);
+                    (material, _, _) = BuildMaterial(textures, tint: null, modelName, tangentsStored: false);
+                    materials[part.Library] = material;
+                    TextureSetDiagnostics(modelName, part.Library, reported);
+                }
+
+                var vertices = part.Part.Vertices;
+                var item = new WarscapeEquipmentItem(
+                    resolution.Pick.Name!,
+                    (uint)part.Part.BoneIndex,
+                    vertices.Select(v => v.Position).ToArray(),
+                    vertices.Select(v => v.Normal).ToArray(),
+                    vertices.Select(v => v.TextureCoordinates).ToArray(),
+                    part.Part.Indices.Select(i => (uint)i).ToArray(),
+                    material);
+                model = WarscapeEquipmentAttachment.Attach(model, item, reference.SourceWorlds);
+            }
+        }
+
         var picks = loaded.Select(p => new NapoleonPartPick(p.Slot, p.ChoiceIndex, p.MeshPath, p.DiffusePath, p.Tinted)).ToList();
-        return new NapoleonComposedSoldier(model, picks, variant.EmptySlotNames, equipment, binding, weapon);
+        return new NapoleonComposedSoldier(model, picks, variant.EmptySlotNames, equipment, binding, weapon, equipmentPicks);
+    }
+
+    /// <summary>
+    /// Normal and gloss files of a library's texture set, each reported once per model. Normals and gloss maps are not
+    /// bound: a normal reports <c>normal_map_tangent_missing</c> and a gloss map <c>gloss_map_unmapped</c>.
+    /// </summary>
+    private void TextureSetDiagnostics(string modelName, string library, ISet<string> reported)
+    {
+        if (!reported.Add(library))
+        {
+            return;
+        }
+
+        var stem = "variantmodels/equipment/" + NapoleonEquipmentResolver.TextureStem(library);
+        var normal = stem + NormalSuffix;
+        var gloss = stem + GlossSuffix;
+        if (_fileSystem.GetFile(normal) is not null)
+        {
+            _diagnostics?.Add(ExternalImportStatus.ImportedWithDiagnostics, TangentMissingReason, modelName, slot: $"equipment normal '{normal}'");
+        }
+
+        if (_fileSystem.GetFile(gloss) is not null)
+        {
+            _diagnostics?.Add(ExternalImportStatus.ImportedWithDiagnostics, GlossUnmappedReason, modelName, slot: $"equipment gloss '{gloss}'");
+        }
+    }
+
+    /// <summary>
+    /// Parts of both equipment libraries, mesh first. A missing library file contributes no parts, so its items are
+    /// unresolved. A file that fails to parse throws, naming the unit.
+    /// </summary>
+    private List<NapoleonLibraryPart> EquipmentParts(string unitKey)
+    {
+        if (_equipmentParts is not null)
+        {
+            return _equipmentParts;
+        }
+
+        var parts = new List<NapoleonLibraryPart>();
+        foreach (var path in new[] { NapoleonEquipmentResolver.LibraryMesh, NapoleonEquipmentResolver.LibraryMesh2 })
+        {
+            var entry = _fileSystem.GetFile(path);
+            if (entry is null)
+            {
+                continue;
+            }
+
+            byte[] data;
+            using (var stream = entry.Open())
+            using (var buffer = new MemoryStream())
+            {
+                stream.CopyTo(buffer);
+                data = buffer.ToArray();
+            }
+
+            WarscapeEquipmentLibraryFile file;
+            try
+            {
+                file = WarscapeEquipmentLibraryFile.Read(data, path);
+            }
+            catch (InvalidDataException exception)
+            {
+                throw new InvalidDataException($"unit '{unitKey}': {exception.Message}", exception);
+            }
+
+            parts.AddRange(file.Parts.Select(p => new NapoleonLibraryPart(path, p)));
+        }
+
+        _equipmentParts = parts;
+        return parts;
     }
 
     /// <summary>
@@ -230,6 +381,31 @@ internal sealed class NapoleonSoldierComposer
         }
 
         return names[WarscapeVariantSelection.Pick(seed, unitKey, soldierIndex, WeaponPickKey, names.Count)];
+    }
+
+    /// <summary>
+    /// The library reader decodes no tangent, so the weapon's normal map is not bound. Each of its normal and gloss files
+    /// that exists records one diagnostic against the model.
+    /// </summary>
+    private void WeaponTextureDiagnostics(string modelName)
+    {
+        if (_fileSystem.GetFile(EquipmentNormalPath) is not null)
+        {
+            _diagnostics?.Add(
+                ExternalImportStatus.ImportedWithDiagnostics,
+                TangentMissingReason,
+                modelName,
+                slot: $"weapon normal '{EquipmentNormalPath}'");
+        }
+
+        if (_fileSystem.GetFile(EquipmentGlossPath) is not null)
+        {
+            _diagnostics?.Add(
+                ExternalImportStatus.ImportedWithDiagnostics,
+                GlossUnmappedReason,
+                modelName,
+                slot: $"weapon gloss '{EquipmentGlossPath}'");
+        }
     }
 
     /// <summary>The library part of a weapon choice. Throws when the part is missing or has no bone.</summary>
@@ -287,19 +463,20 @@ internal sealed class NapoleonSoldierComposer
         var folder = FolderName(path);
         var subName = $"{choice.Slot}.{choice.ChoiceIndex}.{folder}";
 
-        var (material, tinted, normalOrGloss) = BuildMaterial(choice.Textures, tint, modelName);
+        var tangentsStored = part.VertexFormat == 1 || (part.VertexFormat == 0 && PlumeTangentsFit);
+        var (material, tinted, glossUnbound) = BuildMaterial(choice.Textures, tint, modelName, tangentsStored);
         var diffuse = choice.Textures.Diffuse.Path;
         if (part.VertexFormat == 1)
         {
             var influences = NapoleonVariantPartLoader.SkinnedInfluences(path, part, reference.SourceWorlds);
             var mesh = SkinnedMesh(part, influences, material);
-            return new LoadedPart(choice.Slot, choice.ChoiceIndex, path, subName, folder, diffuse, tinted, normalOrGloss, false, file, part, material,
+            return new LoadedPart(choice.Slot, choice.ChoiceIndex, path, subName, folder, diffuse, tinted, glossUnbound, false, file, part, material,
                 new ImportedSubObject(subName, folder, 0, mesh));
         }
 
         if (part.VertexFormat == 0)
         {
-            return new LoadedPart(choice.Slot, choice.ChoiceIndex, path, subName, folder, diffuse, tinted, normalOrGloss, true, file, part, material, null);
+            return new LoadedPart(choice.Slot, choice.ChoiceIndex, path, subName, folder, diffuse, tinted, glossUnbound, true, file, part, material, null);
         }
 
         throw new NotSupportedException($"VMPF '{path}' has vertex format {part.VertexFormat}; only formats 0 and 1 are composed.");
@@ -397,28 +574,47 @@ internal sealed class NapoleonSoldierComposer
             ?? files.FirstOrDefault(f => string.Equals(f.Path, stem + suffix, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>PBR material: base colour (tinted when a mask and colours exist), metallic 0, roughness 1, alpha mask.</summary>
-    private (ImportedMaterial Material, bool Tinted, bool NormalOrGloss) BuildMaterial(
+    /// <summary>
+    /// PBR material: base colour (tinted when a mask and colours exist), normal map when it binds, metallic 0, roughness 1,
+    /// alpha mask. <paramref name="tangentsStored"/> false means the part stores no tangent frame, so its normal map is
+    /// not bound and is reported as <c>normal_map_tangent_missing</c>.
+    /// </summary>
+    private (ImportedMaterial Material, bool Tinted, bool GlossUnbound) BuildMaterial(
         PartTextures textures,
         Shogun2FactionColours? tint,
-        string modelName)
+        string modelName,
+        bool tangentsStored)
     {
         var diffuse = textures.Diffuse.Path;
         var properties = new List<ImportedMaterialProperty>
         {
             ImportedMaterialProperty.FromTextureName(WarscapeMaterialConverter.DiffusePropertyName, diffuse),
         };
-        var normalOrGloss = false;
+        ImportedTextureBinding? normal = null;
         if (textures.Normal is not null)
         {
-            properties.Add(ImportedMaterialProperty.FromTextureName(WarscapeMaterialConverter.NormalPropertyName, textures.Normal.Path));
-            normalOrGloss = true;
+            var normalPath = textures.Normal.Path;
+            properties.Add(ImportedMaterialProperty.FromTextureName(WarscapeMaterialConverter.NormalPropertyName, normalPath));
+            if (tangentsStored)
+            {
+                normal = WarscapeMaterialConverter.BindNormalFile(
+                    normalPath, modelName, $"normal '{normalPath}'", _textures, _fileSystem, _diagnostics);
+            }
+            else
+            {
+                _diagnostics?.Add(
+                    ExternalImportStatus.ImportedWithDiagnostics,
+                    TangentMissingReason,
+                    modelName,
+                    slot: $"normal '{normalPath}'");
+            }
         }
 
+        var glossUnbound = false;
         if (textures.Gloss is not null)
         {
             properties.Add(ImportedMaterialProperty.FromTextureName(WarscapeMaterialConverter.GlossPropertyName, textures.Gloss.Path));
-            normalOrGloss = true;
+            glossUnbound = true;
         }
 
         ImportedTextureBinding? baseColour = null;
@@ -438,17 +634,17 @@ internal sealed class NapoleonSoldierComposer
         }
         else
         {
-            var reason = status == WarscapeDdsStatus.UnsupportedBgra ? "unsupported_dds_bgra" : "unsupported_dds";
-            _diagnostics?.Add(ExternalImportStatus.ImportedWithDiagnostics, reason, modelName, slot: $"diffuse '{diffuse}'");
+            _diagnostics?.Add(ExternalImportStatus.ImportedWithDiagnostics, "unsupported_dds", modelName, slot: $"diffuse '{diffuse}'");
         }
 
         var pbr = new ImportedPbrMetallicRoughness(
             baseColorTexture: baseColour,
+            normalTexture: normal,
             metallicFactor: 0.0f,
             roughnessFactor: 1.0f,
             alphaMode: ImportedAlphaMode.Mask,
             alphaCutoff: AlphaCutoff);
-        return (ImportedMaterial.CreatePbrMetallicRoughness(pbr, properties), tinted, normalOrGloss);
+        return (ImportedMaterial.CreatePbrMetallicRoughness(pbr, properties), tinted, glossUnbound);
     }
 
     /// <summary>Skinned mesh in engine space at bind. Single-influence vertices carry weight 1 on bone 0.</summary>
@@ -509,10 +705,14 @@ internal sealed class NapoleonSoldierComposer
             var v = part.Vertices[i];
             var position = Vector3.Transform(Vector3.Transform(v.Position0, attachment), bone);
             var normal = Vector3.TransformNormal(Vector3.TransformNormal(v.Normal0, attachment), bone);
+            var tangent = Vector3.TransformNormal(Vector3.TransformNormal(v.Tangent0, attachment), bone);
+            var binormal = Vector3.TransformNormal(Vector3.TransformNormal(v.Binormal0, attachment), bone);
             var enginePosition = Shogun2AxisSystem.ToEnginePosition(position);
             vertices[i] = new ImportedVertex(
                 enginePosition,
                 Rmv2ModelImporter.NormalizeOrUp(Shogun2AxisSystem.ToEngineDirection(normal)),
+                tangent: UnitOrZero(Shogun2AxisSystem.ToEngineDirection(tangent)),
+                binormal: UnitOrZero(Shogun2AxisSystem.ToEngineDirection(binormal)),
                 boneIndex0: boneIndex,
                 boneWeight0: 1.0f);
             bind[i] = enginePosition;
@@ -520,6 +720,13 @@ internal sealed class NapoleonSoldierComposer
         }
 
         return CreateMesh(part, vertices, uvs, bind, isSkinned: true, material);
+    }
+
+    /// <summary>Normalized when non-zero; a zero vector stays zero (the shader passes it through).</summary>
+    private static Vector3 UnitOrZero(Vector3 direction)
+    {
+        var length = direction.Length();
+        return length > 0.0f ? direction / length : Vector3.Zero;
     }
 
     private static ImportedMesh CreateMesh(
@@ -583,7 +790,7 @@ internal sealed class NapoleonSoldierComposer
         string Folder,
         string DiffusePath,
         bool Tinted,
-        bool NormalOrGlossUnbound,
+        bool GlossUnbound,
         bool Rigid,
         VmpfFile File,
         VmpfPart Part,

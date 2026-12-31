@@ -164,8 +164,16 @@ public static class MassBattleCapacityProbeRunner
             game.Scene3D.Navigation.Options.AsyncOrderPaths = config.MassBattleCapacityProbeAsyncOrderPaths;
             // WI-N7-02 knob: squad offset retrace validation.
             game.Scene3D.Navigation.Options.ValidateOffsetRoutes = config.MassBattleCapacityProbeValidateOffsetRoutes;
-            // WI-N8-01 knob: blocked-unit resolution via bounded local repaths.
-            game.Scene3D.Navigation.Options.BlockedUnitResolution = config.MassBattleCapacityProbeBlockedResolution;
+            // WI-N8-01 knob: blocked-unit resolution via bounded local repaths. Unset follows army-AI mode.
+            if (config.MassBattleCapacityProbeBlockedResolution is { } blockedResolution)
+            {
+                game.Scene3D.Navigation.Options.BlockedUnitResolution = blockedResolution;
+            }
+            else if (armyAi)
+            {
+                ArmyAiSides.EnableBlockedUnitResolution(game.Scene3D.Navigation);
+            }
+
             // WI-N9-01 knob: spread selection goals into destination slots.
             game.Scene3D.Navigation.Options.DestinationSlots = config.MassBattleCapacityProbeDestinationSlots;
 
