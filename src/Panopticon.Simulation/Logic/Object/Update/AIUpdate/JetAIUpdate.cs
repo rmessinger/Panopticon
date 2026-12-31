@@ -300,11 +300,17 @@ public sealed class JetAIUpdate : AIUpdate
                 var speedPercentage = speed / CurrentLocomotor.GetMaxSpeedForCondition(GameObject.BodyModule.DamageState);
                 CurrentLocomotor.LiftFactor = speedPercentage;
 
-                if (speedPercentage < ModuleData.TakeoffSpeedForMaxLift)
+                var runwayEnd = Base.ToWorldspace(parkingPlaceBehavior.GetRunwayEndPoint(GameObject.Id));
+                var takeoffDirection = GameObject.UnitDirectionVector2D;
+                var beyondRunwayEnd = Vector2.Dot(
+                    new Vector2(trans.X - runwayEnd.X, trans.Y - runwayEnd.Y),
+                    new Vector2(takeoffDirection.X, takeoffDirection.Y)) > 0;
+                if (speedPercentage < ModuleData.TakeoffSpeedForMaxLift && !beyondRunwayEnd)
                 {
                     break;
                 }
 
+                // Runway completion also ends takeoff when speed alone cannot reach the threshold.
                 // todo: this actually shouldn't happen until we're above a certain altitude
                 parkingPlaceBehavior.ReportDeparted(GameObject.Id);
                 CurrentJetAIState = JetAIState.MovingTowardsTarget;
@@ -369,7 +375,8 @@ public sealed class JetAIUpdate : AIUpdate
 
         }
 
-        if (trans.Z - terrainHeight < ModuleData.MinHeight)
+        // Retail MinHeight is render-only; clamping logic Z injects downward velocity on ground contact.
+        if (ModuleData.ImportedMinHeightIsCruisingHeight && trans.Z - terrainHeight < ModuleData.MinHeight)
         {
             trans.Z = terrainHeight + ModuleData.MinHeight;
             GameObject.SetTranslation(trans);

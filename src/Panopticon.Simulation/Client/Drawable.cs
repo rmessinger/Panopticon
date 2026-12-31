@@ -522,8 +522,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
                 break;
         }
 
-        var finalMatrix = BuildRenderMatrix(worldMatrix);
-        ApplyPhysicsTransform(ref finalMatrix);
+        var finalMatrix = BuildPosedRenderMatrix(worldMatrix);
 
         // Update all draw modules
         foreach (var drawModule in DrawModules)
@@ -564,6 +563,13 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
             finalMatrix.M43 += jetAIUpdate.GetRenderLift();
         }
 
+        return finalMatrix;
+    }
+
+    internal Matrix4x4 BuildPosedRenderMatrix(in Matrix4x4 worldMatrix)
+    {
+        var finalMatrix = BuildRenderMatrix(worldMatrix);
+        ApplyPhysicsTransform(ref finalMatrix);
         return finalMatrix;
     }
 
