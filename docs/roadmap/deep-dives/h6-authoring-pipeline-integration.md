@@ -108,6 +108,22 @@ converter must produce each retained section's bytes. Two options:
 Open question AQ-H6-1 asks for review of option B. The asset-name table that `WriteTo` builds
 (`MapFile.cs:432`) must be reproduced by the converter, not carried from the source package.
 
+SidesList sections of generated packages (WP1055) may carry a name-table trailer after the asset
+payload: the writer's name table, a uint16 trailer version (1), a uint32 table byte length, and the
+8-byte magic `SLNAMES1`. A save writes the trailer when the names are authoritative: the opened
+section carries one, or the package has no SidesList section. Otherwise the payload is written in the
+legacy form without a trailer. An unedited resave writes back the section the package carried, byte
+for byte; any edit, including a change that moves a value between keys, is written. Trailer-less
+sections are read by position, so their names can be wrong.
+
+Measured on pre-change packages: changing the value of a stored key (team Home) survives reopen.
+Adding a previously absent optional property has two observed outcomes. A player StartMoney addition
+saves, and the reopen throws a duplicate-key error. A team OnCreateScript addition saves, and the
+value reads back as null. Ordinary and legacy-converted packages keep the positional names. Older
+builds read trailer-bearing skirmish sections and generated packages with the same results as the
+payload alone. Older builds fail to read a SidesList section that carries authored team entries, with
+or without the trailer (`ArgumentException`, duplicate key `teamName`).
+
 ### D-H6-3. Package addressing: loose directories only in v1
 
 A package is a loose directory with `manifest.json` at its root (H3 D-container). WorldBuilder and the
