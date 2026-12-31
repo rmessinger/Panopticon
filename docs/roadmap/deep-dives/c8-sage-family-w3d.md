@@ -344,32 +344,37 @@ The BFME2 corsair ship is also the reference hull for [Track E](../track-e-naval
 ### Proof results (C8b)
 
 Scenario `SageW3dProof` (`src/Panopticon.Tools.TestHarness/SageW3dProofScenario.cs`). Each model is
-captured alone, front and three-quarter, in bind pose. The Generals Ranger (`AIRNGR_SKN`) appears
-only in one scale comparison per game. No scale change is applied. `aucorship` and `wbcave_d2a`
+captured alone, front and three-quarter, in bind pose; model-alone captures apply no scale change.
+The Generals Ranger (`AIRNGR_SKN`) appears only in the two scale comparisons per game, where
+BFME-family models are multiplied by `BfmeFamilyScale.ToGeneralsUnits` 0.6834 about the skeleton
+origin (see [Scale beside other games](#scale-beside-other-games-c8d)). `aucorship` and `wbcave_d2a`
 also get a lit-side three-quarter view. Shader-material models are listed separately below.
 
-| Game | Model | Height (source units) | Ratio to Ranger |
-|---|---|---|---|
-| BFME | `gumaarms_skn` | 21.68 | 1.48 |
-| BFME | `mumumakil_skn` | 129.40 | 8.86 |
-| BFME | `gusiegtreb_skn` | 23.27 | 1.59 |
-| BFME2 | `gumaarms_skn` | 21.68 | 1.48 |
-| BFME2 | `aucorship` | 117.77 | 8.06 |
-| BFME2 | `aucrshp_s1_skn` | 92.55 | 6.34 |
-| RotWK | `kuorcrider_skn` | 38.02 | 2.60 |
-| RotWK | `kutsling_skn` | 39.77 | 2.72 |
+| Game | Model | Height (source units) | Ratio to Ranger | Scaled height (source units) | Scaled ratio to Ranger |
+|---|---|---|---|---|---|
+| BFME | `gumaarms_skn` | 21.68 | 1.48 | 14.8170 | 1.0143 |
+| BFME | `mumumakil_skn` | 129.40 | 8.86 | 88.4319 | 6.0534 |
+| BFME | `gusiegtreb_skn` | 23.27 | 1.59 | 15.9022 | 1.0886 |
+| BFME2 | `gumaarms_skn` | 21.68 | 1.48 | 14.8170 | 1.0143 |
+| BFME2 | `aucorship` | 117.77 | 8.06 | 80.4870 | 5.5096 |
+| BFME2 | `aucrshp_s1_skn` | 92.55 | 6.34 | 63.2496 | 4.3296 |
+| RotWK | `kuorcrider_skn` | 38.02 | 2.60 | 25.9803 | 1.7784 |
+| RotWK | `kutsling_skn` | 39.77 | 2.72 | 27.1818 | 1.8607 |
 
-Heights exclude additive effect meshes. The ratio is the height divided by the Ranger height of
-14.6085 source units. With effect meshes included: BFME `gusiegtreb_skn` 39.75 (2.72) with the
-`FIREPLANE` effect mesh, and RotWK `kutsling_skn` 42.67 (2.92) with the `FORGED_BLADE` effect mesh.
+Heights exclude additive effect meshes. Both ratios are listed: the ratio is the height divided by
+the Ranger height of 14.6085 source units, and the scaled ratio is the scaled height, the height
+times the 0.6834 factor, divided by the same Ranger height. With effect meshes included: BFME
+`gusiegtreb_skn` 39.75 (2.72), scaled 27.1681 (1.8597), with the `FIREPLANE` effect mesh, and RotWK
+`kutsling_skn` 42.67 (2.92), scaled 29.1638 (1.9964), with the `FORGED_BLADE` effect mesh.
 
-Supplementary shader-material models, captured alone and not in the scale comparison:
+Supplementary shader-material models, captured alone, never placed, and not in the scale
+comparison. The scaled columns show what the 0.6834 factor would give:
 
-| Game | Model | Height (source units) | Ratio to Ranger | Shader path |
-|---|---|---|---|---|
-| BFME2 | `gumaarms_sknl` | 21.56 | 1.48 | Simple fallback |
-| BFME2 | `wbcave_d2a` | 20.19 | 1.38 | Per-face ids, two materials: `WBStone_D1` and `WBCave_D1` |
-| RotWK | `kupetrary_skn` | 39.71 | 2.72 | NormalMapped |
+| Game | Model | Height (source units) | Ratio to Ranger | Scaled height (source units) | Scaled ratio to Ranger | Shader path |
+|---|---|---|---|---|---|---|
+| BFME2 | `gumaarms_sknl` | 21.56 | 1.48 | 14.7342 | 1.0086 | Simple fallback |
+| BFME2 | `wbcave_d2a` | 20.19 | 1.38 | 13.7951 | 0.9443 | Per-face ids, two materials: `WBStone_D1` and `WBCave_D1` |
+| RotWK | `kupetrary_skn` | 39.71 | 2.72 | 27.1377 | 1.8577 | NormalMapped |
 
 BFME has no shader-material model. The near-black patches on `wbcave_d2a` are inferred to come from
 the capture rig having no ambient light (software render). `wbcave_d2a` is a partial piece, not a
@@ -383,6 +388,57 @@ whole cave.
   moves the rider pelvis from Z 27.78 to 14.81 source units, onto the wolf.
 - (measured) `aucrshp_s1_skn` is a thin sail, so its front view is edge-on. The Mumakil trunk
   (-6.18), the ship hull (-12.47), and the sail (-33.13) extend below the ground origin as authored.
+
+### Scale beside other games (C8d)
+
+Measured under [OP #1353](https://projects.reid-corp.com/work_packages/1353). Where a BFME-family
+model stands beside another game's models, the placement scales it uniformly about the skeleton
+origin by one factor shared by BFME, BFME2, and Rise of the Witch-king:
+`BfmeFamilyScale.ToGeneralsUnits` = 0.6834 (inferred), in
+`src/Panopticon.Simulation/Content/Importing/W3d/BfmeFamilyScale.cs`. The derivation is one rule,
+the same rule as for Rise of Nations: the Generals Ranger head pivot height over the Gondor soldier
+head pivot height in bind pose, `AIRNGR HEAD` 12.0307 over `BAT_HEAD` 17.6039 source units =
+0.6834. The BFME and BFME2 skeletons are identical, and RotWK resolves the same file. Cross-checks,
+each within 3 percent of the head ratio: overall bind heights 14.6085 / 21.6812 = 0.6738, and INI
+GeometryHeight 13.0 / 19.2 = 0.6771 (`GondorFighter` in
+`data/ini/object/goodfaction/units/gondor/gondorinfantry.ini`, `AmericaInfantryRanger` in
+`data/ini/object/factionunit.ini`). `GondorFighter` has no Scale field, so the importer is right,
+and the games' authors made people larger, about 1.46x. Relative sizes inside each game stay as
+shipped; there is no per-model factor.
+
+Scope. The factor applies only where a BFME-family model stands beside another game's models, as a
+uniform scale about the skeleton origin applied by the proof's placement
+(`SageW3dProofScenario.PlaceScaleComparison`), and the Ranger is never scaled. It does not apply at
+import (`W3dModelImporter` and `W3dLengths` unchanged), not in model-alone captures, and not in
+native BFME-family sessions, whose terrain, speeds, and collision share the larger units.
+
+Production paths (OP #1353 decision 4): none mixes BFME-family W3D models with Generals models
+today. `ContentSelectionResolver` requires a title's models to be hosted by that title or one of
+its expansions, so a Generals-hosted session cannot select BFME, BFME2, or RotWK models;
+`LauncherStartup` refuses any other title without a registered loader; the only independent model
+provider is Empire Earth II (`Ee2ModelProvider`, NIF, with its own install-time model scale); and
+the ReplaySketch external-model path (`ExternalFormatFactory`) has no W3D entry. A future
+BFME-family model provider must apply the factor at install, the way `Ee2ModelProvider` applies its
+model scale.
+
+Captures. The per-game `<game>-scale-front.png` keeps every proof model and the Ranger, now
+scaled. One new close capture per game, `<game>-scale-close-front.png`, holds only `gumaarms_skn`
+and the Ranger. (measured) In the close captures `gumaarms_skn` is 145 px and `AIRNGR_SKN` 142 px
+tall, feet on the ground line; pixel checks per game: BFME 12, BFME2 18, RotWK 11, none failed.
+(measured) In the all-models capture the check tolerance is the usual 3 percent with an 8 px
+floor, or 15 percent of the extent where larger, because the edge-on `aucrshp_s1_skn` sail
+rasterizes as intermittent dashes whose topmost dash lands up to 19 px of its 149-row extent
+inside the projected extent (4 px unscaled); the close captures keep the usual tolerance with gaps
+of at most 1 px. This is the same sail as the
+[OP #1334](https://projects.reid-corp.com/work_packages/1334) see-through limitation above.
+
+Evidence: `/mnt/pit2/Network Storage/temp/` holds `c8d-20261229-212636-<game>-scale-front.png`,
+`c8d-20261229-212636-<game>-scale-close-front.png`, and `c8d-20261229-212636-report.txt`.
+(measured) Two runs in separate processes are byte-identical, and the 24 model-alone captures and
+all animated captures are byte-identical to a base run at main `adc4f9b17`, and therefore to the
+C8b stamp `20261228-131442` and the C8c stamp `20261228-145330`. The BFME2 and RotWK close
+captures are byte-identical (same soldier file from the BFME2 archive); RotWK's own archives lack
+`gumaarms_skn`.
 
 ### Renderer fixes (OP #565)
 
@@ -417,7 +473,9 @@ the earlier statement that C8b does not change the renderer.
   4x MSAA with the coverage-preserving alpha test. (measured) The sail on `aucrshp_s1_skn`, the
   `aucorship` rails, and the trebuchet crew on BFME `gusiegtreb_skn`. The trebuchet crew is gone at
   1x MSAA; the other see-through pixels there are the additive fire. The Generals alpha-tested palm
-  `PTPalm01` shows the same, but that measurement was taken before the colour-space fix.
+  `PTPalm01` shows the same, but that measurement was taken before the colour-space fix. The same
+  sail sets the all-models scale check tolerance in the C8d subsection
+  [Scale beside other games](#scale-beside-other-games-c8d).
 - [OP #1335](https://projects.reid-corp.com/work_packages/1335), dark hull. (measured) `AUBOAT`'s
   vertex-material ambient is 0,0,0. In the three-quarter view, 57.6 percent of subject pixels are
   near black (max channel below 8), and 10.8 percent with ambient set to 1. (inferred) That is why
@@ -469,6 +527,10 @@ Evidence is in `/mnt/pit2/Network Storage/temp/`: `c8c-20261228-145330-<game>-<m
   shader set fall back to `Simple` with a diagnostic. C8b no longer depends on C3.
 - Two-bone skins need no runtime work. The two-influence path with secondary positions predates
   C4d, so C8c no longer depends on C4d.
+- Comparison scale for the BFME family. One inferred factor, `BfmeFamilyScale.ToGeneralsUnits`
+  0.6834, scales BFME-family models in the proof's scale comparisons beside other games' models;
+  import and native BFME-family sessions stay unscaled. Derivation, scope, and production-path
+  finding: [Scale beside other games](#scale-beside-other-games-c8d).
 
 ### Team colour
 
@@ -535,9 +597,10 @@ Decision: C8 keeps skipping type 15. The on/off state is imported from the visib
 | C8a | Case-insensitive launcher probes, skipped unknown chunks with diagnostics, fail-soft importers, golden corpus manifest and installed corpus test | Every archive yields exactly the manifest's parse and conversion failures; Generals and Zero Hour output unchanged |
 | C8b | Shader-material family resolution, per-face shader-material ids, `WsClassicEnv`, per-game texture loading, team-color decision, `SHDMESH` decision | Static bind-pose captures of each section 5 model alone, plus one scale comparison per game with a Generals Ranger; section 4.1 mesh hazards removed from the manifest |
 | C8c | Compressed visibility bit channels, channel 15 decision, adaptive-delta and motion-channel verification | Gondor soldier, Mumakil, and wolf rider cycles bind with no missing targets and capture deterministically |
+| C8d | Comparison scale for BFME-family models beside other games (OP #1353), see [Scale beside other games](#scale-beside-other-games-c8d) | All-models and close scale comparisons per game beside the Generals Ranger pass; model-alone and animated captures byte-identical to C8b and C8c |
 
 Cards: [`WI-C8a-01`](https://projects.reid-corp.com/work_packages/561) to
-[`WI-C8c-04`](https://projects.reid-corp.com/work_packages/572); the sequence is in
+[`WI-C8c-04`](https://projects.reid-corp.com/work_packages/572); C8d follow-up: [OP #1353](https://projects.reid-corp.com/work_packages/1353); the sequence is in
 [`implementation/README.md`](../implementation/README.md#track-c--c8a-c8c--bfme-family-w3d).
 
 ## 8. Risks
@@ -708,7 +771,7 @@ sequenceDiagram
     S->>S: bind channels to bones by pivot name, fail on a missing bone
     S->>CAP: capture each frame, fresh animation instance advanced to the frame time
   end
-  S->>CAP: Capture each model alone, then one scale comparison per game with Generals Ranger
+  S->>CAP: Capture each model alone, then two scale comparisons per game with Generals Ranger, BFME-family models scaled 0.6834
 ```
 
 ## Appendix: current-code grounding
@@ -732,4 +795,5 @@ sequenceDiagram
 | Secondary position skinning | `W3dMeshConverter.cs:94`, `src/Panopticon.Simulation/Assets/Shaders/Mesh.h:100` |
 | Case-insensitive install probes | `src/Panopticon.Simulation/Data/InstallationFileProbe.cs` |
 | Proof scenario and texture install pattern | `src/Panopticon.Tools.TestHarness/Ee2NifProofScenario.cs:427`, `Ee2TexcacheTextureInstaller.cs` |
-| C8b proof scenario and texture installer | `src/Panopticon.Tools.TestHarness/SageW3dProofScenario.cs:291` (`Run`), `src/Panopticon.Tools.TestHarness/SageTextureInstaller.cs:104` (`Install`) |
+| C8b proof scenario and texture installer | `src/Panopticon.Tools.TestHarness/SageW3dProofScenario.cs:343` (`Run`), `:1107` (`PlaceScaleComparison`), `src/Panopticon.Tools.TestHarness/SageTextureInstaller.cs:104` (`Install`) |
+| BFME-family comparison scale factor (C8d) | `src/Panopticon.Simulation/Content/Importing/W3d/BfmeFamilyScale.cs:19` (`ToGeneralsUnits`) |

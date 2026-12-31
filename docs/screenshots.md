@@ -981,7 +981,7 @@ Limit: the diagnostic images show dependence on pose and sidedness only. They do
 
 ## Recipe: SageW3dProof BFME-family captures (C8b, headless)
 
-Scenario: `SageW3dProof` (`src/Panopticon.Tools.TestHarness/SageW3dProofScenario.cs`). It imports the proof models from installed BFME, BFME2, and Rise of the Witch-king archives and captures each one in bind pose. Measured results, known limitations, and evidence: [C8 deep dive, section 5](roadmap/deep-dives/c8-sage-family-w3d.md#proof-results-c8b).
+Scenario: `SageW3dProof` (`src/Panopticon.Tools.TestHarness/SageW3dProofScenario.cs`). It imports the proof models from installed BFME, BFME2, and Rise of the Witch-king archives and captures each one in bind pose, then two scale comparisons per game where BFME-family models are scaled by `BfmeFamilyScale.ToGeneralsUnits` 0.6834 (see [Scale beside other games (C8d)](roadmap/deep-dives/c8-sage-family-w3d.md#scale-beside-other-games-c8d)). Measured results, known limitations, and evidence: [C8 deep dive, section 5](roadmap/deep-dives/c8-sage-family-w3d.md#proof-results-c8b).
 
 | Variable | Value | Role |
 |---|---|---|
@@ -1007,6 +1007,7 @@ Output, relative to the working directory:
 artifacts/proofs/sage-w3d-proof/
   <game>-<model>-<view>.png     one capture per model and view, 512 x 512
   <game>-scale-front.png        one scale comparison per game, with the Generals Ranger
+  <game>-scale-close-front.png  gumaarms_skn and the Generals Ranger, BFME-family model scaled by 0.6834
   sage-w3d-proof-report.txt     heights, ratios, unit checks, texture bindings, pass or fail per check
 ```
 
@@ -1023,6 +1024,8 @@ Stamps for C8b evidence:
 - `20261228-131442`: valid. Two byte-identical runs.
 - `20261228-120047`: superseded, kept in place. The proof installer's loader skipped sRGB decoding of colour textures.
 - `20261228-124020`: superseded, kept in place. Simple meshes were mirrored in V and normal maps were decoded as sRGB. Fixed under OP #565.
+
+Stamps for C8d scale evidence (OP #1353): publish the three `<game>-scale-front.png`, the three `<game>-scale-close-front.png` and the report as `c8d-<stamp>-<game>-<name>.png` and `c8d-<stamp>-report.txt`. `20261229-212636` is valid: two byte-identical runs, model-alone and animated captures unchanged from the C8b and C8c stamps.
 
 ### Animated captures (C8c)
 

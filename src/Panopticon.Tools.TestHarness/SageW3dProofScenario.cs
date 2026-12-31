@@ -28,7 +28,10 @@ namespace Panopticon.Tools.TestHarness;
 /// Headless BFME-family proof (OP #566). Imports the proof models from the BFME, BFME2, and
 /// Rise of the Witch-king installs, registers their textures through each game's resolver
 /// (<see cref="SageTextureInstaller"/>), and captures each model in bind pose with a long lens.
-/// Each game adds one scale comparison with the Generals Ranger (AIRNGR_SKN). Additive meshes
+/// Each game adds two scale comparisons with the Generals Ranger (AIRNGR_SKN): an all-models
+/// comparison and a close comparison with the game's human-sized reference (gumaarms_skn), both
+/// scaling BFME-family models by <see cref="BfmeFamilyScale.ToGeneralsUnits"/> about the skeleton
+/// origin. Additive meshes
 /// (effect planes) render as authored; the expected silhouette, heights, and ratios use the
 /// non-effect geometry, and the silhouette is measured from a render with those meshes hidden.
 /// Every game runs in a fresh <see cref="Game"/>. An unset install variable skips that game; a
@@ -40,6 +43,9 @@ internal static class SageW3dProofScenario
     internal const string OutputDirectoryName = "sage-w3d-proof";
     internal const string ReportFileName = "sage-w3d-proof-report.txt";
     internal const string RangerModelName = "AIRNGR_SKN";
+    internal const string RangerHeadPivotName = "AIRNGR HEAD";
+    internal const string ScaleReferenceHeadPivotName = "BAT_HEAD";
+    internal const string ScaleReferenceModelName = "gumaarms_skn";
     internal const int CaptureSize = 512;
 
     /// <summary>W3D source units to engine metres: the factor W3dLengths.ToMeters applies at import.</summary>
@@ -63,6 +69,12 @@ internal static class SageW3dProofScenario
 
     private const float ScaleGapFraction = 0.25f;
     private const float ToleranceMinimumPixels = 3f;
+    // All-models scale view only: the edge-on aucrshp_s1_skn sail rasterizes as intermittent
+    // dashes, and its topmost dash lands inside the projected extent by an amount that follows the
+    // layout's subpixel phase, not a fixed size (4 px unscaled, up to 19 px of its 149-row extent
+    // after the comparison scale). The allowance is the 8 px floor or this fraction of the extent.
+    private const float ScaleToleranceMinimumPixels = 8f;
+    private const float ScaleDashToleranceFraction = 0.15f;
     private const float ToleranceFraction = 0.03f;
     private const float UnitCheckTolerance = 0.001f;
 
@@ -80,7 +92,7 @@ internal static class SageW3dProofScenario
     /// </summary>
     private const float LitOrbitRadians = -ThreeQuarterOrbitRadians;
 
-    private sealed record GameSpec(string Key, SageGame Game, string EnvironmentVariable, string[] Models, string[] Supplementary);
+    private sealed record GameSpec(string Key, SageGame Game, string EnvironmentVariable, string[] Models, string[] Supplementary, string ScaleReference);
 
     /// <summary>
     /// Supplementary models exercise the shader-material paths (NormalMapped, Simple fallback). They are captured
@@ -88,9 +100,9 @@ internal static class SageW3dProofScenario
     /// </summary>
     private static readonly GameSpec[] Games =
     [
-        new("bfme", SageGame.Bfme, "BFME_PATH", ["gumaarms_skn", "mumumakil_skn", "gusiegtreb_skn"], []),
-        new("bfme2", SageGame.Bfme2, "BFME2_PATH", ["gumaarms_skn", "aucorship", "aucrshp_s1_skn"], ["gumaarms_sknl", "wbcave_d2a"]),
-        new("rotwk", SageGame.Bfme2Rotwk, "BFME2_ROTWK_PATH", ["kuorcrider_skn", "kutsling_skn"], ["kupetrary_skn"]),
+        new("bfme", SageGame.Bfme, "BFME_PATH", ["gumaarms_skn", "mumumakil_skn", "gusiegtreb_skn"], [], ScaleReferenceModelName),
+        new("bfme2", SageGame.Bfme2, "BFME2_PATH", ["gumaarms_skn", "aucorship", "aucrshp_s1_skn"], ["gumaarms_sknl", "wbcave_d2a"], ScaleReferenceModelName),
+        new("rotwk", SageGame.Bfme2Rotwk, "BFME2_ROTWK_PATH", ["kuorcrider_skn", "kutsling_skn"], ["kupetrary_skn"], ScaleReferenceModelName),
     ];
 
     /// <summary>
@@ -143,6 +155,13 @@ internal static class SageW3dProofScenario
     internal static IReadOnlyList<string> SupplementaryModelNames(SageGame game)
     {
         return Games.FirstOrDefault(candidate => candidate.Game == game)?.Supplementary
+            ?? throw new ArgumentOutOfRangeException(nameof(game), game, "Not a proof game.");
+    }
+
+    /// <summary>Human-sized scale reference model name for a BFME-family game.</summary>
+    internal static string ScaleReferenceName(SageGame game)
+    {
+        return Games.FirstOrDefault(candidate => candidate.Game == game)?.ScaleReference
             ?? throw new ArgumentOutOfRangeException(nameof(game), game, "Not a proof game.");
     }
 
@@ -204,23 +223,7 @@ internal static class SageW3dProofScenario
     internal static (float Min, float Max) ReadRawSourceZExtent(FileSystem fileSystem, IPathResolver resolver, string name)
     {
         var file = LoadW3d(fileSystem, resolver, name);
-        var hierarchy = file.Hierarchy;
-        if (hierarchy is null)
-        {
-            var hierarchyName = file.HLod?.Header.HierarchyName
-                ?? throw new InvalidDataException($"W3D '{name}' has no hierarchy and no HLod naming one.");
-            hierarchy = LoadW3d(fileSystem, resolver, hierarchyName).Hierarchy
-                ?? throw new InvalidDataException($"Hierarchy '{hierarchyName}' for '{name}' has no hierarchy chunk.");
-        }
-
-        var pivots = hierarchy.Pivots.Items;
-        var world = new Matrix4x4[pivots.Count];
-        for (var i = 0; i < pivots.Count; i++)
-        {
-            var pivot = pivots[i];
-            var local = Matrix4x4.CreateFromQuaternion(pivot.Rotation) * Matrix4x4.CreateTranslation(pivot.Translation);
-            world[i] = pivot.ParentIdx >= 0 && pivot.ParentIdx < i ? local * world[pivot.ParentIdx] : local;
-        }
+        var world = PivotWorldMatrices(ReadHierarchy(file, fileSystem, resolver, name));
 
         var hlodBones = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         // The importer binds rigid meshes from the first LOD array; the other LODs are not rendered.
@@ -281,6 +284,53 @@ internal static class SageW3dProofScenario
         return (min, max);
     }
 
+    /// <summary>World Z of one named pivot of a raw W3D model in bind pose, in source units.</summary>
+    internal static float ReadRawPivotHeight(FileSystem fileSystem, IPathResolver resolver, string name, string pivotName)
+    {
+        var file = LoadW3d(fileSystem, resolver, name);
+        var hierarchy = ReadHierarchy(file, fileSystem, resolver, name);
+        var world = PivotWorldMatrices(hierarchy);
+        var pivots = hierarchy.Pivots.Items;
+        for (var i = 0; i < pivots.Count; i++)
+        {
+            if (string.Equals(pivots[i].Name, pivotName, StringComparison.OrdinalIgnoreCase))
+            {
+                return world[i].Translation.Z;
+            }
+        }
+
+        throw new InvalidDataException($"W3D '{name}' has no pivot '{pivotName}'.");
+    }
+
+    /// <summary>The model's hierarchy: the file's own, else the one its HLod names.</summary>
+    private static W3dHierarchyDef ReadHierarchy(W3dFile file, FileSystem fileSystem, IPathResolver resolver, string name)
+    {
+        if (file.Hierarchy is not null)
+        {
+            return file.Hierarchy;
+        }
+
+        var hierarchyName = file.HLod?.Header.HierarchyName
+            ?? throw new InvalidDataException($"W3D '{name}' has no hierarchy and no HLod naming one.");
+        return LoadW3d(fileSystem, resolver, hierarchyName).Hierarchy
+            ?? throw new InvalidDataException($"Hierarchy '{hierarchyName}' for '{name}' has no hierarchy chunk.");
+    }
+
+    /// <summary>Bind-pose world matrix per pivot, parent before child.</summary>
+    private static Matrix4x4[] PivotWorldMatrices(W3dHierarchyDef hierarchy)
+    {
+        var pivots = hierarchy.Pivots.Items;
+        var world = new Matrix4x4[pivots.Count];
+        for (var i = 0; i < pivots.Count; i++)
+        {
+            var pivot = pivots[i];
+            var local = Matrix4x4.CreateFromQuaternion(pivot.Rotation) * Matrix4x4.CreateTranslation(pivot.Translation);
+            world[i] = pivot.ParentIdx >= 0 && pivot.ParentIdx < i ? local * world[pivot.ParentIdx] : local;
+        }
+
+        return world;
+    }
+
     internal static W3dFile LoadW3d(FileSystem fileSystem, IPathResolver resolver, string name)
     {
         var path = resolver.GetPaths(name, Language).First();
@@ -330,10 +380,14 @@ internal static class SageW3dProofScenario
         {
             "# Sage W3D proof (BFME family, bind pose)",
             "units: W3D source units; metres = source * 0.3048 (W3dLengths.ToMeters at import; no root scale)",
-            "models: bind pose, no animation, no team colour, no scale change",
+            $"models: bind pose, no animation, no team colour; model-alone captures have no scale change, " +
+                $"scale comparisons multiply BFME-family models by {Fixed(BfmeFamilyScale.ToGeneralsUnits)} " +
+                $"(BfmeFamilyScale.ToGeneralsUnits, Inferred) about the skeleton origin",
             "effect meshes (every material additive): rendered as authored; heights, ratios, and expected silhouettes use the other meshes; silhouettes are measured with effect meshes hidden",
             "long lens: vertical FOV 8 degrees where the camera distance budget allows, else the widest FOV that keeps the subject inside it; front = orbit 0; three-quarter = orbit 45 degrees, elevation 10 degrees",
-            "scale: skeleton origin on the ground (Y offset only), camera level on +X, ground line drawn",
+            $"scale: skeleton origin on the ground (comparison scale about the skeleton origin, then Y offset only), camera level on +X, ground line drawn; per game, " +
+                $"<game>-scale-front.png (every proof model and the Ranger) and <game>-scale-close-front.png " +
+                $"({ScaleReferenceModelName} and the Ranger)",
         };
 
         var exitCode = 0;
@@ -479,6 +533,28 @@ internal static class SageW3dProofScenario
         report.Add($"reference {RangerModelName} (generals): min-z={Source(ranger.SolidBounds.Min.Z)} max-z={Source(ranger.SolidBounds.Max.Z)} " +
             $"height={Source(rangerHeight)} source units ({Meters(rangerHeight)} m)");
 
+        var scaleReferenceName = ScaleReferenceName(spec.Game);
+        var rangerPivotHeight = ReadRawPivotHeight(generalsFileSystem, PathResolvers.W3d, RangerModelName, RangerHeadPivotName);
+        var scaleReferencePivotHeight = ReadRawPivotHeight(sourceFileSystem, modelResolver, scaleReferenceName, ScaleReferenceHeadPivotName);
+        var scaleReferenceRaw = ReadRawSourceZExtent(sourceFileSystem, modelResolver, scaleReferenceName);
+        var scaleReferenceHeight = scaleReferenceRaw.Max - scaleReferenceRaw.Min;
+        var rangerSourceHeight = rangerHeight / MetersPerSourceUnit;
+        var headRatio = rangerPivotHeight / scaleReferencePivotHeight;
+        var comparisonFactor = ComparisonScale(isReference: false);
+        var factorDeltaPercent = MathF.Abs(comparisonFactor - headRatio) / comparisonFactor * 100f;
+        var factorOk = MathF.Abs(comparisonFactor - headRatio) <= ToleranceFraction * comparisonFactor;
+        report.Add($"scale-factor {spec.Key}: {RangerModelName} {RangerHeadPivotName} pivot={Fixed(rangerPivotHeight)} {scaleReferenceName} {ScaleReferenceHeadPivotName} " +
+            $"pivot={Fixed(scaleReferencePivotHeight)} source units head-ratio={Fixed(headRatio)} factor={Fixed(comparisonFactor)} " +
+            $"delta={factorDeltaPercent.ToString("F2", CultureInfo.InvariantCulture)} result={(factorOk ? "pass" : "fail")} " +
+            $"(Inferred; cross-checks: overall heights {Fixed(rangerSourceHeight)} / {Fixed(scaleReferenceHeight)} = " +
+            $"{Fixed(rangerSourceHeight / scaleReferenceHeight)}, INI GeometryHeight 13.0 / 19.2 = 0.6771)");
+        if (!factorOk)
+        {
+            failures.Add($"{spec.Key}: comparison-scale factor {Fixed(comparisonFactor)} deviates " +
+                $"{factorDeltaPercent.ToString("F2", CultureInfo.InvariantCulture)} percent from the measured head ratio {Fixed(headRatio)}.");
+        }
+
+        var supplementary = new HashSet<string>(spec.Supplementary, StringComparer.OrdinalIgnoreCase);
         var captures = new List<Check>();
         foreach (var subject in subjects)
         {
@@ -496,6 +572,18 @@ internal static class SageW3dProofScenario
             report.Add($"  source-units: min-z={Source(subject.SolidBounds.Min.Z)} max-z={Source(subject.SolidBounds.Max.Z)} " +
                 $"height={Source(height)} ratio-to-ranger={Ratio(height, rangerHeight)}");
             report.Add($"  metres: min-z={Meters(subject.SolidBounds.Min.Z)} max-z={Meters(subject.SolidBounds.Max.Z)} height={Meters(height)}");
+            var scale = ComparisonScale(isReference: false);
+            var scaledHeight = height * scale;
+            var comparisonLine = $"  scale-comparison: factor={Fixed(scale)} scaled-height={Source(scaledHeight)} source units ({Meters(scaledHeight)} m) " +
+                $"ratio-to-ranger={Ratio(scaledHeight, rangerHeight)}" +
+                (supplementary.Contains(subject.Name) ? " (supplementary, never placed)" : string.Empty);
+            if (subject.EffectMeshes.Count > 0)
+            {
+                var scaledAllHeight = (subject.AllBounds.Max.Z - subject.AllBounds.Min.Z) * scale;
+                comparisonLine += $" all-geometry-scaled-height={Source(scaledAllHeight)} ratio-to-ranger={Ratio(scaledAllHeight, rangerHeight)}";
+            }
+
+            report.Add(comparisonLine);
             if (subject.EffectMeshes.Count > 0)
             {
                 var allHeight = subject.AllBounds.Max.Z - subject.AllBounds.Min.Z;
@@ -540,12 +628,14 @@ internal static class SageW3dProofScenario
         }
 
         // One scale comparison per game: this game's models and the Ranger, lined up on Y with origins on the ground.
-        var supplementary = new HashSet<string>(spec.Supplementary, StringComparer.OrdinalIgnoreCase);
         var scaleSubjects = subjects.Where(subject => !supplementary.Contains(subject.Name)).Append(ranger).ToList();
-        var gap = ScaleGapFraction * scaleSubjects.Max(subject => subject.AllBounds.Max.Z - subject.AllBounds.Min.Z);
-        var placed = LayOutScale(scaleSubjects, gap);
-        var union = placed
-            .Select(entry => AxisAlignedBoundingBox.Transform(entry.Subject.AllBounds, entry.World))
+        var gap = ScaleGapFraction * scaleSubjects.Max(subject =>
+            (subject.AllBounds.Max.Z - subject.AllBounds.Min.Z) * ComparisonScale(subject.Name == RangerModelName));
+        var scaleWorlds = PlaceScaleComparison(
+            scaleSubjects.Select(subject => (subject.AllBounds, subject.Name == RangerModelName)).ToList(),
+            gap);
+        var union = scaleSubjects
+            .Select((subject, index) => AxisAlignedBoundingBox.Transform(subject.AllBounds, scaleWorlds[index]))
             .Aggregate((a, b) => AxisAlignedBoundingBox.CreateMerged(a, b));
         var scaleLens = CreateLongLens(union, orbit: 0f, elevation: 0f);
         var scaleFile = $"{spec.Key}-scale-front.png";
@@ -556,11 +646,11 @@ internal static class SageW3dProofScenario
             CameraFitBounds: union,
             GroundComparison: true,
             NearPlaneDistance: scaleLens.NearPlane);
-        var publishInputs = placed
-            .Select(entry => (entry.Subject.Model, entry.World, (Action<ModelInstance>?)null))
+        var publishInputs = scaleSubjects
+            .Select((subject, index) => (subject.Model, scaleWorlds[index], (Action<ModelInstance>?)null))
             .ToList();
-        var measureInputs = placed
-            .Select(entry => (entry.Subject.MeasureModel, entry.World, (Action<ModelInstance>?)null))
+        var measureInputs = scaleSubjects
+            .Select((subject, index) => (subject.MeasureModel, scaleWorlds[index], (Action<ModelInstance>?)null))
             .ToList();
 
         StandaloneModelCapture.Capture(game, publishInputs, host, WarmupPath(scaleFile), new Size(CaptureSize, CaptureSize), scaleOptions);
@@ -580,17 +670,119 @@ internal static class SageW3dProofScenario
             failures.Add($"{spec.Key}: scale ground line at row {groundRowMeasured}, projected origin at {groundRowExpected}.");
         }
 
-        foreach (var entry in placed)
+        for (var index = 0; index < scaleSubjects.Count; index++)
         {
-            var points = entry.Subject.SolidPoints.Select(vertex => Vector3.Transform(vertex, entry.World)).ToList();
+            var subject = scaleSubjects[index];
+            var points = subject.SolidPoints.Select(vertex => Vector3.Transform(vertex, scaleWorlds[index])).ToList();
             var extent = ProjectExtent(points, scaleViewProjection);
             var first = (int)MathF.Floor(extent.MinColumn) - 2;
             var last = (int)MathF.Ceiling(extent.MaxColumn) + 2;
             var (top, bottom) = MeasureSilhouette(measureScalePath, first, last);
-            var label = entry.Subject.Name == RangerModelName ? $"{RangerModelName} (reference)" : entry.Subject.Name;
-            var check = new Check($"{scaleFile} [{label}]", "scale", extent, top, bottom, ToleranceFor(extent));
+            var label = subject.Name == RangerModelName ? $"{RangerModelName} (reference)" : subject.Name;
+            var check = new Check($"{scaleFile} [{label}]", "scale", extent, top, bottom, ScaleToleranceFor(extent));
             captures.Add(check);
             report.Add($"  {CheckLine(check)}");
+        }
+
+        // Close scale comparison: only this game's human-sized reference and the Ranger, so the
+        // human-sized pair is not framed out by the Mumakil-sized subjects of the all-models capture.
+        ProofSubject? closeSubject = subjects.FirstOrDefault(subject => subject.Name == scaleReferenceName);
+        if (closeSubject is null)
+        {
+            var closeImported = importer.ImportModel(scaleReferenceName, importContext)
+                ?? throw new InvalidOperationException($"{spec.Key}: import returned null for '{scaleReferenceName}'.");
+            var closeTextureNames = TextureNamesOf(closeImported)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(name => !install.SourcePaths.ContainsKey(name))
+                .ToList();
+            var closeInstall = SageTextureInstaller.Install(
+                game,
+                sourceFileSystem,
+                strategy,
+                SageTextureInstaller.ResolverFor(spec.Game),
+                Language,
+                closeTextureNames);
+            if (closeInstall.Unresolved.Count > 0)
+            {
+                foreach (var entry in closeInstall.Unresolved)
+                {
+                    failures.Add($"{spec.Key}: unresolved scale-reference texture {entry}");
+                }
+
+                report.Add($"scale-close {spec.Key}: skipped, {closeInstall.Unresolved.Count} unresolved scale-reference texture(s)");
+            }
+            else
+            {
+                closeSubject = MeasureSubject(game, scaleReferenceName, ImportedModelMaterializer.MaterializeModel(closeImported, host), closeImported);
+            }
+        }
+
+        if (closeSubject is not null)
+        {
+            report.Add(string.Empty);
+            var closeOrigin = spec.Game == SageGame.Bfme2Rotwk ? " through the rotwk file system" : string.Empty;
+            report.Add($"scale-reference {ScaleReferenceModelName} ({spec.Key}): " +
+                $"{LoadW3d(sourceFileSystem, modelResolver, scaleReferenceName).FilePath}{closeOrigin}");
+            var closeGap = ScaleGapFraction * Math.Max(
+                (closeSubject.AllBounds.Max.Z - closeSubject.AllBounds.Min.Z) * ComparisonScale(isReference: false),
+                ranger.AllBounds.Max.Z - ranger.AllBounds.Min.Z);
+            var closeWorlds = PlaceScaleComparison([(closeSubject.AllBounds, false), (ranger.AllBounds, true)], closeGap);
+            var closePairs = new List<(ProofSubject Subject, Matrix4x4 World)>
+            {
+                (closeSubject, closeWorlds[0]),
+                (ranger, closeWorlds[1]),
+            };
+            var closeUnion = closePairs
+                .Select(entry => AxisAlignedBoundingBox.Transform(entry.Subject.AllBounds, entry.World))
+                .Aggregate((a, b) => AxisAlignedBoundingBox.CreateMerged(a, b));
+            var closeLens = CreateLongLens(closeUnion, orbit: 0f, elevation: 0f);
+            var closeFile = $"{spec.Key}-scale-close-front.png";
+            var closePath = Path.Combine(outputDirectory, closeFile);
+            var closeOptions = new StandaloneCaptureOptions(
+                Background: BackgroundColour,
+                Camera: closeLens.Camera,
+                CameraFitBounds: closeUnion,
+                GroundComparison: true,
+                NearPlaneDistance: closeLens.NearPlane);
+            var closePublishInputs = closePairs
+                .Select(entry => (entry.Subject.Model, entry.World, (Action<ModelInstance>?)null))
+                .ToList();
+            var closeMeasureInputs = closePairs
+                .Select(entry => (entry.Subject.MeasureModel, entry.World, (Action<ModelInstance>?)null))
+                .ToList();
+
+            StandaloneModelCapture.Capture(game, closePublishInputs, host, WarmupPath(closeFile), new Size(CaptureSize, CaptureSize), closeOptions);
+            StandaloneModelCapture.Capture(game, closePublishInputs, host, closePath, new Size(CaptureSize, CaptureSize), closeOptions);
+            var measureClosePath = MeasurePath(closeFile);
+            StandaloneModelCapture.Capture(game, closeMeasureInputs, host, WarmupPath(closeFile), new Size(CaptureSize, CaptureSize), closeOptions);
+            StandaloneModelCapture.Capture(game, closeMeasureInputs, host, measureClosePath, new Size(CaptureSize, CaptureSize), closeOptions);
+
+            var closeViewProjection = ViewProjectionOf(closeUnion.GetCenter(), closeLens.Camera);
+            var closeGroundExpected = MathF.Round(ProjectExtent([Vector3.Zero], closeViewProjection).MinRow);
+            var closeGroundMeasured = MeasureGroundLineRow(closePath);
+            var closeGroundOk = closeGroundMeasured >= 0 && MathF.Abs(closeGroundMeasured - closeGroundExpected) <= 1f;
+            report.Add($"scale {closeFile}: ground-line expected-row={Row(closeGroundExpected)} measured-row={closeGroundMeasured} result={(closeGroundOk ? "pass" : "fail")}");
+            if (!closeGroundOk)
+            {
+                failures.Add($"{spec.Key}: close-scale ground line at row {closeGroundMeasured}, projected origin at {closeGroundExpected}.");
+            }
+
+            var closeHeights = new List<string>();
+            foreach (var entry in closePairs)
+            {
+                var points = entry.Subject.SolidPoints.Select(vertex => Vector3.Transform(vertex, entry.World)).ToList();
+                var extent = ProjectExtent(points, closeViewProjection);
+                var first = (int)MathF.Floor(extent.MinColumn) - 2;
+                var last = (int)MathF.Ceiling(extent.MaxColumn) + 2;
+                var (top, bottom) = MeasureSilhouette(measureClosePath, first, last);
+                var label = entry.Subject.Name == RangerModelName ? $"{RangerModelName} (reference)" : entry.Subject.Name;
+                var check = new Check($"{closeFile} [{label}]", "scale-close", extent, top, bottom, ToleranceFor(extent));
+                captures.Add(check);
+                closeHeights.Add($"{entry.Subject.Name}={bottom - top + 1}");
+                report.Add($"  {CheckLine(check)}");
+            }
+
+            report.Add($"  heights-px: {string.Join(" ", closeHeights)}");
         }
 
         foreach (var check in captures.Where(check => !check.Passed))
@@ -615,6 +807,17 @@ internal static class SageW3dProofScenario
     internal static float ToleranceFor(ScreenExtent extent)
     {
         return MathF.Max(ToleranceMinimumPixels, ToleranceFraction * (MathF.Floor(extent.MaxRow) - MathF.Floor(extent.MinRow)));
+    }
+
+    /// <summary>
+    /// Tolerance for the all-models scale view: the dash allowance for the edge-on aucrshp_s1_skn
+    /// sail, or <see cref="ToleranceFor"/>'s floor if larger. The close comparison keeps
+    /// <see cref="ToleranceFor"/>; its measured gaps are at most 1 px.
+    /// </summary>
+    internal static float ScaleToleranceFor(ScreenExtent extent)
+    {
+        var rows = MathF.Floor(extent.MaxRow) - MathF.Floor(extent.MinRow);
+        return MathF.Max(ScaleToleranceMinimumPixels, ScaleDashToleranceFraction * rows);
     }
 
     private static void AddUnitCheck(
@@ -887,25 +1090,36 @@ internal static class SageW3dProofScenario
         return Math.Max(dr, Math.Max(dg, db)) > 2;
     }
 
+    /// <summary>Scale for a comparison subject: 1 for the Generals reference, the BFME-family factor otherwise.</summary>
+    internal static float ComparisonScale(bool isReference)
+    {
+        return isReference ? 1f : BfmeFamilyScale.ToGeneralsUnits;
+    }
+
     /// <summary>
-    /// Places subjects along Y with each model's Y extent separated by <paramref name="gap"/>,
-    /// translated in Y only (origin Z stays on the ground), and centred on the origin.
+    /// Places comparison subjects along Y with each subject's scaled Y extent separated by
+    /// <paramref name="gap"/>: the layout is computed on the scaled bounds (reference subjects
+    /// unscaled, BFME-family subjects carrying <see cref="BfmeFamilyScale.ToGeneralsUnits"/> as a
+    /// uniform scale about the skeleton origin), each subject is translated in Y only so its
+    /// origin Z stays on the ground, and the line is centred on the origin. Returns one world
+    /// matrix per subject, in order.
     /// </summary>
-    private static List<(ProofSubject Subject, Matrix4x4 World)> LayOutScale(IReadOnlyList<ProofSubject> subjects, float gap)
+    internal static List<Matrix4x4> PlaceScaleComparison(IReadOnlyList<(AxisAlignedBoundingBox Bounds, bool IsReference)> subjects, float gap)
     {
         var offsets = new float[subjects.Count];
         var cursor = 0f;
         for (var i = 0; i < subjects.Count; i++)
         {
-            offsets[i] = cursor - subjects[i].AllBounds.Min.Y;
-            cursor += subjects[i].AllBounds.Max.Y - subjects[i].AllBounds.Min.Y + gap;
+            var scaledBounds = AxisAlignedBoundingBox.Transform(subjects[i].Bounds, Matrix4x4.CreateScale(ComparisonScale(subjects[i].IsReference)));
+            offsets[i] = cursor - scaledBounds.Min.Y;
+            cursor += scaledBounds.Max.Y - scaledBounds.Min.Y + gap;
         }
 
         var total = cursor - gap;
-        var result = new List<(ProofSubject, Matrix4x4)>();
+        var result = new List<Matrix4x4>(subjects.Count);
         for (var i = 0; i < subjects.Count; i++)
         {
-            result.Add((subjects[i], Matrix4x4.CreateTranslation(0f, offsets[i] - total * 0.5f, 0f)));
+            result.Add(Matrix4x4.CreateScale(ComparisonScale(subjects[i].IsReference)) * Matrix4x4.CreateTranslation(0f, offsets[i] - total * 0.5f, 0f));
         }
 
         return result;
