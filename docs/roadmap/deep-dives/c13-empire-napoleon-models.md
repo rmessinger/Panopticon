@@ -301,7 +301,7 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 17 | Cause of the vertex fault in `south_euro_townhall_piece01_destruct03_lod01.rigid_model` | Failed with `InvalidDataException` | Origin of the source file (Inferred to be corrupt data) |
 | 18 | Content of the 224 high-entropy weighted files in `patch`, `patch2`, `patch3`, and `patch4` (entropy 7.998 to 8.000 bits per byte; possibly encrypted downloadable content, Inferred) | Unsupported. Not decrypted or analysed. 221 are referenced by unit tables, and 56 units have no loadable soldier model (section 15.7) | A readable copy or published format description, outside C13b |
 | 19 | Equipment code values (`euro_equipment` codes 0, 1, 2, 3, 13, 29, 30; Napoleon cutlass records carry 2) | Empire: read as the bone index (section 18.3, Inferred); codes 29 and 30 are the hand bones (section 21.3). Napoleon: the library bone index per part, equal to the Empire classes (section 19.1, Inferred) | Engine evidence of the bone map |
-| 20 | Resolved with a limitation: influence reduction on animation, dropped weight up to 0.29 and engine skinning from one bind position | Reduction kept. Elephant meshes on their own skeleton reach 197 mm in one clip (section 17.7) | Measured by probe (OP #1201) |
+| 20 | Resolved with a limitation: influence reduction on animation, dropped weight up to 0.29 and engine skinning from one bind position | Reduction kept; limitation recorded with both sources (single bind position, four-influence limit). Elephant max: 63.37 mm at LOD1 and LOD2, 216.64 mm at LOD3, 130.81 mm at LOD4 (section 17.7) | Measured by repository test (OP #1326); dropped weight measured by probe (OP #1201) |
 | 21 | Part `Episodic_American_Chief_hand01` in `episodic_american_chief_lod1` and `_lod2` has 0 vertices and 0 indices | Skipped with `part_has_no_geometry`; cause Unknown | Source review |
 | 22 | Napoleon elephant pose: the install has no elephant weighted mesh | Not exercised | An install or mesh with an elephant weighted mesh |
 | 23 | Selection weights: none stored in VRNT, so the pick is uniform | Uniform pick per seed, unit, soldier, and slot (Inferred; section 16) | Engine evidence, or a source that stores weights |
@@ -319,7 +319,7 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 35 | Texture handedness of the Empire soldier textures against the game | Unknown | Side-by-side comparison with the game render |
 | 36 | Squad lockstep: every soldier plays the same clip from t=0 | Inferred composition behaviour; the game's per-unit start times are Unknown (section 18.9) | Engine evidence of per-unit clip start times |
 | 37 | Crossbelt stands off the upper back in the bind pose (median nearest-vertex distance 41 to 42 mm in bind, 39 mm in idle) | Measured distances; authored, not a skinning fault (section 18.9) | Source-artwork review |
-| 38 | Knee and ankle creases | Authored skin; our skinning is within 0.28 mm of the per-influence positions (section 17.7) | Source-artwork review |
+| 38 | Knee and ankle creases | Authored skin; the skinning is within 0.28 mm of the per-influence positions at the probe's idle and walk frames (section 17.7) | Source-artwork review |
 | 39 | Engine culling by bind bounds for skinned meshes (`ModelMesh`, `TODO: Not right for skinned meshes`) | Measured in code; the attached item gets bounds that enclose the body and the item, with no engine change (section 18.7) | Engine decision, out of scope for C13d |
 | 40 | Ambient equipment (flask, bag, backpack, ammunition box) that the game draws, per soldier | Theme-drawn ambient items are attached (section 21.2); which of them the game draws is Unknown | Review of the game's drawn equipment |
 | 41 | Vertex bytes 24 to 27 and 36 to 63 of the equipment library | Not decoded by `WarscapeEquipmentLibraryFile` (section 19.1) | A decoded use in a later phase |
@@ -796,7 +796,7 @@ Measured dropped weight:
 | Empire | 26 files holding 80,051 vertices | 1,203 reduced | median 0.002, 99th percentile 0.06, max 0.29 |
 | Napoleon | 5 | 50 | max 0.058 |
 
-Limitation for animation (OP #1201): the 0.29 maximum. Engine skinning from one bind position only approximates the per-influence source positions away from bind.
+Limitation for animation (OP #1201): the 0.29 maximum. Engine skinning from one bind position only approximates the per-influence source positions away from bind. The elephant limitation is in section 17.7.
 
 ### 15.6 Census
 
@@ -1162,16 +1162,91 @@ Measured: `mus_t_walk_100` moves Hips 1.300 m in world X from its first to its l
 
 ### 17.7 Influence reduction on animation
 
-Measured by probe, not by a repository test: per-influence positions against engine skinning (one bind position, four joints), sampled at four frames of trained idle and walk.
+Repository evidence (Measured):
 
-| Mesh | Result |
-|---|---|
-| `euro_line_infantry` | Largest error 0.28 mm |
-| Other human meshes with more than four joints | At most 2.2 mm (Empire) and 0.13 mm (Napoleon) |
-| Elephant meshes on their own skeleton, run-to-walk clip | 197 mm largest, 123 mm p99; bind influences already disagree by up to 87 mm |
-| Camel | 7.4 mm |
+- `EmpireElephantSkinningInstalledTests` (installed, Interactive).
+- `WarscapeSkinningComparisonTests` (synthetic).
+- Shared helper: `WarscapeSkinningComparison`.
+- Proof scenario: `WarscapeElephantProof`.
 
-Decision: the reduction is kept. The elephant error is a limitation of the reduction. It is not corrected in C13d.
+Cases. Each case is compared against full influence (every stored influence at its own position):
+
+- (a) single bind position with all influences.
+- (b) four influences, each at its own stored position, renormalised.
+- (c) importer path: four slots from one bind position.
+
+Coverage: every LOD of the unit's chain, every clip of the mount tables with that skeleton (25 elephant, 25 camel), every frame. The test fails when a max or p99 exceeds its baseline by 0.1 mm.
+
+Measured, max / p99 mm:
+
+| Mesh | Vertices | Over four joints | (a) | (b) | (c) |
+|---|---|---|---|---|---|
+| elephant LOD1 | 1,748 | 28 | 63.37 / 3.34 | 33.95 / 0.44 | 63.37 / 5.50 |
+| elephant LOD2 | 1,166 | 26 | 63.37 / 2.82 | 33.95 / 3.05 | 63.37 / 6.02 |
+| elephant LOD3 | 783 | 28 | 59.45 / 3.87 | 217.77 / 12.87 | 216.64 / 14.90 |
+| elephant LOD4 | 385 | 19 | 50.28 / 4.88 | 130.81 / 9.08 | 130.81 / 11.89 |
+| elephant all | 4,082 | 101 | 63.37 / 3.47 | 217.77 / 5.39 | 216.64 / 7.67 |
+| camel LOD1 | 1,611 | 0 | 11.34 / 0.39 | 0.00 / 0.00 | 11.34 / 0.39 |
+| camel LOD2 | 1,229 | 0 | 11.35 / 0.23 | 0.00 / 0.00 | 11.35 / 0.23 |
+| camel LOD3 | 830 | 0 | 5.36 / 0.22 | 0.00 / 0.00 | 5.36 / 0.22 |
+| camel LOD4 | 346 | 2 | 30.71 / 7.89 | 39.77 / 0.00 | 39.77 / 8.84 |
+| camel all | 4,016 | 2 | 30.71 / 1.13 | 39.77 / 0.00 | 39.77 / 1.18 |
+
+Largest error (Measured):
+
+- The single bind position sets the largest error at elephant LOD1 and LOD2: 63.37 mm, ear, charge attack clip.
+- The four-influence limit sets it at elephant LOD3 (216.64 mm, a `saddle_low` vertex with dominant bone `spine1`, clip `elephant_stand_elephant_shot_001`, frame 25) and LOD4.
+
+Other families (one-off measurement, no repository test; case (c), all table clips):
+
+- Empire human (873 meshes): max 80.10, p99 0.02, mean 0.007. Its 1,100 vertices over four joints: max 31.54, p99 2.44.
+- Napoleon human (142 meshes): max 80.34, p99 0.00, mean 0.010.
+- Horse: max 0.33 in both titles.
+- Napoleon has no elephant mesh.
+
+Earlier probe, valid only at its scope (Measured by probe, four frames of trained idle and walk):
+
+- `euro_line_infantry` largest error 0.28 mm.
+- Napoleon human meshes over four joints: at most 0.13 mm.
+
+Visible effect (Measured, one-off measurement, no repository test: baked renders at 1024 px, current skinning, case (c), against full influence):
+
+| View | Largest difference, mm / on-screen px | Note |
+|---|---|---|
+| LOD1 charge attack frame 8, close view | 63.37 / 20.76 | Left ear: a thin sliver of the ear is missing in current skinning. The under-jaw edge moves up to about 5 px. Subtle at normal size, visible when flipping |
+| LOD1 charge attack frame 8, whole animal | 63.37 / 11.44 | The under-jaw edge moves about 3 px. Easy to miss |
+| LOD1 walk frame 4 | 22.19 / 3.17 | The under-jaw edge moves about 2 px. Not apparent at normal size |
+| Walk animation, side | 22.19 / 2.53 | Seen only zoomed |
+| Walk animation, front | 22.19 / 4.57 | One ear edge moves 1 to 4 px. Not obvious at normal size |
+| LOD3 worst frame, close view | 216.64 / 135.64 | Saddle blanket pattern shifts along its trim and the lower neck outline moves up to about 7 px. Visible when flipping at normal size |
+| LOD3 worst frame, whole animal | 216.64 / 34.33 | The hanging blanket fringe sits differently over about 100 by 110 px (straight edge in current skinning, notched under full influence). Visible when flipping. No spike, tear or collapsed limb |
+
+The baked renders compare positions. They do not exercise the importer's normals or engine skinning.
+
+An independent review of the image pairs, not told which was which, found no break present in only one of the two.
+
+LOD selection:
+
+- Measured: `warscape_animated_lod` ranges are LOD1 15, LOD2 25, LOD3 60, LOD4 0.
+- Implementation: Panopticon draws no mount. The unit loaders take the first LOD row by file name and ignore `range`, so no unit path draws `elephant_lod3`.
+- Unknown: the unit of `range`, and the shipped game's selection rule, so the distance at which the game draws LOD3.
+
+Decision: the limitation is recorded. The reducer and bind are unchanged.
+
+Measured and not adopted (one-off measurements, no repository test):
+
+1. Solved bind pose. One bind pose per mesh, fitted to the stored per-influence positions, used only when the whole mesh fits within 1 mm (influences above 0.01). Elephant fit residual 0.001 mm, against up to 161.66 mm under `elephant_base.anim`. No shipped pose fits better than `elephant_base.anim`. That the original bind pose differs from `elephant_base.anim` is Inferred. The solved pose is Inferred: it fits the mesh, and no shipped file confirms it.
+   - Elephant (c), all clips, max / p99 / mean: 216.64 / 7.67 / 0.346 current; 217.77 / 5.39 / 0.187 solved.
+   - Held-out clips (every second clip): 210.77 / 7.70 / 0.333 against 209.79 / 5.29 / 0.174.
+   - LOD1 max 63.37 to 33.96; p99 5.50 to 0.44.
+   - Under the same rule, 787 of 873 Empire human meshes would change bind with no change in max.
+   - Not adopted: the visible effect is small at LOD1; the largest elephant error comes from the four-influence limit and remains; it needs changes to the shared-skeleton check in the composer, equipment attachment, skeleton lookup by name, and mesh bounds; the solved pose is unconfirmed.
+2. Four-influence selection by subtree motion. Keep the four joints and weights that minimise, summed over every joint, the squared difference in weight inside that joint's subtree times the squared distance from the vertex to that joint's pivot.
+   - Elephant (c), all clips: 170.15 / 7.32 / 0.320 against 216.64 / 7.67 / 0.346.
+   - Samples of vertices over four joints: 14.37 percent worse by more than 1 mm; 27.40 percent better.
+   - LOD1 held-out clips: 59.99 / 5.27 / 0.214 against 59.99 / 5.55 / 0.222.
+   - Human vertices over four joints, max / p99: 26.92 / 1.99 against 31.54 / 2.44. Camel max 37.63 against 39.77.
+   - Not adopted: little gain at LOD1; a share of affected samples gets worse; it changes the reducer for every family.
 
 ### 17.8 Component flow
 
@@ -1237,7 +1312,7 @@ sequenceDiagram
 ### 17.10 Open items
 
 - Animated proofs: sections 18 and 19.
-- Elephant reduction limitation (section 17.7).
+- Elephant skinning limitation (section 17.7). Unknown: the shipped game's LOD selection rule (section 17.7).
 - Equipment attachment: sections 18.3 and 19.3.
 
 ## 18. C13d animated Empire infantry
@@ -1340,7 +1415,7 @@ Result: pass with notes. Each note is authored in the source or not judgeable fr
 
 - Boot toes: the ground line crosses the boot bottoms in the front view. The lowest posed z is -1.9 mm (bind) and -0.6 mm (idle), in source metres (section 18.5). Inferred: the ground line sits at the origin depth, and a toe nearer the camera projects lower in perspective. Not re-rendered to confirm.
 - Cupped-hand grip at the butt: authored pose, not wrapped.
-- Knee and ankle creases: authored skin. Our skinning is within 0.28 mm of the per-influence positions (section 17.7).
+- Knee and ankle creases: authored skin. The skinning is within 0.28 mm of the per-influence positions at the probe's idle and walk frames (section 17.7).
 - Crossbelt off the upper back: present in the bind pose. The median nearest-vertex distance is 41 to 42 mm in bind and 39 mm in idle, so it is authored.
 - Squad lockstep: every soldier plays the same clip from t=0.
 - Not judgeable from the pictures: exact contact, hidden sides, and texture handedness against the game.
