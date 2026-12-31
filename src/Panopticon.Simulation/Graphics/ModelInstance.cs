@@ -47,6 +47,8 @@ public sealed class ModelInstance : DisposableBase
 
     private readonly Matrix4x4[] _skinningBones;
 
+    private int _poseVersion;
+
     private readonly DeviceBuffer _skinningBuffer;
 
     public readonly Model Model;
@@ -292,13 +294,34 @@ public sealed class ModelInstance : DisposableBase
             return;
         }
 
+        var poseChanged = _poseVersion == 0;
         for (var i = 0; i < Model.BoneHierarchy.Bones.Length; i++)
         {
-            _skinningBones[i] = ComputeSkinningMatrix(Model.BoneHierarchy.Bones[i], RelativeBoneTransforms[i]);
+            var skinning = ComputeSkinningMatrix(Model.BoneHierarchy.Bones[i], RelativeBoneTransforms[i]);
+            if (skinning != _skinningBones[i])
+            {
+                poseChanged = true;
+            }
+
+            _skinningBones[i] = skinning;
+        }
+
+        if (poseChanged && ++_poseVersion == 0)
+        {
+            _poseVersion = 1;
         }
 
         _graphicsDevice.UpdateBuffer(_skinningBuffer, 0, _skinningBones);
     }
+
+    /// <summary>
+    /// Changes whenever the uploaded skinning matrices change. Zero until the first skinning update.
+    /// Posed bounds cache against this value.
+    /// </summary>
+    internal int PoseVersion => _poseVersion;
+
+    /// <summary>Skinning matrices last computed by <see cref="Update"/>; empty for models without skinned meshes.</summary>
+    internal ReadOnlySpan<Matrix4x4> SkinningMatrices => _skinningBones;
 
     /// <summary>
     /// Row-vector skinning matrix for one bone: inverse bind followed by the animated

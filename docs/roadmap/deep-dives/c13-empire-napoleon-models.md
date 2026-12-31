@@ -320,7 +320,7 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 36 | Squad lockstep: every soldier plays the same clip from t=0 | Inferred composition behaviour; the game's per-unit start times are Unknown (section 18.9) | Engine evidence of per-unit clip start times |
 | 37 | Crossbelt stands off the upper back in the bind pose (median nearest-vertex distance 41 to 42 mm in bind, 39 mm in idle) | Measured distances; authored, not a skinning fault (section 18.9) | Source-artwork review |
 | 38 | Knee and ankle creases | Authored skin; the skinning is within 0.28 mm of the per-influence positions at the probe's idle and walk frames (section 17.7) | Source-artwork review |
-| 39 | Engine culling by bind bounds for skinned meshes (`ModelMesh`, `TODO: Not right for skinned meshes`) | Measured in code; the attached item gets bounds that enclose the body and the item, with no engine change (section 18.7) | Engine decision, out of scope for C13d |
+| 39 | Engine culling by bind bounds for skinned meshes (`ModelMesh`, `TODO: Not right for skinned meshes`) | Resolved by OP #1324: skinned meshes cull by posed box, and the attached item keeps its own bind box (section 18.7). Remaining limit: the small-feature gate uses the bind-position sphere ([b5 section 3.5](b5-rendering-at-scale.md#35-skinned-mesh-bounds)) | Engine decision on the gate's sphere centre. Worst-case reachable bounds: [OP #1034](https://projects.reid-corp.com/work_packages/1034) |
 | 40 | Ambient equipment (flask, bag, backpack, ammunition box) that the game draws, per soldier | Theme-drawn ambient items are attached (section 21.2); which of them the game draws is Unknown | Review of the game's drawn equipment |
 | 41 | Vertex bytes 24 to 27 and 36 to 63 of the equipment library | Not decoded by `WarscapeEquipmentLibraryFile` (section 19.1) | A decoded use in a later phase |
 | 42 | Equipment texture for library parts (`texture_diffuse.dds` for `mesh`, `texture2_diffuse.dds` for `mesh2`) and the `_lod1` part choice | Inferred from the UV fit (section 21.4); the weapon texture matches `equip_diffuse.dds` by eye | Pixel comparison, or an LOD comparison in the game |
@@ -1366,11 +1366,15 @@ Measured, from the scale topic log: the lowest posed z of the weapon-free soldie
 
 Measured: `mus_t_walk_100` moves Hips 1.300 m in X from its first to its last frame. The keys are unedited, so a looping march GIF jumps back by that distance at the loop point. The proof checks the travel at 1.300 m plus or minus 0.005 m. GIFs use `-loop 0` (repeat forever). The march GIFs do not loop seamlessly: the frame at the loop point jumps back 1.3 m. Not corrected.
 
-### 18.7 Culling workaround
+### 18.7 Skinned mesh culling
 
-Measured in code: `ModelMesh` culls a mesh by its bind bounds transformed by its world matrix, with the comment `TODO: Not right for skinned meshes`. The musket's bind position lies on the ground at the origin, so it would vanish whenever the feet leave the view.
+Before OP #1324, `ModelMesh` culled a skinned mesh by its bind box, with the comment `TODO: Not right for skinned meshes`. The musket's bind position lies on the ground at the origin, so it would vanish whenever the feet leave the view. `WarscapeEquipmentAttachment` avoided this by enlarging the attached item's bounds to enclose the body and the item.
 
-The engine is not changed. `WarscapeEquipmentAttachment` gives the attached sub-object bounds that enclose the body sub-object boxes and the item's bind box, inflated on every side by the item's largest bind extent. A synthetic test (`AttachedBoundsContainEveryExistingSubObjectBox`) checks the containment.
+OP #1324 removed the workaround. The item keeps its own bind box and sphere. The engine culls skinned meshes by the posed box. The design and measurements are in [b5 section 3.5](b5-rendering-at-scale.md#35-skinned-mesh-bounds).
+
+The small-feature gate (`ModelLod`, unchanged) takes the distance to the bind-position centre, not to the posed item, so it can skip an attached item whose projected radius is above 1 px. The largest such radius is 1.0026 px (EMPIRE musket, idle frame 37). With the enlarged sphere the gate skipped the EMPIRE musket only beyond 15347 engine units; it now skips at 3036.
+
+The synthetic test is `AttachedBoundsAreTheItemsOwnBindBox`. The installed tests `EmpirePosedBoundsInstalledTests` and `NapoleonPosedBoundsInstalledTests` check every skinned vertex against the posed box on every idle and march frame.
 
 ### 18.8 Proof
 
@@ -1932,7 +1936,7 @@ Both families share the part records. Each part is read the same way in both.
 - Live guns: the file has no skeleton. The cannon's bones come from the engine clips: `bone_cannon_base`, `bone_chassis`, `bone_leftwheel`, `bone_rightwheel`, and `bone_barrel` (Measured). The STAND clip's frame 0 is the bind (Inferred; section 11, row 54). Each slot is imported against that bind, not against its own frame 0 (Measured: `WarscapeArtilleryComposer` passes the STAND skeleton to every slot).
 - Destruction files: the skeleton is the embedded clip's frame 0, and every bone is a root (Measured). Frame 0 reassembles the intact gun within 0.015 m (Measured on the two proof pieces).
 - Time: each frame holds translation and quaternion per bone (section 17.5). FIRE moves the root back 1.528 m. RETURN_TO_FIRING_POSITION (`cannon_anim_finishfire`) moves it from -1.528 m to 0 (Measured).
-- Culling: parts follow their bones, so culling bounds follow them. The bind-bounds limitation of skinned meshes (OP #1324) does not apply (Inferred).
+- Culling: parts follow their bones, so culling bounds follow them (Inferred).
 
 ### 22.4 Census
 
