@@ -42,6 +42,14 @@ internal static class ExternalFormatFactory
         {
             importer = new WarscapeWeightedModelImporter(options.Diagnostics);
         }
+        else if (formatId == WarscapeAnimatableModelImporter.FormatId)
+        {
+            importer = new WarscapeAnimatableModelImporter(options.Diagnostics);
+        }
+        else if (formatId == WarscapeRigidAnimationImporter.FormatId)
+        {
+            importer = new WarscapeRigidAnimationImporter(options.Diagnostics);
+        }
         else if (formatId == RonModelImporter.FormatId)
         {
             importer = new RonModelImporter(options.Diagnostics);
@@ -78,6 +86,10 @@ internal static class ExternalFormatFactory
         else if (formatId == WarscapeAnimationImporter.FormatId)
         {
             importer = new WarscapeAnimationImporter(options.Diagnostics);
+        }
+        else if (formatId == WarscapeRigidAnimationImporter.FormatId)
+        {
+            importer = new WarscapeRigidAnimationImporter(options.Diagnostics);
         }
         else if (formatId == RonAnimationImporter.FormatId)
         {

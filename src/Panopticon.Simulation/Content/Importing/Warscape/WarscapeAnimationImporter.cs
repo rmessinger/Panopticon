@@ -48,7 +48,39 @@ internal sealed class WarscapeAnimationImporter : IAnimationImporter
             return null;
         }
 
-        byte[] bytes = ReadBytes(entry);
+        return ImportClip(path, ReadBytes(entry), context.FileSystem, bind: null);
+    }
+
+    /// <summary>
+    /// Imports a clip under <paramref name="bind"/> instead of the reference search. The clip's bone table must equal the
+    /// bind's, else <see cref="InvalidDataException"/>. Used for clips that play relative to a fixed rest pose, such as an
+    /// artillery piece's STAND clip.
+    /// </summary>
+    internal ImportedAnimation? ImportAnimationAgainst(string name, AssetImportContext context, ImportedSkeleton bind)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(bind);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        var path = name.Replace('\\', '/').Trim();
+        FileSystemEntry? entry = context.FileSystem.GetFile(path);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        return ImportClip(path, ReadBytes(entry), context.FileSystem, bind);
+    }
+
+    /// <summary>
+    /// Validates and imports clip bytes. A null <paramref name="bind"/> selects the reference skeleton as
+    /// <see cref="ResolveBind"/> does; a given bind must hold the clip's bone table.
+    /// </summary>
+    internal ImportedAnimation ImportClip(string path, byte[] bytes, FileSystem fileSystem, ImportedSkeleton? bind)
+    {
         if (bytes.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(bytes) == 1)
         {
             throw new NotSupportedException(
@@ -78,10 +110,12 @@ internal sealed class WarscapeAnimationImporter : IAnimationImporter
         ValidateClip(clip);
 
         IReadOnlyList<string> names = Shogun2SkeletonImporter.CanonicalBoneNamesOf(clip);
-        var (bind, kind, family, absent) = ResolveBind(clip, names, context.FileSystem, path);
+        var (resolved, kind, family, absent) = bind is null
+            ? ResolveBind(clip, names, fileSystem, path)
+            : RequireBind(clip, names, bind, path);
 
         var shogunDiagnostics = new Shogun2ImportDiagnostics();
-        ImportedAnimation animation = Shogun2AnimationImporter.BuildAnimation(clip, bind, shogunDiagnostics);
+        ImportedAnimation animation = Shogun2AnimationImporter.BuildAnimation(clip, resolved, shogunDiagnostics);
 
         // BuildAnimation's only warning is the non-unit scale check; the reason code names that check.
         for (var warning = 0; warning < shogunDiagnostics.Warnings.Count; warning++)
@@ -111,6 +145,26 @@ internal sealed class WarscapeAnimationImporter : IAnimationImporter
         }
 
         return animation;
+    }
+
+    private static (ImportedSkeleton Skeleton, BindKind Kind, string Family, string Absent) RequireBind(
+        AnimFile clip,
+        IReadOnlyList<string> names,
+        ImportedSkeleton bind,
+        string path)
+    {
+        if (!Shogun2AnimationImporter.HasSameBoneTable(bind, clip, names))
+        {
+            throw new InvalidDataException($"WARSCAPE_ANIM '{path}' does not have the bone table of the bind skeleton '{bind.Name}'.");
+        }
+
+        return (bind, BindKind.Exact, bind.Name, string.Empty);
+    }
+
+    /// <summary>Parses clip bytes into an <see cref="AnimFile"/>. Throws <see cref="InvalidDataException"/> on a malformed clip.</summary>
+    internal static AnimFile ParseClip(byte[] bytes, string path)
+    {
+        return ReadClip(bytes, path);
     }
 
     private static AnimFile ReadClip(byte[] bytes, string path)
