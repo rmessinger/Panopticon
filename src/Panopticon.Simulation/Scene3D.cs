@@ -148,7 +148,8 @@ public sealed class Scene3D : DisposableBase, IScene3D
         GameType gameType,
         PlayerSetting[] playerSettings = null,
         MapObject[] materializedObjects = null,
-        bool[,] maskFeed = null)
+        bool[,] maskFeed = null,
+        bool generatedRoads = false)
         : this(game, () => game.Viewport, game.InputMessageBuffer, false, mapFile, mapPath, maskFeed, mapContent)
     {
         game.Scene3D = this;
@@ -168,6 +169,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
             materializedObjects ?? mapFile.ObjectsList.Objects,
             mapContent,
             MapFile.NamedCameras,
+            generatedRoads,
             out var waypoints,
             out var roads,
             out var bridges,
@@ -222,6 +224,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
         MapObject[] mapObjects,
         ResolvedMapContent mapContent,
         NamedCameras namedCameras,
+        bool generatedRoads,
         out WaypointCollection waypointCollection,
         out RoadCollection roads,
         out Bridge[] bridges,
@@ -232,6 +235,7 @@ public sealed class Scene3D : DisposableBase, IScene3D
         var bridgesList = new List<Bridge>();
 
         var roadTopology = new RoadTopology();
+        roadTopology.IsGeneratedMap = generatedRoads;
 
         for (var i = 0; i < mapObjects.Length; i++)
         {

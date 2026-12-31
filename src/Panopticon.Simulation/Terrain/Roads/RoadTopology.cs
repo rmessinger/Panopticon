@@ -14,6 +14,9 @@ internal sealed class RoadTopology
     /// <summary>Width-scaled templates created by <see cref="ResolveTemplate"/>, in creation order.</summary>
     public List<RoadTemplate> DerivedTemplates { get; } = new List<RoadTemplate>();
 
+    /// <summary>Set by the map loader when the map carries a geospatial transform (generator output); enables generated-only road mesh rules.</summary>
+    public bool IsGeneratedMap { get; set; }
+
     private readonly Dictionary<(RoadTemplate Template, float Scale), RoadTemplate> _derivedTemplates = new();
 
     /// <summary>
