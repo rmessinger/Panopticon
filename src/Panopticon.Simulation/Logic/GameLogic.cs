@@ -938,10 +938,11 @@ internal sealed class SleepyUpdateList
 
         var (next, second) = PredictNextTwoSuccessors(_keys.AsSpan(0, _count));
 
-        // Two ahead: the module's scheduling-state lines.
+        // Two ahead: the module's scheduling-state lines. The null-conditional avoids an
+        // implicit header read on the speculative hint only.
         if ((_keys[second] >> 2) <= now)
         {
-            _moduleBySlot[_slots[second]].PrefetchSchedulingState();
+            _moduleBySlot[_slots[second]]?.PrefetchSchedulingState();
         }
 
         // One ahead: the owner's disabled-state line, read by the dispatch's disabled check.
