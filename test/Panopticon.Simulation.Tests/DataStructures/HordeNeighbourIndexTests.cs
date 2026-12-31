@@ -68,6 +68,311 @@ public class HordeNeighbourIndexTests
         Assert.True(touching > 0 && apart > 0, $"Pairs did not cover both outcomes (touching {touching}, apart {apart})");
     }
 
+    [Fact]
+    public void BoundsIntersectsCircle_MatchesRectangleFIntersects_RandomizedCases()
+    {
+        var random = new Random(Seed);
+        var cornerCases = 0;
+        var cornerAccepts = 0;
+        var cornerRejects = 0;
+        var accepts = 0;
+        var rejects = 0;
+
+        for (var i = 0; i < RandomPairCount * 2; i++)
+        {
+            var bounds = new RectangleF(
+                RandomFloat(random, -500f, 500f),
+                RandomFloat(random, -500f, 500f),
+                RandomFloat(random, 1f, 200f),
+                RandomFloat(random, 1f, 200f));
+            float radius;
+            Vector2 center;
+            if (i % 4 == 0)
+            {
+                // Diagonally outside a corner but within the axis reach, the branch the helper optimizes.
+                radius = RandomFloat(random, 0.5f, 100f);
+                var outwardX = RandomFloat(random, 0.01f, 1f) * radius;
+                var outwardY = RandomFloat(random, 0.01f, 1f) * radius;
+                center = new Vector2(
+                    random.Next(2) == 0 ? bounds.Right + outwardX : bounds.X - outwardX,
+                    random.Next(2) == 0 ? bounds.Bottom + outwardY : bounds.Y - outwardY);
+            }
+            else
+            {
+                radius = RandomFloat(random, 0f, 150f);
+                center = new Vector2(RandomFloat(random, -800f, 800f), RandomFloat(random, -800f, 800f));
+            }
+
+            var expected = bounds.Intersects(center, radius);
+            var actual = HordeNeighbourIndex.BoundsIntersectsCircle(bounds, center, radius);
+            Assert.True(expected == actual, $"Case {i}: bounds {bounds} center {center} radius {radius}: expected {expected}, actual {actual}");
+
+            if (expected)
+            {
+                accepts++;
+            }
+            else
+            {
+                rejects++;
+            }
+
+            if (ReachesCornerPath(bounds, center, radius))
+            {
+                cornerCases++;
+                if (expected)
+                {
+                    cornerAccepts++;
+                }
+                else
+                {
+                    cornerRejects++;
+                }
+            }
+        }
+
+        Assert.True(cornerCases > 4000, $"Corner path coverage too low: {cornerCases}");
+        Assert.True(cornerAccepts > 0 && cornerRejects > 0, $"Corner outcomes did not cover both sides (accepts {cornerAccepts}, rejects {cornerRejects})");
+        Assert.True(accepts > 0 && rejects > 0, $"Outcomes did not cover both sides (accepts {accepts}, rejects {rejects})");
+    }
+
+    [Fact]
+    public void BoundsIntersectsCircle_MatchesRectangleFIntersects_RawFloatBitCases()
+    {
+        var random = new Random(Seed + 1);
+
+        for (var i = 0; i < RandomPairCount / 2; i++)
+        {
+            var bounds = new RectangleF(RandomBits(random), RandomBits(random), RandomBits(random), RandomBits(random));
+            var center = new Vector2(RandomBits(random), RandomBits(random));
+            var radius = RandomBits(random);
+
+            var expected = bounds.Intersects(center, radius);
+            var actual = HordeNeighbourIndex.BoundsIntersectsCircle(bounds, center, radius);
+            Assert.True(
+                expected == actual,
+                $"Case {i}: bounds X {BitString(bounds.X)} Y {BitString(bounds.Y)} width {BitString(bounds.Width)} height {BitString(bounds.Height)} "
+                + $"center X {BitString(center.X)} Y {BitString(center.Y)} radius {BitString(radius)}: expected {expected}, actual {actual}");
+        }
+    }
+
+    [Fact]
+    public void BoundsIntersectsCircle_MatchesRectangleFIntersects_AdjacentFloatTangencies()
+    {
+        // Exact float tangencies: dx * dx + dy * dy == radius * radius without rounding.
+        var tangencies = new[]
+        {
+            (0.75f, 1f, 1.25f),
+            (1.5f, 2f, 2.5f),
+            (3f, 4f, 5f),
+            (6f, 8f, 10f),
+            (5f, 12f, 13f),
+            (9f, 12f, 15f),
+            (7f, 24f, 25f),
+            (20f, 21f, 29f),
+            (30f, 40f, 50f),
+            (60f, 80f, 100f),
+            (300f, 400f, 500f),
+            (3000f, 4000f, 5000f),
+        };
+        var ulpSteps = new[] { -32, -2, -1, 0, 1, 2, 32 };
+        var cases = 0;
+        var accepts = 0;
+        var rejects = 0;
+
+        foreach (var (dx, dy, radius) in tangencies)
+        {
+            foreach (var signX in new[] { 1f, -1f })
+            {
+                foreach (var signY in new[] { 1f, -1f })
+                {
+                    foreach (var axis in new[] { 0, 1, 2 })
+                    {
+                        foreach (var ulps in ulpSteps)
+                        {
+                            var cornerX = Nudge(dx, axis == 0 ? ulps : 0);
+                            var cornerY = Nudge(dy, axis == 1 ? ulps : 0);
+                            var cornerRadius = Nudge(radius, axis == 2 ? ulps : 0);
+                            if (cornerX <= 0f || cornerY <= 0f || cornerRadius <= 0f)
+                            {
+                                continue;
+                            }
+
+                            var bounds = new RectangleF(0f, 0f, 64f, 64f);
+                            var center = new Vector2(
+                                signX > 0 ? bounds.Right + cornerX : bounds.X - cornerX,
+                                signY > 0 ? bounds.Bottom + cornerY : bounds.Y - cornerY);
+
+                            var expected = bounds.Intersects(center, cornerRadius);
+                            var actual = HordeNeighbourIndex.BoundsIntersectsCircle(bounds, center, cornerRadius);
+                            cases++;
+                            if (expected)
+                            {
+                                accepts++;
+                            }
+                            else
+                            {
+                                rejects++;
+                            }
+
+                            Assert.True(
+                                expected == actual,
+                                $"dx {BitString(cornerX)} dy {BitString(cornerY)} radius {BitString(cornerRadius)} "
+                                + $"signX {signX} signY {signY} axis {axis} ulps {ulps}: expected {expected}, actual {actual}");
+                        }
+                    }
+                }
+            }
+        }
+
+        Assert.True(cases >= 1000, $"Tangency case count too low: {cases}");
+        Assert.True(accepts > 0 && rejects > 0, $"Tangency outcomes did not cover both sides (accepts {accepts}, rejects {rejects})");
+    }
+
+    [Fact]
+    public void BoundsIntersectsCircle_MatchesRectangleFIntersects_ExceptionalValues()
+    {
+        var exceptional = new[]
+        {
+            float.NaN,
+            float.PositiveInfinity,
+            float.NegativeInfinity,
+            float.MaxValue,
+            float.MinValue,
+            float.Epsilon,
+            0f,
+            -0f,
+            1f,
+            -1f,
+            4f,
+            -4f,
+        };
+
+        // Baselines: exact tangency (band fallback), fast accept, fast reject, both corner sides, huge magnitudes.
+        var baselines = new[]
+        {
+            (Bounds: new RectangleF(0f, 0f, 64f, 64f), Center: new Vector2(67f, 68f), Radius: 5f),
+            (Bounds: new RectangleF(0f, 0f, 64f, 64f), Center: new Vector2(70f, 72f), Radius: 100f),
+            (Bounds: new RectangleF(0f, 0f, 64f, 64f), Center: new Vector2(68f, 68f), Radius: 10f),
+            (Bounds: new RectangleF(-30f, -30f, 64f, 64f), Center: new Vector2(40f, -42f), Radius: 14f),
+            (Bounds: new RectangleF(0f, 0f, 64f, 64f), Center: new Vector2(1e19f, 1e19f), Radius: 1e19f),
+        };
+
+        var cases = 0;
+
+        void AssertMatches(RectangleF bounds, Vector2 center, float radius)
+        {
+            cases++;
+            var expected = bounds.Intersects(center, radius);
+            var actual = HordeNeighbourIndex.BoundsIntersectsCircle(bounds, center, radius);
+            Assert.True(expected == actual, $"bounds {bounds} center {center} radius {BitString(radius)}: expected {expected}, actual {actual}");
+        }
+
+        foreach (var baseline in baselines)
+        {
+            foreach (var value in exceptional)
+            {
+                AssertMatches(new RectangleF(value, baseline.Bounds.Y, baseline.Bounds.Width, baseline.Bounds.Height), baseline.Center, baseline.Radius);
+                AssertMatches(new RectangleF(baseline.Bounds.X, value, baseline.Bounds.Width, baseline.Bounds.Height), baseline.Center, baseline.Radius);
+                AssertMatches(new RectangleF(baseline.Bounds.X, baseline.Bounds.Y, value, baseline.Bounds.Height), baseline.Center, baseline.Radius);
+                AssertMatches(new RectangleF(baseline.Bounds.X, baseline.Bounds.Y, baseline.Bounds.Width, value), baseline.Center, baseline.Radius);
+                AssertMatches(baseline.Bounds, new Vector2(value, baseline.Center.Y), baseline.Radius);
+                AssertMatches(baseline.Bounds, new Vector2(baseline.Center.X, value), baseline.Radius);
+                AssertMatches(baseline.Bounds, baseline.Center, value);
+            }
+        }
+
+        // Targeted fallbacks: negative radius or negative dimensions that reach the corner branch, signed zero radius,
+        // and NaN coordinate combinations where the axis early-outs cannot decide.
+        AssertMatches(new RectangleF(0f, 0f, 64f, 64f), new Vector2(float.NaN, float.NaN), -10f);
+        AssertMatches(new RectangleF(0f, 0f, 64f, 64f), new Vector2(float.NaN, 68f), -0f);
+        AssertMatches(new RectangleF(0f, 0f, -64f, 64f), new Vector2(-66f, 68f), 100f);
+        AssertMatches(new RectangleF(0f, 0f, 64f, -64f), new Vector2(68f, -66f), 100f);
+        AssertMatches(new RectangleF(0f, 0f, -64f, -64f), new Vector2(float.NaN, float.NaN), float.MinValue);
+
+        Assert.True(cases >= 400, $"Exceptional case count too low: {cases}");
+    }
+
+    [Fact]
+    public void BoundsIntersectsCircle_DoesNotAllocate()
+    {
+        var bounds = new RectangleF(0f, 0f, 64f, 64f);
+        (RectangleF Bounds, Vector2 Center, float Radius)[] cases =
+        {
+            // Ordinary: decisive accept and reject on both corner sides and the axis early-outs.
+            (bounds, new Vector2(68f, 68f), 10f),
+            (bounds, new Vector2(-5f, 68f), 10f),
+            (bounds, new Vector2(500f, 500f), 10f),
+            // Boundary: exact tangency and adjacent floats through the band fallback.
+            (bounds, new Vector2(67f, 68f), MathF.BitDecrement(5f)),
+            (bounds, new Vector2(67f, 68f), 5f),
+            (bounds, new Vector2(67f, 68f), MathF.BitIncrement(5f)),
+            // Exceptional: corner-branch fallback inputs.
+            (bounds, new Vector2(float.NaN, 68f), 10f),
+            (bounds, new Vector2(1e19f, 1e19f), 1e19f),
+            (new RectangleF(0f, 0f, -64f, 64f), new Vector2(-66f, 68f), 100f),
+            (bounds, new Vector2(70f, 70f), float.MaxValue),
+        };
+
+        var warmupHits = 0;
+        for (var warmup = 0; warmup < 2; warmup++)
+        {
+            warmupHits = 0;
+            foreach (var (caseBounds, caseCenter, caseRadius) in cases)
+            {
+                if (HordeNeighbourIndex.BoundsIntersectsCircle(caseBounds, caseCenter, caseRadius))
+                {
+                    warmupHits++;
+                }
+            }
+        }
+
+        var hits = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var iteration = 0; iteration < 64; iteration++)
+        {
+            foreach (var (caseBounds, caseCenter, caseRadius) in cases)
+            {
+                if (HordeNeighbourIndex.BoundsIntersectsCircle(caseBounds, caseCenter, caseRadius))
+                {
+                    hits++;
+                }
+            }
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(warmupHits * 64, hits);
+        Assert.True(hits > 0 && hits < cases.Length * 64, $"Case set did not cover both outcomes (hits {hits} of {cases.Length * 64})");
+    }
+
+    private static float RandomBits(Random random) => BitConverter.Int32BitsToSingle(random.Next(int.MinValue, int.MaxValue));
+
+    private static string BitString(float value) => $"0x{BitConverter.SingleToInt32Bits(value):X8}";
+
+    private static float Nudge(float value, int ulps)
+    {
+        var result = value;
+        for (var i = 0; i < Math.Abs(ulps); i++)
+        {
+            result = ulps > 0 ? MathF.BitIncrement(result) : MathF.BitDecrement(result);
+        }
+
+        return result;
+    }
+
+    // Test-side instrumentation mirroring the two axis early-outs, so the coverage counters can verify that the
+    // randomized differential reaches the optimized corner branch.
+    private static bool ReachesCornerPath(RectangleF bounds, Vector2 center, float radius)
+    {
+        var halfWidth = bounds.Width / 2.0f;
+        var halfHeight = bounds.Height / 2.0f;
+        var circleDistanceX = MathF.Abs(center.X - (bounds.X + halfWidth));
+        var circleDistanceY = MathF.Abs(center.Y - (bounds.Y + halfHeight));
+        return circleDistanceX <= halfWidth + radius
+            && circleDistanceY <= halfHeight + radius
+            && circleDistanceX > halfWidth
+            && circleDistanceY > halfHeight;
+    }
+
     [GameFact(SageGame.CncGenerals)]
     public void FindNeighbours_MatchesQuadtreeAndHordeFilters_RandomizedWorld()
     {
