@@ -1349,3 +1349,97 @@ One 900-frame run at 160,000 soldiers, with two 45-second windows of about 13,00
 - These shares use a different denominator from the OP #1332 table and are not comparable with it.
 
 Follow-up candidates are the GPU resource disposal in runs without a display, and target acquisition.
+
+## OP #1351 results
+
+Measured 2026-12-29 with the soldier-cost probe, seed 1 for combat and scale cases and seed 7 for the 300-frame case. The before build is PR #555 head `44f35602c`, and the after build is this change at commit `8f59768d6`. Release build, .NET 10.0.109, cores 2 to 7. The operator accepted the scale validation on 2026-12-29; the budget remains missed.
+
+### Change
+
+Profiling in this work package isolated the `GameLogic.Update` self and cache cost that the OP #1341 profile left unattributed (34.0% and 38.9% of `LogicStepper.LogicTick`). Before each dispatch the sleepy heap predicts its next two successors and issues `Sse.Prefetch0` hints: the module scheduling-state lines two dispatches ahead, and the owner disabled-state line one dispatch ahead. Hint addresses come from immediate field byrefs and are never stored, behind an `Sse.IsSupported` guard. Scheduling and outcomes are unchanged.
+
+### Rejected bypass
+
+A prototype patch, kept at `~/log/wp1351/pf/prefetch.patch`, converted object references to raw addresses and hinted fixed `+0x40` and `+0x90` offsets into the module and game-object layouts. It was not production-safe and was rejected. Production has no object-header addresses, hardcoded offsets, stored GC pointers or layout assumptions. Prototype numbers are diagnostic only and are not comparable with the production rows.
+
+### Prototype measurement
+
+Four 40,000-soldier pairs on the shared Intel Core Ultra 7 265K host, instrumented diagnostic build: post-order means 49.88 to 36.74 ms with identical saves in every pair, other load 3.6 to 9.1%. This experiment is not acceptance evidence.
+
+### Production setup
+
+The baseline binary was built from clean `44f35602c`; Simulation DLL SHA-256 `210645b43187a51b93ab6a7d126883882260b25932ea7f69e7b40e7b8d0bfeb6`. The production source was committed unchanged as `8f59768d6`, and its pre-commit binary was verified byte-for-byte against the then-current validation Release artifacts; Simulation DLL SHA-256 `dab354bea6c8aa8ecfd58a417fc0b14be579572f01bebd8fee71abef51fb90d9`. Both binaries carry `44f35602c` metadata because the production binary predates the commit. Production runs were uninstrumented except the explicitly separate state-hash pair. Combat runs used `nice -n 10`; stationary and 10,000-soldier attack-move settings match `wp1341/timing.sh`. Raw evidence: `~/log/wp1351/prod`.
+
+### Combat frame time
+
+Post-order means cover the frames after the attack-move order; `gameLogic` means cover all measured frames.
+
+10,000 soldiers, 300 measured frames, attack-move ordered at frame 150, one pair. The post-order mean covers the 149 frames after the order lands:
+
+| Build | Post-order mean ms | gameLogic mean ms |
+|---|---|---|
+| Before | 13.190 | 7.309 |
+| After | 10.874 | 5.115 |
+
+40,000 soldiers, three pairs, 870 post-order frames:
+
+| Build | Post-order mean ms, each run | Repeat mean | gameLogic mean ms |
+|---|---|---|---|
+| Before | 48.598, 48.117, 47.944 | 48.220 | 37.437 |
+| After | 36.614, 37.049, 37.020 | 36.894 | 26.244 |
+
+The repeat means are 23.49% lower, the gameLogic means 29.90% lower.
+
+160,000 soldiers, two counterbalanced pairs, 870 post-order frames:
+
+| Build | Post-order mean ms, each run | Repeat mean |
+|---|---|---|
+| Before | 265.567, 267.716 | 266.642 |
+| After | 216.102, 216.988 | 216.545 |
+
+The repeat means are 18.79% lower.
+
+### Cases without sustained combat
+
+30 measured frames.
+
+160,000 soldiers, stationary:
+
+| Build | Mean ms | gameLogic mean ms |
+|---|---|---|
+| Before | 157.264 | 134.268 |
+| After | 114.030 | 90.518 |
+
+27.49% lower.
+
+10,000 soldiers, attack-move from the start, three pairs:
+
+| Build | Mean ms, each run | Repeat mean |
+|---|---|---|
+| Before | 20.867, 21.361, 21.960 | 21.396 |
+| After | 19.314, 20.308, 20.330 | 19.984 |
+
+6.60% lower.
+
+### Budget gap
+
+The budget is 186.67 ms per frame. The before pairs at 160,000 soldiers sit 78.897 and 81.046 ms above it, the after pairs 29.432 and 30.318 ms. The budget remains missed.
+
+### Projection
+
+The budget equals 14 days per 6.48M frames. The 160,000-soldier dense-combat post-order mean of 216.545 ms extrapolates to 16.24 days over 6.48M frames, 29.875 ms above the budget. This dense Twilight Flame sustained-combat case is an extrapolation, not a forecast for Sedan or for full-battle runtime. The stationary mean of 114.030 ms extrapolates to 8.55 days and is a separate 30-frame stationary projection, not a combat figure.
+
+### Outcomes and saves
+
+- 10,000 soldiers: 1,493 casualties and 370 engaged survivors in both runs; saves byte-identical at 26,504,617 bytes, SHA-256 `3a32a0f4c214a127354f3772a2ae66a0b6f4394a91c288606f9d0373e3c13257`.
+- 40,000 soldiers: 14,438 casualties and 1,030 engaged survivors in every run; paired saves byte-identical at 71,061,070 bytes, SHA-256 `03764ffdc93a5d97e5aa022cf44b55d30231ce8f32eb3c342356992aa91317ca`.
+- 160,000 soldiers: 42,209 casualties and 5,095 engaged survivors in every run; paired saves byte-identical at 304,983,184 bytes, SHA-256 `b6aec1cfda629a044d1bf08a83a9e4c001edfa1de7c366e12b9afdd2f0518485`.
+- Outcome arrays matched where captured.
+
+### State-hash pair
+
+A dedicated 10,000-soldier pair ran with `--state-hash`: 300 of 300 per-frame lines identical, hash-file SHA-256 `878b5ca64c81b172292628118ad33dcec2f8f088752e34e1386ee2652c34b655`, saves byte-identical at 26,512,426 bytes, SHA-256 `dc338d9e50979af573d1853e0f62bf39cad642be0f6766e63dafc7e55a8c2423`. Hash-mode outcomes were 1,482 casualties and 517 engaged survivors and match only like-for-like. `--state-hash` perturbs outcomes, so hash-mode counts are not comparable with the uninstrumented 1,493 and 370, and hash-mode timings are not performance evidence; the run log records that frame timings are invalid in this mode.
+
+### Contention
+
+The host was quiet before each run: 1 to 4% total CPU before the 10,000 and 40,000-soldier runs and 1 to 2% before the scale runs. All 12 scale runs have pidstat logs at a 5-second interval. At 160,000 soldiers the other-process means were 2.01 to 2.14% with maxima of 5.22 to 6.02%. The six short 10,000-soldier attack-move runs captured one pidstat sample each. The runs were not contention-free.

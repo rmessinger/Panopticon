@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
 using ImGuiNET;
 using Panopticon.Mathematics;
 
@@ -50,6 +52,15 @@ public abstract class UpdateModule : BehaviorModule, IUpdateModule
     internal int SleepySlot = -1;
     internal int IndexInLogic => SleepySlot < 0 ? -1 : SleepyList.IndexAt(SleepySlot);
     internal GameObject ParentGameObject => GameObject;
+
+    // Sleepy-update prefetch hint: touches the lines holding this module's scheduling state so the
+    // next due dispatch finds them resident. PREFETCHT0 cannot fault, and the byref-derived
+    // addresses are consumed immediately, never stored.
+    internal unsafe void PrefetchSchedulingState()
+    {
+        Sse.Prefetch0(Unsafe.AsPointer(ref _nextUpdateFrame));
+        Sse.Prefetch0(Unsafe.AsPointer(ref SleepySlot));
+    }
 
     public virtual BitArray<DisabledType> DisabledTypesToProcess { get; } = new BitArray<DisabledType>();
 

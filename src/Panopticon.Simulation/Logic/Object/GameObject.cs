@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
 using FixedMath.NET;
 using ImGuiNET;
 using Panopticon.Audio;
@@ -211,6 +213,14 @@ public sealed class GameObject : Entity, IInspectable, ICollidable, IPersistable
     private readonly LogicFrame[] _disabledTypesFrames = new LogicFrame[9];
 
     internal BitArray<DisabledType> DisabledFlags => _disabledTypes;
+
+    // Sleepy-update prefetch hint: touches the line holding _disabledTypes, which the dispatch's
+    // disabled check reads. PREFETCHT0 cannot fault, and the byref-derived address is consumed
+    // immediately, never stored.
+    internal unsafe void PrefetchDisabledState()
+    {
+        Sse.Prefetch0(Unsafe.AsPointer(ref _disabledTypes));
+    }
 
     public readonly ExperienceTracker ExperienceTracker;
     private ObjectId _containerId;

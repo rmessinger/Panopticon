@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.Intrinsics.X86;
 using ImGuiNET;
 using Panopticon;
 using Panopticon.Content;
@@ -360,6 +361,9 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
                 // Break from the loop _before_ we pop this item off.
                 break;
             }
+
+            // The root is due; warm the cache lines of the predicted next two dispatches.
+            _sleepyUpdates.PrefetchUpcoming(now.Value);
 
             if (updateModule.IsPureIdleNoOp)
             {
@@ -921,6 +925,49 @@ internal sealed class SleepyUpdateList
 
         _keys[0] = _moduleBySlot[_slots[0]].Priority;
         RebalanceChild(0);
+    }
+
+    // Prefetch hints only: PREFETCHT0 cannot fault, and the hinted addresses are consumed
+    // immediately, never stored, so hints cannot change heap state or scheduling.
+    internal unsafe void PrefetchUpcoming(uint now)
+    {
+        if (!Sse.IsSupported || _count < 7)
+        {
+            return;
+        }
+
+        var (next, second) = PredictNextTwoSuccessors(_keys.AsSpan(0, _count));
+
+        // Two ahead: the module's scheduling-state lines.
+        if ((_keys[second] >> 2) <= now)
+        {
+            _moduleBySlot[_slots[second]].PrefetchSchedulingState();
+        }
+
+        // One ahead: the owner's disabled-state line, read by the dispatch's disabled check.
+        if ((_keys[next] >> 2) <= now)
+        {
+            _moduleBySlot[_slots[next]].ParentGameObject?.PrefetchDisabledState();
+        }
+    }
+
+    // Pure predictor shared with the tests: identifies the entries the next two pops remove.
+    // Mirrors the sift paths: the smaller key wins, ties go to the left child.
+    internal static (int Next, int Second) PredictNextTwoSuccessors(ReadOnlySpan<uint> keys)
+    {
+        var next = keys[1] > keys[2] ? 2 : 1;
+        var other = 3 - next;
+        var child = (next * 2) + 1;
+        if (keys[child] > keys[child + 1])
+        {
+            child++;
+        }
+
+        var second = next == 1
+            ? (keys[child] <= keys[other] ? child : other)
+            : (keys[other] <= keys[child] ? other : child);
+
+        return (next, second);
     }
 
     private int RebalanceParent(int index)
