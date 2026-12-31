@@ -310,6 +310,15 @@ public sealed class JetAIUpdate : AIUpdate
                     break;
                 }
 
+                var endedBecauseBeyondRunwayEnd =
+                    speedPercentage < ModuleData.TakeoffSpeedForMaxLift && beyondRunwayEnd;
+                if (endedBecauseBeyondRunwayEnd
+                    && TargetPoints.Count > 1
+                    && TargetPoints[0] == runwayEnd)
+                {
+                    TargetPoints.RemoveAt(0);
+                }
+
                 // Runway completion also ends takeoff when speed alone cannot reach the threshold.
                 // todo: this actually shouldn't happen until we're above a certain altitude
                 parkingPlaceBehavior.ReportDeparted(GameObject.Id);
