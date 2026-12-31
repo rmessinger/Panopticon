@@ -192,7 +192,7 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
     [InlineData(200, 60, true)]
     [InlineData(400, 120, true)]
     [InlineData(-300, 0, true)]
-    [InlineData(100, 30, false)]
+    [InlineData(100, 30, true)]
     public void RenderLift_RemainsBoundedThroughUnforcedMoveOrder(float offsetX, float offsetY, bool expectParked)
     {
         var (jet, drawable, _) = CreateJet(0, 1.524f, withBase: true);

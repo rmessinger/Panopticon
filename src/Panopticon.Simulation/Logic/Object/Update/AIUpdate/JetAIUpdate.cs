@@ -16,6 +16,9 @@ public sealed class JetAIUpdate : AIUpdate
     private Vector3 _currentTargetPoint;
     private bool _unparkingRequested;
     private bool _dyingCleanupReported;
+    private Vector3 _previousJetArrivalPosition;
+    private Vector3 _previousJetArrivalDestination;
+    private LogicFrame? _previousJetArrivalFrame;
 
     private Queue<string> _pathToStart;
     private Queue<string> _pathToParking;
@@ -71,6 +74,50 @@ public sealed class JetAIUpdate : AIUpdate
     /// </summary>
     private bool _attackLocomotorActive;
 
+    // Retail Path::computeFlightDistToGoal accepts pass-destination arrivals; bound lateral misses to CloseEnoughDist.
+    protected internal override bool HasFlownThroughDestination(in Vector3 destination, float closeEnoughDist)
+    {
+        var locomotor = CurrentLocomotor;
+        var weapon = GameObject.CurrentWeapon;
+        var eligible = CurrentJetAIState == JetAIState.MovingTowardsTarget
+            && locomotor?.Appearance == LocomotorAppearance.Wings
+            && !locomotor.LocomotorTemplate.CloseEnoughDist3D
+            && !_attackLocomotorActive
+            && weapon?.CurrentTarget is not { IsDestroyed: false };
+        var frame = GameEngine.GameLogic.CurrentFrame;
+        var passed = false;
+
+        if (eligible
+            && _previousJetArrivalFrame is { } previousFrame
+            && previousFrame == frame - 1
+            && _previousJetArrivalDestination == destination)
+        {
+            var previous = new Vector2(_previousJetArrivalPosition.X, _previousJetArrivalPosition.Y);
+            var current = new Vector2(GameObject.Translation.X, GameObject.Translation.Y);
+            var goal = new Vector2(destination.X, destination.Y);
+            var segment = current - previous;
+            var segmentLengthSquared = segment.LengthSquared();
+            var fraction = segmentLengthSquared <= float.Epsilon
+                ? 0
+                : Math.Clamp(Vector2.Dot(goal - previous, segment) / segmentLengthSquared, 0, 1);
+            var closest = previous + (segment * fraction);
+            passed = Vector2.DistanceSquared(closest, goal) <= closeEnoughDist * closeEnoughDist;
+        }
+
+        if (eligible)
+        {
+            _previousJetArrivalPosition = GameObject.Translation;
+            _previousJetArrivalDestination = destination;
+            _previousJetArrivalFrame = frame;
+        }
+        else
+        {
+            _previousJetArrivalFrame = null;
+        }
+
+        return passed;
+    }
+
     /// <summary>
     /// Attack pursuit: a jet whose current weapon target is out of range flies toward it, on the
     /// attack locomotor when the object defines one; AIUpdate's base movement then stops the jet
@@ -122,6 +169,7 @@ public sealed class JetAIUpdate : AIUpdate
         base.Load(reader);
         reader.EndObject();
 
+        _previousJetArrivalFrame = null;
         reader.PersistVector3(ref _positionSomething);
 
         reader.PersistObject(_stateData);
