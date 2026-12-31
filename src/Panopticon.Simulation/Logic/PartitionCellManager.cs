@@ -30,7 +30,6 @@ public sealed class PartitionCellManager : IPersistableObject
     private readonly IGame _game;
     private readonly float _partitionCellSize;
     private readonly List<ShroudReveal> _shroudReveals = new();
-    private readonly List<PartitionObject> _objects = new();
     private readonly HashSet<PartitionObject> _dirtyObjects = new();
 
     // WI-B4-02: reused across ticks so the steady path allocates nothing. The pair pass
@@ -124,7 +123,6 @@ public sealed class PartitionCellManager : IPersistableObject
     {
         var partitionObject = new PartitionObject(this, gameObject);
 
-        _objects.Add(partitionObject);
         _dirtyObjects.Add(partitionObject);
         _groundFootprints.Add(partitionObject);
         partitionObject.SequenceNumber = _nextObjectSequence++;
@@ -134,7 +132,6 @@ public sealed class PartitionCellManager : IPersistableObject
 
     internal void RemovePartitionObject(PartitionObject partitionObject)
     {
-        _objects.Remove(partitionObject);
         _dirtyObjects.Remove(partitionObject);
         _groundFootprints.Remove(partitionObject);
     }

@@ -17,6 +17,9 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
     private readonly ObjectDefinitionLookupTable _objectDefinitionLookupTable;
 
     private readonly List<GameObject> _objects = new();
+    // Owns every live object so DeleteDestroyed unregisters in O(1). Registered once in the constructor, so it is
+    // the only entry in this instance's disposable list and disposal order is unchanged.
+    private readonly DisposableRegistry<GameObject> _objectDisposables = new();
     private readonly List<GameObject> _objectsForLogicTick = new();
     private ObjectKindIndex _objectKindIndex;
 
@@ -106,6 +109,8 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
         Random = game.CreateRandom();
 
         game.VictorySystem.Attach(this);
+
+        AddDisposable(_objectDisposables);
     }
 
     public GameObject CreateObject(ObjectDefinition objectDefinition, Player player)
@@ -116,7 +121,8 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
             return null;
         }
 
-        var gameObject = AddDisposable(new GameObject(objectDefinition, _game.GameEngine, player));
+        var gameObject = new GameObject(objectDefinition, _game.GameEngine, player);
+        _objectDisposables.Add(gameObject);
         if (!gameObject.Definition.SkipIdleObjectLogicTicks)
         {
             _objectsForLogicTick.Add(gameObject);
@@ -313,7 +319,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
 
             gameObject.Dispose();
 
-            RemoveToDispose(gameObject);
+            _objectDisposables.Remove(gameObject);
 
             SetObject(gameObject.Id, null);
         }
@@ -428,7 +434,7 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
         }
 
         var index = updateModule.IndexInLogic;
-        if (_objects.Contains(gameObject))
+        if (IsRegisteredObject(gameObject))
         {
             Ensure.InRange(index, 0, _sleepyUpdates.Count, "Sleepy update module illegal index");
 
@@ -458,6 +464,23 @@ internal sealed class GameLogic : DisposableBase, IGameObjectCollection, IPersis
             updateModule.NextCallFrame = whenToWakeUp;
         }
     }
+
+    // A registered object occupies the slot named by its id, so this is a constant-time equivalent of _objects.Contains.
+    private bool IsRegisteredObject(GameObject gameObject)
+    {
+        if (gameObject is null)
+        {
+            // Only test modules built with a null owner reach this. Keeps the legacy Contains(null) answer.
+            return _objects.Contains(null);
+        }
+
+        var index = gameObject.Id.Index;
+        return index < (uint)_objects.Count && ReferenceEquals(_objects[(int)index], gameObject);
+    }
+
+    internal int RegisteredObjectCount => _objectDisposables.Count;
+
+    internal bool IsObjectRegisteredForDisposal(GameObject gameObject) => _objectDisposables.Contains(gameObject);
 
     internal void DrawUpdateModulesDiagnosticTable()
     {

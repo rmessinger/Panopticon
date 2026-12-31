@@ -1251,3 +1251,101 @@ Share of simulation time at 160,000 soldiers with both changes, in two 45-second
 | Destroying and deleting dead soldiers | Not in the listed costs | 38% |
 
 The costs of dying and deletion come largely from scans of whole object lists for each soldier. OP #1341 covers them.
+
+## OP #1341 results
+
+Measured 2026-12-28 and 2026-12-29. The before build is OP #1331 and OP #1332 at commit `4bd22b05d`, which has the same `src` as the base of this change. The after build is this change, with the same `src` as `f2b58a93e`. Release build, cores 2 to 7, soldier-cost probe.
+
+### Change
+
+The change replaces four scans of whole lists on the death path with lookups by reference or by object id.
+
+- `GameLogic` owns a `DisposableRegistry<GameObject>` with every live object. `DeleteDestroyed` unregisters each dying object from it, which is amortized constant time. The registry is the only entry in the base disposal list, so disposal order is unchanged.
+- `GameClient` owns a `DisposableRegistry<Drawable>`. `DestroyDrawable` and the bulk removal path unregister drawables from it by reference.
+- `RadarItemCollection` is no longer a `KeyedCollection`. It keeps a dictionary from object id to slot, and enumeration still follows insertion order. Removal previously searched the list and shifted the entries after the removed item.
+- `PartitionCellManager` drops its `_objects` list, together with the calls that added to and removed from it.
+
+Scan by scan:
+
+| Scan | Before | After |
+|---|---|---|
+| `GameLogic.AwakenUpdateModule`, `_objects.Contains` | Linear scan of `_objects` | `IsRegisteredObject` compares the slot named by the object id, which is constant time. A null owner still calls `_objects.Contains(null)`, to keep the legacy answer. |
+| `DeleteDestroyed`, `RemoveToDispose` over all disposables | Linear scan of the disposable list | Registry removal, amortized constant time. |
+| `GameClient.DestroyDrawable` and the bulk removal path | Linear scan of the disposable list | Registry removal by reference, amortized constant time. |
+| `Radar.RemoveGameObject` | Linear search and shift of the item list | Dictionary lookup and hole, amortized constant time. |
+
+`DeleteDestroyed` still makes one `List.RemoveAll` pass over `_objectsForLogicTick` per call that removes a logic-tick object. The pass stays so that creation order is kept.
+
+### Setup
+
+The soldier-cost probe with seed 1 and 900 measured frames for combat. Attack-move is ordered at measured frame 30. Figures are frames after the order. The host was shared with other test jobs, and the load is recorded per run below.
+
+### Combat frame time
+
+| Soldiers | Build | Mean ms | p95 ms | Max ms | Other load |
+|---|---|---|---|---|---|
+| 40,000 | Before | 54.6 | 81.0 | 513 | Tests running at end |
+| 40,000 | After | 48.6 | 67.5 | 403 | Tests running at end |
+| 40,000 | Before | 54.6 | 80.1 | 449 | None seen at end |
+| 40,000 | After | 51.6 | 73.0 | 493 | None seen at end |
+| 160,000 | Before | 420.0 | 755.2 | 2,670 | Tests running at end |
+| 160,000 | Before | 420.2 | 777.9 | 3,074 | Overlap in 66 of 66 samples |
+| 160,000 | Before | 423.4 | 780.2 | 6,773 | Overlap in 40 of 66 samples |
+| 160,000 | After | 276.5 | 391.3 | 1,502 | None seen at end |
+| 160,000 | After | 285.4 | 402.1 | 1,532 | Overlap in 35 of 35 samples |
+| 160,000 | After | 375.0 | 640.0 | 2,104 | Tests running at end |
+
+- Overlap means a sample with another test process, a test run directory in progress, or more than 15% CPU used by other processes.
+- The first runs checked for other tests only at the end of a run. Later runs sampled every 10 s, but the sample reason (test process, run directory or CPU) was not recorded.
+- Peak memory over the runs is 8.00 to 8.08 GiB at 40,000 soldiers and 29.91 to 30.23 GiB at 160,000 soldiers.
+- Casualties are identical in every run: 14,438 at 40,000 soldiers and 42,209 at 160,000.
+
+The 160,000-soldier combat figures are preliminary. No clean before and after pair exists, because every before run overlapped other load.
+
+### Budget gap
+
+The budget is 186.67 ms per frame. The two lowest 160,000-soldier combat runs after the change, at 276.5 and 285.4 ms, are about 90 to 99 ms over the budget, which is about 1.5 times the budget. This is preliminary.
+
+### Cases without sustained combat
+
+30 measured frames.
+
+| Case | Before | After |
+|---|---|---|
+| 160,000 soldiers, stationary, mean ms | 156.6 (one pair) | 158.1, +1.0% (one pair) |
+
+Neither run of the stationary pair flagged contention. The max was 236.3 and 236.9 ms across the pair.
+
+| Case | Before, runs | After, runs |
+|---|---|---|
+| 10,000 soldiers, attack-move, mean ms | 21.6, 21.7, 21.7 | 23.0, 21.1, 21.0 |
+
+- Median of runs: 21.7 ms before and 21.1 ms after.
+- Inconclusive. Each run lasts about 10 s, which gives one contention sample against the three required, so all six runs are flagged. The 23.0 ms run also had about 1.2 cores of other load on cores 2 to 7.
+- Max was 45.7 to 50.1 ms.
+
+### Outcomes and saves
+
+- 10,000 soldiers, seed 7, 300 measured frames, `--attack-move-at 150`: the before and after saves are byte-identical at 26,504,617 bytes, so every save chunk is identical. Both builds give 1,493 casualties and 370 engaged survivors.
+- 10,000 soldiers, `--attack-move-at 30`: the before and after saves are also byte-identical. Both builds give 2,189 casualties and 672 engaged survivors.
+
+### Profile after the change
+
+One 900-frame run at 160,000 soldiers, with two 45-second windows of about 13,000 to 21,000 and 30,000 to 37,000 casualties. Shares of `LogicStepper.LogicTick`, first window / second window:
+
+| Cost | First window | Second window |
+|---|---|---|
+| `GameLogic.Update` self time, not attributed further | 34.0% | 38.9% |
+| Squad attack-move target acquisition | 26.6% | 17.6% |
+| `Scene3D.LogicTick` | 12.5% | 12.9% |
+| `HordeUpdate` | 7.1% | 7.9% |
+| `DestroyObject` from slow death | 4.8% | 6.7% |
+| `SleepyUpdateList.RebalanceChild` | 3.6% | 4.5% |
+| `DeleteDestroyed` | 1.6% | 2.3% |
+
+- Of the `DestroyObject` time, 68% to 81% is disposal of Vulkan resource sets and buffers.
+- `AwakenUpdateModule` and `RemoveToDispose` have no samples in this profile. Both appeared in the OP #883 follow-up profile.
+- `DestroyDrawable` and radar removal have no samples before or after this change.
+- These shares use a different denominator from the OP #1332 table and are not comparable with it.
+
+Follow-up candidates are the GPU resource disposal in runs without a display, and target acquisition.
