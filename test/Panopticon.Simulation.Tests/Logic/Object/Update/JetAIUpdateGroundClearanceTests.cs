@@ -6,7 +6,12 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using Panopticon.Client;
+using Panopticon.Content;
+using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.Units.Materialization;
+using Panopticon.Content.Importing.W3d;
+using Panopticon.Content.Loaders;
+using Panopticon.Graphics;
 using Panopticon.Logic;
 using Panopticon.Logic.Object;
 using Panopticon.Mathematics;
@@ -24,6 +29,7 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
     private const float Scale = (float)UnitConversionPolicy.GeneralsFeetToMeters;
     private Game? _game;
     private readonly ITestOutputHelper _output;
+    private readonly Dictionary<string, ImportedModel> _sourceModels = new(StringComparer.OrdinalIgnoreCase);
 
     public JetAIUpdateGroundClearanceTests(ITestOutputHelper output)
     {
@@ -273,6 +279,258 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         {
             Assert.True(reachedParked, $"Offset ({offsetX},{offsetY}) did not return to Parked within {maximumTicks} ticks");
         }
+    }
+
+    [GameTheory(SageGame.CncGenerals)]
+    [InlineData("AmericaJetRaptor", "AmericaAirfield", 0)]
+    [InlineData("ChinaJetMIG", "ChinaAirfield", 1)]
+    [InlineData("AmericaJetAurora", "AmericaAirfield", 0)]
+    [InlineData("AmericaJetStealthFighter", "AmericaAirfield", 0)]
+    public void TakeoffPose_KeepsEveryRealAirframeVertexClear(
+        string jetName,
+        string airfieldName,
+        int playerIndex)
+    {
+        const int maximumTicks = 1500;
+        const float requiredClearance = 0.098f;
+        var (jet, drawable, _) = CreateJet(
+            0,
+            1.524f,
+            withBase: true,
+            jetName: jetName,
+            airfieldName: airfieldName,
+            playerIndex: playerIndex);
+        var update = (JetAIUpdate)jet.AIUpdate!;
+        update.SetTargetPoint(jet.Translation + new Vector3(200, 60, 0));
+
+        var minimumBefore = float.PositiveInfinity;
+        var minimumBeforeTick = -1;
+        var minimumAfter = float.PositiveInfinity;
+        var minimumAfterTick = -1;
+        var minimumFlame = float.PositiveInfinity;
+        var maximumUnconstrainedPitch = float.NegativeInfinity;
+        var maximumRenderedPitch = float.NegativeInfinity;
+        var firstTenLiftOffPitches = new List<(int Tick, float Rendered, float Unconstrained)>();
+        var hasLiftedOff = false;
+        var unconstrainedPitchReached = false;
+        var highAltitudeTicks = 0;
+        var previousRenderedPitch = float.NegativeInfinity;
+        var finalState = update.CurrentJetAIState;
+
+        for (var tick = 0; tick < maximumTicks; tick++)
+        {
+            _game!.Update([]);
+            var world = jet.ModelTransform.Matrix * jet.Transform.Matrix;
+            var unconstrainedMatrix = BuildUnconstrainedRenderMatrix(drawable, world);
+            var posedMatrix = BuildPosedRenderMatrix(drawable, world);
+            var renderedPitch = GetNoseUpPitch(posedMatrix);
+            var unconstrainedPitch = drawable.LastJetUnconstrainedPitch;
+            var (clearanceBefore, flameClearance) = GetMinimumSourceClearance(drawable, unconstrainedMatrix);
+            var (clearanceAfter, _) = GetMinimumSourceClearance(drawable, posedMatrix);
+            var terrain = _game.GameEngine.Terrain.HeightMap.GetHeight(jet.Translation.X, jet.Translation.Y);
+            var logicHeight = jet.Translation.Z - terrain;
+
+            if (clearanceBefore < minimumBefore)
+            {
+                minimumBefore = clearanceBefore;
+                minimumBeforeTick = tick;
+            }
+
+            if (clearanceAfter < minimumAfter)
+            {
+                minimumAfter = clearanceAfter;
+                minimumAfterTick = tick;
+            }
+
+            minimumFlame = MathF.Min(minimumFlame, flameClearance);
+            maximumUnconstrainedPitch = MathF.Max(maximumUnconstrainedPitch, unconstrainedPitch);
+            maximumRenderedPitch = MathF.Max(maximumRenderedPitch, renderedPitch);
+
+            Assert.True(
+                clearanceAfter >= requiredClearance,
+                $"{jetName} airframe clearance {clearanceAfter:F4} m at tick {tick}, state {update.CurrentJetAIState}");
+            Assert.Equal(unconstrainedMatrix.M41, posedMatrix.M41);
+            Assert.Equal(unconstrainedMatrix.M42, posedMatrix.M42);
+            Assert.Equal(unconstrainedMatrix.M43, posedMatrix.M43);
+            Assert.True(
+                renderedPitch <= unconstrainedPitch + 0.001f,
+                $"{jetName} rendered pitch {renderedPitch:F3} exceeded unconstrained {unconstrainedPitch:F3} at tick {tick}");
+
+            if (logicHeight > 10)
+            {
+                highAltitudeTicks++;
+                Assert.InRange(MathF.Abs(renderedPitch - unconstrainedPitch), 0, 0.001f);
+            }
+
+            if (logicHeight > 0.1f)
+            {
+                hasLiftedOff = true;
+            }
+
+            if (hasLiftedOff && firstTenLiftOffPitches.Count < 10)
+            {
+                firstTenLiftOffPitches.Add((tick, renderedPitch, unconstrainedPitch));
+            }
+
+            if (hasLiftedOff && !unconstrainedPitchReached)
+            {
+                Assert.True(renderedPitch > 0, $"{jetName} rendered pitch was not positive after lift-off at tick {tick}");
+                Assert.True(
+                    renderedPitch >= previousRenderedPitch - 0.001f,
+                    $"{jetName} rendered pitch decreased at tick {tick}: {previousRenderedPitch:F3} to {renderedPitch:F3}");
+                previousRenderedPitch = renderedPitch;
+                unconstrainedPitchReached = MathF.Abs(renderedPitch - unconstrainedPitch) <= 0.001f;
+            }
+
+            finalState = update.CurrentJetAIState;
+        }
+
+        Assert.True(hasLiftedOff, $"{jetName} did not lift off in {maximumTicks} ticks");
+        Assert.True(unconstrainedPitchReached, $"{jetName} never resumed its unconstrained pitch in {maximumTicks} ticks");
+        Assert.True(highAltitudeTicks > 0, $"{jetName} never exceeded 10 m in {maximumTicks} ticks");
+        Assert.Equal(10, firstTenLiftOffPitches.Count);
+        _output.WriteLine(
+            $"{jetName}: ticks={maximumTicks}, end={finalState}; min clearance before={minimumBefore:F4} m at tick {minimumBeforeTick}, after={minimumAfter:F4} m at tick {minimumAfterTick}; max nose-up unconstrained={maximumUnconstrainedPitch * (180 / MathF.PI):F3}°, rendered={maximumRenderedPitch * (180 / MathF.PI):F3}°; first 10 lift-off pitches={string.Join("; ", firstTenLiftOffPitches.Select(value => $"{value.Tick}:{value.Rendered * (180 / MathF.PI):F3}/{value.Unconstrained * (180 / MathF.PI):F3}"))}; BURNERFX flame min clearance={minimumFlame:F4} m");
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void ParkedRestPose_HasNoPitchOrOriginChange()
+    {
+        var (jet, drawable, _) = CreateJet(0, 1.524f, withBase: true);
+        for (var tick = 0; tick < 120; tick++)
+        {
+            _game!.Update([]);
+        }
+
+        var world = jet.ModelTransform.Matrix * jet.Transform.Matrix;
+        var unconstrained = BuildUnconstrainedRenderMatrix(drawable, world);
+        var posed = BuildPosedRenderMatrix(drawable, world);
+        Assert.Equal(0, GetNoseUpPitch(posed), 3);
+        Assert.Equal(unconstrained.M41, posed.M41);
+        Assert.Equal(unconstrained.M42, posed.M42);
+        Assert.Equal(unconstrained.M43, posed.M43);
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void DeadAndImportedHeightJets_KeepUnconstrainedPose()
+    {
+        var (importedJet, importedDrawable, _) = CreateJet(0, 48, withBase: true);
+        var importedUpdate = (JetAIUpdate)importedJet.AIUpdate!;
+        importedUpdate.ModuleData.ImportedMinHeight = 48;
+        var importedWorld = importedJet.ModelTransform.Matrix * importedJet.Transform.Matrix;
+        var importedUnconstrained = BuildUnconstrainedRenderMatrix(importedDrawable, importedWorld);
+        var importedPose = BuildPosedRenderMatrix(importedDrawable, importedWorld);
+        Assert.Equal(importedUnconstrained, importedPose);
+
+        var (deadJet, deadDrawable, _) = CreateJet(0, 1.524f, withBase: true);
+        deadJet.IsEffectivelyDead = true;
+        var deadWorld = deadJet.ModelTransform.Matrix * deadJet.Transform.Matrix;
+        var deadUnconstrained = BuildUnconstrainedRenderMatrix(deadDrawable, deadWorld);
+        var deadPose = BuildPosedRenderMatrix(deadDrawable, deadWorld);
+        Assert.Equal(deadUnconstrained, deadPose);
+    }
+
+    private (float AirframeMinimum, float FlameMinimum) GetMinimumSourceClearance(
+        Drawable drawable,
+        in Matrix4x4 pose)
+    {
+        var airframeMinimum = float.PositiveInfinity;
+        var flameMinimum = float.PositiveInfinity;
+        foreach (var drawModule in drawable.DrawModules)
+        {
+            if (drawModule is not W3dModelDraw modelDraw
+                || modelDraw.ActiveModelInstanceOrNull is not { } instance)
+            {
+                continue;
+            }
+
+            if (!_sourceModels.TryGetValue(instance.Model.Name, out var sourceModel))
+            {
+                sourceModel = new W3dModelImporter(PathResolvers.W3d).ImportModel(
+                    instance.Model.Name,
+                    new AssetImportContext(
+                        _game!.AssetStore.LoadContext.FileSystem,
+                        _game.AssetStore.LoadContext.Language))
+                    ?? throw new InvalidOperationException($"Could not independently import {instance.Model.Name}");
+                _sourceModels.Add(instance.Model.Name, sourceModel);
+            }
+
+            Assert.Equal(instance.Model.SubObjects.Length, sourceModel.SubObjects.Count);
+            for (var index = 0; index < instance.Model.SubObjects.Length; index++)
+            {
+                var subObject = instance.Model.SubObjects[index];
+                if (instance.MeshInstances[index] == null
+                    || !instance.PropertyState.IsSubObjectVisible(index)
+                    || !instance.BoneFrameVisibilities[subObject.Bone.Index]
+                    || sourceModel.SubObjects[index].RenderObject is not ImportedMesh sourceMesh
+                    || sourceMesh.Hidden)
+                {
+                    continue;
+                }
+
+                var isFlame = subObject.Name.StartsWith("BURNERFX", StringComparison.OrdinalIgnoreCase);
+                Assert.False(sourceMesh.IsSkinned, $"{instance.Model.Name}/{subObject.Name} is not a rigid mesh");
+                var meshToWorld = instance.RelativeBoneTransforms[subObject.Bone.Index] * pose;
+                foreach (var vertex in sourceMesh.Vertices)
+                {
+                    var point = Vector3.Transform(vertex.Position, meshToWorld);
+                    var clearance = point.Z - _game!.GameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
+                    if (isFlame)
+                    {
+                        flameMinimum = MathF.Min(flameMinimum, clearance);
+                    }
+                    else
+                    {
+                        airframeMinimum = MathF.Min(airframeMinimum, clearance);
+                    }
+                }
+            }
+        }
+
+        Assert.True(float.IsFinite(airframeMinimum), "No visible rigid airframe vertices were measured");
+        Assert.True(float.IsFinite(flameMinimum), "No visible BURNERFX flame vertices were measured");
+        return (airframeMinimum, flameMinimum);
+    }
+
+    private static Matrix4x4 BuildUnconstrainedRenderMatrix(Drawable drawable, in Matrix4x4 worldMatrix)
+    {
+        var matrix = drawable.BuildRenderMatrix(worldMatrix);
+        var calculate = typeof(Drawable).GetMethod("CalculatePhysicsTransform", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        object?[] arguments = [null];
+        var locomotorInfoField = typeof(Drawable).GetField("_locomotorInfo", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var locomotorInfo = locomotorInfoField.GetValue(drawable);
+        var locomotorInfoSnapshot = locomotorInfo?.GetType()
+            .GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(locomotorInfo, null);
+        try
+        {
+            if (!(bool)calculate.Invoke(drawable, arguments)!)
+            {
+                return matrix;
+            }
+
+            var info = arguments[0]!;
+            var type = info.GetType();
+            var yaw = (float)type.GetField("TotalYaw")!.GetValue(info)!;
+            var roll = (float)type.GetField("TotalRoll")!.GetValue(info)!;
+            var pitch = (float)type.GetField("TotalPitch")!.GetValue(info)!;
+            var z = (float)type.GetField("TotalZ")!.GetValue(info)!;
+            return Matrix4x4.CreateRotationZ(yaw)
+                * Matrix4x4.CreateRotationX(-roll)
+                * Matrix4x4.CreateRotationY(pitch)
+                * Matrix4x4.CreateTranslation(0, 0, z)
+                * matrix;
+        }
+        finally
+        {
+            locomotorInfoField.SetValue(drawable, locomotorInfoSnapshot);
+        }
+    }
+
+    private static float GetNoseUpPitch(in Matrix4x4 matrix)
+    {
+        var nose = Vector3.TransformNormal(Vector3.UnitX, matrix);
+        return MathF.Asin(Math.Clamp(nose.Z, -1, 1));
     }
 
     private (GameObject Jet, Drawable Drawable, float Terrain) CreateJet(

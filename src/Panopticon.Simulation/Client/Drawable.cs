@@ -19,6 +19,8 @@ namespace Panopticon.Client;
 
 public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
 {
+    private const float JetGroundClearance = 0.1f;
+
     private readonly Dictionary<string, ModuleBase> _tagToModuleLookup = new();
 
     private ModuleBase GetModuleByTag(string tag)
@@ -31,6 +33,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     private readonly List<string> _hiddenDrawModules;
     private readonly Dictionary<string, bool> _hiddenSubObjects;
     private readonly Dictionary<string, bool> _shownSubObjects;
+    internal float LastJetUnconstrainedPitch { get; private set; }
 
     public override Transform Transform => GameObject?.Transform ?? base.Transform;
 
@@ -620,17 +623,146 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
 
         if (CalculatePhysicsTransform(out var info))
         {
-            matrix = Matrix4x4.CreateRotationZ(info.TotalYaw)
+            var unposedMatrix = matrix;
+            var unconstrainedMatrix = Matrix4x4.CreateRotationZ(info.TotalYaw)
                 * Matrix4x4.CreateRotationX(-info.TotalRoll)
                 * Matrix4x4.CreateRotationY(info.TotalPitch)
                 * Matrix4x4.CreateTranslation(0, 0, info.TotalZ)
-                * matrix;
+                * unposedMatrix;
 
             if (GameObject.AIUpdate?.CurrentLocomotor?.Appearance == LocomotorAppearance.FourWheels)
             {
-                ApplyBridgeWheelPose(ref matrix);
+                ApplyBridgeWheelPose(ref unconstrainedMatrix);
+            }
+
+            if (GameObject.AIUpdate is JetAIUpdate jetAIUpdate
+                && !jetAIUpdate.ModuleData.ImportedMinHeightIsCruisingHeight
+                && !GameObject.IsEffectivelyDead)
+            {
+                LastJetUnconstrainedPitch = GetNoseUpPitch(unconstrainedMatrix);
+                if (TryConstrainJetPose(unposedMatrix, info, unconstrainedMatrix, out var constrainedMatrix))
+                {
+                    matrix = constrainedMatrix;
+                    return;
+                }
+            }
+
+            matrix = unconstrainedMatrix;
+        }
+    }
+
+    private static float GetNoseUpPitch(in Matrix4x4 matrix)
+    {
+        var nose = Vector3.TransformNormal(Vector3.UnitX, matrix);
+        return MathF.Asin(Math.Clamp(nose.Z, -1, 1));
+    }
+
+    private bool TryConstrainJetPose(
+        in Matrix4x4 unposedMatrix,
+        in PhysicsTransformInfo physics,
+        in Matrix4x4 unconstrainedMatrix,
+        out Matrix4x4 constrainedMatrix)
+    {
+        constrainedMatrix = unconstrainedMatrix;
+        if (!TryGetJetMinimumClearance(unconstrainedMatrix, out var unconstrainedClearance)
+            || unconstrainedClearance >= JetGroundClearance)
+        {
+            return false;
+        }
+
+        var levelMatrix = ComposeJetPose(unposedMatrix, physics, 0, unconstrainedMatrix);
+        if (!TryGetJetMinimumClearance(levelMatrix, out var levelClearance)
+            || levelClearance < JetGroundClearance)
+        {
+            constrainedMatrix = levelMatrix;
+            return true;
+        }
+
+        var low = 0f;
+        var high = 1f;
+        for (var iteration = 0; iteration < 16; iteration++)
+        {
+            var fraction = (low + high) * 0.5f;
+            var candidate = ComposeJetPose(unposedMatrix, physics, fraction, unconstrainedMatrix);
+            if (TryGetJetMinimumClearance(candidate, out var candidateClearance)
+                && candidateClearance >= JetGroundClearance)
+            {
+                low = fraction;
+            }
+            else
+            {
+                high = fraction;
             }
         }
+
+        constrainedMatrix = ComposeJetPose(unposedMatrix, physics, low, unconstrainedMatrix);
+        return true;
+    }
+
+    private static Matrix4x4 ComposeJetPose(
+        in Matrix4x4 unposedMatrix,
+        in PhysicsTransformInfo physics,
+        float pitchFraction,
+        in Matrix4x4 originMatrix)
+    {
+        var result = Matrix4x4.CreateRotationZ(physics.TotalYaw)
+            * Matrix4x4.CreateRotationX(-physics.TotalRoll)
+            * Matrix4x4.CreateRotationY(physics.TotalPitch * pitchFraction)
+            * Matrix4x4.CreateTranslation(0, 0, physics.TotalZ)
+            * unposedMatrix;
+        result.M41 = originMatrix.M41;
+        result.M42 = originMatrix.M42;
+        result.M43 = originMatrix.M43;
+        return result;
+    }
+
+    private bool TryGetJetMinimumClearance(in Matrix4x4 pose, out float minimumClearance)
+    {
+        minimumClearance = float.PositiveInfinity;
+        var foundVertex = false;
+        foreach (var drawModule in DrawModules)
+        {
+            if (_hiddenDrawModules.Contains(drawModule.Tag)
+                || !drawModule.IsVisible
+                || drawModule is not W3dModelDraw modelDraw
+                || modelDraw.ActiveModelInstanceOrNull is not { } instance)
+            {
+                continue;
+            }
+
+            for (var index = 0; index < instance.Model.SubObjects.Length; index++)
+            {
+                if (instance.MeshInstances[index] == null
+                    || instance.Model.SubObjects[index].RenderObject is not ModelMesh mesh
+                    || mesh.Hidden
+                    || mesh.Skinned
+                    || mesh.RigidVertexPositions.Length == 0
+                    || instance.PropertyState.IsSubObjectVisible(index) is false)
+                {
+                    continue;
+                }
+
+                var subObject = instance.Model.SubObjects[index];
+                if (subObject.Name.StartsWith("BURNERFX", StringComparison.OrdinalIgnoreCase)
+                    || !instance.BoneFrameVisibilities[subObject.Bone.Index]
+                    || IsSubObjectHidden(_hiddenSubObjects, subObject)
+                    || IsSubObjectHidden(_shownSubObjects, subObject, invert: true))
+                {
+                    continue;
+                }
+
+                var meshToWorld = instance.RelativeBoneTransforms[subObject.Bone.Index] * pose;
+                foreach (var vertex in mesh.RigidVertexPositions)
+                {
+                    var point = Vector3.Transform(vertex, meshToWorld);
+                    var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
+                    minimumClearance = MathF.Min(minimumClearance, point.Z - terrain);
+                    foundVertex = true;
+                }
+            }
+        }
+
+        return foundVertex;
     }
 
     /// <summary>

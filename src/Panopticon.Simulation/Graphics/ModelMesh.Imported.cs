@@ -35,6 +35,9 @@ partial class ModelMesh
         Skinned = importedMesh.IsSkinned;
         Hidden = importedMesh.Hidden;
         CameraOriented = importedMesh.CameraOriented;
+        RigidVertexPositions = importedMesh.IsSkinned
+            ? Array.Empty<Vector3>()
+            : importedMesh.Vertices.Select(vertex => vertex.Position).ToArray();
 
         var vertices = CreateVertices(importedMesh.Vertices);
 
