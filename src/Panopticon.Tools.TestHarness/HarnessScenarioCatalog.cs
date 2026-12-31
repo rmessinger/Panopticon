@@ -64,7 +64,8 @@ internal static class HarnessScenarioCatalog
             or BuiltInScenario.NapoleonCompositionProof
             or BuiltInScenario.EmpireAnimatedProof
             or BuiltInScenario.NapoleonAnimatedProof
-            or BuiltInScenario.SageW3dProof;
+            or BuiltInScenario.SageW3dProof
+            or BuiltInScenario.WarscapeTextureProof;
         var profiles = scenario == BuiltInScenario.ScenarioCapture ? CaptureProfileLoader.EmbeddedCaptureProfileNames().ToArray()
             : scenario is BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? new[] { "vr-terrain-grazing.json", "vr-terrain-default.json" } : [];
         var input = scenario is BuiltInScenario.ScenarioCapture or BuiltInScenario.TerrainZoomProof or BuiltInScenario.TerrainTextureBake ? HarnessProfileInput.FileOrEmbedded
@@ -84,6 +85,7 @@ internal static class HarnessScenarioCatalog
         if (scenario == BuiltInScenario.WarscapeStaticProof) { codes[1] = "setup error: no title install configured"; codes[5] = "missing diffuse texture, import or materialization failure, absent capture, or overwrite guard failure"; }
         if (scenario == BuiltInScenario.NapoleonCompositionProof) { codes[1] = "setup error: NAPOLEON_TOTAL_WAR_PATH unset or no data directory"; codes[5] = "composition, texture, origin, pick-signature, near-plane, pixel-height, or capture failure"; }
         if (scenario == BuiltInScenario.NapoleonAnimatedProof) { codes[1] = "setup error: NAPOLEON_TOTAL_WAR_PATH unset, EMPIRE_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, bone target, pixel, near-plane, motion, or capture failure"; }
+        if (scenario == BuiltInScenario.WarscapeTextureProof) { codes[1] = "setup error: EMPIRE_TOTAL_WAR_PATH or NAPOLEON_TOTAL_WAR_PATH unset, C13E_VARIANT invalid, or no data directory"; codes[5] = "missing or unbound base colour or normal map (variant with), missing texture, import, materialization, near-plane, or capture failure, or overwrite guard failure"; }
         if (scenario == BuiltInScenario.EmpireAnimatedProof) { codes[1] = "setup error: EMPIRE_TOTAL_WAR_PATH unset, NAPOLEON_TOTAL_WAR_PATH set, or no data directory"; codes[5] = "composition, texture, bone target, pixel, near-plane, motion, or capture failure"; }
         if (scenario == BuiltInScenario.RiseOfLegendsBhaProof) codes[5] = "untextured import, absent capture, or missing animation target, attachment resolution, coverage, motion, determinism, GIF, or scale-still failure";
         var summary = scenario switch
@@ -114,6 +116,7 @@ internal static class HarnessScenarioCatalog
             BuiltInScenario.EmpireAnimatedProof => "Capture the composed animated EMPIRE euro_line_infantry soldier (seed 1): bind, idle and march clips as GIFs and frames, a weapon close-up pair, a six-soldier squad march, and a weapon-free scale pair beside the Generals Ranger.",
             BuiltInScenario.NapoleonAnimatedProof => "Capture the composed animated NAPOLEON Inf_Line_French_Fusiliers soldier (faction france, seed 1): bind, idle and march clips as GIFs and frames, a weapon close-up pair, a six-soldier squad march, and a weapon-free scale pair beside the Generals Ranger.",
             BuiltInScenario.SageW3dProof => "Capture eight BFME-family models (BFME, BFME2, Rise of the Witch-king) in bind pose with a long lens, plus one scale comparison per game beside a Generals Ranger, supplementary shader-material models (NormalMapped, Simple fallback) captured alone, and animated two-bone and compressed clips as byte-compared frames and GIFs.",
+            BuiltInScenario.WarscapeTextureProof => "Capture the EMPIRE and NAPOLEON texture bindings: composed bind-pose soldiers (seed 1, front and head-chest, britain and france faction colour) and three-quarter BGRA rigid models, with bound base colour and normal counts logged. C13E_VARIANT selects the with or without label.",
             BuiltInScenario.RiseOfLegendsBhaProof => "Capture installed Rise of Legends idle and walk BHA clips as textured frame sequences and GIFs through RiseOfLegendsUnitCatalog, RiseOfLegendsAnimationImporter.ImportStance, and ModelInstance playback, plus posed idle-frame-0 scale stills beside a Generals Ranger.",
             _ => $"Capture and validate {id.Replace("Proof", string.Empty, StringComparison.Ordinal)} rendering features.",
         };

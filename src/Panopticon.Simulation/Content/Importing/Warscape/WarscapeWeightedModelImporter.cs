@@ -143,10 +143,17 @@ internal sealed class WarscapeWeightedModelImporter : IModelImporter
 
                 Vector3 position = Shogun2AxisSystem.ToEnginePosition(bind.Position);
                 Vector3 normal = Rmv2ModelImporter.NormalizeOrUp(Shogun2AxisSystem.ToEngineDirection(bind.Normal));
+                // The stored tangent (VectorA) and binormal (VectorB) are one local-space vector each. Every influence
+                // transforms it with its own bone and the results are blended by the influence weights, as the shipped
+                // weighted.fx does for the stored frame.
+                Vector3 tangent = WarscapeWeightedBindGeometry.BindDirection(source.VectorA, source.Influences, reference.SourceWorlds);
+                Vector3 binormal = WarscapeWeightedBindGeometry.BindDirection(source.VectorB, source.Influences, reference.SourceWorlds);
                 positions[vertexIndex] = position;
                 vertices[vertexIndex] = new ImportedVertex(
                     position,
                     normal,
+                    tangent: tangent,
+                    binormal: binormal,
                     boneIndex0: slots.Joints[0],
                     boneIndex1: slots.Joints[1],
                     boneIndex2: slots.Joints[2],
@@ -207,7 +214,10 @@ internal sealed class WarscapeWeightedModelImporter : IModelImporter
         return new ImportedSubObject($"{path}.{partIndex}.{part.Name}", part.Name, 0, mesh);
     }
 
-    /// <summary>One material per part. Diffuse is alpha-masked: the DXT alpha cuts out the mane, tail, and strap edges.</summary>
+    /// <summary>
+    /// One material per part. Diffuse is alpha-masked: the DXT alpha cuts out the mane, tail, and strap edges. The normal
+    /// map is bound when <see cref="WarscapeWeightedTextures"/> accepted its layout; the gloss map is named only.
+    /// </summary>
     private static ImportedMaterial CreateMaterial(WarscapeWeightedTextureBinding textures)
     {
         var properties = new List<ImportedMaterialProperty>();
@@ -228,6 +238,7 @@ internal sealed class WarscapeWeightedModelImporter : IModelImporter
 
         var pbr = new ImportedPbrMetallicRoughness(
             baseColorTexture: textures.Diffuse,
+            normalTexture: textures.Normal,
             metallicFactor: 0.0f,
             roughnessFactor: 1.0f,
             alphaMode: ImportedAlphaMode.Mask,

@@ -13,7 +13,8 @@ namespace Panopticon.Content.Importing.Warscape;
 /// <summary>
 /// Attaches an equipment item to one reference bone. The item's space is the bone's space: each vertex goes through the
 /// bone's source-space bind world, then to engine space, and is skinned with weight 1 to that bone. No other offset,
-/// rotation, or per-clip rule applies. The attached sub-object is appended after the model's existing sub-objects.
+/// rotation, or per-clip rule applies. A stored tangent or binormal goes through the same bone world as the normal, rotation
+/// only, then is normalized when non-zero. The attached sub-object is appended after the model's existing sub-objects.
 /// </summary>
 internal static class WarscapeEquipmentAttachment
 {
@@ -65,6 +66,13 @@ internal static class WarscapeEquipmentAttachment
             throw new InvalidDataException($"equipment '{item.Name}' has {count} vertices; the runtime index format allows 1 to {ushort.MaxValue}.");
         }
 
+        if ((item.Tangents is not null && item.Tangents.Count != count)
+            || (item.Binormals is not null && item.Binormals.Count != count))
+        {
+            throw new InvalidDataException(
+                $"equipment '{item.Name}' has {count} positions but a different tangent or binormal count.");
+        }
+
         if (item.Indices.Count == 0 || item.Indices.Count % 3 != 0)
         {
             throw new InvalidDataException($"equipment '{item.Name}' has {item.Indices.Count} indices; a non-empty multiple of 3 is required.");
@@ -77,6 +85,17 @@ internal static class WarscapeEquipmentAttachment
                 throw new InvalidDataException($"equipment '{item.Name}' index {index} is not below the vertex count {count}.");
             }
         }
+    }
+
+    /// <summary>
+    /// A stored tangent or binormal through the bone's source-space world, as a normal is, then engine space. Normalized
+    /// when non-zero; a zero vector stays zero.
+    /// </summary>
+    private static Vector3 BoneDirection(Vector3 local, Matrix4x4 world)
+    {
+        Vector3 engine = Shogun2AxisSystem.ToEngineDirection(Vector3.TransformNormal(local, world));
+        float length = engine.Length();
+        return length > 0.0f ? engine / length : Vector3.Zero;
     }
 
     private static ImportedSubObject CreateSubObject(
@@ -95,7 +114,15 @@ internal static class WarscapeEquipmentAttachment
             Vector3 normal = Rmv2ModelImporter.NormalizeOrUp(
                 Shogun2AxisSystem.ToEngineDirection(Vector3.TransformNormal(item.Normals[i], world)));
             positions[i] = position;
-            vertices[i] = new ImportedVertex(position, normal, boneIndex0: item.Bone, boneWeight0: 1.0f);
+            Vector3? tangent = item.Tangents is null ? null : BoneDirection(item.Tangents[i], world);
+            Vector3? binormal = item.Binormals is null ? null : BoneDirection(item.Binormals[i], world);
+            vertices[i] = new ImportedVertex(
+                position,
+                normal,
+                tangent: tangent,
+                binormal: binormal,
+                boneIndex0: item.Bone,
+                boneWeight0: 1.0f);
             uvs[i] = Rmv2ModelImporter.ToEngineUv(item.TextureCoordinates[i]);
         }
 

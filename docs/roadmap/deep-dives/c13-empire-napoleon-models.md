@@ -244,7 +244,7 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | Napoleon: rigid part without a matching attachment | `InvalidDataException` naming unit, slot, and part |
 | Napoleon: uniform has no faction colour row | `faction_colours_missing` diagnostic; the part renders untinted |
 | Napoleon: skeleton type other than `man` | No reference pose; the composer throws `InvalidDataException` naming the skeleton type |
-| Napoleon: normal or gloss map named on a part | `normal_gloss_unbound` diagnostic once per model; not bound (OP #1323) |
+| Napoleon: gloss map named on a part | `gloss_map_unmapped` diagnostic once per model; not bound (section 20.2). The equipment library weapon normal map records `normal_map_tangent_missing`; not bound (section 20.1) |
 | `.anim`: version word 1 | `NotSupportedException` naming `version_1`; not read by the C13d importer |
 | `.anim`: 28-byte records or no bone names | `NotSupportedException` naming `records_28_byte` or `no_bone_names` (section 17.2) |
 | `.anim`: no layout consumes the file exactly | `InvalidDataException` naming `unrecognised_layout` |
@@ -265,16 +265,16 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 1 | Resolved: the `.rigid_model` leading u32 is the mesh count (section 14.1) | Not applicable | Exact byte consumption of every v4 and v5 file (Measured) |
 | 2 | Meaning of weighted meshes without the `0x12345678` magic (247 Empire, 18 Napoleon) | Headerless layout read (10 Empire, 5 Napoleon). The 224 high-entropy Empire files are unsupported and not analysed. The 13 unrecognised payloads per title are unsupported (section 15.6) | A readable copy or published format description of the high-entropy group, outside C13b |
 | 3 | Which Napoleon mesh path the game draws | Not decided. Evidence: the French fusiliers' `warscape_animated` LODs name `UnitModels/Euro_line_Infantry_LOD1` to `LOD4.variant_weighted_mesh`, shared with Empire (section 7). The `unit_variant` names French-specific parts, and per-faction atlases pack their textures. Drawing `unit_variant` parts is Inferred; the proof render does not establish it | Engine evidence. The C13c proof capture does not settle it |
-| 4 | Empire faction texture selection and faction colour | Not decided. No tint region identified in the line infantry diffuse; no tint rule applied (section 15.9) | Capture or review of the normal and gloss maps |
+| 4 | Empire faction colour strength in game | Applied as the `uniform_colour` blend on soldier parts (section 20.3). Strength against the game is Unknown; the column feeding the shader input is Inferred | One battle screenshot of British `euro_line_infantry`, front view close up |
 | 5 | Resolved: `.anim` body layout | Frame-rate-first layout read (section 17.1); version 1, 28-byte, and no-bone-name variants unsupported (section 17.2) | Measured on both installs (OP #1201) |
 | 6 | Attachment of equipment records to joints or attach points, and their transforms | Empire: attached to the bone named by the record code, with no transform (section 18.3, Inferred). Napoleon: attached to the bone named by the library part, with no transform (section 19.3, Inferred) | Engine evidence of the attachment transform (row 28) |
 | 7 | Engine confirmation of override order, idle and march selection, and the movie pack tie-break | Rules in sections 4 and 6 are Inferred | Engine evidence or a capture |
 | 8 | Meaning of the six trailing floats of each rigid vertex | Consumed, not stored | A decoded use in a later phase |
 | 9 | Meaning of the fourth string of each rigid mesh (usually empty; sometimes ambient-occlusion names or `test_white`) | Kept as `UnknownName`, not used | A render check of ambient-occlusion use |
 | 10 | Layouts of `.rigid_model` versions 1 to 3 (50 Empire and 32 Napoleon non-naval files) | Rejected with `NotSupportedException` | Sample reads of those files |
-| 11 | Gloss map meaning (green as specular intensity and blue as a tint mask, Inferred) | Recorded, not bound | A capture with and without a gloss rule |
-| 12 | Normal map channel remap for X in red and Y in alpha (Measured on samples) | Recorded, not bound; no existing C3 remap fits | OP #1323 |
-| 13 | Red and blue order of 32-bit BGRA DDS in the C3 upload | Not bound; `unsupported_dds_bgra` diagnostic | OP #1323 |
+| 11 | Gloss channels R, G, and B (Measured: R sharpness, G level, B cloth mask) | Only A is bound (Empire faction colour). R, G, and B stay unbound with `gloss_map_unmapped` (section 20.2) | Engine evidence or a capture of each channel's effect on the metallic-roughness renderer |
+| 12 | Normal map channel layout: X in red, Y in alpha, Z in blue (Measured) | Resolved for DXT5 maps with alpha not constant 255; other layouts unbound (section 20.1). The importer keeps stored signs | Resolved (OP #1323) |
+| 13 | Red and blue order of 32-bit BGRA DDS in the C3 upload | Resolved: the decoder swaps red and blue for red mask `0x00FF0000` (section 20.5). Blind review found no red/blue swap | Resolved (OP #1323) |
 | 14 | Handedness of rigid models: source left-handed Y up, engine `(z, -x, y)` | Measured: the signpost painting renders with its source texture's orientation (row 16); `Shogun2AxisSystem` applied | Resolved for rigid models. Weighted meshes use the same map; the Left* joint names and the cross-belt check agree (section 15.3, Inferred from joint names) |
 | 15 | Source units as metres (Inferred) and the 2.474 units per metre proof calibration (Inferred) | The importer applies no scale | A measured reference object |
 | 16 | Resolved: the painted board in the `WarscapeStaticProof` signpost render matches `signpost_diffuse.dds` in orientation, unmirrored and upright | Measured by comparison with the source texture | Not open |
@@ -285,7 +285,7 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 21 | Part `Episodic_American_Chief_hand01` in `episodic_american_chief_lod1` and `_lod2` has 0 vertices and 0 indices | Skipped with `part_has_no_geometry`; cause Unknown | Source review |
 | 22 | Napoleon elephant pose: the install has no elephant weighted mesh | Not exercised | An install or mesh with an elephant weighted mesh |
 | 23 | Selection weights: none stored in VRNT, so the pick is uniform | Uniform pick per seed, unit, soldier, and slot (Inferred; section 16) | Engine evidence, or a source that stores weights |
-| 24 | Colour channel mapping and tint rule: mask R, G, B to colours 1, 2, 3; blend rule | Shogun 2 shader rule applied (Inferred; section 16) | Engine evidence or a reference image of a known faction |
+| 24 | Colour channel mapping and tint rule: mask R, G, B to colours 1, 2, 3; blend rule | Mask mapping and blend match `variantmesh.fx` and the France fusiliers unit info picture (Measured; section 20.4). Colour linearisation before the shader is Inferred | Engine evidence of the linearisation, or a reference image of a known faction |
 | 25 | Runtime use of the colour mask atlases (`variantmodels/units/atlas/*.atlas`) | Not used by the composer; a batching table is Inferred | Engine evidence |
 | 26 | Equipment attachment in unit variants (equipment choices are names only; nothing is attached) | Primary weapon attached for both titles (sections 18.3, 19.3); ambient items not attached | Engine evidence for the ambient items (row 40) |
 | 27 | Equipment record code is the bone index in the 41-bone human reference (Weapon1 = 1 musket, 2 swords, 3 pikes, Hips 0 bags, Spine2 13 backpacks, 29 and 30 bugles and flutes) | Inferred; the Empire primary weapon is attached to that bone (section 18.3) | Engine evidence, or a capture of a record on another code |
@@ -308,6 +308,11 @@ Empire having no `.unit_variant` implies soldiers use `.variant_weighted_mesh` (
 | 44 | Seamless playback of the march GIFs | Not seamless: the authored 1.3 m root travel jumps at the loop point (sections 18.6, 19.6) | Decision on the loop policy |
 | 45 | Barrel penetration into the face and shako in the side projection | Not established | A geometry check of the musket against the head mesh |
 | 46 | Plume parts drawn for the Napoleon soldier | None in this composition, since the `Plumes` slot has no choices | A composition or seed with plume choices |
+| 47 | Relative X/Y sign of 318 building normal maps is opposite to the other maps (Measured by a height integrability test; 319 at 1.5 px smoothing, 328 unsmoothed) | Stored signs kept, with no per-texture detection (section 20.1). That the original game lights them the same way is Inferred | Engine evidence, or a capture of one affected building with and without the sign change |
+| 48 | Stored binormal on two-bone torso vertices of the French coat points against the UV gradient (43% of front chest triangles in the 1.25 to 1.35 m band; Measured) | Stored frame used. First bone, weighted blend, second bone, and no transform were tried; none explains it (section 20.1). Cause Unknown | Source review of the torso influences, or engine evidence of the tangent frame |
+| 49 | Why the French shako sits over the eyes (its brim crosses them, and the whites show under it; Measured) | Rendered as stored; the textures are correct and the look is unchanged by this work (section 20.7). Cause Unknown | A game reference render of the same head and hat |
+| 50 | Musket lies flat at foot level in the bind pose (Measured in review) | Unchanged by this work; cause not established | Source review of the bind pose |
+| 51 | Sign of normal X on Napoleon variant parts in the original game (`variantmesh.fx` negates red; the importer does not) | `a*B + r*T + b*N` used (section 20.1). What the game shows is Unknown | French line fusiliers in game, close, chest visible, sun clearly from one side: can settle the X sign from the belt edges and button highlights, and possibly the lower buttons. It cannot settle the building map signs of row 47. OP #1342 |
 
 ---
 
@@ -507,7 +512,7 @@ sequenceDiagram
           Resolver->>Pack: candidate paths and base-name index
           Resolver-->>Converter: pack path or null
           Converter->>Resolver: Probe(path)
-          Resolver-->>Converter: Supported, Unsupported, or UnsupportedBgra
+          Resolver-->>Converter: Supported or Unsupported (BGRA decodes as Supported, section 20.5)
         end
         Importer-->>Caller: ImportedModel with one sub-object per record
       end
@@ -624,13 +629,13 @@ Format id `WARSCAPE_RIGID`. The model name is the pack virtual path (Implementat
 
 ### 14.4 Materials and textures
 
-Only the diffuse slot is bound. Name resolution is case-insensitive (Implementation, `WarscapeTextureResolver`):
+The diffuse slot is bound. The normal slot binds under the rules in section 20.1. The gloss slot is not bound (section 20.2). Name resolution is case-insensitive (Implementation, `WarscapeTextureResolver`):
 
 1. A name with a path separator: that path, then the path with `.dds` appended.
 2. A bare name: the model directory, then `textures` and `aaa_textures` under it, then the same three under each ancestor up to the pack root, nearest first.
 3. Fallback for any name not resolved above: every `.dds` file, matched by base name. One match wins. Several matches: the one sharing the longest directory prefix with the model. A tie leaves the name unresolved.
 
-The base-name index is built once per importer instance. Each DDS is probed once with `DdsFile.FromStream`. DXT1, DXT3, and DXT5 bind. Unreadable formats and 32-bit uncompressed files with red mask `0x00FF0000` do not bind.
+The base-name index is built once per importer instance. Each DDS is probed once with `DdsFile.FromStream`. DXT1, DXT3, DXT5, and 32-bit uncompressed files with a BGRA or RGBA layout bind (section 20.5). Other formats do not bind.
 
 Diagnostics use status `ImportedWithDiagnostics`. The reason is the diagnostic code, and the detail is in `Slot`. Counts are diagnostic entries from the installed census (Measured).
 
@@ -638,16 +643,14 @@ Diagnostics use status `ImportedWithDiagnostics`. The reason is the diagnostic c
 |---|---|---|---|
 | `missing_texture` | Diffuse name empty or unresolved; no base colour | 61 | 98 |
 | `unsupported_dds` | DDS unreadable, or luminance, FourCC 36, 24-bit, BC7, or another format the decoder does not take | 0 | 0 |
-| `unsupported_dds_bgra` | 32-bit uncompressed DDS with red mask `0x00FF0000` | 80 | 83 |
-| `normal_map_layout_unmapped` | Normal name present; recorded, not bound | 13,489 | 14,866 |
-| `gloss_map_unmapped` | Gloss name present; recorded, not bound | 13,489 | 14,866 |
+| `missing_normal_map` | Normal name does not resolve to a file | 1,052 | 1,177 |
+| `normal_map_layout_unmapped` | Normal name present; layout not bound (section 20.1) | 11 | 11 |
+| `gloss_map_unmapped` | Gloss name present; not bound (section 20.2) | 13,489 | 14,866 |
 | `mesh_has_no_geometry` | Record with no vertices or indices | 0 | 0 |
 
-Normal maps (Measured on sampled textures): X in red, Y in alpha, green 0 (DXT5). No existing C3 channel remap fits (Reference: `ImportedChannelRemap`). The name is kept in the material property `WarscapeNormal`, and the slot is not bound.
+`unsupported_dds_bgra` no longer exists. It counted 80 Empire and 83 Napoleon textures before OP #1323 (section 20.5).
 
-Gloss maps are kept in `WarscapeGloss` and not bound. Green looks like specular intensity and blue like a tint mask (Inferred). No tint rule is applied.
-
-32-bit BGRA DDS: the C3 upload swaps red and blue for this layout (Reference: the existing C3 path, which C13b does not change). The decoder is not fixed here.
+The name of each normal and gloss map is kept in the material properties `WarscapeNormal` and `WarscapeGloss` (Implementation, `WarscapeMaterialConverter`). The texture bindings are in section 20.
 
 ### 14.5 Census
 
@@ -708,7 +711,7 @@ Two layouts are read.
 
 Part table: name, vertex count, index count. Equipment record: magic, version 5, name, u32 code, rigid mesh body (read as `WarscapeRigidMesh`).
 
-Vertex: u, v; two 3-float vectors (meaning Unknown); influence count 1 to 8; influences of 32 bytes (u32 joint, local position, local normal, f32 weight); 16 zero bytes.
+Vertex: u, v; two 3-float vectors, the tangent (VectorA) and binormal (VectorB), bone-local (Measured; section 20.1); influence count 1 to 8; influences of 32 bytes (u32 joint, local position, local normal, f32 weight); 16 zero bytes.
 
 Measured: no model-space position is stored. Weights sum to 1. A part holds at most 2,969 vertices.
 
@@ -854,9 +857,9 @@ Equipment census. Attachment is implemented for Empire under [OP #1204](https://
 
 - Diffuse: from `warscape_animated.texture_filename_base` through the LOD table, with the file-name convention as fallback.
 - Alpha: masked, with binary cut-outs at the mane, tail, and strap edges.
-- Normal and gloss texture names are kept as material texture-name properties and recorded as diagnostics. They are not bound for rendering.
+- Normal maps bind under the section 20.1 rules. Gloss maps are not bound, except the A channel that drives the Empire faction colour (section 20.2).
 - `missing_texture`: Empire 23, Napoleon 6.
-- Faction colour: the line infantry diffuse is a fixed off-white coat with buff facings and a black hat. No tint region was identified in it, so no tint rule is applied. The normal and gloss maps were not examined for masks (Unknown).
+- Faction colour: Empire soldier parts take the uniform colour through the gloss map's A channel (section 20.3). Strength against the game is Unknown (section 11, row 4).
 
 ### 15.10 Proof and review
 
@@ -882,7 +885,7 @@ Not judgeable from these captures: backs, undersides, far sides, motion, and z-f
 
 ### 15.11 Deferred
 
-Artillery `.rigid_model_animation` and `.animatable_rigid_model` files are deferred to [OP #1322](https://projects.reid-corp.com/work_packages/1322). Normal, gloss, and BGRA texture binding is [OP #1323](https://projects.reid-corp.com/work_packages/1323).
+Artillery `.rigid_model_animation` and `.animatable_rigid_model` files are deferred to [OP #1322](https://projects.reid-corp.com/work_packages/1322). Texture bindings are in section 20 ([OP #1323](https://projects.reid-corp.com/work_packages/1323)).
 
 ---
 
@@ -945,7 +948,7 @@ Counts: 299 = 267 skinned + 30 rigid + 2 format 2.
 
 - Mask: `<stem>_colour_mask.dds` (DXT1). Colours come from `uniform_to_faction_colours` (1,026 rows). A uniform row for the faction wins; otherwise the `faction_uniform_colours` row for the faction (73 rows) supplies the colours.
 - Coverage (Measured, 1,120 uniforms rows): 1,023 have a uniform row, 97 use the faction row, and 0 have neither.
-- Mask R, G, and B select colours 1, 2, and 3 (Inferred). The blend rule is the SHOGUN 2 shader rule applied to NAPOLEON (Inferred). Baked per texture through `Shogun2TintBakeCache`.
+- Mask R, G, and B select colours 1, 2, and 3 (Measured; section 20.4). The blend matches `variantmesh.fx` (Measured). Baked per texture through `Shogun2TintBakeCache`.
 - French fusiliers (Measured): colour 1 (49, 65, 100), colour 2 (170, 0, 0), colour 3 (255, 255, 255).
 - A missing faction colour row renders the part untinted with a `faction_colours_missing` diagnostic.
 
@@ -958,7 +961,7 @@ Counts: 299 = 267 skinned + 30 rigid + 2 format 2.
 
 ### 16.9 Normal and gloss maps
 
-Named material properties only. A `normal_gloss_unbound` diagnostic is written once per model when any part names them. Not bound (OP #1323).
+Normal maps bind on parts with a stored tangent frame, under the section 20.1 rules. The equipment library weapon records `normal_map_tangent_missing` and is not bound. Gloss maps are named material properties only, and a `gloss_map_unmapped` diagnostic is written once per model when any part names one (section 20.2).
 
 ### 16.10 Census
 
@@ -1030,7 +1033,7 @@ sequenceDiagram
 ### 16.13 Open items
 
 - OP #1205: VMPF format 2 equipment library and equipment attachment, implemented in C13d (sections 19.1 and 19.3).
-- OP #1323: normal, gloss, and BGRA texture binding.
+- OP #1323: texture bindings are in section 20. Gloss channels R, G, and B remain unbound.
 
 ---
 
@@ -1523,3 +1526,114 @@ sequenceDiagram
   end
   Shared->>Shared: SHA-256 per frame, RenderGif with loop 0
 ```
+
+---
+
+## 20. Texture bindings (OP #1323)
+
+Implementation: C13 follow-up group 1, branch `track-c13-followup-group-1-textures`. Covers the normal maps, the gloss maps, the 32-bit BGRA decode, and the Empire faction colour. Gloss channels R, G, and B stay unbound.
+
+### 20.1 Normal maps
+
+Layout (Measured, from the shipped shaders `weighted.fx`, `variantmesh.fx`, `rigid.fx`, and `util.fx_fragment`):
+
+- X is red.
+- Y is alpha, along the stored binormal (+V of the stored UV).
+- Z is blue. The game reads it. The importer passes it through (`ImportedChannelRemap.NormalXInRedYInAlpha`).
+
+Net normal (a = alpha, r = red, b = blue; T, B = stored tangent and binormal). Measured: `weighted.fx` and `rigid.fx` compute `a*B + r*T + b*N`; `variantmesh.fx` computes `a*B - r*T + b*N`. The importer uses the first form for all three, so X on variant parts deliberately departs from `variantmesh.fx`. Measured: the stored frame follows +U (0.975) and +V (0.938) on single-bone triangles, and 480 of 512 maps have X and Y in the same sense, 12 the opposite, 20 undecided (measured at 1.5 px smoothing along the texture's U and V axes; the test cannot distinguish both axes flipped from neither). Negating X alone would break that relation on most maps; in renders it turns 13 of 14 buttons on the one proof soldier (`Inf_Line_French_Fusiliers`) sunken side to side. Inferred: the current sign is the better reading of most maps. Unknown: what the game shows, and whether its runtime vertex data or shader differs from the shipped files.
+
+Known limitations (OP #1342): the cross-belt's edges look sunken, because its red runs the other way. On the same soldier, 6 of the 14 buttons read raised side to side but sunken top to bottom with the current sign (8 read raised on both axes), cause unknown.
+
+Binding (Implementation, `WarscapeTextureResolver.BindNormal`): a map binds only when the DDS is DXT5 and its alpha is not constant 255. Otherwise the slot is unbound with `normal_map_layout_unmapped`.
+
+Three plain RGB maps have no alpha layout and do not bind: `newwood_normal` (battlefieldprops/textures), `equipment_small_packed_normal` (unitmodels/textures), and `texture2_normal` (variantmodels/equipment). Reading blue instead of reconstructing Z differs by a median below 1 degree on sampled proof textures. The 99th percentile is about 45 degrees on some small parts (Measured).
+
+Sign variation (Measured, height integrability test): 318 building normal maps have the opposite relative X/Y sign (319 at 1.5 px smoothing, 328 unsmoothed). In each title, about 980 normal-mapped rigid models use them (of 3,013 Empire and 3,633 Napoleon), and 3,254 meshes use them. Examples: `american_house03_wall` (X inverted) and `american_house-06_wall02` (Y inverted). Unit maps disagree less often: 2 of 298 Empire, 1 of 64 Napoleon, and 12 of 512 Napoleon variant parts (Measured).
+
+The importer keeps the stored signs. Decision: reproduce what the files say, with no per-texture detection. That the original game lights them the same way is Inferred (section 11, row 47).
+
+Tangent basis (Measured): the renderer takes stored tangents and binormals and never generates them. Mirrored UVs (about 44% of triangles) follow the stored frame. On rigid meshes the binormal agrees with +V on 0.996 of corners in affected meshes and 0.993 in unaffected models.
+
+Weighted meshes (Measured): `.variant_weighted_mesh` stores one tangent (VectorA) and one binormal (VectorB) per vertex, bone-local. `weighted.fx` transforms each by every influence and blends by weight. The importer does the same (Implementation, `WarscapeWeightedModelImporter`). Napoleon variant parts use the first bone only, as `variantmesh.fx` does.
+
+Share of corners where the stored vector agrees with the UV gradient (dot greater than 0.5, Measured):
+
+| Mesh | Tangent | Binormal |
+|---|---|---|
+| Empire proof soldier | 93.6% | 74.4% |
+| Napoleon proof soldier | 87.2% | 83.6% |
+| Napoleon plumes | 99.6% | 100% |
+
+On two-bone torso vertices of the French coat, the stored binormal can point against the UV gradient: 43% of front chest triangles in the 1.25 to 1.35 m band (Measured). First bone, weighted blend, second bone, and no transform were tried; none explains it. Observed: some lower lapel buttons shade upside down in renders lit from above and from below. Whether the binormal causes this is Unknown (section 11, row 48, OP #1342).
+
+The equipment library weapon (vertex format 2) has no decoded tangent. Its normal map is not bound and records `normal_map_tangent_missing` (Measured, Implementation `NapoleonSoldierComposer`).
+
+A weighted LOD with no gloss file records `missing_gloss_map`. With no normal file, it records `missing_normal_map` (Implementation, `WarscapeWeightedTextures`).
+
+### 20.2 Gloss maps
+
+Channels (Measured, `weighted.fx` and `variantmesh.fx`): R is specular sharpness, G is specular level, B is the cloth mask, and A is the faction tint mask. `rigid.fx` uses sharpness = R*R and level = G*B.
+
+Only A is bound, for the Empire faction colour (section 20.3). R, G, and B stay unbound and record `gloss_map_unmapped`, because the metallic-roughness renderer has no matching input (Implementation).
+
+Rigid models: gloss maps are not bound (887 Empire and 948 Napoleon referenced textures, Measured). Napoleon weighted soldiers write `gloss_map_unmapped` once per model when any part names a gloss map.
+
+### 20.3 Empire faction colour
+
+- Colour: `factions_tables` `uniform_colour` (Measured). That this column feeds the shader's faction colour input is Inferred.
+- Blend (Measured, `weighted.fx`): on linear diffuse c, the result is lerp(c, c * (u/255)^2.2, gloss.a), where u is the colour value on the 0 to 255 scale.
+- Scope: soldier parts only. Rigid equipment is untouched.
+- `EmpireSoldierComposer.Compose` takes an optional faction (Implementation, `WarscapeFactionTint`).
+- Diagnostics (Implementation): `faction_colour_unbound` (no faction given), `faction_colours_missing` (unknown faction or missing table), and `faction_colour_mask_missing` (gloss map does not read).
+- The shipped pre-tinted textures under `testdata/euroline/` agree in hue and coat area with the bake, but are lighter, less saturated, and use another UV layout (Measured).
+- Exact in-game strength is Unknown (section 11, row 4). One battle screenshot of British `euro_line_infantry`, front view close up, would settle it.
+
+### 20.4 Napoleon tint
+
+The existing rule matches `variantmesh.fx` (Measured). The shipped France line fusiliers unit info picture agrees with mask R, G, and B taking colours 1, 2, and 3 (Measured). How the colours are linearised before the shader is Inferred (section 11, row 24).
+
+### 20.5 32-bit BGRA
+
+A 32-bit DDS with red mask `0x00FF0000` decodes with red and blue swapped into RGBA (Implementation, `ImportedImageDecoder`). `unsupported_dds_bgra` no longer exists. It counted 80 Empire and 83 Napoleon textures before this change (Measured).
+
+The only Empire rigid models with a BGRA texture are the 80 campaign agent icons (Measured). Blind review of the proof renders found no red and blue swap (section 20.8).
+
+### 20.6 Census
+
+Referenced rigid textures (Measured):
+
+| Map | Empire | Napoleon |
+|---|---|---|
+| Diffuse | 1,068, all bound (77 BGRA) | 1,170, all bound (32 BGRA) |
+| Normal | 904: 903 bound, 1 plain RGB | 965: 964 bound, 1 plain RGB |
+| Gloss | 887, not bound | 948, not bound |
+
+Rigid census diagnostics (Measured): `gloss_map_unmapped` 13,489 and 14,866; `normal_map_layout_unmapped` 11 and 11; `missing_texture` 61 and 98; `missing_normal_map` 1,052 and 1,177; `unsupported_dds` 0 and 0 (Empire and Napoleon, in that order).
+
+### 20.7 Eyes under the shako brim
+
+The whites that show under the French shako brim are there because the brim crosses the eyes. The textures are correct, and the look is the same without this change (Measured). Why the hat sits there is Unknown (section 11, row 49).
+
+### 20.8 Proof
+
+Scenario: `WarscapeTextureProof`, a built-in TestHarness scenario. `C13E_VARIANT` names the output. One directional light above and to the right, with ambient 0.35. The "without" captures come from commit `cdf858f25` (Measured).
+
+Each variant is byte-identical across two processes (Measured). Captures are prefixed `c13e-20261228T164626` (with) and `c13e-20261228T164701` (without). They are not committed.
+
+Blind review (independent, not automated):
+
+- Preferred the new render for both Empire soldier views, the Napoleon front view, the Napoleon building, and the flag icon.
+- Narrowly preferred the old render for both churches (grittier siding and masonry) and for the Napoleon close-up (cup-like lower buttons).
+- Found no consistent relief inversion and no red and blue swap.
+- Noted, unchanged by this work: the musket lies flat at foot level in the bind pose (section 11, row 50).
+
+### 20.9 Limits
+
+- Normal map signs: section 11, row 47.
+- French coat binormal: section 11, row 48.
+- Gloss channels R, G, and B are unbound (section 20.2).
+- The equipment library weapon normal map is unbound (section 20.1).
+- Empire faction colour strength: section 11, row 4.
+- Variant part X sign, cross-belt and button shading: section 11, row 51, and section 20.1 (OP #1342).
+- `eu_town_education_lvl3_religious.rigid_model` (Napoleon) lacks the same side wall on both side arms: it is absent from the mesh (Measured) and appears authored that way (Inferred). How the game shows it is Unknown.

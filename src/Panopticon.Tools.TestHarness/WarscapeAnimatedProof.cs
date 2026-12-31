@@ -1022,7 +1022,7 @@ internal static class WarscapeAnimatedProof
         {
             ExternalImportDiagnostic entry = diagnostics.Entries[i];
             reporter.Info($"soldier {index}: composer diagnostic {entry.Status} '{entry.Reason}' slot '{entry.Slot ?? "-"}'.");
-            if (entry.Reason is "missing_texture" or "unsupported_dds" or "unsupported_dds_bgra")
+            if (entry.Reason is "missing_texture" or "unsupported_dds")
             {
                 reporter.Error($"soldier {index}: texture diagnostic '{entry.Reason}' at '{entry.Slot ?? "-"}'.");
                 failures++;

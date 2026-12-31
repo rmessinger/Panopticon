@@ -5,7 +5,10 @@ using System.Linq;
 using System.Numerics;
 using Panopticon.Content.Importing;
 using Panopticon.Content.Importing.Warscape;
+using Panopticon.FileFormats.Pack;
 using Panopticon.Mathematics;
+using Panopticon.Tests.Content.Importing.Shogun2;
+using Panopticon.Tests.Data.Dds;
 using Xunit;
 
 namespace Panopticon.Tests.Content.Importing.Empire;
@@ -14,6 +17,14 @@ namespace Panopticon.Tests.Content.Importing.Empire;
 public sealed class EmpireSoldierComposerTests
 {
     private const float Tolerance = 1e-5f;
+    private const string SyntheticUnit = WarscapeSyntheticContent.EmpireUnitKey;
+    private const string SyntheticFaction = "britain";
+    private const int SyntheticSeed = 1;
+    private const string SyntheticReferencePath = "animations/reference/tpose.anim";
+    private const string SyntheticLod1Path = "unitmodels/euro_line_infantry_lod1.variant_weighted_mesh";
+    private const string SyntheticTextureBase = "UnitModels/Textures/Euro_line_Infantry";
+    private const uint Dxt1FourCc = 0x31545844;
+    private const uint Dxt5FourCc = 0x35545844;
 
     [Fact]
     public void PartNamesGroupIntoSlotsByTrailingDigitsIgnoringCase()
@@ -92,6 +103,67 @@ public sealed class EmpireSoldierComposerTests
     }
 
     [Fact]
+    public void AttachmentCarriesTangentAndBinormalThroughTheBoneWorldAndNormalizes()
+    {
+        var skeleton = new ImportedSkeleton(
+            "synthetic",
+            [
+                new ImportedBone("Root", -1, Vector3.Zero, Quaternion.Identity),
+                new ImportedBone("Weapon1", 0, Vector3.Zero, Quaternion.Identity),
+            ]);
+        var model = new ImportedModel("synthetic model", skeleton, [], ImportedSkeletonOrigin.Referenced);
+
+        // Rotation 90 degrees about Z plus a translation that must not touch the directions.
+        var world = Matrix4x4.CreateRotationZ(MathF.PI / 2f) * Matrix4x4.CreateTranslation(1f, 2f, 3f);
+        var item = new WarscapeEquipmentItem(
+            "framed_item",
+            1,
+            [Vector3.Zero, Vector3.UnitX, Vector3.UnitY],
+            [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+            [Vector2.Zero, Vector2.UnitX, Vector2.UnitY],
+            [0u, 1u, 2u],
+            TestMaterial(),
+            Tangents: [new Vector3(2f, 0f, 0f), Vector3.UnitX, Vector3.UnitX],
+            Binormals: [Vector3.UnitY, Vector3.UnitY, Vector3.UnitY]);
+
+        var attached = WarscapeEquipmentAttachment.Attach(model, item, [Matrix4x4.Identity, world]);
+
+        var mesh = Assert.IsType<ImportedMesh>(attached.SubObjects[0].RenderObject);
+        // Tangent (2,0,0) -> rotated (0,2,0) -> normalized (0,1,0) -> engine (z, -x, y) = (0,0,1).
+        AssertNear(new Vector3(0f, 0f, 1f), mesh.Vertices[0].Tangent!.Value);
+        // Binormal (0,1,0) -> rotated (-1,0,0) -> engine (0,1,0).
+        AssertNear(new Vector3(0f, 1f, 0f), mesh.Vertices[0].Binormal!.Value);
+        // Unscaled (1,0,0) -> rotated (0,1,0) -> engine (0,0,1): the same direction, without the length of the first.
+        AssertNear(new Vector3(0f, 0f, 1f), mesh.Vertices[1].Tangent!.Value);
+    }
+
+    [Fact]
+    public void AttachmentWithoutStoredTangentsGivesNoTangentFrame()
+    {
+        var skeleton = new ImportedSkeleton(
+            "synthetic",
+            [
+                new ImportedBone("Root", -1, Vector3.Zero, Quaternion.Identity),
+                new ImportedBone("Weapon1", 0, Vector3.Zero, Quaternion.Identity),
+            ]);
+        var model = new ImportedModel("synthetic model", skeleton, [], ImportedSkeletonOrigin.Referenced);
+        var item = new WarscapeEquipmentItem(
+            "untangented_item",
+            1,
+            [Vector3.Zero, Vector3.UnitX, Vector3.UnitY],
+            [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+            [Vector2.Zero, Vector2.UnitX, Vector2.UnitY],
+            [0u, 1u, 2u],
+            TestMaterial());
+
+        var attached = WarscapeEquipmentAttachment.Attach(model, item, [Matrix4x4.Identity, Matrix4x4.Identity]);
+
+        var mesh = Assert.IsType<ImportedMesh>(attached.SubObjects[0].RenderObject);
+        Assert.All(mesh.Vertices, vertex => Assert.Null(vertex.Tangent));
+        Assert.All(mesh.Vertices, vertex => Assert.Null(vertex.Binormal));
+    }
+
+    [Fact]
     public void AttachmentRejectsABoneOutsideTheReference()
     {
         var skeleton = new ImportedSkeleton(
@@ -151,6 +223,107 @@ public sealed class EmpireSoldierComposerTests
         var sphere = attached.SubObjects[2].RenderObject.BoundingSphere;
         Assert.True(Vector3.Distance(sphere.Center, carried.Max) <= sphere.Radius + Tolerance);
         Assert.True(Vector3.Distance(sphere.Center, carried.Min) <= sphere.Radius + Tolerance);
+    }
+
+    [Fact]
+    public void FactionTintReachesTheComposedSoldierPartsAsAnEmbeddedTga()
+    {
+        WarscapeTestHelpers.Mount(fileSystem =>
+        {
+            var plainDiagnostics = new ExternalImportDiagnostics();
+            var plain = new EmpireSoldierComposer(fileSystem, plainDiagnostics).Compose(SyntheticUnit, 0, SyntheticSeed, includeWeapon: false);
+
+            var tintedDiagnostics = new ExternalImportDiagnostics();
+            var tinted = new EmpireSoldierComposer(fileSystem, tintedDiagnostics).Compose(SyntheticUnit, 0, SyntheticSeed, includeWeapon: false, faction: SyntheticFaction);
+
+            Assert.Equal(plain.Model.SubObjects.Count, tinted.Model.SubObjects.Count);
+            Assert.NotEmpty(tinted.Model.SubObjects);
+            foreach (ImportedSubObject sub in plain.Model.SubObjects)
+            {
+                Assert.Equal(ImportedImageSourceKind.VirtualPath, BaseColour(sub).Kind);
+            }
+
+            foreach (ImportedSubObject sub in tinted.Model.SubObjects)
+            {
+                ImportedImageSource source = BaseColour(sub);
+                Assert.Equal(ImportedImageSourceKind.EmbeddedBytes, source.Kind);
+                Assert.Equal("image/x-tga", source.MimeType);
+            }
+
+            Assert.DoesNotContain(tintedDiagnostics.Entries, entry => entry.Reason.StartsWith("faction_colour", StringComparison.Ordinal));
+        }, SyntheticFactionContent());
+    }
+
+    /// <summary>The EMPIRE unit with a three-bone human reference, a weighted LOD1, a DXT1 diffuse, a full-weight DXT5 gloss, and one faction row.</summary>
+    private static WarscapeSyntheticContent SyntheticFactionContent()
+    {
+        var content = WarscapeSyntheticContent.Standard(WarscapeTitle.Empire);
+        content.AddBytes(SyntheticReferencePath, ThreeBoneReference());
+        content.AddBytes(SyntheticLod1Path, WarscapeWeightedBuilder.Build(new WarscapeWeightedFileSpec
+        {
+            Parts =
+            [
+                new WarscapeWeightedPartSpec
+                {
+                    Name = "body",
+                    Vertices = [BlendedJoints(0u, 1u), BlendedJoints(1u, 2u), BlendedJoints(2u, 0u)],
+                    Indices = [0u, 1u, 2u],
+                },
+            ],
+        }));
+        content.AddBytes(SyntheticTextureBase + "_diffuse.dds", SyntheticDdsBuilder.Build(4, 4, Dxt1FourCc, SyntheticDdsBuilder.BuildPayload(4, 4, 8)));
+        content.AddBytes(SyntheticTextureBase + "_gloss_map.dds", Dxt5Dds(alpha: 255));
+        content.AddRow(EmpireDbSchema.Factions, ("key", SyntheticFaction), ("uniform_colour_r", 200f), ("uniform_colour_g", 0f), ("uniform_colour_b", 0f));
+        return content;
+    }
+
+    /// <summary>
+    /// A vertex split evenly between two joints. Both influences are placed so they bind to the origin, which gives the
+    /// skeleton fit zero spread: each joint's local position is the negated world of its bone in the reference pose.
+    /// </summary>
+    private static WarscapeWeightedVertexSpec BlendedJoints(uint first, uint second)
+    {
+        return new WarscapeWeightedVertexSpec
+        {
+            Influences =
+            [
+                new WarscapeWeightedInfluenceSpec(first, -SyntheticBoneWorld[first], Vector3.UnitZ, 0.5f),
+                new WarscapeWeightedInfluenceSpec(second, -SyntheticBoneWorld[second], Vector3.UnitZ, 0.5f),
+            ],
+        };
+    }
+
+    /// <summary>World translation of each bone of <see cref="ThreeBoneReference"/> in its frame 0: root, spine, head.</summary>
+    private static readonly Vector3[] SyntheticBoneWorld = [Vector3.Zero, new Vector3(0f, 1f, 0f), new Vector3(0f, 1.5f, 0f)];
+
+    /// <summary>Root at the origin, spine at (0,1,0), head at (0,0.5,0) from the spine. Frame 0 is the reference pose.</summary>
+    private static byte[] ThreeBoneReference()
+    {
+        var identity = Quaternion.Identity;
+        var frame = new (Vector3 Translation, Quaternion Rotation)[]
+        {
+            (Vector3.Zero, identity),
+            (new Vector3(0f, 1f, 0f), identity),
+            (new Vector3(0f, 0.5f, 0f), identity),
+        };
+        return SyntheticAnimBuilder.Build(
+            new[] { ("root", -1), ("spine", 0), ("head", 1) },
+            new IReadOnlyList<(Vector3 Translation, Quaternion Rotation)>[] { frame });
+    }
+
+    /// <summary>A 4x4 DXT5 with both alpha endpoints at <paramref name="alpha"/>, so every texel carries that alpha.</summary>
+    private static byte[] Dxt5Dds(byte alpha)
+    {
+        var payload = SyntheticDdsBuilder.BuildPayload(4, 4, 16);
+        payload[0] = alpha;
+        payload[1] = alpha;
+        return SyntheticDdsBuilder.Build(4, 4, Dxt5FourCc, payload);
+    }
+
+    private static ImportedImageSource BaseColour(ImportedSubObject sub)
+    {
+        var mesh = Assert.IsType<ImportedMesh>(sub.RenderObject);
+        return mesh.Materials.Single().PbrMetallicRoughness!.BaseColorTexture!.ImageSource;
     }
 
     private static void AssertNear(Vector3 expected, Vector3 actual)

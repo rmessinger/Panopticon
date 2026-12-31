@@ -17,6 +17,7 @@ public sealed class NapoleonSoldierComposerTests
 {
     private const float Tolerance = 1e-4f;
     private const int Seed = 1;
+    private const uint Dxt5FourCc = 0x35545844;
 
     [Fact]
     public void ValidCompositionBindsSkinnedGeometryAndRecordsPicksSlotsAndEquipment()
@@ -168,6 +169,64 @@ public sealed class NapoleonSoldierComposerTests
     {
         content.RemoveFile(HatMesh);
         return content;
+    }
+
+    [Fact]
+    public void SkinnedPartAndRigidPlumeBindTheirNormalMapsWithTheXInRedYInAlphaRemap()
+    {
+        WarscapeTestHelpers.Mount(fileSystem =>
+        {
+            var diagnostics = new ExternalImportDiagnostics();
+            var soldier = new NapoleonSoldierComposer(fileSystem, diagnostics).Compose(UnitKey, Faction, 0, Seed);
+
+            var head = Mesh(soldier.Model.SubObjects[0].RenderObject);
+            var plume = Mesh(soldier.Model.SubObjects.Single(s => s.FullName.StartsWith("Plumes.", StringComparison.Ordinal)).RenderObject);
+            foreach (ImportedMesh mesh in new[] { head, plume })
+            {
+                ImportedTextureBinding normal = Assert.IsType<ImportedTextureBinding>(mesh.Materials[0].PbrMetallicRoughness!.NormalTexture);
+                Assert.Equal(ImportedTextureRole.Normal, normal.Role);
+                Assert.Equal(ImportedChannelRemap.NormalXInRedYInAlpha, normal.ChannelRemap);
+            }
+
+            Assert.DoesNotContain(diagnostics.Entries, entry => entry.Reason.StartsWith("normal_", StringComparison.Ordinal) || entry.Reason == "missing_normal_map");
+        }, SoldierContent(edit: content =>
+        {
+            foreach (var name in HeadNames)
+            {
+                content.AddBytes($"unitmodels/parts/textures/{name}_normal.dds", Dxt5Dds(alpha: 0));
+            }
+
+            content.AddBytes("unitmodels/parts/textures/plumes_a_normal.dds", Dxt5Dds(alpha: 0));
+        }));
+    }
+
+    [Fact]
+    public void ConstantAlphaNormalMapOfAPartIsNotBoundAndRecordsLayoutUnmapped()
+    {
+        WarscapeTestHelpers.Mount(fileSystem =>
+        {
+            var diagnostics = new ExternalImportDiagnostics();
+            var soldier = new NapoleonSoldierComposer(fileSystem, diagnostics).Compose(UnitKey, Faction, 0, Seed);
+
+            var head = Mesh(soldier.Model.SubObjects[0].RenderObject);
+            Assert.Null(head.Materials[0].PbrMetallicRoughness!.NormalTexture);
+            Assert.Equal(1, diagnostics.Entries.Count(entry => entry.Reason == "normal_map_layout_unmapped"));
+        }, SoldierContent(edit: content =>
+        {
+            foreach (var name in HeadNames)
+            {
+                content.AddBytes($"unitmodels/parts/textures/{name}_normal.dds", Dxt5Dds(alpha: 255));
+            }
+        }));
+    }
+
+    /// <summary>A 4x4 DXT5 with every texel at <paramref name="alpha"/>.</summary>
+    private static byte[] Dxt5Dds(byte alpha)
+    {
+        var payload = SyntheticDdsBuilder.BuildPayload(4, 4, 16);
+        payload[0] = alpha;
+        payload[1] = alpha;
+        return SyntheticDdsBuilder.Build(4, 4, Dxt5FourCc, payload);
     }
 
     private static ImportedMesh Mesh(ImportedRenderObject render)

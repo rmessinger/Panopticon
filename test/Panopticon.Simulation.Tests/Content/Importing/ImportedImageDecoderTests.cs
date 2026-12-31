@@ -135,6 +135,164 @@ public sealed class ImportedImageDecoderTests
         Assert.Contains("could not be decoded", exception.Message);
     }
 
+    [Fact]
+    public void UncompressedBgraDds_DecodesToRgba()
+    {
+        // Memory order is B, G, R, A per texel; the decoder must place red and blue in the RGBA order.
+        byte[] payload =
+        [
+            30, 20, 10, 40,
+            70, 60, 50, 80,
+            110, 100, 90, 120,
+            150, 140, 130, 160,
+        ];
+        var bytes = CreateRgb32Dds(
+            flags: 0x41,
+            rMask: 0x00FF0000u,
+            gMask: 0x0000FF00u,
+            bMask: 0x000000FFu,
+            aMask: 0xFF000000u,
+            payload: payload,
+            width: 2,
+            height: 2);
+
+        var decoded = ImportedImageDecoder.Decode(
+            ImportedImageSource.CreateEmbeddedBytes(bytes, "image/vnd-ms.dds", "bgra.dds"),
+            new MemoryFileSystem());
+
+        Assert.Equal(2, decoded.Width);
+        Assert.Equal(2, decoded.Height);
+        Assert.Equal(
+            new byte[]
+            {
+                10, 20, 30, 40,
+                50, 60, 70, 80,
+                90, 100, 110, 120,
+                130, 140, 150, 160,
+            },
+            decoded.RgbaPixels.ToArray());
+    }
+
+    [Fact]
+    public void UncompressedRgbaDds_DecodesUnchanged()
+    {
+        byte[] payload =
+        [
+            10, 20, 30, 40,
+            50, 60, 70, 80,
+            90, 100, 110, 120,
+            130, 140, 150, 160,
+        ];
+        var bytes = CreateRgb32Dds(
+            flags: 0x41,
+            rMask: 0x000000FFu,
+            gMask: 0x0000FF00u,
+            bMask: 0x00FF0000u,
+            aMask: 0xFF000000u,
+            payload: payload,
+            width: 2,
+            height: 2);
+
+        var decoded = ImportedImageDecoder.Decode(
+            ImportedImageSource.CreateEmbeddedBytes(bytes, "image/vnd-ms.dds", "rgba.dds"),
+            new MemoryFileSystem());
+
+        Assert.Equal(payload, decoded.RgbaPixels.ToArray());
+    }
+
+    [Fact]
+    public void UncompressedDdsWithoutAlphaPixels_DecodesWithOpaqueAlpha()
+    {
+        // Flags 0x40 alone (no AlphaPixels) mean the stored alpha byte is ignored and decodes as 255.
+        byte[] payload =
+        [
+            30, 20, 10, 7,
+            70, 60, 50, 9,
+            110, 100, 90, 0,
+            150, 140, 130, 128,
+        ];
+        var bytes = CreateRgb32Dds(
+            flags: 0x40,
+            rMask: 0x00FF0000u,
+            gMask: 0x0000FF00u,
+            bMask: 0x000000FFu,
+            aMask: 0u,
+            payload: payload,
+            width: 2,
+            height: 2);
+
+        var decoded = ImportedImageDecoder.Decode(
+            ImportedImageSource.CreateEmbeddedBytes(bytes, "image/vnd-ms.dds", "rgb.dds"),
+            new MemoryFileSystem());
+
+        var pixels = decoded.RgbaPixels.ToArray();
+        Assert.Equal(10, pixels[0]);
+        Assert.Equal(20, pixels[1]);
+        Assert.Equal(30, pixels[2]);
+        for (var i = 3; i < pixels.Length; i += 4)
+        {
+            Assert.Equal(255, pixels[i]);
+        }
+    }
+
+    [Fact]
+    public void UncompressedDdsWithUnsupportedChannelMask_FailsWithContext()
+    {
+        var payload = new byte[2 * 2 * 4];
+        var bytes = CreateRgb32Dds(
+            flags: 0x41,
+            rMask: 0x0000FF00u,
+            gMask: 0x00FF0000u,
+            bMask: 0x000000FFu,
+            aMask: 0xFF000000u,
+            payload: payload,
+            width: 2,
+            height: 2);
+
+        var exception = Assert.Throws<InvalidDataException>(() =>
+            ImportedImageDecoder.Decode(
+                ImportedImageSource.CreateEmbeddedBytes(bytes, "image/vnd-ms.dds", "odd.dds"),
+                new MemoryFileSystem()));
+        Assert.Contains("odd.dds", exception.Message);
+        Assert.Contains("could not be decoded", exception.Message);
+    }
+
+    private static byte[] CreateRgb32Dds(
+        uint flags,
+        uint rMask,
+        uint gMask,
+        uint bMask,
+        uint aMask,
+        byte[] payload,
+        int width,
+        int height)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, Encoding.ASCII, true);
+        writer.Write(Encoding.ASCII.GetBytes("DDS "));
+        writer.Write(124u);
+        writer.Write(0x1007u);
+        writer.Write((uint)height);
+        writer.Write((uint)width);
+        writer.Write((uint)(width * 4));
+        writer.Write(0u);
+        writer.Write(1u);
+        for (var i = 0; i < 11; i++) writer.Write(0u);
+        writer.Write(32u);
+        writer.Write(flags);
+        writer.Write(0u);
+        writer.Write(32u);
+        writer.Write(rMask);
+        writer.Write(gMask);
+        writer.Write(bMask);
+        writer.Write(aMask);
+        writer.Write(0x401000u);
+        writer.Write(0u);
+        for (var i = 0; i < 3; i++) writer.Write(0u);
+        writer.Write(payload);
+        return stream.ToArray();
+    }
+
     private static void AssertDdsBaseMip(byte[] fourCcBytes, uint? dxgiFormat, int payloadLength)
     {
         var bytes = CreateDds(fourCcBytes, dxgiFormat, payloadLength);
