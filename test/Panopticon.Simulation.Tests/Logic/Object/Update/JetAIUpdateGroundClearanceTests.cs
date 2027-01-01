@@ -165,6 +165,68 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
             $"{jetName}: lowest contact mesh={settled.SubObject} vertex={settled.Vertex}; clearance before={before.Clearance:F4} m, after spawn={spawnFootprint.Minimum:F4} m, settled={settledFootprint.Minimum:F4} m; footprint terrain spread={settledFootprint.TerrainSpread:F5} m");
     }
 
+    [GameTheory(SageGame.CncGenerals)]
+    [InlineData("AmericaJetRaptor", "AmericaAirfield", 0)]
+    [InlineData("AmericaJetAurora", "AmericaAirfield", 0)]
+    [InlineData("AmericaJetStealthFighter", "AmericaAirfield", 0)]
+    [InlineData("ChinaJetMIG", "ChinaAirfield", 1)]
+    public void UnforcedSortie_KeepsEveryAirframeVertexAboveWaypointPavement(
+        string jetName,
+        string airfieldName,
+        int playerIndex)
+    {
+        var (jet, drawable, _) = CreateJet(
+            0,
+            1.524f,
+            withBase: true,
+            jetName: jetName,
+            airfieldName: airfieldName,
+            playerIndex: playerIndex,
+            flattenContactTerrain: true);
+        var update = (JetAIUpdate)jet.AIUpdate!;
+        var airfieldDrawable = Assert.IsType<Drawable>(update.Base!.Client);
+        var pavement = BuildIndependentPavementOracle(airfieldDrawable, update.ModuleData.MinHeight);
+        _output.WriteLine(
+            $"{airfieldName}: waypoint pavement ceiling={pavement.CeilingAboveOrigin:F4} m above airfield origin; qualifying faces={pavement.TriangleCount}; waypoint bones={pavement.WaypointCount}");
+
+        update.SetTargetPoint(jet.Translation + new Vector3(200, 60, 0));
+        var minimumClearance = float.PositiveInfinity;
+        var minimumTick = -1;
+        var minimumVertex = string.Empty;
+        var maximumTicks = 8000;
+        var reachedParked = false;
+        var sawOutbound = false;
+        var ticksElapsed = 0;
+        for (var tick = 0; tick < maximumTicks; tick++)
+        {
+            _game!.Update([]);
+            ticksElapsed = tick + 1;
+            sawOutbound |= update.CurrentJetAIState == JetAIUpdate.JetAIState.MovingTowardsTarget;
+            var world = BuildPosedRenderMatrix(drawable, jet.ModelTransform.Matrix * jet.Transform.Matrix);
+            var clearance = GetMinimumPavementClearance(drawable, world, pavement);
+            if (clearance.Clearance < minimumClearance)
+            {
+                minimumClearance = clearance.Clearance;
+                minimumTick = tick;
+                minimumVertex = clearance.Vertex;
+            }
+
+            Assert.True(
+                clearance.Clearance >= -0.005f,
+                $"{jetName} vertex {clearance.Vertex} was {clearance.Clearance:F4} m below waypoint pavement at tick {tick}, state {update.CurrentJetAIState}, ceiling={pavement.CeilingAboveOrigin:F4} m");
+            if (sawOutbound && update.CurrentJetAIState == JetAIUpdate.JetAIState.Parked)
+            {
+                reachedParked = true;
+                break;
+            }
+        }
+
+        Assert.True(reachedParked, $"{jetName} did not complete its unforced sortie and return to Parked");
+        Assert.True(float.IsFinite(minimumClearance), $"{jetName} never crossed qualifying waypoint pavement during the sortie");
+        _output.WriteLine(
+            $"{jetName}: full sortie ticks={ticksElapsed}; minimum pavement clearance={minimumClearance:F4} m at tick {minimumTick}, vertex={minimumVertex}");
+    }
+
     [GameFact(SageGame.CncGenerals)]
     public void AirfieldParkedJet_RemainsAtMinimumRenderedHeightOverTicks()
     {
@@ -872,6 +934,214 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         return float.IsNegativeInfinity(top) ? null : top;
     }
 
+    private PavementOracle BuildIndependentPavementOracle(Drawable airfieldDrawable, float minHeight)
+    {
+        var airfieldWorld = airfieldDrawable.GameObject.ModelTransform.Matrix
+            * airfieldDrawable.GameObject.Transform.Matrix;
+        var modelToWorld = airfieldDrawable.InstanceMatrix * airfieldWorld;
+        var origin = Vector3.Transform(Vector3.Zero, modelToWorld);
+        var triangles = new List<OracleTriangle>();
+        var waypoints = new List<Vector3>();
+        var isSubObjectHidden = typeof(Drawable).GetMethod(
+            "IsSubObjectHidden",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+
+        foreach (var drawModule in airfieldDrawable.DrawModules)
+        {
+            if (!drawModule.IsVisible
+                || drawModule is not W3dModelDraw modelDraw
+                || modelDraw.ActiveModelInstanceOrNull is not { } instance)
+            {
+                continue;
+            }
+
+            var sourceModel = GetSourceModel(instance.Model.Name);
+            Assert.Equal(instance.Model.SubObjects.Length, sourceModel.SubObjects.Count);
+            var absoluteBones = GetImportedAbsoluteBoneMatrices(sourceModel);
+            foreach (var waypointName in GetAircraftWaypointNames())
+            {
+                var boneIndex = -1;
+                for (var index = 0; index < sourceModel.Skeleton.Bones.Count; index++)
+                {
+                    if (string.Equals(
+                        sourceModel.Skeleton.Bones[index].Name,
+                        waypointName,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        boneIndex = index;
+                        break;
+                    }
+                }
+
+                if (boneIndex >= 0)
+                {
+                    waypoints.Add(Vector3.Transform(Vector3.Zero, absoluteBones[boneIndex] * modelToWorld));
+                }
+            }
+
+            for (var index = 0; index < instance.Model.SubObjects.Length; index++)
+            {
+                var subObject = instance.Model.SubObjects[index];
+                if (instance.MeshInstances[index] == null
+                    || !instance.PropertyState.IsSubObjectVisible(index)
+                    || !instance.BoneFrameVisibilities[subObject.Bone.Index]
+                    || (bool)isSubObjectHidden.Invoke(null, [airfieldDrawable.HiddenSubObjects, subObject, false])!
+                    || (bool)isSubObjectHidden.Invoke(null, [airfieldDrawable.ShownSubObjects, subObject, true])!
+                    || sourceModel.SubObjects[index].RenderObject is not ImportedMesh mesh
+                    || mesh.Hidden
+                    || mesh.IsSkinned)
+                {
+                    continue;
+                }
+
+                var meshToWorld = absoluteBones[subObject.Bone.Index] * modelToWorld;
+                for (var triangleIndex = 0; triangleIndex < mesh.Indices.Count; triangleIndex += 3)
+                {
+                    var a = Vector3.Transform(mesh.Vertices[mesh.Indices[triangleIndex]].Position, meshToWorld);
+                    var b = Vector3.Transform(mesh.Vertices[mesh.Indices[triangleIndex + 1]].Position, meshToWorld);
+                    var c = Vector3.Transform(mesh.Vertices[mesh.Indices[triangleIndex + 2]].Position, meshToWorld);
+                    var normal = Vector3.Cross(b - a, c - a);
+                    var normalLength = normal.Length();
+                    if (normal.Z <= 0 || normalLength == 0 || normal.Z / normalLength < 0.98f)
+                    {
+                        continue;
+                    }
+
+                    triangles.Add(new OracleTriangle(a, b, c));
+                }
+            }
+        }
+
+        Assert.NotEmpty(waypoints);
+        Assert.NotEmpty(triangles);
+        var surface = new OracleSurface(triangles);
+        var ceiling = float.NegativeInfinity;
+        var qualifyingFaces = 0;
+        foreach (var waypoint in waypoints)
+        {
+            var terrain = _game!.GameEngine.Terrain.HeightMap.GetHeight(waypoint.X, waypoint.Y);
+            var faceHeight = surface.GetHeight(
+                waypoint.X,
+                waypoint.Y,
+                terrain + minHeight,
+                float.PositiveInfinity);
+            if (faceHeight.HasValue)
+            {
+                ceiling = MathF.Max(ceiling, faceHeight.Value);
+            }
+        }
+
+        Assert.True(float.IsFinite(ceiling), $"{airfieldDrawable.GameObject.Definition.Name} has no qualifying pavement under aircraft waypoint bones");
+        foreach (var triangle in triangles)
+        {
+            if (triangle.MaximumZ <= ceiling + 0.005f)
+            {
+                qualifyingFaces++;
+            }
+        }
+
+        return new PavementOracle(surface, ceiling, origin.Z, qualifyingFaces, waypoints.Count);
+    }
+
+    private (float Clearance, string Vertex) GetMinimumPavementClearance(
+        Drawable drawable,
+        in Matrix4x4 pose,
+        PavementOracle pavement)
+    {
+        var minimum = float.PositiveInfinity;
+        var minimumVertex = string.Empty;
+        foreach (var drawModule in drawable.DrawModules)
+        {
+            if (!drawModule.IsVisible
+                || drawModule is not W3dModelDraw modelDraw
+                || modelDraw.ActiveModelInstanceOrNull is not { } instance)
+            {
+                continue;
+            }
+
+            var sourceModel = GetSourceModel(instance.Model.Name);
+            for (var index = 0; index < instance.Model.SubObjects.Length; index++)
+            {
+                var subObject = instance.Model.SubObjects[index];
+                if (instance.MeshInstances[index] == null
+                    || !instance.PropertyState.IsSubObjectVisible(index)
+                    || !instance.BoneFrameVisibilities[subObject.Bone.Index]
+                    || sourceModel.SubObjects[index].RenderObject is not ImportedMesh mesh
+                    || mesh.Hidden
+                    || mesh.IsSkinned
+                    || subObject.Name.StartsWith("BURNERFX", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var meshToWorld = instance.RelativeBoneTransforms[subObject.Bone.Index] * pose;
+                for (var vertex = 0; vertex < mesh.Vertices.Count; vertex++)
+                {
+                    var point = Vector3.Transform(mesh.Vertices[vertex].Position, meshToWorld);
+                    var terrain = _game!.GameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
+                    var faceHeight = pavement.Surface.GetHeight(
+                        point.X,
+                        point.Y,
+                        terrain + ((JetAIUpdate)drawable.GameObject.AIUpdate!).ModuleData.MinHeight,
+                        pavement.WorldCeiling);
+                    if (faceHeight.HasValue && point.Z - faceHeight.Value < minimum)
+                    {
+                        minimum = point.Z - faceHeight.Value;
+                        minimumVertex = $"{instance.Model.Name}/{subObject.Name}/{vertex}";
+                    }
+                }
+            }
+        }
+
+        return (minimum, minimumVertex);
+    }
+
+    private ImportedModel GetSourceModel(string name)
+    {
+        if (_sourceModels.TryGetValue(name, out var sourceModel))
+        {
+            return sourceModel;
+        }
+
+        sourceModel = new W3dModelImporter(PathResolvers.W3d).ImportModel(
+            name,
+            new AssetImportContext(
+                _game!.AssetStore.LoadContext.FileSystem,
+                _game.AssetStore.LoadContext.Language))
+            ?? throw new InvalidOperationException($"Could not independently import {name}");
+        _sourceModels.Add(name, sourceModel);
+        return sourceModel;
+    }
+
+    private static Matrix4x4[] GetImportedAbsoluteBoneMatrices(ImportedModel model)
+    {
+        var matrices = new Matrix4x4[model.Skeleton.Bones.Count];
+        for (var index = 0; index < matrices.Length; index++)
+        {
+            var bone = model.Skeleton.Bones[index];
+            matrices[index] = bone.ParentIndex < 0
+                ? bone.BindLocalMatrix
+                : bone.BindLocalMatrix * matrices[bone.ParentIndex];
+        }
+
+        return matrices;
+    }
+
+    private static IEnumerable<string> GetAircraftWaypointNames()
+    {
+        for (var runway = 1; runway <= 2; runway++)
+        {
+            yield return $"RUNWAYSTART{runway}";
+            yield return $"RUNWAYEND{runway}";
+            for (var parking = 1; parking <= 2; parking++)
+            {
+                yield return $"RUNWAY{runway}PARKING{parking}";
+                yield return $"RUNWAY{runway}PREP{parking}";
+                yield return $"RUNWAY{runway}PARK{parking}HAN";
+            }
+        }
+    }
+
     private (float Lift, string Binding, float RestingPad, float OverhangDepth, string OverhangVertex)
         GetContactConstraintLift(Drawable drawable, in Matrix4x4 pose)
     {
@@ -1092,6 +1362,103 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
     {
         var nose = Vector3.TransformNormal(Vector3.UnitX, matrix);
         return MathF.Asin(Math.Clamp(nose.Z, -1, 1));
+    }
+
+    private sealed record PavementOracle(
+        OracleSurface Surface,
+        float WorldCeiling,
+        float OriginZ,
+        int TriangleCount,
+        int WaypointCount)
+    {
+        public float CeilingAboveOrigin => WorldCeiling - OriginZ;
+    }
+
+    private sealed class OracleSurface
+    {
+        private const float CellSize = 2;
+        private readonly Dictionary<(int X, int Y), List<OracleTriangle>> _cells = [];
+
+        public OracleSurface(IEnumerable<OracleTriangle> triangles)
+        {
+            foreach (var triangle in triangles)
+            {
+                var minimumX = (int)MathF.Floor(triangle.MinimumX / CellSize);
+                var maximumX = (int)MathF.Floor(triangle.MaximumX / CellSize);
+                var minimumY = (int)MathF.Floor(triangle.MinimumY / CellSize);
+                var maximumY = (int)MathF.Floor(triangle.MaximumY / CellSize);
+                for (var x = minimumX; x <= maximumX; x++)
+                {
+                    for (var y = minimumY; y <= maximumY; y++)
+                    {
+                        if (!_cells.TryGetValue((x, y), out var cell))
+                        {
+                            cell = [];
+                            _cells.Add((x, y), cell);
+                        }
+
+                        cell.Add(triangle);
+                    }
+                }
+            }
+        }
+
+        public float? GetHeight(float x, float y, float heightLimit, float ceiling)
+        {
+            var key = ((int)MathF.Floor(x / CellSize), (int)MathF.Floor(y / CellSize));
+            if (!_cells.TryGetValue(key, out var cell))
+            {
+                return null;
+            }
+
+            var top = float.NegativeInfinity;
+            foreach (var triangle in cell)
+            {
+                if (triangle.TryGetHeight(x, y, out var height)
+                    && height <= heightLimit + 0.0001f
+                    && height <= ceiling + 0.0001f)
+                {
+                    top = MathF.Max(top, height);
+                }
+            }
+
+            return float.IsNegativeInfinity(top) ? null : top;
+        }
+    }
+
+    private readonly record struct OracleTriangle(Vector3 A, Vector3 B, Vector3 C)
+    {
+        public float MinimumX => MathF.Min(A.X, MathF.Min(B.X, C.X));
+
+        public float MaximumX => MathF.Max(A.X, MathF.Max(B.X, C.X));
+
+        public float MinimumY => MathF.Min(A.Y, MathF.Min(B.Y, C.Y));
+
+        public float MaximumY => MathF.Max(A.Y, MathF.Max(B.Y, C.Y));
+
+        public float MaximumZ => MathF.Max(A.Z, MathF.Max(B.Z, C.Z));
+
+        public bool TryGetHeight(float x, float y, out float height)
+        {
+            var denominator = (B.Y - C.Y) * (A.X - C.X) + (C.X - B.X) * (A.Y - C.Y);
+            if (MathF.Abs(denominator) < 0.000001f)
+            {
+                height = 0;
+                return false;
+            }
+
+            var first = ((B.Y - C.Y) * (x - C.X) + (C.X - B.X) * (y - C.Y)) / denominator;
+            var second = ((C.Y - A.Y) * (x - C.X) + (A.X - C.X) * (y - C.Y)) / denominator;
+            var third = 1 - first - second;
+            if (first < -0.0001f || second < -0.0001f || third < -0.0001f)
+            {
+                height = 0;
+                return false;
+            }
+
+            height = first * A.Z + second * B.Z + third * C.Z;
+            return true;
+        }
     }
 
     private (GameObject Jet, Drawable Drawable, float Terrain) CreateJet(

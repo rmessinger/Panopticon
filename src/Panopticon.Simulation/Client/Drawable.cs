@@ -25,6 +25,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     private JetContactSurface? _jetContactSurface;
     private Matrix4x4 _jetContactSurfaceMatrix;
     private int _jetContactSurfaceState;
+    private float _jetContactSurfaceMinHeight = float.NaN;
     private readonly List<JetAirframeMesh> _jetAirframeMeshes = new();
 
     private readonly record struct JetAirframeMesh(ModelMesh Mesh, Matrix4x4 MeshToWorld);
@@ -597,7 +598,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         minHeight = 0;
         if (GameObject?.AIUpdate is not JetAIUpdate update
             || update.Base?.Client is not Drawable baseDrawable
-            || !baseDrawable.TryGetJetContactSurface(out var surface))
+            || !baseDrawable.TryGetJetContactSurface(update.ModuleData.MinHeight, out var surface))
         {
             return null;
         }
@@ -606,16 +607,18 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         return surface;
     }
 
-    private float? GetJetPadHeight(JetContactSurface? surface, float minHeight, float x, float y)
+    private float? GetJetPadHeight(
+        JetContactSurface? surface,
+        float minHeight,
+        float x,
+        float y,
+        bool includeAboveCeiling)
     {
-        return surface?.GetHeight(x, y, _gameEngine.Terrain.HeightMap.GetHeight(x, y) + minHeight);
-    }
-
-    private float GetJetContactSurfaceHeight(JetContactSurface? surface, float minHeight, float x, float y)
-    {
-        var terrain = _gameEngine.Terrain.HeightMap.GetHeight(x, y);
-        var pad = GetJetPadHeight(surface, minHeight, x, y);
-        return pad.HasValue ? MathF.Max(terrain, pad.Value) : terrain;
+        return surface?.GetHeight(
+            x,
+            y,
+            _gameEngine.Terrain.HeightMap.GetHeight(x, y) + minHeight,
+            includeAboveCeiling);
     }
 
     private bool TryGetJetRequiredLift(in Matrix4x4 levelPose, float lowestContactVertex, out float requiredLift)
@@ -631,10 +634,11 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
                 var point = Vector3.Transform(vertex, item.MeshToWorld);
                 var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
                 requiredLift = MathF.Max(requiredLift, terrain + JetGroundClearance - point.Z);
-                if (point.Z - lowestContactVertex <= 0.02f)
+                var isContact = point.Z - lowestContactVertex <= 0.02f;
+                var pad = GetJetPadHeight(surface, minHeight, point.X, point.Y, isContact);
+                if (pad.HasValue)
                 {
-                    var contactHeight = GetJetContactSurfaceHeight(surface, minHeight, point.X, point.Y);
-                    requiredLift = MathF.Max(requiredLift, contactHeight + JetGroundClearance - point.Z);
+                    requiredLift = MathF.Max(requiredLift, pad.Value + JetGroundClearance - point.Z);
                 }
 
                 foundVertex = true;
@@ -697,9 +701,9 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         return lowest;
     }
 
-    private bool TryGetJetContactSurface(out JetContactSurface surface)
+    private bool TryGetJetContactSurface(float minHeight, out JetContactSurface surface)
     {
-        var matrix = GameObject.ModelTransform.Matrix * GameObject.Transform.Matrix;
+        var matrix = InstanceMatrix * GameObject.ModelTransform.Matrix * GameObject.Transform.Matrix;
         var modelState = 17;
         foreach (var drawModule in DrawModules)
         {
@@ -712,7 +716,8 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
 
         if (_jetContactSurface != null
             && _jetContactSurfaceMatrix == matrix
-            && _jetContactSurfaceState == modelState)
+            && _jetContactSurfaceState == modelState
+            && _jetContactSurfaceMinHeight == minHeight)
         {
             surface = _jetContactSurface;
             return true;
@@ -732,11 +737,46 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
             }
         }
 
+        var originZ = Vector3.Transform(Vector3.Zero, matrix).Z;
+        var ceiling = float.NegativeInfinity;
+        foreach (var waypoint in GetJetWaypointBones())
+        {
+            if (!TryGetBonePose(waypoint, out var bonePose))
+            {
+                continue;
+            }
+
+            var point = Vector3.Transform(Vector3.Zero, bonePose * matrix);
+            var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
+            var pavement = next.GetHeight(point.X, point.Y, terrain + minHeight, includeAboveCeiling: true);
+            if (pavement.HasValue)
+            {
+                ceiling = MathF.Max(ceiling, pavement.Value - originZ);
+            }
+        }
+
+        next.SetPavementCeiling(ceiling, originZ);
         _jetContactSurface = next;
         _jetContactSurfaceMatrix = matrix;
         _jetContactSurfaceState = modelState;
+        _jetContactSurfaceMinHeight = minHeight;
         surface = next;
         return true;
+    }
+
+    private static IEnumerable<string> GetJetWaypointBones()
+    {
+        for (var runway = 1; runway <= 2; runway++)
+        {
+            yield return $"RUNWAYSTART{runway}";
+            yield return $"RUNWAYEND{runway}";
+            for (var parking = 1; parking <= 2; parking++)
+            {
+                yield return $"RUNWAY{runway}PARKING{parking}";
+                yield return $"RUNWAY{runway}PREP{parking}";
+                yield return $"RUNWAY{runway}PARK{parking}HAN";
+            }
+        }
     }
 
     internal Matrix4x4 BuildPosedRenderMatrix(in Matrix4x4 worldMatrix)
@@ -927,7 +967,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
                     continue;
                 }
 
-                var pad = GetJetPadHeight(surface, minHeight, point.X, point.Y);
+                var pad = GetJetPadHeight(surface, minHeight, point.X, point.Y, includeAboveCeiling: true);
                 if (pad.HasValue)
                 {
                     restingGround = MathF.Max(restingGround, pad.Value);
@@ -944,6 +984,8 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     {
         minimumClearance = float.PositiveInfinity;
         CollectJetAirframeMeshes(pose, excludeBurnerFx: true);
+        var surface = GetJetBaseSurface(out var minHeight);
+        var lowestVertex = GetLowestCollectedJetVertexZ();
         var foundVertex = false;
         foreach (var item in _jetAirframeMeshes)
         {
@@ -951,7 +993,15 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
             {
                 var point = Vector3.Transform(vertex, item.MeshToWorld);
                 var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
-                minimumClearance = MathF.Min(minimumClearance, point.Z - MathF.Max(terrain, restingGround));
+                var isContact = point.Z - lowestVertex <= 0.02f;
+                var pad = GetJetPadHeight(surface, minHeight, point.X, point.Y, isContact);
+                var ground = MathF.Max(terrain, restingGround);
+                if (pad.HasValue)
+                {
+                    ground = MathF.Max(ground, pad.Value);
+                }
+
+                minimumClearance = MathF.Min(minimumClearance, point.Z - ground);
                 foundVertex = true;
             }
         }

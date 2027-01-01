@@ -9,6 +9,14 @@ namespace Panopticon.Client;
 internal sealed class JetContactSurface
 {
     private readonly List<Triangle> _triangles = new();
+    private float _pavementCeilingAboveOrigin = float.NegativeInfinity;
+    private float _originZ;
+
+    internal void SetPavementCeiling(float ceilingAboveOrigin, float originZ)
+    {
+        _pavementCeilingAboveOrigin = ceilingAboveOrigin;
+        _originZ = originZ;
+    }
 
     internal void Add(Vector3 a, Vector3 b, Vector3 c)
     {
@@ -19,7 +27,7 @@ internal sealed class JetContactSurface
         }
     }
 
-    internal float? GetHeight(float x, float y, float heightLimit)
+    internal float? GetHeight(float x, float y, float heightLimit, bool includeAboveCeiling)
     {
         var top = float.NegativeInfinity;
         foreach (var triangle in _triangles)
@@ -37,7 +45,9 @@ internal sealed class JetContactSurface
             }
 
             var height = first * triangle.A.Z + second * triangle.B.Z + third * triangle.C.Z;
-            if (height <= heightLimit && height > top)
+            if (height <= heightLimit
+                && (includeAboveCeiling || height <= _originZ + _pavementCeilingAboveOrigin + 0.0001f)
+                && height > top)
             {
                 top = height;
             }
