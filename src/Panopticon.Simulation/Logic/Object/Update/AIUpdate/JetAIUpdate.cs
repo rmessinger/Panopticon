@@ -80,6 +80,7 @@ public sealed class JetAIUpdate : AIUpdate
         var locomotor = CurrentLocomotor;
         var weapon = GameObject.CurrentWeapon;
         var eligible = CurrentJetAIState == JetAIState.MovingTowardsTarget
+            && ModuleData.KeepsParkingSpaceWhenAirborne
             && locomotor?.Appearance == LocomotorAppearance.Wings
             && !locomotor.LocomotorTemplate.CloseEnoughDist3D
             && !_attackLocomotorActive

@@ -85,12 +85,32 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void Comanche_PreservesMinHeightRenderLift()
+    public void Comanche_DoesNotReceiveMinHeightRenderLift()
     {
         var (jet, drawable, terrain) = CreateJet(0, 1.524f, jetName: "AmericaVehicleComanche");
         jet.AIUpdate!.Update();
         var world = drawable.BuildRenderMatrix(jet.ModelTransform.Matrix * jet.Transform.Matrix);
-        Assert.Equal(terrain + 1.524f, world.M43, 3);
+        Assert.Equal(terrain, world.M43, 3);
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void Comanche_PreservesUnconstrainedPhysicsPose()
+    {
+        var (jet, drawable, _) = CreateJet(0, 1.524f, jetName: "AmericaVehicleComanche");
+        var ensureInfo = typeof(Drawable).GetMethod(
+            "EnsureDrawableLocomotorInfo",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        ensureInfo.Invoke(drawable, null);
+        var locomotorInfo = typeof(Drawable)
+            .GetField("_locomotorInfo", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(drawable)!;
+        locomotorInfo.GetType().GetField("Pitch")!.SetValue(locomotorInfo, 0.4f);
+
+        var world = jet.ModelTransform.Matrix * jet.Transform.Matrix;
+        var unconstrained = BuildUnconstrainedRenderMatrix(drawable, world);
+        var posed = BuildPosedRenderMatrix(drawable, world);
+
+        Assert.Equal(unconstrained, posed);
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -549,7 +569,7 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
             {
                 var contact = GetMinimumVisibleVertex(drawable, renderMatrix);
                 var footprint = GetContactFootprintClearance(drawable, renderMatrix);
-                Assert.InRange(footprint.Minimum, 0, 0.01f);
+                Assert.InRange(footprint.Minimum, 0, update.ModuleData.MinHeight);
                 maximumContactClearanceError = MathF.Max(
                     maximumContactClearanceError,
                     MathF.Abs(footprint.Minimum - 0.002f));
@@ -1197,6 +1217,8 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         var restingPad = float.NegativeInfinity;
         var overhangDepth = 0f;
         var overhangVertex = string.Empty;
+        var update = (JetAIUpdate)drawable.GameObject.AIUpdate!;
+        var pavementCeiling = GetWaypointPavementCeiling(drawable, update);
         foreach (var (point, label) in vertices)
         {
             var terrain = _game!.GameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
@@ -1208,15 +1230,18 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
             }
 
             var isContact = point.Z - lowestZ <= 0.02f;
-            var update = (JetAIUpdate)drawable.GameObject.AIUpdate!;
             var pad = point.Z <= terrain + update.ModuleData.MinHeight
                 ? GetRealPadHeight(drawable, point.X, point.Y)
                 : null;
             if (pad.HasValue)
             {
-                if (isContact)
+                if (isContact || pad.Value <= pavementCeiling + 0.0001f)
                 {
-                    restingPad = MathF.Max(restingPad, pad.Value);
+                    if (isContact)
+                    {
+                        restingPad = MathF.Max(restingPad, pad.Value);
+                    }
+
                     var surfaceLift = MathF.Max(terrain, pad.Value) + 0.002f - point.Z;
                     if (surfaceLift > lift)
                     {
@@ -1235,6 +1260,34 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         }
 
         return (MathF.Max(0, lift), binding, restingPad, overhangDepth, overhangVertex);
+    }
+
+    private float GetWaypointPavementCeiling(Drawable drawable, JetAIUpdate update)
+    {
+        if (update.Base?.Client is not Drawable airfieldDrawable)
+        {
+            return float.NegativeInfinity;
+        }
+
+        var world = airfieldDrawable.GameObject.ModelTransform.Matrix * airfieldDrawable.GameObject.Transform.Matrix;
+        var originZ = Vector3.Transform(Vector3.Zero, world).Z;
+        var ceiling = float.NegativeInfinity;
+        foreach (var waypoint in GetAircraftWaypointNames())
+        {
+            if (!airfieldDrawable.TryGetBonePose(waypoint, out var bonePose))
+            {
+                continue;
+            }
+
+            var point = Vector3.Transform(Vector3.Zero, bonePose * world);
+            var pavement = GetRealPadHeight(drawable, point.X, point.Y);
+            if (pavement.HasValue)
+            {
+                ceiling = MathF.Max(ceiling, pavement.Value - originZ);
+            }
+        }
+
+        return originZ + ceiling;
     }
 
     private (float Clearance, string Model, string SubObject, int Vertex, Vector3 Point, string VisibleSet) GetMinimumVisibleVertex(

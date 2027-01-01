@@ -117,6 +117,25 @@ public sealed class JetAIUpdateArrivalTests : IDisposable
     }
 
     [GameFact(SageGame.CncGenerals)]
+    public void NonParkingJetModule_DoesNotUseFlyThroughCompletion()
+    {
+        var (jet, update) = CreateJet();
+        typeof(JetAIUpdateModuleData)
+            .GetProperty(nameof(JetAIUpdateModuleData.KeepsParkingSpaceWhenAirborne))!
+            .SetValue(update.ModuleData, false);
+        Assert.False(update.ModuleData.KeepsParkingSpaceWhenAirborne);
+        update.CurrentJetAIState = JetAIUpdate.JetAIState.MovingTowardsTarget;
+        update.SetLocomotor(LocomotorSetType.Normal);
+        Assert.Equal(LocomotorAppearance.Wings, update.CurrentLocomotor!.Appearance);
+        var destination = jet.Translation + new Vector3(10, 0, 0);
+        var start = destination - new Vector3(1, 0, 0);
+        var end = destination + new Vector3(1, 0, 0);
+
+        Assert.False(Sample(update, jet, 25, destination, start));
+        Assert.False(Sample(update, jet, 26, destination, end));
+    }
+
+    [GameFact(SageGame.CncGenerals)]
     public void FlightArrival_RetargetAndOldSampleDoNotCount()
     {
         var (jet, update) = CreateJet();

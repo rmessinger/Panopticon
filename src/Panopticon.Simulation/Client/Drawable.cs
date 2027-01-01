@@ -584,10 +584,6 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
                     finalMatrix.M43 += requiredLift;
                 }
             }
-            else
-            {
-                finalMatrix.M43 += jetAIUpdate.GetRenderLift();
-            }
         }
 
         return finalMatrix;
@@ -846,6 +842,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
             }
 
             if (GameObject.AIUpdate is JetAIUpdate jetAIUpdate
+                && jetAIUpdate.ModuleData.KeepsParkingSpaceWhenAirborne
                 && !jetAIUpdate.ModuleData.ImportedMinHeightIsCruisingHeight
                 && !GameObject.IsEffectivelyDead)
             {
