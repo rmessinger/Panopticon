@@ -378,7 +378,7 @@ public sealed class HordeNeighbourIndex
             return IsNearbySlow(ref entry, ref query);
         }
 
-        if (!entry.Bounds.Intersects(query.Center, query.Sphere.Radius))
+        if (!BoundsIntersectsCircle(entry.Bounds, query.Center, query.Sphere.Radius))
         {
             return false;
         }
@@ -394,6 +394,53 @@ public sealed class HordeNeighbourIndex
         }
 
         return SphereCollider.RoughCirclesTouch(query.Sphere, entry.Sphere, true);
+    }
+
+    // Hot path for IsNearby's rough-AABB check, mirroring RectangleF.Intersects(Vector2, float) operation for
+    // operation up to the corner branch. There, MathF.Pow(x, 2) becomes multiplication only outside a
+    // conservative rounding band that exceeds the few-ULP difference between the two forms; inside the band,
+    // for negative radius or dimensions, and for non-finite values, the exact original implementation decides.
+    internal static bool BoundsIntersectsCircle(in RectangleF bounds, Vector2 center, float radius)
+    {
+        var halfWidth = bounds.Width / 2.0f;
+        var halfHeight = bounds.Height / 2.0f;
+
+        var circleDistanceX = MathF.Abs(center.X - (bounds.X + halfWidth));
+        var circleDistanceY = MathF.Abs(center.Y - (bounds.Y + halfHeight));
+
+        if (circleDistanceX > halfWidth + radius ||
+            circleDistanceY > halfHeight + radius)
+        {
+            return false;
+        }
+
+        if (circleDistanceX <= halfWidth ||
+            circleDistanceY <= halfHeight)
+        {
+            return true;
+        }
+
+        var dx = circleDistanceX - halfWidth;
+        var dy = circleDistanceY - halfHeight;
+        var cornerSquared = dx * dx + dy * dy;
+        var radiusSquared = radius * radius;
+
+        // Both squares are finite here, so the delta subtraction cannot overflow; the band scale is
+        // max(1, |cornerSquared|, |radiusSquared|) * 1e-6, far above the observed pow/multiplication difference.
+        if (radius >= 0f
+            && bounds.Width >= 0f
+            && bounds.Height >= 0f
+            && float.IsFinite(cornerSquared)
+            && float.IsFinite(radiusSquared))
+        {
+            var band = MathF.Max(1f, MathF.Max(MathF.Abs(cornerSquared), MathF.Abs(radiusSquared))) * 1e-6f;
+            if (MathF.Abs(cornerSquared - radiusSquared) > band)
+            {
+                return cornerSquared <= radiusSquared;
+            }
+        }
+
+        return bounds.Intersects(center, radius);
     }
 
     private static bool IsNearbySlow(ref HordeNeighbourEntry entry, ref NeighbourQuery query)
