@@ -635,14 +635,10 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
             if (jetAIUpdate.ModuleData.KeepsParkingSpaceWhenAirborne
                 && !jetAIUpdate.ModuleData.ImportedMinHeightIsCruisingHeight)
             {
-                var terrainHeight = _gameEngine.Terrain.HeightMap.GetHeight(finalMatrix.M41, finalMatrix.M42);
-                if (finalMatrix.M43 - terrainHeight <= 10)
+                var lift = GetJetRenderLift(finalMatrix, jetAIUpdate.ModuleData.MinHeight);
+                if (lift > 0)
                 {
-                    var lift = GetJetRenderLift(finalMatrix, jetAIUpdate.ModuleData.MinHeight);
-                    if (lift > 0)
-                    {
-                        finalMatrix.M43 += lift;
-                    }
+                    finalMatrix.M43 += lift;
                 }
             }
         }

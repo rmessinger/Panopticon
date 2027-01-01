@@ -34,7 +34,8 @@ public sealed class JetAIUpdatePoseCostTests
         _ = jet.Drawable.BuildPosedRenderMatrix(JetAIUpdateTestScene.World(jet.Object));
 
         Assert.Equal(passes, jet.Drawable.JetVertexPasses + airfield.JetVertexPasses);
-        Assert.True(jet.Drawable.JetMeshCollections - collections <= 1,
+        // One collection for the render lift and one for the constrained pose; no vertex pass either way.
+        Assert.True(jet.Drawable.JetMeshCollections - collections <= 2,
             $"cruise frame collected airframe meshes {jet.Drawable.JetMeshCollections - collections} times");
     }
 
@@ -154,6 +155,37 @@ public sealed class JetAIUpdatePoseCostTests
         {
             Drawable.JetPoseMemoEnabled = true;
         }
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void JetTenMetresAboveGround_IsLiftedOverHigherTerrainUnderAirframe()
+    {
+        using var scene = new JetAIUpdateTestScene();
+        var jet = scene.CreateJet(12, 1.524f, withBase: false);
+        var heightMap = scene.Game.GameEngine.Terrain.HeightMap;
+        var origin = jet.Object.Translation;
+        var ground = heightMap.GetHeight(origin.X, origin.Y);
+        var centre = heightMap.GetTilePosition(new Vector2(origin.X, origin.Y))!.Value;
+
+        // A pit one or two cells wide holds the origin at ground level, and a ring around it rises 13 m above that
+        // ground. The origin is more than 10 m above the ground it sits on, but the airframe reaches the ring.
+        for (var x = centre.X - 12; x <= centre.X + 12; x++)
+        {
+            for (var y = centre.Y - 12; y <= centre.Y + 12; y++)
+            {
+                if (Math.Max(Math.Abs(x - centre.X), Math.Abs(y - centre.Y)) >= 2)
+                {
+                    heightMap.SetHeight(x, y, ground + 13f);
+                }
+            }
+        }
+
+        var world = JetAIUpdateTestScene.World(jet.Object);
+        var unlifted = (jet.Drawable.InstanceMatrix * world).M43;
+        var rendered = jet.Drawable.BuildRenderMatrix(world).M43;
+        Assert.True(
+            rendered - unlifted > 0f,
+            $"jet 12 m above the origin ground was not lifted over the raised ring: unlifted M43={unlifted:R}, rendered M43={rendered:R}");
     }
 
     private static float GetHeightAboveTerrain(JetAIUpdateTestScene scene, GameObject jet)
