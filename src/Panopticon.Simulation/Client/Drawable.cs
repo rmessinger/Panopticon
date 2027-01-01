@@ -27,8 +27,68 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     private int _jetContactSurfaceState;
     private float _jetContactSurfaceMinHeight = float.NaN;
     private readonly List<JetAirframeMesh> _jetAirframeMeshes = new();
+    private float _jetAirframeObjectRadius;
+    private JetPoseScratch? _jetPoseScratch;
+    private JetPoseMemo? _jetLiftMemo;
+    private JetPoseMemo? _jetConstrainMemo;
 
-    private readonly record struct JetAirframeMesh(ModelMesh Mesh, Matrix4x4 MeshToWorld);
+    private static readonly ConditionalWeakTable<ModelMesh, StrongBox<float>> JetMeshLocalRadii = new();
+
+    /// <summary>
+    /// Number of airframe mesh collections and vertex walks on this drawable since it was created.
+    /// </summary>
+    internal int JetMeshCollections { get; private set; }
+
+    /// <summary>
+    /// Number of airframe vertex walks on this drawable since it was created.
+    /// </summary>
+    internal int JetVertexPasses { get; private set; }
+
+    /// <summary>
+    /// Falsification toggle for the jet pose memo: false recomputes every jet pose.
+    /// Test-only; always true in shipped builds.
+    /// </summary>
+    internal static bool JetPoseMemoEnabled = true;
+
+    private readonly record struct JetAirframeMesh(ModelMesh Mesh, Matrix4x4 BoneToModel);
+
+    private enum JetClearanceScan
+    {
+        NoVertices,
+        AllClear,
+        Violated,
+    }
+
+    private sealed class JetPoseScratch
+    {
+        public int CoverX0;
+        public int CoverX1;
+        public int CoverY0;
+        public int CoverY1;
+        public int CoverCount;
+        public float CoverMaximum;
+        public float[] Cover = Array.Empty<float>();
+    }
+
+    private sealed class JetPoseMemo
+    {
+        public bool Valid;
+        public Matrix4x4 PoseA;
+        public Matrix4x4 PoseB;
+        public PhysicsTransformInfo Physics;
+        public float MinHeight;
+        public JetContactSurface? Surface;
+        public readonly List<JetAirframeMesh> Items = new();
+        public int CoverX0;
+        public int CoverX1;
+        public int CoverY0;
+        public int CoverY1;
+        public int CoverCount;
+        public float[] Cover = Array.Empty<float>();
+        public float Lift;
+        public bool Success;
+        public Matrix4x4 Result;
+    }
 
     private readonly Dictionary<string, ModuleBase> _tagToModuleLookup = new();
 
@@ -576,12 +636,13 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
                 && !jetAIUpdate.ModuleData.ImportedMinHeightIsCruisingHeight)
             {
                 var terrainHeight = _gameEngine.Terrain.HeightMap.GetHeight(finalMatrix.M41, finalMatrix.M42);
-                if (finalMatrix.M43 - terrainHeight <= 10
-                    && TryGetJetLowestContactVertex(finalMatrix, out var contactVertexHeight)
-                    && TryGetJetRequiredLift(finalMatrix, contactVertexHeight, out var requiredLift)
-                    && requiredLift > 0)
+                if (finalMatrix.M43 - terrainHeight <= 10)
                 {
-                    finalMatrix.M43 += requiredLift;
+                    var lift = GetJetRenderLift(finalMatrix, jetAIUpdate.ModuleData.MinHeight);
+                    if (lift > 0)
+                    {
+                        finalMatrix.M43 += lift;
+                    }
                 }
             }
         }
@@ -589,17 +650,16 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         return finalMatrix;
     }
 
-    private JetContactSurface? GetJetBaseSurface(out float minHeight)
+    private JetContactSurface? GetJetBaseSurface()
     {
-        minHeight = 0;
         if (GameObject?.AIUpdate is not JetAIUpdate update
             || update.Base?.Client is not Drawable baseDrawable
+            || ReferenceEquals(baseDrawable, this)
             || !baseDrawable.TryGetJetContactSurface(update.ModuleData.MinHeight, out var surface))
         {
             return null;
         }
 
-        minHeight = update.ModuleData.MinHeight;
         return surface;
     }
 
@@ -617,17 +677,22 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
             includeAboveCeiling);
     }
 
-    private bool TryGetJetRequiredLift(in Matrix4x4 levelPose, float lowestContactVertex, out float requiredLift)
+    private bool TryGetJetRequiredLift(
+        in Matrix4x4 levelPose,
+        float lowestContactVertex,
+        JetContactSurface? surface,
+        float minHeight,
+        out float requiredLift)
     {
         requiredLift = 0;
-        var surface = GetJetBaseSurface(out var minHeight);
-        CollectJetAirframeMeshes(levelPose, excludeBurnerFx: true);
+        JetVertexPasses++;
         var foundVertex = false;
         foreach (var item in _jetAirframeMeshes)
         {
+            var meshToWorld = item.BoneToModel * levelPose;
             foreach (var vertex in item.Mesh.RigidVertexPositions)
             {
-                var point = Vector3.Transform(vertex, item.MeshToWorld);
+                var point = Vector3.Transform(vertex, meshToWorld);
                 var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
                 requiredLift = MathF.Max(requiredLift, terrain + JetGroundClearance - point.Z);
                 var isContact = point.Z - lowestContactVertex <= 0.02f;
@@ -646,12 +711,14 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     }
 
     /// <summary>
-    /// Fills the reusable list with the visible rigid airframe meshes posed by pose, in draw-module order.
+    /// Fills the reusable list with the visible rigid airframe meshes and their bone-to-model transforms.
     /// Callers read the list before any other walk on this instance.
     /// </summary>
-    private void CollectJetAirframeMeshes(in Matrix4x4 pose, bool excludeBurnerFx)
+    private void CollectJetAirframeMeshes(bool excludeBurnerFx)
     {
+        JetMeshCollections++;
         _jetAirframeMeshes.Clear();
+        var objectRadius = 0f;
         foreach (var drawModule in DrawModules)
         {
             if (_hiddenDrawModules.Contains(drawModule.Tag)
@@ -678,19 +745,25 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
                     continue;
                 }
 
-                _jetAirframeMeshes.Add(new JetAirframeMesh(mesh, instance.RelativeBoneTransforms[subObject.Bone.Index] * pose));
+                var boneToModel = instance.RelativeBoneTransforms[subObject.Bone.Index];
+                _jetAirframeMeshes.Add(new JetAirframeMesh(mesh, boneToModel));
+                objectRadius = MathF.Max(objectRadius, GetJetBoneSpaceRadius(mesh, boneToModel));
             }
         }
+
+        _jetAirframeObjectRadius = objectRadius;
     }
 
-    private float GetLowestCollectedJetVertexZ()
+    private float GetLowestJetVertexZ(in Matrix4x4 pose)
     {
+        JetVertexPasses++;
         var lowest = float.PositiveInfinity;
         foreach (var item in _jetAirframeMeshes)
         {
+            var meshToWorld = item.BoneToModel * pose;
             foreach (var vertex in item.Mesh.RigidVertexPositions)
             {
-                lowest = MathF.Min(lowest, Vector3.Transform(vertex, item.MeshToWorld).Z);
+                lowest = MathF.Min(lowest, Vector3.Transform(vertex, meshToWorld).Z);
             }
         }
 
@@ -720,15 +793,17 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         }
 
         var next = new JetContactSurface();
-        CollectJetAirframeMeshes(matrix, excludeBurnerFx: false);
+        CollectJetAirframeMeshes(excludeBurnerFx: false);
+        JetVertexPasses++;
         foreach (var item in _jetAirframeMeshes)
         {
             var mesh = item.Mesh;
+            var meshToWorld = item.BoneToModel * matrix;
             for (var triangle = 0; triangle < mesh.RigidTriangleIndices.Length; triangle += 3)
             {
-                var a = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle]], item.MeshToWorld);
-                var b = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle + 1]], item.MeshToWorld);
-                var c = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle + 2]], item.MeshToWorld);
+                var a = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle]], meshToWorld);
+                var b = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle + 1]], meshToWorld);
+                var c = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle + 2]], meshToWorld);
                 next.Add(a, b, c);
             }
         }
@@ -847,7 +922,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
                 && !GameObject.IsEffectivelyDead)
             {
                 LastJetUnconstrainedPitch = GetNoseUpPitch(unconstrainedMatrix);
-                if (TryConstrainJetPose(unposedMatrix, info, unconstrainedMatrix, out var constrainedMatrix))
+                if (TryConstrainJetPose(unposedMatrix, info, unconstrainedMatrix, jetAIUpdate.ModuleData.MinHeight, out var constrainedMatrix))
                 {
                     matrix = constrainedMatrix;
                     return;
@@ -868,52 +943,32 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         in Matrix4x4 unposedMatrix,
         in PhysicsTransformInfo physics,
         in Matrix4x4 unconstrainedMatrix,
+        float minHeight,
         out Matrix4x4 constrainedMatrix)
     {
         constrainedMatrix = unconstrainedMatrix;
-        var levelMatrix = ComposeJetPose(unposedMatrix, physics, 0, unconstrainedMatrix);
-        if (!TryGetJetRestingGround(levelMatrix, out _, out var restingGround))
+        CollectJetAirframeMeshes(excludeBurnerFx: true);
+        var scratch = GetJetPoseScratch();
+        var radius = GetJetAirframeRadius(unposedMatrix);
+        ComputeJetTerrainCover(scratch, unconstrainedMatrix.M41, unconstrainedMatrix.M42, radius);
+        if (unconstrainedMatrix.M43 - radius >= scratch.CoverMaximum + MathF.Max(minHeight, 0) + JetGroundClearance)
         {
             return false;
         }
 
-        if (!TryGetJetMinimumClearance(unconstrainedMatrix, restingGround, out var unconstrainedClearance)
-            || unconstrainedClearance >= JetGroundClearance - JetGroundClearanceTolerance)
+        var surface = GetJetBaseSurface();
+        var memo = _jetConstrainMemo ??= new JetPoseMemo();
+        if (JetPoseMemoEnabled && MatchesJetPoseMemo(memo, scratch, surface, minHeight, unposedMatrix, unconstrainedMatrix, physics))
         {
-            return false;
+            constrainedMatrix = memo.Result;
+            return memo.Success;
         }
 
-        if (!TryGetJetMinimumClearance(levelMatrix, restingGround, out var levelClearance)
-            || levelClearance < JetGroundClearance - JetGroundClearanceTolerance)
-        {
-            if (float.IsFinite(levelClearance))
-            {
-                levelMatrix.M43 += JetGroundClearance - levelClearance;
-            }
-
-            constrainedMatrix = levelMatrix;
-            return true;
-        }
-
-        var low = 0f;
-        var high = 1f;
-        for (var iteration = 0; iteration < 16; iteration++)
-        {
-            var fraction = (low + high) * 0.5f;
-            var candidate = ComposeJetPose(unposedMatrix, physics, fraction, unconstrainedMatrix);
-            if (TryGetJetMinimumClearance(candidate, restingGround, out var candidateClearance)
-                && candidateClearance >= JetGroundClearance - JetGroundClearanceTolerance)
-            {
-                low = fraction;
-            }
-            else
-            {
-                high = fraction;
-            }
-        }
-
-        constrainedMatrix = ComposeJetPose(unposedMatrix, physics, low, unconstrainedMatrix);
-        return true;
+        var success = ComputeJetConstrainedPose(unposedMatrix, physics, unconstrainedMatrix, surface, minHeight, out constrainedMatrix);
+        StoreJetPoseMemo(memo, scratch, surface, minHeight, unposedMatrix, unconstrainedMatrix, physics);
+        memo.Success = success;
+        memo.Result = constrainedMatrix;
+        return success;
     }
 
     private static Matrix4x4 ComposeJetPose(
@@ -933,32 +988,27 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         return result;
     }
 
-    private bool TryGetJetLowestContactVertex(in Matrix4x4 levelPose, out float lowestContactVertex)
-    {
-        CollectJetAirframeMeshes(levelPose, excludeBurnerFx: true);
-        lowestContactVertex = GetLowestCollectedJetVertexZ();
-        return !float.IsPositiveInfinity(lowestContactVertex);
-    }
-
-    private bool TryGetJetRestingGround(in Matrix4x4 levelPose, out float lowestContactVertex, out float restingGround)
+    private bool TryGetJetRestingGround(
+        in Matrix4x4 levelPose,
+        JetContactSurface? surface,
+        float minHeight,
+        out float restingGround)
     {
         restingGround = float.NegativeInfinity;
-
-        // Resolved before the walk so a nested walk cannot overwrite the shared mesh list.
-        var surface = GetJetBaseSurface(out var minHeight);
-        CollectJetAirframeMeshes(levelPose, excludeBurnerFx: true);
-        lowestContactVertex = GetLowestCollectedJetVertexZ();
+        var lowestContactVertex = GetLowestJetVertexZ(levelPose);
         if (float.IsPositiveInfinity(lowestContactVertex))
         {
             return false;
         }
 
+        JetVertexPasses++;
         var foundContact = false;
         foreach (var item in _jetAirframeMeshes)
         {
+            var meshToWorld = item.BoneToModel * levelPose;
             foreach (var vertex in item.Mesh.RigidVertexPositions)
             {
-                var point = Vector3.Transform(vertex, item.MeshToWorld);
+                var point = Vector3.Transform(vertex, meshToWorld);
                 if (point.Z - lowestContactVertex > 0.02f)
                 {
                     continue;
@@ -977,18 +1027,23 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         return foundContact;
     }
 
-    private bool TryGetJetMinimumClearance(in Matrix4x4 pose, float restingGround, out float minimumClearance)
+    private bool TryGetJetMinimumClearance(
+        in Matrix4x4 pose,
+        JetContactSurface? surface,
+        float minHeight,
+        float restingGround,
+        out float minimumClearance)
     {
         minimumClearance = float.PositiveInfinity;
-        CollectJetAirframeMeshes(pose, excludeBurnerFx: true);
-        var surface = GetJetBaseSurface(out var minHeight);
-        var lowestVertex = GetLowestCollectedJetVertexZ();
+        var lowestVertex = GetLowestJetVertexZ(pose);
+        JetVertexPasses++;
         var foundVertex = false;
         foreach (var item in _jetAirframeMeshes)
         {
+            var meshToWorld = item.BoneToModel * pose;
             foreach (var vertex in item.Mesh.RigidVertexPositions)
             {
-                var point = Vector3.Transform(vertex, item.MeshToWorld);
+                var point = Vector3.Transform(vertex, meshToWorld);
                 var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
                 var isContact = point.Z - lowestVertex <= 0.02f;
                 var pad = GetJetPadHeight(surface, minHeight, point.X, point.Y, isContact);
@@ -1004,6 +1059,324 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         }
 
         return foundVertex;
+    }
+
+    /// <summary>
+    /// Checks whether every airframe vertex clears threshold above the ground. Stops at the first vertex that does not.
+    /// </summary>
+    private JetClearanceScan ScanJetClearance(
+        in Matrix4x4 pose,
+        float restingGround,
+        JetContactSurface? surface,
+        float minHeight,
+        float threshold)
+    {
+        JetVertexPasses++;
+        var lowestVertex = float.PositiveInfinity;
+        var anyVertex = false;
+        foreach (var item in _jetAirframeMeshes)
+        {
+            var meshToWorld = item.BoneToModel * pose;
+            foreach (var vertex in item.Mesh.RigidVertexPositions)
+            {
+                lowestVertex = MathF.Min(lowestVertex, Vector3.Transform(vertex, meshToWorld).Z);
+                anyVertex = true;
+            }
+        }
+
+        if (!anyVertex)
+        {
+            return JetClearanceScan.NoVertices;
+        }
+
+        JetVertexPasses++;
+        foreach (var item in _jetAirframeMeshes)
+        {
+            var meshToWorld = item.BoneToModel * pose;
+            foreach (var vertex in item.Mesh.RigidVertexPositions)
+            {
+                var point = Vector3.Transform(vertex, meshToWorld);
+                var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
+                var isContact = point.Z - lowestVertex <= 0.02f;
+                var pad = GetJetPadHeight(surface, minHeight, point.X, point.Y, isContact);
+                var ground = MathF.Max(terrain, restingGround);
+                if (pad.HasValue)
+                {
+                    ground = MathF.Max(ground, pad.Value);
+                }
+
+                // Written as a negated comparison so a NaN clearance counts as a failure.
+                if (!(point.Z - ground >= threshold))
+                {
+                    return JetClearanceScan.Violated;
+                }
+            }
+        }
+
+        return JetClearanceScan.AllClear;
+    }
+
+    private bool ComputeJetConstrainedPose(
+        in Matrix4x4 unposedMatrix,
+        in PhysicsTransformInfo physics,
+        in Matrix4x4 unconstrainedMatrix,
+        JetContactSurface? surface,
+        float minHeight,
+        out Matrix4x4 constrainedMatrix)
+    {
+        constrainedMatrix = unconstrainedMatrix;
+        var levelMatrix = ComposeJetPose(unposedMatrix, physics, 0, unconstrainedMatrix);
+        if (!TryGetJetRestingGround(levelMatrix, surface, minHeight, out var restingGround))
+        {
+            return false;
+        }
+
+        var threshold = JetGroundClearance - JetGroundClearanceTolerance;
+        if (ScanJetClearance(unconstrainedMatrix, restingGround, surface, minHeight, threshold) != JetClearanceScan.Violated)
+        {
+            return false;
+        }
+
+        if (!TryGetJetMinimumClearance(levelMatrix, surface, minHeight, restingGround, out var levelClearance)
+            || levelClearance < threshold)
+        {
+            if (float.IsFinite(levelClearance))
+            {
+                levelMatrix.M43 += JetGroundClearance - levelClearance;
+            }
+
+            constrainedMatrix = levelMatrix;
+            return true;
+        }
+
+        var low = 0f;
+        var high = 1f;
+        for (var iteration = 0; iteration < 16; iteration++)
+        {
+            var fraction = (low + high) * 0.5f;
+            var candidate = ComposeJetPose(unposedMatrix, physics, fraction, unconstrainedMatrix);
+            if (ScanJetClearance(candidate, restingGround, surface, minHeight, threshold) == JetClearanceScan.AllClear)
+            {
+                low = fraction;
+            }
+            else
+            {
+                high = fraction;
+            }
+        }
+
+        constrainedMatrix = ComposeJetPose(unposedMatrix, physics, low, unconstrainedMatrix);
+        return true;
+    }
+
+    private float GetJetRenderLift(in Matrix4x4 pose, float minHeight)
+    {
+        CollectJetAirframeMeshes(excludeBurnerFx: true);
+        var scratch = GetJetPoseScratch();
+        var radius = GetJetAirframeRadius(pose);
+        ComputeJetTerrainCover(scratch, pose.M41, pose.M42, radius);
+        if (pose.M43 - radius >= scratch.CoverMaximum + MathF.Max(minHeight, 0) + JetGroundClearance)
+        {
+            return 0;
+        }
+
+        var surface = GetJetBaseSurface();
+        var memo = _jetLiftMemo ??= new JetPoseMemo();
+        if (JetPoseMemoEnabled && MatchesJetPoseMemo(memo, scratch, surface, minHeight, pose, Matrix4x4.Identity, default))
+        {
+            return memo.Lift;
+        }
+
+        var lift = ComputeJetRenderLift(pose, surface, minHeight);
+        StoreJetPoseMemo(memo, scratch, surface, minHeight, pose, Matrix4x4.Identity, default);
+        memo.Lift = lift;
+        return lift;
+    }
+
+    private float ComputeJetRenderLift(in Matrix4x4 pose, JetContactSurface? surface, float minHeight)
+    {
+        var lowestContactVertex = GetLowestJetVertexZ(pose);
+        if (float.IsPositiveInfinity(lowestContactVertex))
+        {
+            return 0;
+        }
+
+        return TryGetJetRequiredLift(pose, lowestContactVertex, surface, minHeight, out var requiredLift) && requiredLift > 0
+            ? requiredLift
+            : 0;
+    }
+
+    private JetPoseScratch GetJetPoseScratch()
+    {
+        return _jetPoseScratch ??= new JetPoseScratch();
+    }
+
+    /// <summary>
+    /// Upper bound on the distance from the pose origin to any airframe vertex under any rotation or pitch of the pose.
+    /// The margin absorbs float rounding only.
+    /// </summary>
+    private float GetJetAirframeRadius(in Matrix4x4 pose)
+    {
+        return _jetAirframeObjectRadius * GetJetLinearFrobenius(pose) * JetBoundMargin;
+    }
+
+    private const float JetBoundMargin = 1.0001f;
+
+    private static float GetJetBoneSpaceRadius(ModelMesh mesh, in Matrix4x4 boneToModel)
+    {
+        var localRadius = JetMeshLocalRadii.GetValue(mesh, static m => new StrongBox<float>(ComputeJetLocalRadius(m))).Value;
+        var offset = MathF.Sqrt(
+            boneToModel.M41 * boneToModel.M41 + boneToModel.M42 * boneToModel.M42 + boneToModel.M43 * boneToModel.M43);
+        return localRadius * GetJetLinearFrobenius(boneToModel) + offset;
+    }
+
+    private static float ComputeJetLocalRadius(ModelMesh mesh)
+    {
+        var largestSquared = 0f;
+        foreach (var vertex in mesh.RigidVertexPositions)
+        {
+            largestSquared = MathF.Max(largestSquared, vertex.LengthSquared());
+        }
+
+        return MathF.Sqrt(largestSquared) * JetBoundMargin;
+    }
+
+    private static float GetJetLinearFrobenius(in Matrix4x4 matrix)
+    {
+        var sum = matrix.M11 * matrix.M11 + matrix.M12 * matrix.M12 + matrix.M13 * matrix.M13
+            + matrix.M21 * matrix.M21 + matrix.M22 * matrix.M22 + matrix.M23 * matrix.M23
+            + matrix.M31 * matrix.M31 + matrix.M32 * matrix.M32 + matrix.M33 * matrix.M33;
+        return MathF.Sqrt(sum);
+    }
+
+    /// <summary>
+    /// Fills the scratch cover with every height-map cell the radius can reach around (x, y), plus one cell of margin.
+    /// </summary>
+    private void ComputeJetTerrainCover(JetPoseScratch scratch, float x, float y, float radius)
+    {
+        var heightMap = _gameEngine.Terrain.HeightMap;
+        var border = heightMap.BorderWidth;
+        scratch.CoverX0 = GetJetCoverIndex(x - radius, heightMap.Width, border, -1);
+        scratch.CoverX1 = GetJetCoverIndex(x + radius, heightMap.Width, border, 2);
+        scratch.CoverY0 = GetJetCoverIndex(y - radius, heightMap.Height, border, -1);
+        scratch.CoverY1 = GetJetCoverIndex(y + radius, heightMap.Height, border, 2);
+        var count = (scratch.CoverX1 - scratch.CoverX0 + 1) * (scratch.CoverY1 - scratch.CoverY0 + 1);
+        if (scratch.Cover.Length < count)
+        {
+            scratch.Cover = new float[count];
+        }
+
+        var maximum = float.NegativeInfinity;
+        var index = 0;
+        for (var cellX = scratch.CoverX0; cellX <= scratch.CoverX1; cellX++)
+        {
+            for (var cellY = scratch.CoverY0; cellY <= scratch.CoverY1; cellY++)
+            {
+                var height = heightMap.GetHeight(cellX, cellY);
+                scratch.Cover[index++] = height;
+                maximum = MathF.Max(maximum, height);
+            }
+        }
+
+        scratch.CoverCount = count;
+        scratch.CoverMaximum = maximum;
+    }
+
+    private static int GetJetCoverIndex(float world, int cellCount, int border, int margin)
+    {
+        var position = Math.Clamp(world / Panopticon.Terrain.HeightMap.HorizontalScale + border, 0f, cellCount - 1);
+        return Math.Clamp((int)MathF.Floor(position) + margin, 0, cellCount - 1);
+    }
+
+    private bool MatchesJetPoseMemo(
+        JetPoseMemo memo,
+        JetPoseScratch scratch,
+        JetContactSurface? surface,
+        float minHeight,
+        in Matrix4x4 poseA,
+        in Matrix4x4 poseB,
+        in PhysicsTransformInfo physics)
+    {
+        if (!memo.Valid
+            || !ReferenceEquals(memo.Surface, surface)
+            || !SameFloatBits(memo.MinHeight, minHeight)
+            || !SameMatrixBits(memo.PoseA, poseA)
+            || !SameMatrixBits(memo.PoseB, poseB)
+            || !SameFloatBits(memo.Physics.TotalYaw, physics.TotalYaw)
+            || !SameFloatBits(memo.Physics.TotalRoll, physics.TotalRoll)
+            || !SameFloatBits(memo.Physics.TotalPitch, physics.TotalPitch)
+            || !SameFloatBits(memo.Physics.TotalZ, physics.TotalZ)
+            || memo.CoverX0 != scratch.CoverX0
+            || memo.CoverX1 != scratch.CoverX1
+            || memo.CoverY0 != scratch.CoverY0
+            || memo.CoverY1 != scratch.CoverY1
+            || memo.CoverCount != scratch.CoverCount
+            || memo.Items.Count != _jetAirframeMeshes.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < scratch.CoverCount; i++)
+        {
+            if (!SameFloatBits(memo.Cover[i], scratch.Cover[i]))
+            {
+                return false;
+            }
+        }
+
+        for (var i = 0; i < memo.Items.Count; i++)
+        {
+            if (!ReferenceEquals(memo.Items[i].Mesh, _jetAirframeMeshes[i].Mesh)
+                || !SameMatrixBits(memo.Items[i].BoneToModel, _jetAirframeMeshes[i].BoneToModel))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void StoreJetPoseMemo(
+        JetPoseMemo memo,
+        JetPoseScratch scratch,
+        JetContactSurface? surface,
+        float minHeight,
+        in Matrix4x4 poseA,
+        in Matrix4x4 poseB,
+        in PhysicsTransformInfo physics)
+    {
+        memo.Valid = true;
+        memo.PoseA = poseA;
+        memo.PoseB = poseB;
+        memo.Physics = physics;
+        memo.MinHeight = minHeight;
+        memo.Surface = surface;
+        memo.Items.Clear();
+        memo.Items.AddRange(_jetAirframeMeshes);
+        memo.CoverX0 = scratch.CoverX0;
+        memo.CoverX1 = scratch.CoverX1;
+        memo.CoverY0 = scratch.CoverY0;
+        memo.CoverY1 = scratch.CoverY1;
+        memo.CoverCount = scratch.CoverCount;
+        if (memo.Cover.Length < scratch.CoverCount)
+        {
+            memo.Cover = new float[scratch.CoverCount];
+        }
+
+        Array.Copy(scratch.Cover, memo.Cover, scratch.CoverCount);
+    }
+
+    private static bool SameFloatBits(float a, float b)
+    {
+        return BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b);
+    }
+
+    private static bool SameMatrixBits(in Matrix4x4 a, in Matrix4x4 b)
+    {
+        return SameFloatBits(a.M11, b.M11) && SameFloatBits(a.M12, b.M12) && SameFloatBits(a.M13, b.M13) && SameFloatBits(a.M14, b.M14)
+            && SameFloatBits(a.M21, b.M21) && SameFloatBits(a.M22, b.M22) && SameFloatBits(a.M23, b.M23) && SameFloatBits(a.M24, b.M24)
+            && SameFloatBits(a.M31, b.M31) && SameFloatBits(a.M32, b.M32) && SameFloatBits(a.M33, b.M33) && SameFloatBits(a.M34, b.M34)
+            && SameFloatBits(a.M41, b.M41) && SameFloatBits(a.M42, b.M42) && SameFloatBits(a.M43, b.M43) && SameFloatBits(a.M44, b.M44);
     }
 
     /// <summary>
