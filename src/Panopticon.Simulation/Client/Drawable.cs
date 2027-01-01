@@ -25,6 +25,9 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     private JetContactSurface? _jetContactSurface;
     private Matrix4x4 _jetContactSurfaceMatrix;
     private int _jetContactSurfaceState;
+    private readonly List<JetAirframeMesh> _jetAirframeMeshes = new();
+
+    private readonly record struct JetAirframeMesh(ModelMesh Mesh, Matrix4x4 MeshToWorld);
 
     private readonly Dictionary<string, ModuleBase> _tagToModuleLookup = new();
 
@@ -573,7 +576,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
             {
                 var terrainHeight = _gameEngine.Terrain.HeightMap.GetHeight(finalMatrix.M41, finalMatrix.M42);
                 if (finalMatrix.M43 - terrainHeight <= 10
-                    && TryGetJetRestingGround(finalMatrix, out var contactVertexHeight, out var restingPad)
+                    && TryGetJetLowestContactVertex(finalMatrix, out var contactVertexHeight)
                     && TryGetJetRequiredLift(finalMatrix, contactVertexHeight, out var requiredLift)
                     && requiredLift > 0)
                 {
@@ -589,30 +592,66 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         return finalMatrix;
     }
 
-    private float GetJetContactSurfaceHeight(float x, float y)
+    private JetContactSurface? GetJetBaseSurface(out float minHeight)
     {
-        var terrain = _gameEngine.Terrain.HeightMap.GetHeight(x, y);
-        var pad = GetJetPadHeight(x, y);
-        return pad.HasValue ? MathF.Max(terrain, pad.Value) : terrain;
-    }
-
-    private float? GetJetPadHeight(float x, float y)
-    {
+        minHeight = 0;
         if (GameObject?.AIUpdate is not JetAIUpdate update
-            || update.Base?.Client is not Drawable baseDrawable)
+            || update.Base?.Client is not Drawable baseDrawable
+            || !baseDrawable.TryGetJetContactSurface(out var surface))
         {
             return null;
         }
 
-        return baseDrawable.TryGetJetContactSurface(out var surface)
-            ? surface.GetHeight(x, y, _gameEngine.Terrain.HeightMap.GetHeight(x, y) + update.ModuleData.MinHeight)
-            : null;
+        minHeight = update.ModuleData.MinHeight;
+        return surface;
+    }
+
+    private float? GetJetPadHeight(JetContactSurface? surface, float minHeight, float x, float y)
+    {
+        return surface?.GetHeight(x, y, _gameEngine.Terrain.HeightMap.GetHeight(x, y) + minHeight);
+    }
+
+    private float GetJetContactSurfaceHeight(JetContactSurface? surface, float minHeight, float x, float y)
+    {
+        var terrain = _gameEngine.Terrain.HeightMap.GetHeight(x, y);
+        var pad = GetJetPadHeight(surface, minHeight, x, y);
+        return pad.HasValue ? MathF.Max(terrain, pad.Value) : terrain;
     }
 
     private bool TryGetJetRequiredLift(in Matrix4x4 levelPose, float lowestContactVertex, out float requiredLift)
     {
         requiredLift = 0;
+        var surface = GetJetBaseSurface(out var minHeight);
+        CollectJetAirframeMeshes(levelPose, excludeBurnerFx: true);
         var foundVertex = false;
+        foreach (var item in _jetAirframeMeshes)
+        {
+            foreach (var vertex in item.Mesh.RigidVertexPositions)
+            {
+                var point = Vector3.Transform(vertex, item.MeshToWorld);
+                var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
+                requiredLift = MathF.Max(requiredLift, terrain + JetGroundClearance - point.Z);
+                if (point.Z - lowestContactVertex <= 0.02f)
+                {
+                    var contactHeight = GetJetContactSurfaceHeight(surface, minHeight, point.X, point.Y);
+                    requiredLift = MathF.Max(requiredLift, contactHeight + JetGroundClearance - point.Z);
+                }
+
+                foundVertex = true;
+            }
+        }
+
+        requiredLift = MathF.Max(0, requiredLift);
+        return foundVertex;
+    }
+
+    /// <summary>
+    /// Fills the reusable list with the visible rigid airframe meshes posed by pose, in draw-module order.
+    /// Callers read the list before any other walk on this instance.
+    /// </summary>
+    private void CollectJetAirframeMeshes(in Matrix4x4 pose, bool excludeBurnerFx)
+    {
+        _jetAirframeMeshes.Clear();
         foreach (var drawModule in DrawModules)
         {
             if (_hiddenDrawModules.Contains(drawModule.Tag)
@@ -631,7 +670,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
                     || !instance.BoneFrameVisibilities[subObject.Bone.Index]
                     || IsSubObjectHidden(_hiddenSubObjects, subObject)
                     || IsSubObjectHidden(_shownSubObjects, subObject, invert: true)
-                    || subObject.Name.StartsWith("BURNERFX", StringComparison.OrdinalIgnoreCase)
+                    || (excludeBurnerFx && subObject.Name.StartsWith("BURNERFX", StringComparison.OrdinalIgnoreCase))
                     || subObject.RenderObject is not ModelMesh mesh
                     || mesh.Hidden
                     || mesh.Skinned)
@@ -639,25 +678,23 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
                     continue;
                 }
 
-                var meshToWorld = instance.RelativeBoneTransforms[subObject.Bone.Index] * levelPose;
-                foreach (var vertex in mesh.RigidVertexPositions)
-                {
-                    var point = Vector3.Transform(vertex, meshToWorld);
-                    var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
-                    requiredLift = MathF.Max(requiredLift, terrain + JetGroundClearance - point.Z);
-                    if (point.Z - lowestContactVertex <= 0.02f)
-                    {
-                        var surface = GetJetContactSurfaceHeight(point.X, point.Y);
-                        requiredLift = MathF.Max(requiredLift, surface + JetGroundClearance - point.Z);
-                    }
+                _jetAirframeMeshes.Add(new JetAirframeMesh(mesh, instance.RelativeBoneTransforms[subObject.Bone.Index] * pose));
+            }
+        }
+    }
 
-                    foundVertex = true;
-                }
+    private float GetLowestCollectedJetVertexZ()
+    {
+        var lowest = float.PositiveInfinity;
+        foreach (var item in _jetAirframeMeshes)
+        {
+            foreach (var vertex in item.Mesh.RigidVertexPositions)
+            {
+                lowest = MathF.Min(lowest, Vector3.Transform(vertex, item.MeshToWorld).Z);
             }
         }
 
-        requiredLift = MathF.Max(0, requiredLift);
-        return foundVertex;
+        return lowest;
     }
 
     private bool TryGetJetContactSurface(out JetContactSurface surface)
@@ -682,39 +719,16 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         }
 
         var next = new JetContactSurface();
-        foreach (var drawModule in DrawModules)
+        CollectJetAirframeMeshes(matrix, excludeBurnerFx: false);
+        foreach (var item in _jetAirframeMeshes)
         {
-            if (_hiddenDrawModules.Contains(drawModule.Tag)
-                || !drawModule.IsVisible
-                || drawModule is not W3dModelDraw modelDraw
-                || modelDraw.ActiveModelInstanceOrNull is not { } instance)
+            var mesh = item.Mesh;
+            for (var triangle = 0; triangle < mesh.RigidTriangleIndices.Length; triangle += 3)
             {
-                continue;
-            }
-
-            for (var index = 0; index < instance.Model.SubObjects.Length; index++)
-            {
-                var subObject = instance.Model.SubObjects[index];
-                if (instance.MeshInstances[index] == null
-                    || !instance.PropertyState.IsSubObjectVisible(index)
-                    || !instance.BoneFrameVisibilities[subObject.Bone.Index]
-                    || IsSubObjectHidden(_hiddenSubObjects, subObject)
-                    || IsSubObjectHidden(_shownSubObjects, subObject, invert: true)
-                    || subObject.RenderObject is not ModelMesh mesh
-                    || mesh.Hidden
-                    || mesh.Skinned)
-                {
-                    continue;
-                }
-
-                var meshToWorld = instance.RelativeBoneTransforms[subObject.Bone.Index] * matrix;
-                for (var triangle = 0; triangle < mesh.RigidTriangleIndices.Length; triangle += 3)
-                {
-                    var a = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle]], meshToWorld);
-                    var b = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle + 1]], meshToWorld);
-                    var c = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle + 2]], meshToWorld);
-                    next.Add(a, b, c);
-                }
+                var a = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle]], item.MeshToWorld);
+                var b = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle + 1]], item.MeshToWorld);
+                var c = Vector3.Transform(mesh.RigidVertexPositions[mesh.RigidTriangleIndices[triangle + 2]], item.MeshToWorld);
+                next.Add(a, b, c);
             }
         }
 
@@ -882,101 +896,44 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         return result;
     }
 
+    private bool TryGetJetLowestContactVertex(in Matrix4x4 levelPose, out float lowestContactVertex)
+    {
+        CollectJetAirframeMeshes(levelPose, excludeBurnerFx: true);
+        lowestContactVertex = GetLowestCollectedJetVertexZ();
+        return !float.IsPositiveInfinity(lowestContactVertex);
+    }
+
     private bool TryGetJetRestingGround(in Matrix4x4 levelPose, out float lowestContactVertex, out float restingGround)
     {
-        lowestContactVertex = float.PositiveInfinity;
         restingGround = float.NegativeInfinity;
-        foreach (var drawModule in DrawModules)
-        {
-            if (_hiddenDrawModules.Contains(drawModule.Tag)
-                || !drawModule.IsVisible
-                || drawModule is not W3dModelDraw modelDraw
-                || modelDraw.ActiveModelInstanceOrNull is not { } instance)
-            {
-                continue;
-            }
 
-            for (var index = 0; index < instance.Model.SubObjects.Length; index++)
-            {
-                if (instance.MeshInstances[index] == null
-                    || instance.Model.SubObjects[index].RenderObject is not ModelMesh mesh
-                    || mesh.Hidden
-                    || mesh.Skinned
-                    || !instance.PropertyState.IsSubObjectVisible(index))
-                {
-                    continue;
-                }
-
-                var subObject = instance.Model.SubObjects[index];
-                if (subObject.Name.StartsWith("BURNERFX", StringComparison.OrdinalIgnoreCase)
-                    || !instance.BoneFrameVisibilities[subObject.Bone.Index]
-                    || IsSubObjectHidden(_hiddenSubObjects, subObject)
-                    || IsSubObjectHidden(_shownSubObjects, subObject, invert: true))
-                {
-                    continue;
-                }
-
-                var meshToWorld = instance.RelativeBoneTransforms[subObject.Bone.Index] * levelPose;
-                foreach (var vertex in mesh.RigidVertexPositions)
-                {
-                    lowestContactVertex = MathF.Min(lowestContactVertex, Vector3.Transform(vertex, meshToWorld).Z);
-                }
-            }
-        }
-
+        // Resolved before the walk so a nested walk cannot overwrite the shared mesh list.
+        var surface = GetJetBaseSurface(out var minHeight);
+        CollectJetAirframeMeshes(levelPose, excludeBurnerFx: true);
+        lowestContactVertex = GetLowestCollectedJetVertexZ();
         if (float.IsPositiveInfinity(lowestContactVertex))
         {
             return false;
         }
 
         var foundContact = false;
-        foreach (var drawModule in DrawModules)
+        foreach (var item in _jetAirframeMeshes)
         {
-            if (_hiddenDrawModules.Contains(drawModule.Tag)
-                || !drawModule.IsVisible
-                || drawModule is not W3dModelDraw modelDraw
-                || modelDraw.ActiveModelInstanceOrNull is not { } instance)
+            foreach (var vertex in item.Mesh.RigidVertexPositions)
             {
-                continue;
-            }
-
-            for (var index = 0; index < instance.Model.SubObjects.Length; index++)
-            {
-                if (instance.MeshInstances[index] == null
-                    || instance.Model.SubObjects[index].RenderObject is not ModelMesh mesh
-                    || mesh.Hidden
-                    || mesh.Skinned
-                    || !instance.PropertyState.IsSubObjectVisible(index))
+                var point = Vector3.Transform(vertex, item.MeshToWorld);
+                if (point.Z - lowestContactVertex > 0.02f)
                 {
                     continue;
                 }
 
-                var subObject = instance.Model.SubObjects[index];
-                if (subObject.Name.StartsWith("BURNERFX", StringComparison.OrdinalIgnoreCase)
-                    || !instance.BoneFrameVisibilities[subObject.Bone.Index]
-                    || IsSubObjectHidden(_hiddenSubObjects, subObject)
-                    || IsSubObjectHidden(_shownSubObjects, subObject, invert: true))
+                var pad = GetJetPadHeight(surface, minHeight, point.X, point.Y);
+                if (pad.HasValue)
                 {
-                    continue;
+                    restingGround = MathF.Max(restingGround, pad.Value);
                 }
 
-                var meshToWorld = instance.RelativeBoneTransforms[subObject.Bone.Index] * levelPose;
-                foreach (var vertex in mesh.RigidVertexPositions)
-                {
-                    var point = Vector3.Transform(vertex, meshToWorld);
-                    if (point.Z - lowestContactVertex > 0.02f)
-                    {
-                        continue;
-                    }
-
-                    var pad = GetJetPadHeight(point.X, point.Y);
-                    if (pad.HasValue)
-                    {
-                        restingGround = MathF.Max(restingGround, pad.Value);
-                    }
-
-                    foundContact = true;
-                }
+                foundContact = true;
             }
         }
 
@@ -986,46 +943,16 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     private bool TryGetJetMinimumClearance(in Matrix4x4 pose, float restingGround, out float minimumClearance)
     {
         minimumClearance = float.PositiveInfinity;
+        CollectJetAirframeMeshes(pose, excludeBurnerFx: true);
         var foundVertex = false;
-        foreach (var drawModule in DrawModules)
+        foreach (var item in _jetAirframeMeshes)
         {
-            if (_hiddenDrawModules.Contains(drawModule.Tag)
-                || !drawModule.IsVisible
-                || drawModule is not W3dModelDraw modelDraw
-                || modelDraw.ActiveModelInstanceOrNull is not { } instance)
+            foreach (var vertex in item.Mesh.RigidVertexPositions)
             {
-                continue;
-            }
-
-            for (var index = 0; index < instance.Model.SubObjects.Length; index++)
-            {
-                if (instance.MeshInstances[index] == null
-                    || instance.Model.SubObjects[index].RenderObject is not ModelMesh mesh
-                    || mesh.Hidden
-                    || mesh.Skinned
-                    || mesh.RigidVertexPositions.Length == 0
-                    || instance.PropertyState.IsSubObjectVisible(index) is false)
-                {
-                    continue;
-                }
-
-                var subObject = instance.Model.SubObjects[index];
-                if (subObject.Name.StartsWith("BURNERFX", StringComparison.OrdinalIgnoreCase)
-                    || !instance.BoneFrameVisibilities[subObject.Bone.Index]
-                    || IsSubObjectHidden(_hiddenSubObjects, subObject)
-                    || IsSubObjectHidden(_shownSubObjects, subObject, invert: true))
-                {
-                    continue;
-                }
-
-                var meshToWorld = instance.RelativeBoneTransforms[subObject.Bone.Index] * pose;
-                foreach (var vertex in mesh.RigidVertexPositions)
-                {
-                    var point = Vector3.Transform(vertex, meshToWorld);
-                    var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
-                    minimumClearance = MathF.Min(minimumClearance, point.Z - MathF.Max(terrain, restingGround));
-                    foundVertex = true;
-                }
+                var point = Vector3.Transform(vertex, item.MeshToWorld);
+                var terrain = _gameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
+                minimumClearance = MathF.Min(minimumClearance, point.Z - MathF.Max(terrain, restingGround));
+                foundVertex = true;
             }
         }
 
