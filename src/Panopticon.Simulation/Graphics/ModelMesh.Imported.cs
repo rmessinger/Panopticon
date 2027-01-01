@@ -38,6 +38,9 @@ partial class ModelMesh
         RigidVertexPositions = importedMesh.IsSkinned
             ? Array.Empty<Vector3>()
             : importedMesh.Vertices.Select(vertex => vertex.Position).ToArray();
+        RigidTriangleIndices = importedMesh.IsSkinned
+            ? Array.Empty<ushort>()
+            : importedMesh.Indices.ToArray();
 
         var vertices = CreateVertices(importedMesh.Vertices);
 

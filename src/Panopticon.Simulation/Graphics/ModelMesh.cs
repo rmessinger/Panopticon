@@ -48,6 +48,7 @@ public sealed partial class ModelMesh : ModelRenderObject
     internal readonly MeshShaderResources.MeshVertex.Basic[] MorphBaseVertices;
 
     internal readonly Vector3[] RigidVertexPositions;
+    internal readonly ushort[] RigidTriangleIndices;
 
     public readonly bool Skinned;
 
