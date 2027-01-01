@@ -1592,3 +1592,53 @@ At the dense Twilight Flame sustained-combat horizon of 6.48M frames, the defaul
 - Separate uninstrumented seed-7 10,000-soldier 300-frame pair: 1,493 casualties and 370 engaged survivors; saves 26,504,617 bytes, SHA-256 `3a32a0f4c214a127354f3772a2ae66a0b6f4394a91c288606f9d0373e3c13257`.
 
 Full outcome arrays matched, and accepted-reference plus paired `cmp` checks passed. All combat pairs used rolling 60-second quiet gates (12 by 5 seconds, host and pinned-core means at most 10%, no pinned sample above 30%, no competing workload), pidstat sampling at 5 seconds, and zero competing events. Total gate waits: 850 seconds for tuned including smoke, 240 seconds for default. In-run other host means: 2.072 to 2.170% tuned, 2.094 to 2.347% default 160,000, and 2.112 to 2.258% default 40,000. Raw evidence: `~/log/wp1368` and `~/log/wp1368/default-validation`.
+
+## OP #1370 results
+
+Measured 2026-12-31, Release build on .NET SDK 10.0.109, cores 2 to 7. The before build is main `0403c4444` (Simulation DLL SHA-256 `16ca7d8874e297cac40ac4cdc66189efc784ebbaaba0aa4b897d510ffd90b4be`) and the after build is code commit `db23a6bea` (Simulation DLL SHA-256 `5c1a8bd7fba3572d359843a12a66f009ce3fb6ec1a3f2db04ed279a433cc84a1`); both hashes were verified before and after the fourth pair. The rough AABB check in `HordeNeighbourIndex.IsNearby` now calls a new internal `BoundsIntersectsCircle` helper, which mirrors `RectangleF.Intersects(Vector2, float)` through both axis early-outs and evaluates the corner branch with multiplication instead of three `MathF.Pow` calls; outside a 1e-6 rounding band the comparison is decided directly, inside the band and for negative radius or dimensions or non-finite values the original implementation decides, so every result is unchanged and saves are byte-identical.
+
+### JIT and correctness
+
+Saves are byte-identical in every pair by paired `cmp` and SHA-256. `HordeNeighbourIndexTests` adds five tests: a 20,000-case randomized differential against `RectangleF.Intersects` with corner-path coverage counters, a 5,000-case raw bit-pattern differential, a tangency sweep over Pythagorean triples with floats nudged by ULP steps, 460 targeted exceptional-value cases, and an allocation check. On the committed head (`db23a6bea`), the filtered Release `Panopticon.Tests.DataStructures` tests passed 55 of 55 with 0 failed and 0 skipped, and a `DataStructures`, `Collider` and `Baseline` filter passed 126 of 126 with 3 pre-existing Zero Hour skips. No full local suite was run. Evidence: `~/log/wp1370/integration/focused-datastructures.log` and `~/log/wp1370/integration/focused-104.log`.
+
+### Attribution
+
+A 500 microsecond perf profile of the before build at 40,000 soldiers (`~/log/wp1370/integrated40-v1`, 103,808 samples) placed 2,497 direct-leaf samples in `HordeUpdate.UpdateFromIndex` (2,373 in combat), 5.45% of the 45,846 samples with `GameLogic.Update` on the stack; the corner-branch call-site block holds 132 samples, 5.56% of the combat direct-leaf samples, and 919 further samples (2.00%) fall inside the libm `pow` body, which perf labelled `fsubl@@GLIBC_2.28` because glibc's IFUNC-resolved `pow` lies beyond the last exported code symbol. 919 samples at 500 microseconds are 0.46 seconds, about 0.51 ms per measured frame.
+
+### Combat frame time
+
+The harness records 900 measured frames; the attack-move order is armed in `TickStarting` at measured index 31 (host frame 36 = measured base 5 + 30 + 1), so the 869 frames from index 31 are the frames executed with the order and are the primary window below. The earlier sections of this document count 870 post-order frames from index 30 (900 minus the attack-move argument), which includes the last pre-order frame, and the 900-frame means are the harness `FrameMeanMs`.
+
+869-frame window from measured index 31, before and after means per run:
+
+| Soldiers, grid width | Pair, run order | Before ms | After ms | Difference ms |
+|---|---|---|---|---|
+| 40,000, tuned 32 | pair40-32-v4, before then after | 34.898794 | 34.415909 | 0.482885, 1.3837% |
+| 40,000, tuned 32 | repeat-review-2, after then before | 34.509554 | 34.201162 | 0.308392, 0.8936% |
+| 40,000, default 128 | pair40-128-v5, after then before | 36.161808 | 35.694964 | 0.466845, 1.2910% |
+| 160,000, tuned 32 | scale160-32-v2, before then after | 185.950351 | 178.449959 | 7.500392, 4.0335% |
+
+Between the two 40,000-soldier tuned sessions the same binaries ran 0.389240 ms, 1.115%, faster for the before build and 0.214747 ms, 0.624%, faster for the after build on this window, so the two pair differences bracket the between-session variation.
+
+Same runs under the document's earlier 870-frame convention (from measured index 30) and over all 900 measured frames:
+
+| Pair | 870 before | 870 after | 870 difference | 900 before | 900 after | 900 difference |
+|---|---|---|---|---|---|---|
+| pair40-32-v4 | 35.142536 | 34.660922 | 0.481614, 1.3705% | 34.774132 | 34.299925 | 0.474206, 1.3637% |
+| repeat-review-2 | 34.755438 | 34.436678 | 0.318761, 0.9172% | 34.398836 | 34.075499 | 0.323337, 0.9400% |
+| pair40-128-v5 | 36.427416 | 35.959013 | 0.468403, 1.2859% | 36.026820 | 35.553057 | 0.473763, 1.3150% |
+| scale160-32-v2 | 187.105879 | 179.653916 | 7.451963, 3.9828% | 184.554823 | 177.132470 | 7.422353, 4.0218% |
+
+Mean gameLogic time over the 900 measured frames moved from 23.961827 to 23.744791 ms, 23.988938 to 23.586977 ms, 25.320468 to 24.972862 ms and 135.475510 to 128.410088 ms in table order. Process-wide allocation counters over the measured frames differed by -0.1274%, +0.0049%, +0.0845% and +0.5845% between before and after runs in table order; two before-build runs of the same binary in different sessions differed by 0.110%.
+
+### Sample limits
+
+One pair per configuration except two pairs at 40,000 soldiers with grid width 32. Pair order was counterbalanced: before then after, after then before, before then after, after then before. No 320,000-soldier run was made, the largest run is 160,000 soldiers, so the ticket's 320,000-soldier attribution was not re-measured. No pidstat or mpstat sampling was recorded. The results are single-host and are reported as observed pair differences.
+
+### Outcomes, saves, and conditions
+
+- 40,000-soldier runs, both grid widths: 25,562 survivors, 14,438 casualties and 1,030 engaged survivors in every run, identical unit and target ID arrays; saves 71,061,070 bytes, SHA-256 `03764ffdc93a5d97e5aa022cf44b55d30231ce8f32eb3c342356992aa91317ca`.
+- 160,000-soldier runs: 117,791 survivors, 42,209 casualties and 5,095 engaged survivors in every run, identical unit and target ID arrays; saves 304,983,184 bytes, SHA-256 `b6aec1cfda629a044d1bf08a83a9e4c001edfa1de7c366e12b9afdd2f0518485`.
+- Conditions: every pair ran after a quiet gate of 12 consecutive 5-second samples (host and pinned-core means at most 10%, no pinned sample above 30%, no competing workload) and a safety pass of at least 40 GiB available memory; gate waits were 552, 658, 678 and 1470 seconds, the last bounded to 60 minutes while another session's test run finished; guard samples every 6 seconds during the runs recorded zero competing workloads, zero swap-out and at least 68.0 GiB available memory.
+- Excluded: the first repeat attempt (`~/log/wp1370/repeat-review`) was terminated by its own guard 42 seconds into the after run when another session's build started, produced no JSON or save, and is not evidence.
+- Raw evidence: `~/log/wp1370/pair40-32-v4`, `~/log/wp1370/pair40-128-v5`, `~/log/wp1370/scale160-32-v2`, `~/log/wp1370/repeat-review-2` and `~/log/wp1370/integrated40-v1`.
