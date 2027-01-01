@@ -1209,7 +1209,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     /// </summary>
     private float GetJetAirframeRadius(in Matrix4x4 pose)
     {
-        return _jetAirframeObjectRadius * GetJetLinearFrobenius(pose) * JetBoundMargin;
+        return _jetAirframeObjectRadius * GetJetLinearNormBound(pose) * JetBoundMargin;
     }
 
     private const float JetBoundMargin = 1.0001f;
@@ -1219,7 +1219,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         var localRadius = JetMeshLocalRadii.GetValue(mesh, static m => new StrongBox<float>(ComputeJetLocalRadius(m))).Value;
         var offset = MathF.Sqrt(
             boneToModel.M41 * boneToModel.M41 + boneToModel.M42 * boneToModel.M42 + boneToModel.M43 * boneToModel.M43);
-        return localRadius * GetJetLinearFrobenius(boneToModel) + offset;
+        return localRadius * GetJetLinearNormBound(boneToModel) + offset;
     }
 
     private static float ComputeJetLocalRadius(ModelMesh mesh)
@@ -1233,12 +1233,21 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         return MathF.Sqrt(largestSquared) * JetBoundMargin;
     }
 
-    private static float GetJetLinearFrobenius(in Matrix4x4 matrix)
+    /// <summary>
+    /// Upper bound on the spectral norm of the linear part of <paramref name="matrix"/>. For a row vector v,
+    /// |v L| is at most |v| times the largest singular value of L, whose square is the largest eigenvalue of
+    /// L Lᵀ. That eigenvalue is at most the largest absolute row sum of the symmetric matrix L Lᵀ (Gershgorin).
+    /// Exact for a rotation times a uniform scale s (the bound is s).
+    /// </summary>
+    private static float GetJetLinearNormBound(in Matrix4x4 matrix)
     {
-        var sum = matrix.M11 * matrix.M11 + matrix.M12 * matrix.M12 + matrix.M13 * matrix.M13
-            + matrix.M21 * matrix.M21 + matrix.M22 * matrix.M22 + matrix.M23 * matrix.M23
-            + matrix.M31 * matrix.M31 + matrix.M32 * matrix.M32 + matrix.M33 * matrix.M33;
-        return MathF.Sqrt(sum);
+        var r0 = new Vector3(matrix.M11, matrix.M12, matrix.M13);
+        var r1 = new Vector3(matrix.M21, matrix.M22, matrix.M23);
+        var r2 = new Vector3(matrix.M31, matrix.M32, matrix.M33);
+        var sum0 = MathF.Abs(Vector3.Dot(r0, r0)) + MathF.Abs(Vector3.Dot(r0, r1)) + MathF.Abs(Vector3.Dot(r0, r2));
+        var sum1 = MathF.Abs(Vector3.Dot(r1, r0)) + MathF.Abs(Vector3.Dot(r1, r1)) + MathF.Abs(Vector3.Dot(r1, r2));
+        var sum2 = MathF.Abs(Vector3.Dot(r2, r0)) + MathF.Abs(Vector3.Dot(r2, r1)) + MathF.Abs(Vector3.Dot(r2, r2));
+        return MathF.Sqrt(MathF.Max(sum0, MathF.Max(sum1, sum2)));
     }
 
     /// <summary>
