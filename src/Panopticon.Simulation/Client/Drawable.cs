@@ -20,6 +20,7 @@ namespace Panopticon.Client;
 public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
 {
     private const float JetGroundClearance = 0.1f;
+    private const float JetGroundClearanceTolerance = 0.0005f;
 
     private readonly Dictionary<string, ModuleBase> _tagToModuleLookup = new();
 
@@ -563,7 +564,21 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         var finalMatrix = InstanceMatrix * worldMatrix;
         if (GameObject?.AIUpdate is JetAIUpdate jetAIUpdate)
         {
-            finalMatrix.M43 += jetAIUpdate.GetRenderLift();
+            if (jetAIUpdate.ModuleData.KeepsParkingSpaceWhenAirborne
+                && !jetAIUpdate.ModuleData.ImportedMinHeightIsCruisingHeight)
+            {
+                var terrainHeight = _gameEngine.Terrain.HeightMap.GetHeight(finalMatrix.M41, finalMatrix.M42);
+                if (finalMatrix.M43 - terrainHeight <= 10
+                    && TryGetJetMinimumClearance(finalMatrix, out var clearance)
+                    && clearance < JetGroundClearance - JetGroundClearanceTolerance)
+                {
+                    finalMatrix.M43 += JetGroundClearance - clearance;
+                }
+            }
+            else
+            {
+                finalMatrix.M43 += jetAIUpdate.GetRenderLift();
+            }
         }
 
         return finalMatrix;
@@ -665,14 +680,14 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     {
         constrainedMatrix = unconstrainedMatrix;
         if (!TryGetJetMinimumClearance(unconstrainedMatrix, out var unconstrainedClearance)
-            || unconstrainedClearance >= JetGroundClearance)
+            || unconstrainedClearance >= JetGroundClearance - JetGroundClearanceTolerance)
         {
             return false;
         }
 
         var levelMatrix = ComposeJetPose(unposedMatrix, physics, 0, unconstrainedMatrix);
         if (!TryGetJetMinimumClearance(levelMatrix, out var levelClearance)
-            || levelClearance < JetGroundClearance)
+            || levelClearance < JetGroundClearance - JetGroundClearanceTolerance)
         {
             constrainedMatrix = levelMatrix;
             return true;
@@ -685,7 +700,7 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
             var fraction = (low + high) * 0.5f;
             var candidate = ComposeJetPose(unposedMatrix, physics, fraction, unconstrainedMatrix);
             if (TryGetJetMinimumClearance(candidate, out var candidateClearance)
-                && candidateClearance >= JetGroundClearance)
+                && candidateClearance >= JetGroundClearance - JetGroundClearanceTolerance)
             {
                 low = fraction;
             }

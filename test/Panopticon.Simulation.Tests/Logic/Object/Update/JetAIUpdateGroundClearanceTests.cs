@@ -37,19 +37,20 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void GroundedJet_RendersAtMinimumHeight()
+    public void GroundedJet_RendersAtModelContact()
     {
         var (jet, drawable, terrain) = CreateJet(0, 1.524f);
         jet.AIUpdate!.Update();
-        AssertRenderedHeight(jet, drawable, terrain + 1.524f);
+        AssertContact(jet, drawable);
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void PartlyClimbedJet_RendersAtMinimumHeight()
+    public void PartlyClimbedJet_RendersAtModelContact()
     {
         var (jet, drawable, terrain) = CreateJet(0.75f, 1.524f);
         jet.AIUpdate!.Update();
-        AssertRenderedHeight(jet, drawable, terrain + 1.524f);
+        var world = BuildPosedRenderMatrix(drawable, jet.ModelTransform.Matrix * jet.Transform.Matrix);
+        Assert.True(GetMinimumSourceClearance(drawable, world).AirframeMinimum >= 0.098f);
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -83,12 +84,21 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void MapPlacedJetWithoutBase_IsLifted()
+    public void Comanche_PreservesMinHeightRenderLift()
+    {
+        var (jet, drawable, terrain) = CreateJet(0, 1.524f, jetName: "AmericaVehicleComanche");
+        jet.AIUpdate!.Update();
+        var world = drawable.BuildRenderMatrix(jet.ModelTransform.Matrix * jet.Transform.Matrix);
+        Assert.Equal(terrain + 1.524f, world.M43, 3);
+    }
+
+    [GameFact(SageGame.CncGenerals)]
+    public void MapPlacedJetWithoutBase_RendersAtModelContact()
     {
         var (jet, drawable, terrain) = CreateJet(0, 1.524f);
         Assert.Null(((JetAIUpdate)jet.AIUpdate!).Base);
         jet.AIUpdate!.Update();
-        AssertRenderedHeight(jet, drawable, terrain + 1.524f);
+        AssertContact(jet, drawable);
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -102,12 +112,51 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
     }
 
     [GameFact(SageGame.CncGenerals)]
-    public void DefinitionScaleDoesNotScaleWorldLift()
+    public void DefinitionScaleDoesNotScaleWorldContact()
     {
         var (jet, drawable, terrain) = CreateJet(0, 1.524f, 2);
         jet.UpdateTransform(jet.Translation, jet.Rotation, 2);
         jet.AIUpdate!.Update();
-        AssertRenderedHeight(jet, drawable, terrain + 1.524f);
+        AssertContact(jet, drawable);
+    }
+
+    [GameTheory(SageGame.CncGenerals)]
+    [InlineData("AmericaJetRaptor", "AmericaAirfield", 0)]
+    [InlineData("ChinaJetMIG", "ChinaAirfield", 1)]
+    [InlineData("AmericaJetAurora", "AmericaAirfield", 0)]
+    [InlineData("AmericaJetStealthFighter", "AmericaAirfield", 0)]
+    public void ParkedJets_RestOnVisibleModelGeometry(
+        string jetName,
+        string airfieldName,
+        int playerIndex)
+    {
+        var (jet, drawable, _) = CreateJet(
+            0,
+            1.524f,
+            withBase: true,
+            jetName: jetName,
+            airfieldName: airfieldName,
+            playerIndex: playerIndex);
+        var world = jet.ModelTransform.Matrix * jet.Transform.Matrix;
+        var before = GetMinimumVisibleVertex(drawable, world);
+
+        _game!.Update([]);
+        world = jet.ModelTransform.Matrix * jet.Transform.Matrix;
+        var spawn = GetMinimumVisibleVertex(drawable, BuildPosedRenderMatrix(drawable, world));
+        for (var tick = 0; tick < 120; tick++)
+        {
+            _game.Update([]);
+        }
+
+        world = jet.ModelTransform.Matrix * jet.Transform.Matrix;
+        var settled = GetMinimumVisibleVertex(drawable, BuildPosedRenderMatrix(drawable, world));
+        Assert.InRange(spawn.Clearance, 0.098f, 0.105f);
+        Assert.InRange(settled.Clearance, 0.098f, 0.105f);
+        Assert.True(
+            IsAirframeOrGear(settled.SubObject),
+            $"{jetName} lowest visible part was {settled.SubObject}, not airframe/gear");
+        _output.WriteLine(
+            $"{jetName}: lowest contact mesh={settled.SubObject} vertex={settled.Vertex}; clearance before={before.Clearance:F4} m, after spawn={spawn.Clearance:F4} m, settled={settled.Clearance:F4} m");
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -132,7 +181,10 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
             Assert.True(MathF.Abs(logicHeights[^1]) < 0.05f, $"Parked tick {i}: h={logicHeights[^1]}");
         }
 
-        Assert.All(heights, height => Assert.InRange(MathF.Abs(height - 1.524f), 0, 0.05f));
+        var minimumClearance = GetMinimumSourceClearance(drawable, BuildPosedRenderMatrix(
+            drawable,
+            jet.ModelTransform.Matrix * jet.Transform.Matrix)).AirframeMinimum;
+        Assert.InRange(minimumClearance, 0.098f, 0.105f);
         _output.WriteLine($"Rendered Z above terrain: {string.Join(", ", heights)}");
         _output.WriteLine($"Logic Z above terrain: {string.Join(", ", logicHeights)}");
     }
@@ -310,11 +362,26 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         var minimumFlame = float.PositiveInfinity;
         var maximumUnconstrainedPitch = float.NegativeInfinity;
         var maximumRenderedPitch = float.NegativeInfinity;
-        var firstTenLiftOffPitches = new List<(int Tick, float Rendered, float Unconstrained)>();
+        var firstFifteenLiftOff = new List<(int Tick, float Pitch, float OriginHeight)>();
         var hasLiftedOff = false;
         var unconstrainedPitchReached = false;
         var highAltitudeTicks = 0;
         var previousRenderedPitch = float.NegativeInfinity;
+        var previousLogicHeight = float.NaN;
+        var previousOriginHeight = float.NaN;
+        var previousRenderMatrix = Matrix4x4.Identity;
+        var maximumRenderExcess = 0f;
+        var maximumRenderExcessTick = -1;
+        var maximumRenderExcessState = update.CurrentJetAIState;
+        var maximumRenderExcessDetails = string.Empty;
+        var maximumContactClearanceError = 0f;
+        var visibleSetChanges = new List<string>();
+        var hasPreviousRaisedContact = false;
+        var previousRaisedOriginZ = 0f;
+        var previousRaisedSubObject = string.Empty;
+        var previousRaisedVertex = -1;
+        var previousRaisedVisibleSet = string.Empty;
+        var maximumContactPitch = float.NegativeInfinity;
         var finalState = update.CurrentJetAIState;
 
         for (var tick = 0; tick < maximumTicks; tick++)
@@ -323,12 +390,51 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
             var world = jet.ModelTransform.Matrix * jet.Transform.Matrix;
             var unconstrainedMatrix = BuildUnconstrainedRenderMatrix(drawable, world);
             var posedMatrix = BuildPosedRenderMatrix(drawable, world);
+            var renderMatrix = drawable.BuildRenderMatrix(world);
             var renderedPitch = GetNoseUpPitch(posedMatrix);
             var unconstrainedPitch = drawable.LastJetUnconstrainedPitch;
             var (clearanceBefore, flameClearance) = GetMinimumSourceClearance(drawable, unconstrainedMatrix);
             var (clearanceAfter, _) = GetMinimumSourceClearance(drawable, posedMatrix);
             var terrain = _game.GameEngine.Terrain.HeightMap.GetHeight(jet.Translation.X, jet.Translation.Y);
             var logicHeight = jet.Translation.Z - terrain;
+            var originTerrain = _game.GameEngine.Terrain.HeightMap.GetHeight(renderMatrix.M41, renderMatrix.M42);
+            var originHeight = renderMatrix.M43 - originTerrain;
+
+            if (originHeight > logicHeight + 0.0005f)
+            {
+                var contact = GetMinimumVisibleVertex(drawable, renderMatrix);
+                Assert.InRange(contact.Clearance, 0.098f, 0.105f);
+                maximumContactClearanceError = MathF.Max(
+                    maximumContactClearanceError,
+                    MathF.Abs(contact.Clearance - 0.1f));
+                if (hasPreviousRaisedContact)
+                {
+                    var contactMeshChanged = !string.Equals(
+                        previousRaisedSubObject,
+                        contact.SubObject,
+                        StringComparison.Ordinal);
+                    var visibleSetChanged = !string.Equals(previousRaisedVisibleSet, contact.VisibleSet, StringComparison.Ordinal);
+                    var renderStep = renderMatrix.M43 - previousRaisedOriginZ;
+                    if (contactMeshChanged || visibleSetChanged)
+                    {
+                        visibleSetChanges.Add(
+                            $"tick {tick} {update.CurrentJetAIState}: render step {renderStep:F4} m; {previousRaisedSubObject}/{previousRaisedVertex} -> {contact.SubObject}/{contact.Vertex}; visible set changed={visibleSetChanged}");
+                        Assert.True(
+                            MathF.Abs(renderStep) <= 0.02f,
+                            $"{jetName} contact geometry changed at tick {tick} ({update.CurrentJetAIState}) with render step {renderStep:F4} m");
+                    }
+                }
+
+                hasPreviousRaisedContact = true;
+                previousRaisedOriginZ = renderMatrix.M43;
+                previousRaisedSubObject = contact.SubObject;
+                previousRaisedVertex = contact.Vertex;
+                previousRaisedVisibleSet = contact.VisibleSet;
+            }
+            else
+            {
+                hasPreviousRaisedContact = false;
+            }
 
             if (clearanceBefore < minimumBefore)
             {
@@ -355,6 +461,31 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
             Assert.True(
                 renderedPitch <= unconstrainedPitch + 0.001f,
                 $"{jetName} rendered pitch {renderedPitch:F3} exceeded unconstrained {unconstrainedPitch:F3} at tick {tick}");
+            if (tick > 0)
+            {
+                var logicDelta = logicHeight - previousLogicHeight;
+                var originDelta = originHeight - previousOriginHeight;
+                var excess = MathF.Max(0, MathF.Abs(originDelta) - MathF.Abs(logicDelta));
+                if (excess > maximumRenderExcess)
+                {
+                    maximumRenderExcess = excess;
+                    maximumRenderExcessTick = tick;
+                    maximumRenderExcessState = update.CurrentJetAIState;
+                    maximumRenderExcessDetails = $"{originDelta:F3}/{logicDelta:F3}";
+                    if (excess > 0.05f)
+                    {
+                        var beforeContact = GetMinimumVisibleVertex(drawable, previousRenderMatrix);
+                        var afterContact = GetMinimumVisibleVertex(drawable, renderMatrix);
+                        maximumRenderExcessDetails +=
+                            $"; h={logicHeight:F3}, origin terrain={originTerrain:F3}, contact terrain before={_game.GameEngine.Terrain.HeightMap.GetHeight(beforeContact.Point.X, beforeContact.Point.Y):F3}, after={_game.GameEngine.Terrain.HeightMap.GetHeight(afterContact.Point.X, afterContact.Point.Y):F3}, mesh before={beforeContact.SubObject}, after={afterContact.SubObject}";
+                    }
+                }
+            }
+
+            if (logicHeight > 10)
+            {
+                Assert.InRange(MathF.Abs(originHeight - logicHeight), 0, 0.02f);
+            }
 
             if (logicHeight > 10)
             {
@@ -367,9 +498,14 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
                 hasLiftedOff = true;
             }
 
-            if (hasLiftedOff && firstTenLiftOffPitches.Count < 10)
+            if (clearanceAfter <= 0.105f)
             {
-                firstTenLiftOffPitches.Add((tick, renderedPitch, unconstrainedPitch));
+                maximumContactPitch = MathF.Max(maximumContactPitch, renderedPitch);
+            }
+
+            if (logicHeight > 0 && firstFifteenLiftOff.Count < 15)
+            {
+                firstFifteenLiftOff.Add((tick, renderedPitch, renderMatrix.M43));
             }
 
             if (hasLiftedOff && !unconstrainedPitchReached)
@@ -382,15 +518,18 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
                 unconstrainedPitchReached = MathF.Abs(renderedPitch - unconstrainedPitch) <= 0.001f;
             }
 
+            previousLogicHeight = logicHeight;
+            previousOriginHeight = originHeight;
+            previousRenderMatrix = renderMatrix;
             finalState = update.CurrentJetAIState;
         }
 
         Assert.True(hasLiftedOff, $"{jetName} did not lift off in {maximumTicks} ticks");
         Assert.True(unconstrainedPitchReached, $"{jetName} never resumed its unconstrained pitch in {maximumTicks} ticks");
         Assert.True(highAltitudeTicks > 0, $"{jetName} never exceeded 10 m in {maximumTicks} ticks");
-        Assert.Equal(10, firstTenLiftOffPitches.Count);
+        Assert.Equal(15, firstFifteenLiftOff.Count);
         _output.WriteLine(
-            $"{jetName}: ticks={maximumTicks}, end={finalState}; min clearance before={minimumBefore:F4} m at tick {minimumBeforeTick}, after={minimumAfter:F4} m at tick {minimumAfterTick}; max nose-up unconstrained={maximumUnconstrainedPitch * (180 / MathF.PI):F3}°, rendered={maximumRenderedPitch * (180 / MathF.PI):F3}°; first 10 lift-off pitches={string.Join("; ", firstTenLiftOffPitches.Select(value => $"{value.Tick}:{value.Rendered * (180 / MathF.PI):F3}/{value.Unconstrained * (180 / MathF.PI):F3}"))}; BURNERFX flame min clearance={minimumFlame:F4} m");
+            $"{jetName}: ticks={maximumTicks}, end={finalState}; min clearance before={minimumBefore:F4} m at tick {minimumBeforeTick}, after={minimumAfter:F4} m at tick {minimumAfterTick}; max nose-up contact pitch={maximumContactPitch * (180 / MathF.PI):F3}°; max nose-up unconstrained={maximumUnconstrainedPitch * (180 / MathF.PI):F3}°, rendered={maximumRenderedPitch * (180 / MathF.PI):F3}°; max raw render excess={maximumRenderExcess:F4} m at tick {maximumRenderExcessTick} ({maximumRenderExcessState}), delta render/logic={maximumRenderExcessDetails}; max contact clearance error={maximumContactClearanceError:F4} m; contact geometry changes={string.Join("; ", visibleSetChanges)}; first 15 lift-off tick:pitch°/originZ m={string.Join("; ", firstFifteenLiftOff.Select(value => $"{value.Tick}:{value.Pitch * (180 / MathF.PI):F3}/{value.OriginHeight:F3}"))}; BURNERFX flame min clearance={minimumFlame:F4} m");
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -438,7 +577,8 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         var flameMinimum = float.PositiveInfinity;
         foreach (var drawModule in drawable.DrawModules)
         {
-            if (drawModule is not W3dModelDraw modelDraw
+            if (!drawModule.IsVisible
+                || drawModule is not W3dModelDraw modelDraw
                 || modelDraw.ActiveModelInstanceOrNull is not { } instance)
             {
                 continue;
@@ -490,6 +630,92 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         Assert.True(float.IsFinite(airframeMinimum), "No visible rigid airframe vertices were measured");
         Assert.True(float.IsFinite(flameMinimum), "No visible BURNERFX flame vertices were measured");
         return (airframeMinimum, flameMinimum);
+    }
+
+    private (float Clearance, string Model, string SubObject, int Vertex, Vector3 Point, string VisibleSet) GetMinimumVisibleVertex(
+        Drawable drawable,
+        in Matrix4x4 pose)
+    {
+        var minimum = float.PositiveInfinity;
+        var minimumModel = string.Empty;
+        var minimumName = string.Empty;
+        var minimumVertex = -1;
+        var minimumPoint = Vector3.Zero;
+        var visibleSubObjects = new List<string>();
+        var hiddenDrawModules = (List<string>)typeof(Drawable)
+            .GetField("_hiddenDrawModules", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(drawable)!;
+        var hiddenSubObjects = drawable.HiddenSubObjects;
+        var shownSubObjects = drawable.ShownSubObjects;
+        var isSubObjectHidden = typeof(Drawable).GetMethod(
+            "IsSubObjectHidden",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        foreach (var drawModule in drawable.DrawModules)
+        {
+            if (hiddenDrawModules.Contains(drawModule.Tag)
+                || !drawModule.IsVisible
+                || drawModule is not W3dModelDraw modelDraw
+                || modelDraw.ActiveModelInstanceOrNull is not { } instance)
+            {
+                continue;
+            }
+
+            if (!_sourceModels.TryGetValue(instance.Model.Name, out var sourceModel))
+            {
+                sourceModel = new W3dModelImporter(PathResolvers.W3d).ImportModel(
+                    instance.Model.Name,
+                    new AssetImportContext(
+                        _game!.AssetStore.LoadContext.FileSystem,
+                        _game.AssetStore.LoadContext.Language))
+                    ?? throw new InvalidOperationException($"Could not independently import {instance.Model.Name}");
+                _sourceModels.Add(instance.Model.Name, sourceModel);
+            }
+
+            for (var index = 0; index < instance.Model.SubObjects.Length; index++)
+            {
+                var subObject = instance.Model.SubObjects[index];
+                if (instance.MeshInstances[index] == null
+                    || !instance.PropertyState.IsSubObjectVisible(index)
+                    || !instance.BoneFrameVisibilities[subObject.Bone.Index]
+                    || subObject.Name.StartsWith("BURNERFX", StringComparison.OrdinalIgnoreCase)
+                    || (bool)isSubObjectHidden.Invoke(null, [hiddenSubObjects, subObject, false])!
+                    || (bool)isSubObjectHidden.Invoke(null, [shownSubObjects, subObject, true])!
+                    || sourceModel.SubObjects[index].RenderObject is not ImportedMesh sourceMesh
+                    || sourceMesh.Hidden)
+                {
+                    continue;
+                }
+
+                Assert.False(sourceMesh.IsSkinned, $"{instance.Model.Name}/{subObject.Name} is not rigid");
+                visibleSubObjects.Add($"{instance.Model.Name}/{subObject.Name}:{sourceMesh.Vertices.Count}");
+                var meshToWorld = instance.RelativeBoneTransforms[subObject.Bone.Index] * pose;
+                for (var vertexIndex = 0; vertexIndex < sourceMesh.Vertices.Count; vertexIndex++)
+                {
+                    var point = Vector3.Transform(sourceMesh.Vertices[vertexIndex].Position, meshToWorld);
+                    var clearance = point.Z - _game!.GameEngine.Terrain.HeightMap.GetHeight(point.X, point.Y);
+                    if (clearance < minimum)
+                    {
+                        minimum = clearance;
+                        minimumModel = instance.Model.Name;
+                        minimumName = subObject.Name;
+                        minimumVertex = vertexIndex;
+                        minimumPoint = point;
+                    }
+                }
+            }
+        }
+
+        Assert.True(float.IsFinite(minimum), "No visible rigid model vertices were measured");
+        visibleSubObjects.Sort(StringComparer.Ordinal);
+        return (minimum, minimumModel, minimumName, minimumVertex, minimumPoint, string.Join("|", visibleSubObjects));
+    }
+
+    private static bool IsAirframeOrGear(string subObject)
+    {
+        return !subObject.Contains("weapon", StringComparison.OrdinalIgnoreCase)
+            && !subObject.Contains("shadow", StringComparison.OrdinalIgnoreCase)
+            && !subObject.Contains("effect", StringComparison.OrdinalIgnoreCase)
+            && !subObject.Contains("burner", StringComparison.OrdinalIgnoreCase);
     }
 
     private static Matrix4x4 BuildUnconstrainedRenderMatrix(Drawable drawable, in Matrix4x4 worldMatrix)
@@ -601,6 +827,13 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         var world = drawable.BuildRenderMatrix(jet.ModelTransform.Matrix * jet.Transform.Matrix);
         var rendered = Vector3.Transform(Vector3.Zero, world).Z;
         Assert.Equal(expected, rendered, 3);
+    }
+
+    private void AssertContact(GameObject jet, Drawable drawable)
+    {
+        var world = BuildPosedRenderMatrix(drawable, jet.ModelTransform.Matrix * jet.Transform.Matrix);
+        var clearance = GetMinimumSourceClearance(drawable, world).AirframeMinimum;
+        Assert.InRange(clearance, 0.098f, 0.105f);
     }
 
     private static Game CreateGame()
