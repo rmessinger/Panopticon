@@ -24,8 +24,8 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     private const float JetGroundClearanceTolerance = 0.0005f;
     private JetContactSurface? _jetContactSurface;
     private Matrix4x4 _jetContactSurfaceMatrix;
-    private int _jetContactSurfaceState;
     private float _jetContactSurfaceMinHeight = float.NaN;
+    private readonly List<JetAirframeMesh> _jetContactSurfaceMeshes = new();
     private readonly List<JetAirframeMesh> _jetAirframeMeshes = new();
     private float _jetAirframeObjectRadius;
     private JetPoseScratch? _jetPoseScratch;
@@ -773,27 +773,18 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     private bool TryGetJetContactSurface(float minHeight, out JetContactSurface surface)
     {
         var matrix = InstanceMatrix * GameObject.ModelTransform.Matrix * GameObject.Transform.Matrix;
-        var modelState = 17;
-        foreach (var drawModule in DrawModules)
-        {
-            if (drawModule is W3dModelDraw modelDraw && modelDraw.ActiveModelInstanceOrNull is { } instance)
-            {
-                modelState = HashCode.Combine(modelState, RuntimeHelpers.GetHashCode(instance));
-                modelState = HashCode.Combine(modelState, instance.Model.SubObjects.Length);
-            }
-        }
-
+        // The visible mesh list and its bone transforms carry sub-object and bone visibility, show/hide and animation.
+        CollectJetAirframeMeshes(excludeBurnerFx: false);
         if (_jetContactSurface != null
             && _jetContactSurfaceMatrix == matrix
-            && _jetContactSurfaceState == modelState
-            && _jetContactSurfaceMinHeight == minHeight)
+            && _jetContactSurfaceMinHeight == minHeight
+            && SameAirframeMeshes(_jetContactSurfaceMeshes, _jetAirframeMeshes))
         {
             surface = _jetContactSurface;
             return true;
         }
 
         var next = new JetContactSurface();
-        CollectJetAirframeMeshes(excludeBurnerFx: false);
         JetVertexPasses++;
         foreach (var item in _jetAirframeMeshes)
         {
@@ -829,8 +820,9 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
         next.SetPavementCeiling(ceiling, originZ);
         _jetContactSurface = next;
         _jetContactSurfaceMatrix = matrix;
-        _jetContactSurfaceState = modelState;
         _jetContactSurfaceMinHeight = minHeight;
+        _jetContactSurfaceMeshes.Clear();
+        _jetContactSurfaceMeshes.AddRange(_jetAirframeMeshes);
         surface = next;
         return true;
     }
@@ -1369,6 +1361,25 @@ public sealed class Drawable : Entity, IPersistableObject, IGameObjectClient
     private static bool SameFloatBits(float a, float b)
     {
         return BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b);
+    }
+
+    private static bool SameAirframeMeshes(List<JetAirframeMesh> cached, List<JetAirframeMesh> current)
+    {
+        if (cached.Count != current.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < current.Count; i++)
+        {
+            if (!ReferenceEquals(cached[i].Mesh, current[i].Mesh)
+                || !SameMatrixBits(cached[i].BoneToModel, current[i].BoneToModel))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool SameMatrixBits(in Matrix4x4 a, in Matrix4x4 b)

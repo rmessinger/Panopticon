@@ -443,19 +443,6 @@ public sealed class JetAIUpdate : AIUpdate
         return sleepTime;
     }
 
-    internal float GetRenderLift()
-    {
-        if (ModuleData.ImportedMinHeightIsCruisingHeight)
-        {
-            return 0;
-        }
-
-        var translation = GameObject.Translation;
-        var terrainHeight = GameEngine.Terrain.HeightMap.GetHeight(translation.X, translation.Y);
-        var heightAboveTerrain = MathF.Max(0, translation.Z - terrainHeight);
-        return MathF.Max(0, ModuleData.MinHeight - heightAboveTerrain);
-    }
-
     /// <summary>
     /// Ground taxi waypoints end inside the airfield footprint, and the taxi locomotor's
     /// turn radius at speed exceeds the arrival distance (<c>CloseEnoughDist</c>), so an

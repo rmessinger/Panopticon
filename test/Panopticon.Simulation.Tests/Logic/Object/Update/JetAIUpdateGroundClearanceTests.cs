@@ -61,7 +61,7 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         jet.AIUpdate!.Update();
         jet.SetTranslation(new Vector3(jet.Translation.X, jet.Translation.Y, terrain + 2));
         jet.AIUpdate.Update();
-        Assert.Equal(0, ((JetAIUpdate)jet.AIUpdate).GetRenderLift());
+        AssertNoRenderLift(jet, drawable);
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -69,19 +69,20 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
     {
         var (jet, drawable, _) = CreateJet(0, 0);
         jet.AIUpdate!.Update();
-        Assert.Equal(0, ((JetAIUpdate)jet.AIUpdate).GetRenderLift());
+        // With no minimum height the rendered pose still rests on the terrain under the airframe.
+        AssertContact(jet, drawable);
     }
 
     [GameFact(SageGame.CncGenerals)]
     public void ImportedCruisingHeight_DoesNotLift()
     {
-        var (jet, _, terrain) = CreateJet(0, 48, withBase: true);
+        var (jet, drawable, terrain) = CreateJet(0, 48, withBase: true);
         var update = (JetAIUpdate)jet.AIUpdate!;
         update.ModuleData.ImportedMinHeight = 48;
         jet.AIUpdate.Update();
         var currentTerrain = _game!.GameEngine.Terrain.HeightMap.GetHeight(jet.Translation.X, jet.Translation.Y);
         Assert.Equal(currentTerrain + update.ModuleData.MinHeight, jet.Translation.Z, 3);
-        Assert.Equal(0, update.GetRenderLift());
+        AssertNoRenderLift(jet, drawable);
     }
 
     [GameFact(SageGame.CncGenerals)]
@@ -1604,6 +1605,13 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
         var world = drawable.BuildRenderMatrix(jet.ModelTransform.Matrix * jet.Transform.Matrix);
         var rendered = Vector3.Transform(Vector3.Zero, world).Z;
         Assert.Equal(expected, rendered, 3);
+    }
+
+    private static void AssertNoRenderLift(GameObject jet, Drawable drawable)
+    {
+        var world = jet.ModelTransform.Matrix * jet.Transform.Matrix;
+        var unlifted = (drawable.InstanceMatrix * world).M43;
+        Assert.Equal(unlifted, drawable.BuildRenderMatrix(world).M43, 3);
     }
 
     private void AssertContact(GameObject jet, Drawable drawable)
