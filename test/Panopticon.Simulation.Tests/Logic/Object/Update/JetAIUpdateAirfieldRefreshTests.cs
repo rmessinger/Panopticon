@@ -82,7 +82,8 @@ public sealed class JetAIUpdateAirfieldRefreshTests
 
             foreach (var subObject in instance.Model.SubObjects)
             {
-                if (subObject.RenderObject is ModelMesh { Skinned: false } mesh
+                if (subObject.RenderObject is ModelMesh mesh
+                    && mesh.Skinned == false
                     && mesh.RigidTriangleIndices.Length > 0
                     && !names.Contains(subObject.Name))
                 {

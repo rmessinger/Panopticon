@@ -563,6 +563,7 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
                 var terrainClearance = GetMinimumSourceClearance(drawable, posedMatrix, float.NegativeInfinity).AirframeMinimum;
                 Assert.InRange(MathF.Min(contactFootprint.Minimum, terrainClearance), 0, 0.01f);
             }
+
             var originTerrain = _game.GameEngine.Terrain.HeightMap.GetHeight(renderMatrix.M41, renderMatrix.M42);
             var originHeight = renderMatrix.M43 - originTerrain;
 
@@ -1557,6 +1558,7 @@ public sealed class JetAIUpdateGroundClearanceTests : IDisposable
             airfield.Client = new Drawable(baseDefinition, _game.GameEngine, airfield);
             jet.SetTransformMatrix(parking.GetUnitCreateTransform(false, jet.Id).Matrix * airfield.TransformMatrix);
         }
+
         return (jet, drawable, terrain);
     }
 
