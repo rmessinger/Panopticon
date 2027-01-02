@@ -16,6 +16,9 @@ public sealed class JetAIUpdate : AIUpdate
     private Vector3 _currentTargetPoint;
     private bool _unparkingRequested;
     private bool _dyingCleanupReported;
+    private Vector3 _previousJetArrivalPosition;
+    private Vector3 _previousJetArrivalDestination;
+    private LogicFrame? _previousJetArrivalFrame;
 
     private Queue<string> _pathToStart;
     private Queue<string> _pathToParking;
@@ -71,6 +74,51 @@ public sealed class JetAIUpdate : AIUpdate
     /// </summary>
     private bool _attackLocomotorActive;
 
+    // Retail Path::computeFlightDistToGoal accepts pass-destination arrivals; bound lateral misses to CloseEnoughDist.
+    protected internal override bool HasFlownThroughDestination(in Vector3 destination, float closeEnoughDist)
+    {
+        var locomotor = CurrentLocomotor;
+        var weapon = GameObject.CurrentWeapon;
+        var eligible = CurrentJetAIState == JetAIState.MovingTowardsTarget
+            && ModuleData.KeepsParkingSpaceWhenAirborne
+            && locomotor?.Appearance == LocomotorAppearance.Wings
+            && !locomotor.LocomotorTemplate.CloseEnoughDist3D
+            && !_attackLocomotorActive
+            && weapon?.CurrentTarget is not { IsDestroyed: false };
+        var frame = GameEngine.GameLogic.CurrentFrame;
+        var passed = false;
+
+        if (eligible
+            && _previousJetArrivalFrame is { } previousFrame
+            && previousFrame == frame - 1
+            && _previousJetArrivalDestination == destination)
+        {
+            var previous = new Vector2(_previousJetArrivalPosition.X, _previousJetArrivalPosition.Y);
+            var current = new Vector2(GameObject.Translation.X, GameObject.Translation.Y);
+            var goal = new Vector2(destination.X, destination.Y);
+            var segment = current - previous;
+            var segmentLengthSquared = segment.LengthSquared();
+            var fraction = segmentLengthSquared <= float.Epsilon
+                ? 0
+                : Math.Clamp(Vector2.Dot(goal - previous, segment) / segmentLengthSquared, 0, 1);
+            var closest = previous + (segment * fraction);
+            passed = Vector2.DistanceSquared(closest, goal) <= closeEnoughDist * closeEnoughDist;
+        }
+
+        if (eligible)
+        {
+            _previousJetArrivalPosition = GameObject.Translation;
+            _previousJetArrivalDestination = destination;
+            _previousJetArrivalFrame = frame;
+        }
+        else
+        {
+            _previousJetArrivalFrame = null;
+        }
+
+        return passed;
+    }
+
     /// <summary>
     /// Attack pursuit: a jet whose current weapon target is out of range flies toward it, on the
     /// attack locomotor when the object defines one; AIUpdate's base movement then stops the jet
@@ -122,6 +170,7 @@ public sealed class JetAIUpdate : AIUpdate
         base.Load(reader);
         reader.EndObject();
 
+        _previousJetArrivalFrame = null;
         reader.PersistVector3(ref _positionSomething);
 
         reader.PersistObject(_stateData);
@@ -300,11 +349,26 @@ public sealed class JetAIUpdate : AIUpdate
                 var speedPercentage = speed / CurrentLocomotor.GetMaxSpeedForCondition(GameObject.BodyModule.DamageState);
                 CurrentLocomotor.LiftFactor = speedPercentage;
 
-                if (speedPercentage < ModuleData.TakeoffSpeedForMaxLift)
+                var runwayEnd = Base.ToWorldspace(parkingPlaceBehavior.GetRunwayEndPoint(GameObject.Id));
+                var takeoffDirection = GameObject.UnitDirectionVector2D;
+                var beyondRunwayEnd = Vector2.Dot(
+                    new Vector2(trans.X - runwayEnd.X, trans.Y - runwayEnd.Y),
+                    new Vector2(takeoffDirection.X, takeoffDirection.Y)) > 0;
+                if (speedPercentage < ModuleData.TakeoffSpeedForMaxLift && !beyondRunwayEnd)
                 {
                     break;
                 }
 
+                var endedBecauseBeyondRunwayEnd =
+                    speedPercentage < ModuleData.TakeoffSpeedForMaxLift && beyondRunwayEnd;
+                if (endedBecauseBeyondRunwayEnd
+                    && TargetPoints.Count > 1
+                    && TargetPoints[0] == runwayEnd)
+                {
+                    TargetPoints.RemoveAt(0);
+                }
+
+                // Runway completion also ends takeoff when speed alone cannot reach the threshold.
                 // todo: this actually shouldn't happen until we're above a certain altitude
                 parkingPlaceBehavior.ReportDeparted(GameObject.Id);
                 CurrentJetAIState = JetAIState.MovingTowardsTarget;
@@ -369,7 +433,8 @@ public sealed class JetAIUpdate : AIUpdate
 
         }
 
-        if (trans.Z - terrainHeight < ModuleData.MinHeight)
+        // Retail MinHeight is render-only; clamping logic Z injects downward velocity on ground contact.
+        if (ModuleData.ImportedMinHeightIsCruisingHeight && trans.Z - terrainHeight < ModuleData.MinHeight)
         {
             trans.Z = terrainHeight + ModuleData.MinHeight;
             GameObject.SetTranslation(trans);
@@ -528,8 +593,15 @@ public sealed class JetAIUpdateModuleData : AIUpdateModuleData
     internal float ImportedMinHeight
     {
         get => MinHeight;
-        set => MinHeight = value;
+        set
+        {
+            MinHeight = value;
+            // Imported heights are flight floors, not ground clearance.
+            ImportedMinHeightIsCruisingHeight = true;
+        }
     }
+
+    internal bool ImportedMinHeightIsCruisingHeight { get; private set; }
 
     /// <summary>
     /// Minimum height above terrain, in metres.

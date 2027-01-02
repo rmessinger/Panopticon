@@ -815,7 +815,9 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
                         ? toTarget.LengthSquared()
                         : toTarget.Vector2XY().LengthSquared();
                     var closeEnoughDist = CurrentLocomotor.LocomotorTemplate.CloseEnoughDist;
-                    var reachedPosition = distToTargetSq < closeEnoughDist * closeEnoughDist;
+                    var flewThroughDestination = HasFlownThroughDestination(TargetPoints[0], closeEnoughDist);
+                    var reachedPosition = distToTargetSq < closeEnoughDist * closeEnoughDist
+                        || flewThroughDestination;
 
                     // this should be moved to LogicTick
                     if (reachedPosition)
@@ -871,6 +873,11 @@ public class AIUpdate : UpdateModule, INavigationMovementSink
 
         // TODO(Port): Use correct value.
         return UpdateSleepTime.None;
+    }
+
+    protected internal virtual bool HasFlownThroughDestination(in Vector3 destination, float closeEnoughDist)
+    {
+        return false;
     }
 
     internal override void DrawInspector()

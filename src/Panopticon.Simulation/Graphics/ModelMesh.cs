@@ -47,6 +47,9 @@ public sealed partial class ModelMesh : ModelRenderObject
     /// <summary>Base vertices for CPU morph application; null when the mesh has no morph targets.</summary>
     internal readonly MeshShaderResources.MeshVertex.Basic[] MorphBaseVertices;
 
+    internal readonly Vector3[] RigidVertexPositions;
+    internal readonly ushort[] RigidTriangleIndices;
+
     public readonly bool Skinned;
 
     /// <summary>Bind-pose skinning bounds; null for rigid meshes. Morph-enabled instances copy it.</summary>
