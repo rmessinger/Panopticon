@@ -567,9 +567,11 @@ The increase from 40,000 to 160,000 soldiers was 2,383 bytes per additional sold
 The projection holds the measured mean constant for 6.48M frames. At half strength the
 stationary baseline exceeded the 14-day budget by a factor of 12.6. Linear scaling with
 population would imply 353 days at 320,000, but the observed cost per soldier varied with
-density. The probe stopped before 320,000 to limit memory use after the budget breach.
-Full-scale runtime, movement, combat and historical terrain remain unmeasured.
-Reference runs await an operator decision on the budget or execution strategy.
+density. Historical (2026-12-19 probe): the run stopped before 320,000 to limit memory use after the
+budget breach. At that time, full-scale runtime, movement, combat and historical terrain were
+unmeasured, and reference runs awaited an operator decision. The
+[320,000 soldier run of 2026-12-31](#320000-soldier-run-2026-12-31) supersedes only the earlier
+population limit. Sedan historical terrain remains unmeasured.
 
 Later work brings the 160,000-soldier stationary mean to 157.9727 ms, 11.85 days per 6.48M frames; see OP #1293 results in [track-w-w3a-soldier-cost.md](../implementation/track-w-w3a-soldier-cost.md).
 
@@ -578,3 +580,80 @@ Combat was measured on 2026-12-28. With 160,000 soldiers fighting on the same de
 With OP #1331 and OP #1332 applied, the same 160,000-soldier battle takes about 412 ms per frame, 31 days per 6.48M frames, and the 40,000-soldier battle about 54 ms, 4 days. See OP #1332 results in [track-w-w3a-soldier-cost.md](../implementation/track-w-w3a-soldier-cost.md).
 
 With OP #1351 applied, the same 160,000-soldier battle takes 216.545 ms per frame post-order, about 16.24 days per 6.48M frames, 29.875 ms above the 14-day budget of 186.67 ms. This dense Twilight Flame sustained-combat case is a demanding extrapolation, not a forecast for Sedan. The 30-frame stationary projection is separately 114.030 ms, about 8.55 days. Scale validation was accepted on 2026-12-29 with the budget miss retained. See OP #1351 results in [track-w-w3a-soldier-cost.md](../implementation/track-w-w3a-soldier-cost.md).
+
+### 320,000 soldier run (2026-12-31)
+
+[OP #883](https://projects.reid-corp.com/work_packages/883). Built from commit `0403c4444` with
+only the local benchmark cap raised: `MaxApprovedCount` in `SoldierCostProbe.cs` changed from
+160,000 to 320,000 (uncommitted). Product code is unchanged. The scenario is placeholder dense
+combat on Twilight Flame. It is not a Sedan forecast.
+
+Setup:
+
+- Probe arguments: `--soldier-cost --count 320000 --range 1200 --seed 1 --measured-frames 900 --attack-move-at 30 --outcomes --awareness-cell 32 --scan-samples 64 --json <path> --save <path>`.
+- Benchmark cap: 320,000 in the probe build. The committed value on `origin/main` is 160,000.
+- Range and vision: 1,200 runtime metres (3,937 legacy units, as in the 2026-12-19 probe).
+- Awareness cell size: 32. `AttackAwarenessGrid.DefaultCellSize` is 128; this run overrides it.
+- Warm-up: 5 frames. Measured: 900 frames (30 simulated seconds at 30 Hz).
+- Soldiers: 2 templates, `AmericaInfantryRanger` and `ChinaInfantryRedguard`.
+- Artifact stem: `probe320-tuned-0403c4444-r2` (`.save` and `.json`).
+- Save SHA256: `5d4df39e1555f19c7dfb771104f3f689a4d49e9836d7a6216515e36761f6a66a`.
+
+Frame time (ms per frame):
+
+| Slice | Frames | Mean |
+|---|---:|---:|
+| All measured | 900 | 475.462 |
+| `[30:]` (includes one pre-order tick) | 870 | 482.897 |
+| `[31:]` (projection slice) | 869 | 480.672 |
+
+Index 31 is the attack order's host frame 36 minus 5 warm-up frames. Slice `[31:]` begins at the
+order. Slice `[30:]` begins one tick earlier.
+
+All 900 frames: median 452.911, min 161.885, max 2416.350 ms.
+
+System means, all 900 frames (ms): gameLogic 366.687, ai 0, path 0, network 0.001568,
+scene3d 73.960, partition 33.671. Per-system means lack a time series.
+
+Scan: 64 of 64 hits. Mean 0.090328 ms, median 0.084050 ms, max 0.183900 ms.
+
+Outcomes: 251,898 survivors, 68,102 casualties, 5,553 engaged survivors. The 54,576 casualties
+absent from the save are the difference between casualties and the 13,526 retained dead.
+
+Memory and save:
+
+- Peak before save: 64,342,466,560 bytes (59.92 GiB).
+- Peak including save: 65,186,578,432 bytes (60.71 GiB).
+- Save write time: 11.315 s. Save error: none.
+- Save size: 639,921,170 bytes (whole save, one `.save` file).
+
+Persisted bytes per object. Survivor and retained-dead classification uses life-state byte 87 of
+each soldier record (header included). This rule is specific to this artifact and is not a general
+schema guarantee. Byte counts include each record's 6-byte header. Soldier rows exclude non-soldier
+records and shared bytes.
+
+| Group | Objects | Bytes | Mean bytes per object |
+|---|---:|---:|---:|
+| Survivors | 251,898 | 540,261,726 | 2144.76 |
+| Retained dead | 13,526 | 29,592,028 | 2187.79 |
+| Soldiers combined | 265,424 | 569,853,754 | 2146.96 |
+| Non-soldier objects | 553 | 712,124 | n/a |
+| Shared and other bytes outside soldier records | n/a | 69,355,292 | n/a |
+| Non-soldier and shared total | n/a | 70,067,416 | n/a |
+| Whole save | n/a | 639,921,170 | n/a |
+
+Whole-save and live figures differ. The whole-save ratio `SaveBytesPerSoldier` in the probe JSON,
+2540.40, is 639,921,170 divided by the 251,898 survivors. Its numerator includes shared state,
+non-soldier objects, and retained dead bytes. The survivor-only figure, 2144.76 bytes per live
+survivor, is the persisted size of live soldiers.
+
+Wall-time projections (constant mean arithmetic, not measurements; no run of this length exists):
+
+| Target | Ticks | Projection |
+|---|---:|---|
+| Interim, one simulated hour | 108,000 | 14.42 wall hours |
+| Long-term, 60 simulated hours | 6,480,000 | 36.05 days |
+
+The projections use the `[31:]` mean. The operator approved the interim one-hour target. The
+60-hour projection exceeds the 14-day long-term target. Optimization proceeds opportunistically
+without blocking Track S. These figures are projections only. No achieved duration is claimed.
